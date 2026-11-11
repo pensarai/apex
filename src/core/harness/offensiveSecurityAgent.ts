@@ -48,6 +48,7 @@ import {
   CallbackListenerRegistry,
   createResponseTool,
   createToolsForNames,
+  DEFAULT_V2_EXCLUDED_TOOL_NAMES,
   EMAIL_TOOL_NAMES_ACTIVE,
   PerCommandShell,
   PLAN_MODE_TOOL_NAMES,
@@ -520,6 +521,10 @@ export class OffensiveSecurityAgent<TResult = void> {
     return this._session;
   }
 
+  get conversation(): ModelMessage[] | undefined {
+    return this.contextRecorder?.latest();
+  }
+
   /** This agent's identity on the event bus (subagent's session id, or the root session's id). */
   private get busSessionId(): string {
     return this.subagentId ?? this._session.id;
@@ -527,6 +532,25 @@ export class OffensiveSecurityAgent<TResult = void> {
 
   constructor(input: OffensiveSecurityAgentInput<TResult>) {
     this.agentMode = AgentModeSchema.parse(input.mode ?? "default");
+    const researchContext =
+      input.mode === "default-v2"
+        ? new ResearchContext(
+            input.messagesDir ??
+              (input.subagentId
+                ? join(input.session.rootPath, "subagents", input.subagentId)
+                : input.session.rootPath),
+            {
+              ...input,
+              recorder: input.contextRecorder,
+            },
+          )
+        : undefined;
+    if (researchContext)
+      input = {
+        ...input,
+        messages: researchContext.latest(),
+        contextRecorder: researchContext,
+      };
     this.usesOllama = input.model.startsWith("ollama:");
     this.hasConnectorTools = input.connectorTools !== undefined;
     if (this.usesOllama && input.authConfig?.ollama) {
@@ -780,7 +804,13 @@ export class OffensiveSecurityAgent<TResult = void> {
     let activeTools = (input.activeTools as string[]).filter(
       passesEmailSmsGates,
     );
-    if (input.mode === "plan") {
+    if (input.mode === "default-v2") {
+      activeTools = activeTools
+        .map((name) =>
+          name === "document_endpoint" ? "document_endpoint_v2" : name,
+        )
+        .filter((name) => !DEFAULT_V2_EXCLUDED_TOOL_NAMES.has(name));
+    } else if (input.mode === "plan") {
       const planSet = new Set<string>(PLAN_MODE_TOOL_NAMES);
       activeTools = activeTools.filter((t) => planSet.has(t));
     }
@@ -814,28 +844,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       : { ...builtinTools };
 
     if (input.mode === "default-v2") {
-      for (const name of [
-        "spawn_coding_agent",
-        "spawn_pentest_agent",
-        "spawn_recon_agent",
-        "spawn_pentest_swarm",
-        "delegate_to_auth_subagent",
-        "run_attack_surface",
-        "run_pentest_workflow",
-      ]) {
-        const definition = tools[name];
-        if (definition) {
-          const description = definition.description;
-          const prefix = `${DEFAULT_V2_DELEGATION_GUIDANCE}\n\nThe following workflow instructions apply only after choosing delegation:\n`;
-          Object.assign(definition, {
-            description:
-              typeof description === "function"
-                ? (options: Parameters<typeof description>[0]) =>
-                    prefix + description(options)
-                : prefix + (description ?? ""),
-          });
-        }
-      }
+      for (const name of DEFAULT_V2_EXCLUDED_TOOL_NAMES) delete tools[name];
     }
 
     // Only approved calls may reach the execution journal.
@@ -1231,6 +1240,9 @@ export class OffensiveSecurityAgent<TResult = void> {
             }),
           )
         : undefined;
+      const researchInput = researchContext?.prepare(
+        baseWithFacts + workspaceSection,
+      );
       return streamResponse({
         prompt: input.prompt,
         system,
@@ -1239,7 +1251,7 @@ export class OffensiveSecurityAgent<TResult = void> {
           input.mode === "default-v2" ||
           (input.mode === "plan" && input.harness === "general"),
         model: input.model,
-        messages: input.messages,
+        messages: researchInput?.messages ?? input.messages,
         tools: streamTools,
         activeTools: streamActiveTools,
         stopWhen,
@@ -1403,7 +1415,7 @@ export class OffensiveSecurityAgent<TResult = void> {
         enableThinking: input.enableThinking,
         thinkingEffort: input.thinkingEffort,
         openAIReasoningEffort: input.openAIReasoningEffort,
-        reasoning: input.reasoning,
+        reasoning: researchInput ? researchInput.reasoning : input.reasoning,
         silent: true,
       });
     };
@@ -2059,6 +2071,12 @@ export class OffensiveSecurityAgent<TResult = void> {
             partId: ids.toolPartId?.(toolCallId),
             messageId: ids.messageId,
           });
+          if (this.agentMode === "default-v2" && this.writer.latest) {
+            await this.contextRecorder?.checkpoint({
+              messages: this.writer.latest,
+            });
+            await this.contextRecorder?.flush();
+          }
         } catch (error) {
           recordFinalizationError(error);
         }
@@ -2084,6 +2102,12 @@ export class OffensiveSecurityAgent<TResult = void> {
             partIdFor: ids.toolPartId,
             messageId: ids.messageId,
           });
+          if (this.agentMode === "default-v2" && this.writer.latest) {
+            await this.contextRecorder?.checkpoint({
+              messages: this.writer.latest,
+            });
+            await this.contextRecorder?.flush();
+          }
         } catch (error) {
           recordFinalizationError(error);
         }

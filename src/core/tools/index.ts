@@ -44,6 +44,7 @@ export { deleteFile } from "./deleteFile";
 // Attack surface / recon tools
 export { documentApp } from "./documentApp";
 export { documentEndpoint } from "./documentEndpoint";
+export { documentEndpointV2 } from "./documentEndpointV2";
 export { documentVulnerability } from "./documentFinding";
 export {
   documentBoundary,
@@ -237,6 +238,7 @@ import { delegateAuth } from "./delegateAuth";
 import { deleteFile } from "./deleteFile";
 import { documentApp } from "./documentApp";
 import { documentEndpoint } from "./documentEndpoint";
+import { documentEndpointV2 } from "./documentEndpointV2";
 import { documentVulnerability } from "./documentFinding";
 import {
   documentBoundary,
@@ -994,8 +996,12 @@ export const TOOL_REGISTRY = [
 const REGISTRY_VIEW: readonly ToolFactoryEntry[] = TOOL_REGISTRY;
 
 export function listToolRegistryNames(ctx: ToolContext): string[] {
-  return REGISTRY_VIEW.filter((entry) =>
-    entry.available ? entry.available(ctx) : true,
+  return REGISTRY_VIEW.filter(
+    (entry) =>
+      !(
+        ctx.mode === "default-v2" &&
+        DEFAULT_V2_EXCLUDED_TOOL_NAMES.has(entry.name)
+      ) && (entry.available ? entry.available(ctx) : true),
   ).map((entry) => entry.name);
 }
 
@@ -1063,6 +1069,11 @@ export function createToolsForNames(
   const tools: Record<string, unknown> = {};
   for (const entry of REGISTRY_VIEW) {
     if (wanted && !wanted.has(entry.name)) continue;
+    if (
+      ctx.mode === "default-v2" &&
+      DEFAULT_V2_EXCLUDED_TOOL_NAMES.has(entry.name)
+    )
+      continue;
     if (entry.available && !entry.available(ctx)) continue;
     const tool = entry.group
       ? memberTool(groupCache, entry.group, ctx, entry.member ?? entry.name)
