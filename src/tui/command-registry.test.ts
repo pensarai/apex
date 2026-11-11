@@ -24,6 +24,19 @@ function createContext(
   };
 }
 
+describe("advanced settings command", () => {
+  it("opens the Advanced Settings dialog", async () => {
+    const openAdvancedDialog = vi.fn();
+
+    await getCommand("advanced").handler(
+      [],
+      createContext({ openAdvancedDialog }),
+    );
+
+    expect(openAdvancedDialog).toHaveBeenCalledOnce();
+  });
+});
+
 describe("model picker commands", () => {
   it.each(["models", "effort"])("/%s opens the model picker", async (name) => {
     const openModelDialog = vi.fn();
