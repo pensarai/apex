@@ -1113,7 +1113,8 @@ export class OffensiveSecurityAgent<TResult = void> {
       return streamResponse({
         prompt: input.prompt,
         system: baseWithFacts + workspaceSection,
-        harness: input.harness,
+        harness: input.mode === "default-v2" ? "general" : input.harness,
+        preserveHistory: input.mode === "default-v2",
         model: input.model,
         messages: input.messages,
         tools: streamTools,
