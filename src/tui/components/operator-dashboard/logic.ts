@@ -3,6 +3,8 @@ import { join } from "node:path";
 import {
   type AgentMode,
   buildBaseSystemPrompt,
+  buildDefaultV2SystemPrompt,
+  type FindingPolicy,
 } from "../../../core/agents/offSecAgent";
 import type { Goal } from "../../../core/goals";
 import type {
@@ -72,8 +74,10 @@ export function shouldHandleQueuedMessageKey(
 
 export function resolveOperatorAgentMode(
   operatorMode: OperatorMode,
+  defaultV2Mode = false,
 ): AgentMode {
-  return operatorMode === "plan" ? "plan" : "default";
+  if (operatorMode === "plan") return "plan";
+  return defaultV2Mode ? "default-v2" : "default";
 }
 
 export interface SubmitResult {
@@ -339,6 +343,7 @@ export function buildOperatorSystemPrompt(
   opts?: {
     requireApproval?: boolean;
     sandboxMode?: boolean;
+    findingPolicy?: FindingPolicy;
     skillsCatalog?: string;
     activeSkillInstructions?: Array<{ name: string; instructions: string }>;
     planFilePath?: string;
@@ -364,7 +369,7 @@ export function buildOperatorSystemPrompt(
 
 # Approved Plan
 
-The operator has approved the following pentest plan. Execute it systematically, following the prioritized attack vectors and testing methodology outlined below.
+${agentMode === "default-v2" ? "Use this approved plan as context for the current request. Incorporate subsequent user corrections and changes of direction." : "The operator has approved the following pentest plan. Execute it systematically, following the prioritized attack vectors and testing methodology outlined below."}
 
 <plan>
 ${opts.approvedPlanContent}
@@ -374,15 +379,18 @@ ${opts.approvedPlanContent}
   // Runtime execution facts and bundled assets are appended by the agent
   // harness after this persona (OffensiveSecurityAgent assembles the final
   // system prompt) — embedding them here would duplicate the blocks.
-  let prompt = `${buildBaseSystemPrompt({ sandboxMode: opts?.sandboxMode })}
+  const buildPrompt =
+    agentMode === "default-v2"
+      ? buildDefaultV2SystemPrompt
+      : buildBaseSystemPrompt;
+  let prompt = `${buildPrompt({ sandboxMode: opts?.sandboxMode, findingPolicy: opts?.findingPolicy })}
 
 # Operator Mode
 
 You are operating in interactive operator mode. The human operator will guide your actions through directives.
 
 Target: ${target || "unknown"}
-Stage: ${operatorState.currentStage}
-Command approval: ${approvalEnabled ? "enabled — the operator will approve each tool call" : "disabled — tool calls execute automatically"}
+${agentMode === "default-v2" ? "" : `Stage: ${operatorState.currentStage}\n`}Command approval: ${approvalEnabled ? "enabled — the operator will approve each tool call" : "disabled — tool calls execute automatically"}
 
 ## Session-wide Custom HTTP Headers
 

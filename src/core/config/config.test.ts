@@ -242,3 +242,11 @@ describe("recent model config", () => {
     expect(reloaded.recentModelIds).toEqual(["model-b", "model-a"]);
   });
 });
+
+it("persists the default-v2 harness and its finding policy across a fresh load", async () => {
+  expect((await init()).defaultV2Mode).toBe(false);
+  await update({ defaultV2Mode: true, findingPolicy: "external" });
+  vi.resetModules();
+  const { get: reload } = await import("./config");
+  expect(await reload()).toMatchObject({ defaultV2Mode: true, findingPolicy: "external" });
+});

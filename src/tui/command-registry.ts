@@ -32,6 +32,7 @@ export interface AppCommandContext {
     specPath?: string;
   }) => void;
   openThemeDialog?: () => void;
+  openAdvancedDialog?: () => void;
   openModelDialog?: () => void;
   openProvidersDialog?: () => void;
   openCreditsDialog?: () => void;
@@ -543,6 +544,15 @@ export const commands: CommandConfig[] = [
           : "Obfuscation mode disabled.",
         next ? "warn" : "default",
       );
+    },
+  },
+  {
+    name: "advanced",
+    aliases: ["advanced-settings"],
+    description: "Manage advanced operator settings",
+    category: "Configuration",
+    handler: async (_args, ctx) => {
+      ctx.openAdvancedDialog?.();
     },
   },
   {

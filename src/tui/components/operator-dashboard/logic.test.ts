@@ -639,6 +639,22 @@ describe("buildOperatorSystemPrompt", () => {
     stageProgress: {},
   } as unknown as OperatorSessionState;
 
+  it("keeps v2 expertise discoverable without mandatory testing phases", () => {
+    const prompt = buildOperatorSystemPrompt(target, state, "default-v2", {
+      taskDriven: true,
+      skillsCatalog: "available skill catalog",
+      approvedPlanContent: "repair inventory",
+      findingPolicy: "external",
+    });
+    expect(prompt).toContain("available skill catalog");
+    expect(prompt).toContain("repair inventory");
+    expect(prompt).toContain("subsequent user corrections");
+    expect(prompt).not.toContain("# Task-Driven Testing");
+    expect(prompt).not.toContain("# Strike Mode");
+    expect(prompt).not.toContain("# Core Capabilities");
+    expect(prompt).not.toContain("document_vulnerability");
+  });
+
   it("includes the target", () => {
     const prompt = buildOperatorSystemPrompt(target, state);
     expect(prompt).toContain("Target: https://example.com");
@@ -808,4 +824,10 @@ describe("resolveInputFocused", () => {
   it("returns true when waiting (input is active for redirects)", () => {
     expect(resolveInputFocused("waiting", 0, false, -1)).toBe(true);
   });
+});
+
+it("selects v2 for operator runs and keeps read-only planning", () => {
+  expect(resolveOperatorAgentMode("manual", true)).toBe("default-v2");
+  expect(resolveOperatorAgentMode("auto", true)).toBe("default-v2");
+  expect(resolveOperatorAgentMode("plan", true)).toBe("plan");
 });
