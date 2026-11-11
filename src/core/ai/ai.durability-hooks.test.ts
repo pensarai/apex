@@ -11,7 +11,7 @@ import { z } from "zod";
 
 const mocks = vi.hoisted(() => {
   const baseModel = {
-    specificationVersion: "v3" as const,
+    specificationVersion: "v4" as const,
     provider: "test",
     modelId: "base",
     supportedUrls: {},
@@ -76,7 +76,7 @@ function step(inputTokens: number, outputTokens: number) {
       totalTokens: inputTokens + outputTokens,
     },
     providerMetadata: undefined,
-  } as unknown as Parameters<StreamTextOnStepFinishCallback<ToolSet>>[0];
+  } as unknown as Parameters<GenerateTextOnStepEndCallback<ToolSet>>[0];
 }
 
 function stepWithCache(
@@ -93,7 +93,7 @@ function stepWithCache(
       inputTokenDetails: { cacheReadTokens, cacheWriteTokens },
     },
     providerMetadata: undefined,
-  } as unknown as Parameters<StreamTextOnStepFinishCallback<ToolSet>>[0];
+  } as unknown as Parameters<GenerateTextOnStepEndCallback<ToolSet>>[0];
 }
 
 function objectResult(
@@ -147,7 +147,7 @@ function streamCall(index: number) {
   return call[0] as {
     model: unknown;
     maxRetries: number;
-    onStepFinish: StreamTextOnStepFinishCallback<ToolSet>;
+    onStepFinish: GenerateTextOnStepEndCallback<ToolSet>;
   };
 }
 
@@ -199,7 +199,7 @@ describe("streamResponse durability hooks", () => {
         .mockReturnValueOnce(mocks.wrappedModel)
         .mockReturnValueOnce(attemptModel);
       const middleware: LanguageModelMiddleware = {
-        specificationVersion: "v3",
+        specificationVersion: "v4",
       };
       streamResponse({
         model: "test-model",
@@ -569,7 +569,7 @@ describe("generateObjectResponse languageModelMiddleware", () => {
   });
 
   it("wraps the model with the middleware when set", async () => {
-    const middleware: LanguageModelMiddleware = { specificationVersion: "v3" };
+    const middleware: LanguageModelMiddleware = { specificationVersion: "v4" };
     await generateObjectResponse({
       model: "test-model",
       schema: objectSchema,
@@ -607,7 +607,7 @@ describe("generateObjectResponse languageModelMiddleware", () => {
       model: "test-model",
       schema: objectSchema,
       prompt: "hi",
-      languageModelMiddleware: { specificationVersion: "v3", wrapGenerate },
+      languageModelMiddleware: { specificationVersion: "v4", wrapGenerate },
     });
 
     expect(wrapGenerate).toHaveBeenCalledOnce();

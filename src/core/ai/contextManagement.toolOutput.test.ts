@@ -239,7 +239,8 @@ describe("compaction output references", () => {
         }),
       },
       stopWhen: stepCountIs(3),
-      prepareStep: ({ messages, stepNumber }) => {
+      prepareStep: ({ initialMessages, responseMessages, stepNumber }) => {
+        const messages = [...initialMessages, ...responseMessages];
         if (stepNumber === 0) return;
         const raw = messages.find((message) => message.role === "tool");
         if (!raw || raw.role !== "tool")

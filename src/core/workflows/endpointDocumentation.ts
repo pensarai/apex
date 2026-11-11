@@ -69,7 +69,7 @@ interface SharedAgentOptions {
   abortSignal?: AbortSignal;
   eventBus?: AgentEventBus;
   attackSurfaceRegistry?: AttackSurfaceRegistry;
-  onStepFinish?: StreamTextOnStepFinishCallback<ToolSet>;
+  onStepFinish?: GenerateTextOnStepEndCallback<ToolSet>;
   onCacheMetrics?: (metrics: CacheMetrics) => void;
   openAIReasoningEffort?: OpenAIReasoningEffort | null;
   reasoning?: ReasoningSetting;

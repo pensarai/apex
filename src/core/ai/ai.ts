@@ -9,6 +9,7 @@ import type {
 } from "@ai-sdk/provider";
 import {
   APICallError,
+  type GenerateTextOnStepEndCallback,
   generateText,
   type LanguageModelMiddleware,
   type LanguageModelUsage,
@@ -19,8 +20,7 @@ import {
   RetryError,
   type StepResult,
   type StopCondition,
-  type StreamTextOnFinishCallback,
-  type StreamTextOnStepFinishCallback,
+  type StreamTextOnEndCallback,
   type StreamTextResult,
   stepCountIs,
   streamText,
@@ -1030,7 +1030,7 @@ function combineUsage(
 
 // Helper function to wrap a stream with error handling for async errors
 function wrapStreamWithErrorHandler(
-  originalStream: StreamTextResult<ToolSet, never>,
+  originalStream: StreamTextResult<ToolSet, Context, never>,
   messagesContainer: { current: ModelMessage[]; completed?: ModelMessage[] },
   opts: StreamResponseOpts,
   model: LanguageModelV3,
@@ -1038,13 +1038,13 @@ function wrapStreamWithErrorHandler(
   generationSpans?: GenerationSpanTracker,
   drainIdleStream?: (reason: unknown) => Promise<void>,
   settleAttempt?: () => Promise<void>,
-): StreamTextResult<ToolSet, never> {
+): StreamTextResult<ToolSet, Context, never> {
   const budget = retryBudgetOf(opts);
   // Create a lazy getter for fullStream that wraps it with error handling
   let wrappedStream: AsyncIterable<TextStreamPart<ToolSet>> | null = null;
   // Result fields must describe the attempt that produced the consumed
   // chunks, not the attempt that failed and was replaced.
-  let finalAttempt: StreamTextResult<ToolSet, never> = originalStream;
+  let finalAttempt: StreamTextResult<ToolSet, Context, never> = originalStream;
   let continuedAfterSuccess = false;
   let continuedAfterTransportFailure = false;
   let recoveredAttemptSteps: StepResult<ToolSet>[] = [];
@@ -1056,7 +1056,10 @@ function wrapStreamWithErrorHandler(
   });
 
   const handler = {
-    get(_target: StreamTextResult<ToolSet, never>, prop: string | symbol) {
+    get(
+      _target: StreamTextResult<ToolSet, Context, never>,
+      prop: string | symbol,
+    ) {
       // Intercept access to fullStream
       if (prop === "fullStream") {
         if (!wrappedStream) {
@@ -2053,11 +2056,11 @@ export interface StreamResponseOpts {
   toolChoice?: ToolChoice<ToolSet>;
   tools?: ToolSet;
   onStepFinish?: (
-    step: Parameters<StreamTextOnStepFinishCallback<ToolSet>>[0] & {
+    step: Parameters<GenerateTextOnStepEndCallback<ToolSet>>[0] & {
       /** Context limit used for this call; synthetic usage events may omit it. */
       contextWindow?: number;
     },
-  ) => ReturnType<StreamTextOnStepFinishCallback<ToolSet>>;
+  ) => ReturnType<GenerateTextOnStepEndCallback<ToolSet>>;
   /** Provider middleware applied only to this stream's model calls. */
   languageModelMiddleware?: LanguageModelMiddleware | LanguageModelMiddleware[];
   /** Explicit undefined clears an inherited recorder for an unrecorded child. */
@@ -2068,7 +2071,7 @@ export interface StreamResponseOpts {
   activeTools?: string[];
   silent?: boolean;
   authConfig?: AIAuthConfig;
-  onFinish?: StreamTextOnFinishCallback<ToolSet>;
+  onFinish?: StreamTextOnEndCallback<ToolSet>;
   /**
    * Called when the context window overflows and the conversation is
    * summarized. Callers should use this to discard stale message history
@@ -2190,7 +2193,7 @@ function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
 
 export function streamResponse(
   opts: StreamResponseOpts,
-): StreamTextResult<ToolSet, never> {
+): StreamTextResult<ToolSet, Context, never> {
   opts = { ...opts, inferenceRecorder: getInferenceRecorder(opts) };
   return runWithInferenceRecorder(opts.inferenceRecorder, () => {
     const recovery = (opts as InternalStreamResponseOpts)[
@@ -2206,7 +2209,7 @@ export function streamResponse(
 function streamResponseWithinOperation(
   opts: StreamResponseOpts,
   nativeRecovery?: NativeStreamRecovery,
-): StreamTextResult<ToolSet, never> {
+): StreamTextResult<ToolSet, Context, never> {
   const compactionState = opts._compaction ?? {};
   compactionState.clearedToolResults ??= new Set();
   // One effective tool selection per stream, before any fitting: proactive
@@ -2279,6 +2282,7 @@ function streamResponseWithinOperation(
   let recorderBase: ModelMessage[] | undefined;
   let responseMessageLength = 0;
   const injectedMessages: { offset: number; messages: ModelMessage[] }[] = [];
+  let responseMessages: ModelMessage[] = [];
   const estimatedOverheadTokens = estimateToolsOverheadTokens(tools) + 1_000;
   let preparedInputEstimateTokens = 0;
   let inputSafetyMarginTokens = 10_000;
@@ -2290,6 +2294,21 @@ function streamResponseWithinOperation(
   // provider metadata is never parsed twice.
   let stepStartedAt: Date | undefined;
   const onStepFinish: typeof userOnStepFinish = async (step) => {
+    if (
+      step.response?.messages &&
+      step.response.id !== "summarization" &&
+      step.response.id !== "tool-repair"
+    ) {
+      responseMessages = [...responseMessages, ...step.response.messages];
+      const response = {
+        ...step.response,
+        messages: responseMessages as typeof step.response.messages,
+      };
+      step = new Proxy(step, {
+        get: (target, key) =>
+          key === "response" ? response : Reflect.get(target, key),
+      });
+    }
     const stepUsage = normalizeStepUsage(step);
     if (
       preparedInputEstimateTokens > 0 &&
@@ -2665,7 +2684,7 @@ function streamResponseWithinOperation(
           stepStartedAt = new Date();
           const pending = doStream();
           let reader:
-            | ReadableStreamDefaultReader<LanguageModelV3StreamPart>
+            | ReadableStreamDefaultReader<LanguageModelV4StreamPart>
             | undefined;
           let sourceSettled = false;
           let cancellation: Promise<void> | undefined;
@@ -2780,6 +2799,7 @@ function streamResponseWithinOperation(
     let attemptFailed = false;
     const responseOptions: Parameters<typeof streamText>[0] = {
       model: attemptModel,
+      allowSystemInMessages: true,
       system: effectiveSystem,
       ...(effectiveMessages ? { messages: effectiveMessages } : { prompt }),
       allowSystemInMessages: true,
@@ -2799,16 +2819,18 @@ function streamResponseWithinOperation(
       // span: error-part runs complete normally in the SDK, so nothing
       // marks the span failed — the wrapper's catch does.
       experimental_telemetry: {
-        ...createAiTelemetrySettings({
-          operation: "apex.agent.stream",
-          sessionId,
-          compaction: opts._compaction?.last,
-          reasoning: {
-            requested: reasoning ?? "legacy-default",
-            parameters: JSON.stringify(reasoningProviderOptions ?? {}),
+        ...createAiTelemetrySettings(
+          {
+            operation: "apex.agent.stream",
+            sessionId,
+            compaction: opts._compaction?.last,
+            reasoning: {
+              requested: reasoning ?? "legacy-default",
+              parameters: JSON.stringify(reasoningProviderOptions ?? {}),
+            },
           },
-        }),
-        tracer: generationSpans.tracer,
+          generationSpans.tracer,
+        ),
       },
       // Pin actual emission to the same value `fitMessagesToContext`
       // reserved for output. Without this, the SDK applies provider
@@ -2821,7 +2843,10 @@ function streamResponseWithinOperation(
       // recovery re-entry commits before use.
       prepareStep: async (step) => {
         let stepMessages = projectFailedToolCalls(
-          step.messages,
+          orderResolvedToolMessages([
+            ...step.initialMessages,
+            ...step.responseMessages,
+          ]),
           step.steps.flatMap((previous) => previous.toolCalls),
         );
         const finalStep =
@@ -3219,7 +3244,16 @@ function streamResponseWithinOperation(
         );
         return repair;
       },
-      onFinish,
+      onFinish: onFinish
+        ? (event: Parameters<StreamTextOnEndCallback<ToolSet>>[0]) =>
+            onFinish({
+              ...event,
+              response: {
+                ...event.response,
+                messages: responseMessages as typeof event.response.messages,
+              },
+            })
+        : undefined,
     };
     let recovery = nativeRecovery;
     const response = recovery
@@ -3240,8 +3274,18 @@ function streamResponseWithinOperation(
     const recoveryOpts: InternalStreamResponseOpts = recovery
       ? { ...opts, [NATIVE_STREAM_RECOVERY]: recovery }
       : opts;
+    // Preserve Apex's cumulative response contract across the SDK migration.
+    const compatibleResponse = new Proxy(response, {
+      get(target, key, receiver) {
+        if (key === "response")
+          return Promise.all([target.response, target.responseMessages]).then(
+            ([metadata, messages]) => ({ ...metadata, messages }),
+          );
+        return Reflect.get(target, key, receiver);
+      },
+    });
     return wrapStreamWithErrorHandler(
-      response,
+      compatibleResponse,
       messagesContainer,
       recoveryOpts,
       providerModel,
