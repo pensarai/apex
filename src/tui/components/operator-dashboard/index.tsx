@@ -1195,7 +1195,10 @@ export default function OperatorDashboard({
               findingPolicy,
             },
             agentCwd: initialConfig?.sandbox ? undefined : process.cwd(),
-            codebasePath: initialConfig?.sandbox ? undefined : process.cwd(),
+            codebasePath:
+              initialConfig?.sandbox || defaultV2Mode
+                ? undefined
+                : process.cwd(),
             taskDriven: initialConfig?.taskDriven,
             ...(initialConfig?.headers !== undefined
               ? { headers: { ...initialConfig.headers } }

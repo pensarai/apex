@@ -100,6 +100,7 @@ import {
 } from "./reasoning";
 import { STREAM_DEBUG } from "./streamTelemetry";
 import { isStreamTransportError } from "./streamTransportError";
+import { createToolResultPresenter } from "./toolResultPresentation";
 import {
   type AIAuthConfig,
   CompactionRejectedError,
@@ -2071,6 +2072,10 @@ function streamResponseWithinOperation(
   let responseMessageLength = 0;
   const injectedMessages: { offset: number; messages: ModelMessage[] }[] = [];
   let responseMessages: ModelMessage[] = [];
+  const presentToolResults =
+    opts.preserveHistory && sessionPath
+      ? createToolResultPresenter(opts.messages ?? [], sessionPath)
+      : (messages: ModelMessage[]) => messages;
   const estimatedOverheadTokens = estimateToolsOverheadTokens(tools) + 1_000;
   let preparedInputEstimateTokens = 0;
   let inputSafetyMarginTokens = 10_000;
@@ -2086,7 +2091,10 @@ function streamResponseWithinOperation(
       step.response.id !== "summarization" &&
       step.response.id !== "tool-repair"
     ) {
-      responseMessages = [...responseMessages, ...step.response.messages];
+      responseMessages = [
+        ...responseMessages,
+        ...presentToolResults(step.response.messages),
+      ];
       const response = {
         ...step.response,
         messages: responseMessages as typeof step.response.messages,
@@ -2628,6 +2636,7 @@ function streamResponseWithinOperation(
           if (notifications.length)
             await opts.onBackgroundMessages?.(stepMessages);
         }
+        stepMessages = presentToolResults(stepMessages);
         if (nativeCompaction)
           stepMessages = nativeCompactionWindow(stepMessages);
         if (!nativeCompaction && step.stepNumber > 0) {
