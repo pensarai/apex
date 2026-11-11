@@ -234,6 +234,7 @@ export const commands: CommandConfig[] = [
           initialConfig: {
             requireApproval: false,
             target: flags.target,
+            defaultV2Mode: false,
             sandbox: true,
             headers: resolveHeadersFromFlags(flags),
           },
@@ -392,6 +393,7 @@ export const commands: CommandConfig[] = [
         nonce: Date.now(),
         initialConfig: {
           requireApproval: true,
+          defaultV2Mode: false,
         },
         initialSkill: {
           slug: "threat-model",
