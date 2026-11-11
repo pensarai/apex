@@ -1,6 +1,7 @@
 import { isAbsolute, relative, sep } from "node:path";
 import { tool } from "ai";
 import { z } from "zod";
+import { resolveWhiteboxPath } from "../../../tools/backends/whitebox";
 import {
   readWhiteboxArtifact as loadWhiteboxSessionArtifact,
   resolvePathWithinCodebaseRoot,
@@ -68,15 +69,9 @@ execution uses the configured tool backend.`,
         throw error;
       }
 
-      const codebaseRoot = resolveWhiteboxCodebaseRoot({
-        agentCwd: ctx.agentCwd,
-        codebasePath: ctx.session.config?.codebasePath,
-      });
       let rootPath: string;
       try {
-        rootPath = cwd
-          ? resolvePathWithinCodebaseRoot(codebaseRoot, cwd)
-          : codebaseRoot;
+        rootPath = await resolveWhiteboxPath(ctx, cwd);
       } catch (error) {
         return {
           success: false,
