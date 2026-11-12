@@ -959,7 +959,7 @@ function wrapStreamWithErrorHandler(
 
                 if (
                   chunk.type === "finish" &&
-                  (opts.getPendingMessages || opts.getFinalResponseMessages)
+                  (opts.getPendingMessages || opts.getFinalResponseMessages || opts.steering)
                 )
                   finish = chunk;
                 else yield chunk;
@@ -970,6 +970,10 @@ function wrapStreamWithErrorHandler(
                 // await it so the error never overtakes the span lifecycle.
                 await Promise.resolve(originalStream.response).catch(() => {});
                 throw streamError;
+              }
+              if (opts.steering) {
+                await opts.contextRecorder?.flush();
+                opts.abortSignal?.throwIfAborted();
               }
               if (finish) {
                 const conditions = opts.stopWhen
@@ -987,7 +991,9 @@ function wrapStreamWithErrorHandler(
                 opts.abortSignal?.throwIfAborted();
                 const notifications =
                   !stopped && finish.finishReason === "stop"
-                    ? ((await opts.getPendingMessages?.(true)) ?? [])
+                    ? ((await opts.getPendingMessages?.(
+                        !opts.steering?.hasPending,
+                      )) ?? [])
                     : [];
                 if (notifications.length)
                   await opts.onBackgroundMessages?.([
@@ -1007,18 +1013,20 @@ function wrapStreamWithErrorHandler(
                   );
                 }
                 opts.abortSignal?.throwIfAborted();
-                if (notifications.length) {
-                  const continued = streamResponse({
+                if (stopped) opts.steering?.close();
+                if (notifications.length || opts.steering?.continue()) {
+                  const continuation = streamResponse({
                     ...opts,
                     messages: [
-                      ...(messagesContainer.completed ??
+                      ...(opts.steering?.latest() ??
+                        messagesContainer.completed ??
                         messagesContainer.current),
                       ...notifications,
                     ],
                   });
-                  finalAttempt = continued;
+                  finalAttempt = continuation;
                   continuedAfterSuccess = true;
-                  for await (const chunk of continued.fullStream) {
+                  for await (const chunk of continuation.fullStream) {
                     yield chunk.type === "finish"
                       ? {
                           ...chunk,
@@ -1032,6 +1040,8 @@ function wrapStreamWithErrorHandler(
                 } else yield finish;
               }
             } catch (caughtError) {
+              // A continuation owns its recovery; never retry it from this older prompt.
+              if (continuedAfterSuccess) throw caughtError;
               // A tail-drain failure must not replace the provider error that
               // put the wrapper into drain mode.
               const error =
@@ -1865,6 +1875,7 @@ export interface StreamResponseOpts {
    * unset → legacy behavior, no persistence.
    */
   contextRecorder?: RunContextRecorder;
+  steering?: import("../runtime/turnSteering").TurnSteering;
   /**
    * Internal: recovery-recursion depth. Bumped at each summarize → resume
    * boundary; throws `ContextLengthExhaustedError` past `MAX_RESTART_DEPTH`.
@@ -2562,15 +2573,17 @@ function streamResponseWithinOperation(
       // recovery re-entry commits before use.
       prepareStep: async (step) => {
         let stepMessages = projectFailedToolCalls(
-          orderResolvedToolMessages([
-            ...step.initialMessages,
-            ...step.responseMessages,
-          ]),
+          orderResolvedToolMessages(
+            opts.steering && step.stepNumber > 0
+              ? opts.steering.latest()
+              : [...step.initialMessages, ...step.responseMessages],
+          ),
           step.steps.flatMap((previous) => previous.toolCalls),
         );
         if (opts.getPendingMessages) {
           const notifications = await opts.getPendingMessages(false);
-          if (notifications.length)
+          if (opts.steering) stepMessages = [...stepMessages, ...notifications];
+          else if (notifications.length)
             injectedMessages.push({
               offset: stepMessages.length,
               messages: notifications,
@@ -2587,9 +2600,19 @@ function streamResponseWithinOperation(
             await opts.onBackgroundMessages?.(stepMessages);
         }
         stepMessages = presentToolResults(stepMessages);
+        if (opts.steering && cacheBreakpoint && systemWithToolPolicy)
+          stepMessages = withCachedSystemPrompt(
+            systemWithToolPolicy,
+            stepMessages,
+            cacheBreakpoint,
+          );
+        const beforeSteering = stepMessages;
+        if (opts.steering)
+          stepMessages = await opts.steering.take(stepMessages);
+        const receivedInput = stepMessages !== beforeSteering;
         if (nativeCompaction)
           stepMessages = nativeCompactionWindow(stepMessages);
-        if (!nativeCompaction && step.stepNumber > 0) {
+        if (!nativeCompaction && (step.stepNumber > 0 || receivedInput)) {
           if (
             (!opts.primaryModelOnly || opts.runContextCompaction) &&
             (opts._proactiveSummaryFailures ?? 0) <
