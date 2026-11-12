@@ -1,6 +1,6 @@
 import fs from "node:fs/promises";
 import type { AgentMode } from "../agents/offSecAgent/types";
-import { adaptiveThreatModelSkill, BUILTIN_SKILLS } from "./builtins";
+import { BUILTIN_SKILLS } from "./builtins";
 import { parseSkillMd } from "./parser";
 import { scanSkillRoots } from "./scanner";
 import type { SkillEntry } from "./types";
@@ -56,14 +56,8 @@ export class SkillsRegistry {
   // -- Query -----------------------------------------------------------------
 
   list(mode?: AgentMode): SkillEntry[] {
-    return Array.from(this.skills.values(), (entry) => this.get(entry.slug, mode) ?? entry)
-      .map((entry) =>
-        mode === "default-v2" &&
-        entry.source === "builtin" &&
-        entry.slug === "threat-model"
-          ? { ...entry, manifest: adaptiveThreatModelSkill.manifest }
-          : entry,
-      )
+    return Array.from(this.skills.keys(), (slug) => this.get(slug, mode))
+      .filter((entry) => entry !== undefined)
       .sort((a, b) => a.slug.localeCompare(b.slug));
   }
 
@@ -71,6 +65,12 @@ export class SkillsRegistry {
     const entry = this.skills.get(slug);
     if (mode === "default-v2" && entry?.source === "project")
       return this.installedSkills.get(slug) ?? entry;
+    if (
+      mode === "default-v2" &&
+      entry?.source === "builtin" &&
+      (slug === "threat-model" || slug === "pentest")
+    )
+      return undefined;
     return entry;
   }
 
@@ -88,10 +88,7 @@ export class SkillsRegistry {
     if (!entry) throw new Error(`Skill "${slug}" not found`);
 
     if (entry.source === "builtin") {
-      const builtin =
-        mode === "default-v2" && slug === "threat-model"
-          ? adaptiveThreatModelSkill
-          : BUILTIN_SKILLS.find((b) => b.slug === slug);
+      const builtin = BUILTIN_SKILLS.find((b) => b.slug === slug);
       if (!builtin) throw new Error(`Built-in skill "${slug}" not found`);
       return { name: builtin.manifest.name, content: builtin.instructions };
     }
