@@ -703,6 +703,39 @@ describe("buildOperatorSystemPrompt", () => {
     expect(prompt).not.toContain("PLAN MODE");
   });
 
+  it.each([
+    undefined,
+    "default",
+  ] as const)("guides %s operator mode to persist evidence-backed session recon", (mode) => {
+    const prompt = buildOperatorSystemPrompt(target, state, mode);
+    expect(prompt).toContain("## Session Attack Surface");
+    for (const tool of [
+      "document_boundary",
+      "document_component",
+      "document_flow",
+      "document_control",
+      "document_threat",
+      "review_topology",
+      "update_record",
+      "spawn_recon_agent",
+      "create_attack_surface_report",
+    ])
+      expect(prompt).toContain(`\`${tool}\``);
+    expect(prompt).toContain("A prose summary alone does not create the map");
+    expect(prompt).toContain("observed, source, cloud, and inferred evidence");
+    expect(prompt).toContain(
+      "A threat is a hypothesis to test, not a confirmed vulnerability",
+    );
+    expect(prompt).toContain("honor the operator's approval settings");
+  });
+
+  it("does not prescribe topology writes or recon workers in plan mode", () => {
+    const prompt = buildOperatorSystemPrompt(target, state, "plan");
+    expect(prompt).not.toContain("## Session Attack Surface");
+    expect(prompt).not.toContain("use `spawn_recon_agent`");
+    expect(prompt).not.toContain("use `document_flow`");
+  });
+
   it("keeps task-driven instructions when the agent mode is omitted", () => {
     const prompt = buildOperatorSystemPrompt(target, state, undefined, {
       taskDriven: true,
