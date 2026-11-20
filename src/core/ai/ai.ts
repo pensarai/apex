@@ -2802,7 +2802,6 @@ function streamResponseWithinOperation(
       allowSystemInMessages: true,
       system: effectiveSystem,
       ...(effectiveMessages ? { messages: effectiveMessages } : { prompt }),
-      allowSystemInMessages: true,
       stopWhen: [
         ...spanningPriorSteps(stopWhen, priorSteps),
         () => attemptFailed,
