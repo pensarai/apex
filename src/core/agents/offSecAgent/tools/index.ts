@@ -759,6 +759,15 @@ export const ALL_TOOL_NAMES: ToolName[] = [
   ASK_USER_QUESTIONS_TOOL_NAME,
 ];
 
+/** Operator recon uses topology tools; endpoint-oriented workflows keep their own rosters. */
+export const OPERATOR_TOOL_NAMES: ToolName[] = ALL_TOOL_NAMES.filter(
+  (name) =>
+    name !== "document_app" &&
+    name !== "document_endpoint" &&
+    name !== "run_attack_surface" &&
+    name !== "spawn_coding_agent",
+);
+
 /**
  * Tool names available in plan mode (read-only / non-mutating).
  *
