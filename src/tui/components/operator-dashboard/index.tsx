@@ -10,6 +10,7 @@ import { useToast } from "../../context/toast";
  * Reuses MessageList and InputArea from the shared/chat components.
  */
 
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import type { BoxRenderable } from "@opentui/core";
@@ -278,6 +279,12 @@ export default function OperatorDashboard({
   const [status, setStatus] = useState<DashboardStatus>("idle");
   const abortDrainRef = useRef<Promise<void>>(Promise.resolve());
   const pendingV2InputRef = useRef<ModelMessage[]>([]);
+  const failedV2Submission = useRef<{
+    sessionId?: string;
+    prompt: string | null;
+    submissionId: string;
+    newMessages: ModelMessage[];
+  } | null>(null);
   const agentClientRef = useRef<ReturnType<
     typeof createOffensiveSecurityAgentClient
   > | null>(null);
@@ -1025,18 +1032,35 @@ export default function OperatorDashboard({
 
       const skillsCatalog = skillsRegistry.buildCatalog(agentMode) || undefined;
 
+      const failed = failedV2Submission.current;
+      const sessionId = sessionRef.current?.id ?? session?.id;
+      const submission =
+        agentMode !== "default-v2"
+          ? undefined
+          : failed &&
+              failed.sessionId === sessionId &&
+              failed.prompt === prompt &&
+              pendingV2InputRef.current.length === 0
+            ? failed
+            : {
+                prompt,
+                submissionId: randomUUID(),
+                newMessages:
+                  prompt === null
+                    ? pendingV2InputRef.current
+                    : [
+                        ...pendingV2InputRef.current,
+                        { role: "user" as const, content: prompt },
+                      ],
+              };
+      failedV2Submission.current = null;
       const commonInput = {
         prompt: prompt ?? "",
         model: model.id,
-        ...(agentMode === "default-v2"
+        ...(submission
           ? {
-              newMessages:
-                prompt === null
-                  ? pendingV2InputRef.current
-                  : [
-                      ...pendingV2InputRef.current,
-                      { role: "user" as const, content: prompt },
-                    ],
+              submissionId: submission.submissionId,
+              newMessages: submission.newMessages,
             }
           : { messages: nextMessages }),
         stopWhen: [
@@ -1233,6 +1257,11 @@ export default function OperatorDashboard({
         if (gen !== generationRef.current) return;
         displayEvents.finish();
         if ((e as Error).name !== "AbortError") {
+          if (submission)
+            failedV2Submission.current = {
+              ...submission,
+              sessionId: sessionRef.current?.id ?? sessionId,
+            };
           // Accepted v2 steps are already durable. A rejected first request can
           // roll back the optimistic user message before the next submission.
           const keepCheckpoint = defaultV2Mode && completedResearchStep;
