@@ -1,5 +1,10 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { OperatorSessionState } from "../../../core/operator";
+import { sessions } from "../../../core/session";
+import * as storage from "../../../core/storage";
 import type { AutocompleteOption } from "../shared";
 import {
   buildOperatorSystemPrompt,
@@ -94,6 +99,36 @@ describe("getOperatorResumeAction", () => {
     expect(getOperatorResumeAction({ status: "complete" }, session)).toBe(
       "wait",
     );
+  });
+
+  it("automatically resumes a replacement goal after the operator adopts the supported workflow", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "operator-adopt-"));
+    vi.stubEnv("PENSAR_DATA_DIR", dir);
+    try {
+      const id = "saved-operator";
+      const rootPath = join(dir, "sessions", id);
+      await storage.write(["sessions", id, "session"], {
+        id,
+        rootPath,
+        time: { created: 0, updated: 0 },
+        config: {
+          mode: "operator",
+          operatorSettings: { ...settings, strikeMode: true },
+        },
+      });
+      expect(
+        getOperatorResumeAction({ status: "active" }, await sessions.get(id)),
+      ).toBe("retired-workflow");
+      await sessions.adoptOperatorWorkflow(id);
+      const reopened = await sessions.get(id);
+      expect(reopened.config?.operatorSettings).toEqual(settings);
+      expect(getOperatorResumeAction({ status: "active" }, reopened)).toBe(
+        "continue-goal",
+      );
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("requires operator input before resuming an active goal from Auto Strike", () => {

@@ -304,6 +304,7 @@ export default function OperatorDashboard({
   const goalsEnabled = config.data?.goalsEnabled !== false;
   const goalNextRef = useRef<GoalNext | null>(null);
   const resumeGoalRef = useRef(false);
+  const retiredSessionRef = useRef<string | null>(null);
 
   // Two-stage abort: first Ctrl+C cancels the running command, second kills the agent.
   // The agent populates cancelHandle.cancel with the shell's cancel function.
@@ -508,6 +509,8 @@ export default function OperatorDashboard({
           goalRef.current = readGoalFile(s.rootPath);
           const resumeAction = getOperatorResumeAction(goalRef.current, s);
           resumeGoalRef.current = resumeAction === "continue-goal";
+          retiredSessionRef.current =
+            resumeAction === "retired-workflow" ? s.id : null;
           setLanceBudget(
             s.config?.operatorSettings?.lanceBudget ?? DEFAULT_LANCE_BUDGET,
           );
@@ -860,7 +863,24 @@ export default function OperatorDashboard({
 
   const runAgent = useCallback(
     async (prompt: string | null, opts: { hidden?: boolean } = {}) => {
+      const retiredSession = retiredSessionRef.current;
+      if (retiredSession && opts.hidden) return;
       const gen = ++generationRef.current;
+      if (retiredSession) {
+        try {
+          const adopted = await sessions.adoptOperatorWorkflow(retiredSession);
+          if (gen !== generationRef.current) return;
+          retiredSessionRef.current = null;
+          setSession(adopted);
+        } catch (error) {
+          setError(
+            error instanceof Error
+              ? error.message
+              : "Could not update the session workflow",
+          );
+          return;
+        }
+      }
       displayEvents.finish();
       // Abort any previous run before starting a new one
       if (agentClientRef.current) {

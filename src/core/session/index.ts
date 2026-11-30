@@ -1006,6 +1006,17 @@ function fixToolOutputs(messages: ModelMessage[]): ModelMessage[] {
 // Runtime Operator Settings Update
 // ============================================================================
 
+/** Persist the supported operator workflow after a user continues a retired session. */
+async function adoptOperatorWorkflow(id: string): Promise<SessionInfo> {
+  return update(id, (session) => {
+    session.config ??= {};
+    session.config.mode = "operator";
+    session.config.operatorSettings = OperatorSettingsObject.parse(
+      session.config.operatorSettings ?? {},
+    );
+  });
+}
+
 /**
  * Update operator settings for a running session
  * This persists the changes to the session config
@@ -1123,6 +1134,7 @@ export const sessions = {
   loadOperatorState,
   hasOperatorState,
   getResumeMessages,
+  adoptOperatorWorkflow,
   updateOperatorSettings,
   updateSessionHeaders,
   updateModelReasoning,
