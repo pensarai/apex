@@ -52,9 +52,7 @@ export function getOperatorResumeAction(
   if (
     (settings && "strikeMode" in settings && settings.strikeMode === true) ||
     (settings && "lanceMode" in settings && settings.lanceMode === true) ||
-    ((session.config?.mode !== "operator" ||
-      !settings ||
-      "lanceMode" in settings) &&
+    (settings?.workflow !== "standard" &&
       existsSync(join(session.rootPath, "lance-result.json")))
   )
     return "retired-workflow";

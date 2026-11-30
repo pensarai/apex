@@ -94,6 +94,8 @@ const OperatorSettingsObject = z.object({
   initialMode: z.enum(["plan", "manual", "auto"]).default("manual"),
   requireApproval: z.boolean().default(true),
   enableSuggestions: z.boolean().default(true),
+  /** Explicitly adopted when an operator continues a retired workflow. */
+  workflow: z.literal("standard").optional(),
 });
 
 export type OperatorSettings = z.infer<typeof OperatorSettingsObject>;
@@ -1007,9 +1009,10 @@ async function adoptOperatorWorkflow(id: string): Promise<SessionInfo> {
   return update(id, (session) => {
     session.config ??= {};
     session.config.mode = "operator";
-    session.config.operatorSettings = OperatorSettingsObject.parse(
-      session.config.operatorSettings ?? {},
-    );
+    session.config.operatorSettings = OperatorSettingsObject.parse({
+      ...session.config.operatorSettings,
+      workflow: "standard",
+    });
   });
 }
 

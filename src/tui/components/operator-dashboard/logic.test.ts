@@ -104,6 +104,11 @@ describe("getOperatorResumeAction", () => {
       { mode: "operator", operatorSettings: { ...settings, lanceMode: true } },
       true,
     ],
+    [
+      "SDK Lance with existing operator settings",
+      { mode: "operator", operatorSettings: settings },
+      true,
+    ],
     ["headless Lance", {}, true],
   ] as const)("resumes new goals after adopting a saved %s session", async (_name, config, hasResult) => {
     const dir = mkdtempSync(join(tmpdir(), "operator-adopt-"));
@@ -124,6 +129,7 @@ describe("getOperatorResumeAction", () => {
       await sessions.adoptOperatorWorkflow(id);
       const reopened = await sessions.get(id);
       expect(reopened.config?.mode).toBe("operator");
+      expect(reopened.config?.operatorSettings?.workflow).toBe("standard");
       expect(reopened.config?.operatorSettings).not.toHaveProperty(
         "strikeMode",
       );
