@@ -842,6 +842,14 @@ it("restores the saved v2 harness and honors an explicit task-driven workflow", 
     }),
   ).toBe(true);
   expect(
+    resolveOperatorDefaultV2Mode({
+      resuming: true,
+      savedSessionValue: true,
+      persistedDefault: true,
+      taskDriven: true,
+    }),
+  ).toBe(false);
+  expect(
     resolveOperatorDefaultV2Mode({ resuming: true, persistedDefault: true }),
   ).toBe(false);
   expect(
