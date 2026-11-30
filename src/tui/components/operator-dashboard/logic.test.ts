@@ -16,6 +16,7 @@ import {
   resolveInputFocused,
   resolveKeyboardShortcut,
   resolveOperatorAgentMode,
+  resolveOperatorDefaultV2Mode,
   resolveSubmit,
   routeCommand,
   sendNow,
@@ -894,4 +895,24 @@ describe("stopSubagent", () => {
     );
     expect(stop).not.toHaveBeenCalled();
   });
+});
+
+it("restores the saved v2 harness and honors an explicit task-driven workflow", () => {
+  expect(
+    resolveOperatorDefaultV2Mode({
+      resuming: true,
+      savedSessionValue: true,
+      persistedDefault: false,
+    }),
+  ).toBe(true);
+  expect(
+    resolveOperatorDefaultV2Mode({ resuming: true, persistedDefault: true }),
+  ).toBe(false);
+  expect(
+    resolveOperatorDefaultV2Mode({
+      resuming: false,
+      persistedDefault: true,
+      taskDriven: true,
+    }),
+  ).toBe(false);
 });
