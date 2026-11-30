@@ -147,14 +147,14 @@ export default function ThemePicker({ onClose }: ThemePickerProps) {
         </box>
 
         {/* Theme List */}
-        <box flexDirection="column" flexGrow={1}>
+        <box flexDirection="column" flexGrow={1} overflow="hidden">
           {visibleThemes.map((themeName) => {
             const actualIndex = availableThemes.indexOf(themeName);
             const isSelected = actualIndex === selectedIndex;
             const isCurrent = themeName === originalThemeRef.current;
 
             return (
-              <box key={themeName} flexDirection="row">
+              <box key={themeName} flexDirection="row" flexShrink={0}>
                 <text fg={isSelected ? colors.primary : colors.textMuted}>
                   {isSelected ? "❯ " : "  "}
                 </text>
