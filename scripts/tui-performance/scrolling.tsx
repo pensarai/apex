@@ -200,7 +200,7 @@ export async function runScrollingJourney(
       };
     };
     return {
-      fixture: "transcript-scrolling-v1",
+      fixture: "transcript-scrolling-v2",
       historySize,
       streamEvery,
       work,
