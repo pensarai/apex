@@ -14,6 +14,7 @@ import {
 
 const observed = vi.hoisted(() => ({
   calls: [] as LanguageModelV4CallOptions[],
+  failNext: false,
 }));
 vi.mock("../ai/utils", async (original) => ({
   ...(await original<typeof import("../ai/utils")>()),
@@ -21,6 +22,10 @@ vi.mock("../ai/utils", async (original) => ({
     new MockLanguageModelV4({
       doStream: async (options) => {
         observed.calls.push(options);
+        if (observed.failNext) {
+          observed.failNext = false;
+          throw new Error("provider refused the request");
+        }
         return {
           stream: simulateReadableStream({
             chunks: [
@@ -133,4 +138,34 @@ it("serializes overlapping v2 inputs so neither correction is lost", async () =>
       .filter((message: { role: string }) => message.role === "user")
       .map((message: { content: string }) => message.content),
   ).toEqual(["First lead", "Second correction"]);
+});
+
+it("retries a checkpointed submission once and accepts identical text as a new turn", async () => {
+  root = await mkdtemp(join(tmpdir(), "apex-v2-retry-"));
+  const message = { role: "user" as const, content: "Inspect the parser" };
+  const input: OffensiveSecurityAgentInput = {
+    mode: "default-v2",
+    model: "gpt-6.1-sol",
+    activeTools: [],
+    session: session(root, "ses_retry"),
+    prompt: message.content,
+    newMessages: [message],
+    submissionId: "first",
+  };
+  observed.failNext = true;
+  await expect(runOffensiveSecurityAgent(input)).rejects.toThrow();
+  const checkpoint = JSON.parse(
+    await readFile(join(root, "research-context.json"), "utf8"),
+  );
+  expect(checkpoint.messages).toEqual([message]);
+  const retried = await runOffensiveSecurityAgent(input);
+  expect(retried.messages?.filter((m) => m.role === "user")).toEqual([message]);
+  const again = await runOffensiveSecurityAgent({
+    ...input,
+    submissionId: "second",
+  });
+  expect(again.messages?.filter((m) => m.role === "user")).toEqual([
+    message,
+    message,
+  ]);
 });
