@@ -40,7 +40,7 @@ function fixture(onChange?: ConstructorParameters<typeof BackgroundJobs>[0]) {
         toolCallDescription: "test",
         ...input,
       },
-      { toolCallId: "test", messages: [] },
+      { context: {}, toolCallId: "test", messages: [] },
     )) as ExecuteCommandResult;
   return { jobs, ctx, run };
 }
