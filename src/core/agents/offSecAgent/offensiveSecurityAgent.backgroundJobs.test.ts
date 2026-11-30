@@ -7,6 +7,7 @@ import { MockLanguageModelV3 } from "ai/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { AgentEventBus, type BackgroundJobState } from "../../eventBus";
+import { TurnSteering } from "../../runtime/turnSteering";
 import type { FindingJudgeResult } from "../specialized/findingJudge";
 import { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
 import type { OffensiveSecurityAgentInput } from "./types";
@@ -139,7 +140,10 @@ describe("managed command agent lifecycle", () => {
     expect(messages).toContain("Scan result received.");
   });
 
-  it("retains a completion injected between tool steps in later model context", async () => {
+  it.each([
+    false,
+    true,
+  ])("retains a completion injected between tool steps exactly once (v2 steering: %s)", async (v2) => {
     let calls = 0;
     state.model = new MockLanguageModelV3({
       doStream: async ({ prompt }) => {
@@ -158,7 +162,9 @@ describe("managed command agent lifecycle", () => {
         return textResponse("All done.");
       },
     });
-    await makeAgent().consume();
+    await makeAgent(
+      v2 ? { mode: "default-v2", steering: new TurnSteering() } : {},
+    ).consume();
     expect(calls).toBe(4);
   });
 
