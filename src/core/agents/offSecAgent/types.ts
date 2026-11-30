@@ -109,7 +109,8 @@ export type Finding = Omit<
  * @typeParam TResult - The type returned by `consume()`. Defaults to `void`.
  */
 /** Agent operating mode that controls which tools are available. */
-export type AgentMode = "default" | "plan" | "fast-strike" | "lance";
+export const AgentModeSchema = z.enum(["default", "plan", "lance"]);
+export type AgentMode = z.infer<typeof AgentModeSchema>;
 
 /** Selects Apex's native finding judge or a caller-owned evaluation boundary. */
 export type FindingPolicy = "native" | "external";
@@ -225,7 +226,6 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
    *
    * - `"default"` — all tools in `activeTools` are available (default)
    * - `"plan"` — only read-only / non-mutating tools are available
-   * - `"fast-strike"` — live registry minus {@link FAST_STRIKE_EXCLUDED_TOOL_NAMES}; ignores `activeTools`
    *
    * When set to `"plan"`, the agent's `activeTools` are intersected with
    * {@link PLAN_MODE_TOOL_NAMES} so that mutation tools (create_file,

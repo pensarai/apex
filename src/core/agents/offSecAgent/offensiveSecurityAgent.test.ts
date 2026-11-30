@@ -59,7 +59,6 @@ vi.mock("./tools", async () => ({
     void requested;
     return {};
   },
-  listToolRegistryNames: () => [],
   createAllTools: (ctx: Record<string, unknown>) => {
     toolContexts.push(ctx);
     return {};
@@ -69,7 +68,6 @@ vi.mock("./tools", async () => ({
   SMS_TOOL_NAMES_ACTIVE: [],
   sessionHasSmsPasswordless: () => false,
   PLAN_MODE_TOOL_NAMES: [],
-  FAST_STRIKE_EXCLUDED_TOOL_NAMES: [],
   createResponseTool: () => {},
   RESPONSE_TOOL_NAME: "response",
   REPORT_ERROR_TOOL_NAME: "report_error",
@@ -211,8 +209,8 @@ describe("compaction retained-output ownership", () => {
 });
 
 describe("assembled file-workspace instructions", () => {
-  it("does not treat Fast Strike helper tools as permission to edit target source", () => {
-    const rootPath = mkdtempSync(join(tmpdir(), "apex-fast-strike-scope-"));
+  it("does not treat helper tools as permission to edit target source", () => {
+    const rootPath = mkdtempSync(join(tmpdir(), "apex-helper-scope-"));
     const helperRoot = join(rootPath, "subagents", "worker", "helpers");
     streamResponseCalls.length = 0;
     try {
@@ -220,15 +218,14 @@ describe("assembled file-workspace instructions", () => {
         prompt: "test",
         system: "Worker instructions",
         model: "test-model",
-        mode: "fast-strike",
         session: {
-          id: "ses_fast_strike_scope",
+          id: "ses_helper_scope",
           rootPath,
           scratchpadPath: join(rootPath, "scratchpad"),
           config: { codebasePath: join(rootPath, "target-repo") },
         },
         fileWorkspaceRoot: helperRoot,
-        activeTools: [],
+        activeTools: ["profile_codebase", "create_file"],
         extraTools: { profile_codebase: {}, create_file: {} },
         sandbox: {},
       } as never);
@@ -642,7 +639,7 @@ function buildStubAgent(overrides: {
   responseToolResult?: unknown;
   subagentId?: string;
   subagentName?: string;
-  agentMode?: "default" | "plan" | "fast-strike";
+  agentMode?: "default" | "plan";
   streamIdFactory?: (context: unknown) => string;
   contextRecorder?: RunContextRecorder;
 }): OffensiveSecurityAgent<unknown> {
@@ -2761,35 +2758,6 @@ describe("trace identity and root IO", () => {
       expect(span?.attributes["gen_ai.completion"]).toBeUndefined();
     } finally {
       await otel2.teardown();
-    }
-  });
-
-  it("records root IO for the primary Fast Strike run", async () => {
-    process.env.AI_TRACE_RECORD_PAYLOADS = "true";
-    const otel = setupOtel();
-    try {
-      const agent = buildStubAgent({
-        fullStream: oneStep(),
-        resolveResult: () => ({ summary: "strike complete" }),
-        subagentId: "fast-strike",
-        agentMode: "fast-strike",
-      });
-      Object.defineProperty(agent, "userPrompt", {
-        value: "strike the acme api",
-      });
-
-      await agent.consume();
-
-      const span = otel
-        .spans()
-        .find((candidate) => candidate.name === "invoke_agent fast-strike");
-      expect(span?.attributes["gen_ai.prompt"]).toBe("strike the acme api");
-      expect(String(span?.attributes["gen_ai.completion"])).toContain(
-        '"summary":"strike complete"',
-      );
-    } finally {
-      await otel.teardown();
-      process.env.AI_TRACE_RECORD_PAYLOADS = undefined;
     }
   });
 

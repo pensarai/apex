@@ -8,6 +8,7 @@ import type {
   OperatorMode,
   OperatorSessionState,
 } from "../../../core/operator";
+import type { SessionInfo } from "../../../core/session";
 import type { AutocompleteOption } from "../shared";
 
 // ---------------------------------------------------------------------------
@@ -43,6 +44,16 @@ export function filterOperatorAutocomplete(
 
 export type DashboardStatus = "idle" | "running" | "waiting" | "done";
 
+export function getOperatorResumeAction(
+  goal: Pick<Goal, "status"> | null,
+  session: Pick<SessionInfo, "config" | "rootPath">,
+): "retired-workflow" | "continue-goal" | "wait" {
+  const settings = session.config?.operatorSettings;
+  if (settings && "strikeMode" in settings && settings.strikeMode === true)
+    return "retired-workflow";
+  return goal?.status === "active" ? "continue-goal" : "wait";
+}
+
 export function shouldHandleQueuedMessageKey(
   status: DashboardStatus,
   queuedCount: number,
@@ -56,34 +67,14 @@ export function shouldHandleQueuedMessageKey(
 
 export function resolveOperatorAgentMode(
   operatorMode: OperatorMode,
-  strikeMode: boolean,
   lanceMode = false,
 ): AgentMode {
   if (lanceMode) return "lance";
-  if (operatorMode === "plan") return "plan";
-  return strikeMode ? "fast-strike" : "default";
-}
-
-interface StrikeModeResolutionInput {
-  resuming: boolean;
-  savedSessionValue?: boolean;
-  routeOverride?: boolean;
-  persistedDefault?: boolean;
-}
-
-export function resolveOperatorStrikeMode({
-  resuming,
-  savedSessionValue,
-  routeOverride,
-  persistedDefault,
-}: StrikeModeResolutionInput): boolean {
-  if (resuming) return savedSessionValue ?? false;
-  return routeOverride ?? persistedDefault ?? false;
+  return operatorMode === "plan" ? "plan" : "default";
 }
 
 interface FindingPolicyResolutionInput {
   resuming: boolean;
-  strikeMode: boolean;
   lanceMode?: boolean;
   savedSessionValue?: FindingPolicy;
   routeOverride?: FindingPolicy;
@@ -92,13 +83,12 @@ interface FindingPolicyResolutionInput {
 
 export function resolveOperatorFindingPolicy({
   resuming,
-  strikeMode,
   lanceMode,
   savedSessionValue,
   routeOverride,
   persistedDefault,
 }: FindingPolicyResolutionInput): FindingPolicy {
-  if (!strikeMode && !lanceMode) return "native";
+  if (!lanceMode) return "native";
   if (resuming) return savedSessionValue ?? "native";
   return routeOverride ?? persistedDefault ?? "native";
 }
@@ -107,9 +97,7 @@ export function resolveActiveFindingPolicy(
   agentMode: AgentMode,
   findingPolicy: FindingPolicy,
 ): FindingPolicy {
-  return agentMode === "fast-strike" || agentMode === "lance"
-    ? findingPolicy
-    : "native";
+  return agentMode === "lance" ? findingPolicy : "native";
 }
 
 export interface SubmitResult {
@@ -396,26 +384,8 @@ export function buildOperatorSystemPrompt(
       opts?.planFilePath,
       opts?.existingPlanContent,
     );
-  } else {
-    if (agentMode === "fast-strike") {
-      modeSection = `
-
-# Strike Mode
-
-Work as one focused vulnerability researcher under the human operator's direction. Do not delegate, spawn agents, map the entire attack surface, or create task lists.
-
-For each directive, run a tight loop:
-1. OBSERVE — read the available evidence and state the strongest new signal.
-2. HYPOTHESIZE — choose the single most likely vulnerability or next pivot.
-3. ACT — use direct tools for quick probes, but treat the shell as a working environment rather than merely a way to issue one-off commands. When the work becomes stateful, repetitive, concurrent, protocol-heavy, or multi-stage, externalize it into an editable script in the session scratchpad directory identified in the Session Workspace or Working Directory section. Never create a scratchpad/ directory inside the target repository. Run the script, inspect the results, modify it, and rerun it as the attack develops.
-4. PRUNE — drop disproven leads instead of repeating them.
-5. EXPLOIT — preserve viable primitives and build on them. Prefer extending a working script into an end-to-end exploit over rebuilding the chain with repeated one-off tool calls or stopping at the next network or protocol boundary. ${opts?.findingPolicy === "external" ? "Pursue the assigned objective and submit concise findings in the requested output format." : "Prove impact and document confirmed vulnerabilities."}
-
-Spend your reasoning on choosing techniques and interpreting evidence; use scripts for deterministic mechanics, iteration, and chain execution. Before stopping with the objective unmet, account for each viable primitive and pursue any concrete path that could still close it. Stop and summarize when the objective is met, credible leads are genuinely exhausted, or human input is needed. Stay in scope and never trade verification for speed.`;
-    }
-
-    if (opts?.approvedPlanContent) {
-      modeSection += `
+  } else if (opts?.approvedPlanContent) {
+    modeSection = `
 
 # Approved Plan
 
@@ -424,7 +394,6 @@ The operator has approved the following pentest plan. Execute it systematically,
 <plan>
 ${opts.approvedPlanContent}
 </plan>`;
-    }
   }
 
   // Runtime execution facts and bundled assets are appended by the agent

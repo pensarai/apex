@@ -210,39 +210,17 @@ describe("provider environment fallbacks", () => {
   });
 });
 
-describe("Strike Mode config", () => {
-  it("defaults to off for a new installation", async () => {
-    const config = await init();
-
-    expect(config.strikeMode).toBe(false);
-  });
-
-  it("defaults to off when an existing config predates Strike Mode", async () => {
-    const configDirectory = path.join(homeDirectory, ".pensar");
-    mkdirSync(configDirectory, { recursive: true });
-    writeFileSync(
-      path.join(configDirectory, "config.json"),
-      JSON.stringify({ responsibleUseAccepted: true }),
-    );
-
-    const config = await get();
-
-    expect(config.strikeMode).toBe(false);
-  });
-
-  it("persists the enabled state across a fresh config load", async () => {
-    await init();
-    await update({ strikeMode: true });
-
-    vi.resetModules();
-    const { get: getReloadedConfig } = await import("./config");
-    const reloaded = await getReloadedConfig();
-
-    expect(reloaded.strikeMode).toBe(true);
-    const persisted = JSON.parse(
-      readFileSync(path.join(homeDirectory, ".pensar", "config.json"), "utf8"),
-    ) as { strikeMode?: boolean };
-    expect(persisted.strikeMode).toBe(true);
+it("drops retired operator settings on load and the next save", async () => {
+  const dir = path.join(homeDirectory, ".pensar");
+  mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, "config.json");
+  writeFileSync(file, JSON.stringify({ strikeMode: true, theme: "light" }));
+  expect(await get()).not.toHaveProperty("strikeMode");
+  const legacyPatch = { strikeMode: true, responsibleUseAccepted: true };
+  await update(legacyPatch);
+  expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({
+    theme: "light",
+    responsibleUseAccepted: true,
   });
 });
 

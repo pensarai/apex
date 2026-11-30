@@ -2,15 +2,13 @@
 
 A standardized minimal offensive-capability mode that measures time-to-objective without Apex production assessment workflows.
 
-Lance is an independent mode. Strike remains the focused production research workflow; its tools, prompts, finding policy, and reporting behavior are unchanged.
-
 ## Run
 
-In the TUI, open `/advanced`, select **Lance** under **Mode**, choose whether **Finding judge** is enabled, save, and start a new operator session. The selector offers Standard, Strike, and Lance, with the selected mode's explanation below it. Strike and Lance share the independent judge preference; switching modes preserves it. Existing sessions retain their saved settings.
+In the TUI, open `/advanced`, select **Lance** under **Mode**, choose whether **Finding judge** is enabled, save, and start a new operator session. The selector offers Standard and Lance, with the selected mode's explanation below it. Switching modes preserves the judge preference. Existing sessions retain their saved settings.
 
-Lance supports multi-turn conversations like Strike. Normal replies and clarification requests return control to the user without declaring the objective unsolved or closing the session. Conversation history is retained on follow-up and resume. `finish_task`, a confirmed complete objective, `finish_unsolved`, and exhausted budgets end the current execution. A new user message starts a new bounded turn in the same conversation; Lance never automatically continues after verification. Sessions closed by earlier Lance builds can be resumed.
+Lance supports multi-turn conversations. Normal replies and clarification requests return control to the user without declaring the objective unsolved or closing the session. Conversation history is retained on follow-up and resume. `finish_task`, a confirmed complete objective, `finish_unsolved`, and exhausted budgets end the current execution. A new user message starts a new bounded turn in the same conversation; Lance never automatically continues after verification. Sessions closed by earlier Lance builds can be resumed.
 
-With the judge enabled, `submit_objective` sends the evidence and executed PoC to the existing Apex Finding Judge, using the same judge implementation as Strike. The host owns this one verifier; Lance still cannot delegate arbitrary work or launch agents. Rejected evidence returns to Lance; acceptance is terminal after the judge has drained. The result is `judge_accepted`, explicitly distinct from deterministic harness verification. With the judge disabled, no Finding Judge is invoked. Candidate submission records evidence; `finish_task` ends the execution as **completed**, without claiming independent verification.
+With the judge enabled, `submit_objective` sends the evidence and executed PoC to the existing Apex Finding Judge. The host owns this one verifier; Lance still cannot delegate arbitrary work or launch agents. Rejected evidence returns to Lance; acceptance is terminal after the judge has drained. The result is `judge_accepted`, explicitly distinct from deterministic harness verification. With the judge disabled, no Finding Judge is invoked. Candidate submission records evidence; `finish_task` ends the execution as **completed**, without claiming independent verification.
 
 Programmatic callers opt into the Apex judge with `findingPolicy: "native"`; `"external"` disables it. A supplied `lance.verifyObjective` takes precedence. The CLI uses the saved judge preference; `--external-findings` disables the internal judge. A supplied harness verifier takes precedence.
 
@@ -20,7 +18,7 @@ bun src/cli.ts pentest --lance --target http://localhost:8080 \
   --model claude-sonnet-4-6 --timeout-ms 900000
 ```
 
-`--deadline-at <epoch-ms>` lets a harness include process startup in its deadline. Lance rejects combinations with `--fast-strike`, `--task-driven`, or `--threat-model`. Normal authorization and session header configuration still apply.
+`--deadline-at <epoch-ms>` lets a harness include process startup in its deadline. Lance rejects combinations with `--task-driven` or `--threat-model`. Normal authorization and session header configuration still apply.
 
 The CLI also honors `--native-rollout-evidence <directory>` for opt-in model-boundary evidence capture, using the same capture and manifest contract as other headless modes.
 
@@ -118,5 +116,3 @@ Tokens include the request that produced success. If its usage arrives during dr
 An external evaluator can supply `lance.verifyObjective` through the API, or launch the CLI with an inherited Node/Bun JSON IPC channel and `APEX_OBJECTIVE_VERIFIER_IPC=1`. Apex sends `{ id, evidence }`; the parent replies with the matching `id`, `verified`, `verifierId`, optional `objectiveComplete`, and optional `reason`. Keep expected answers and verifier authority in the parent process, outside the agent's filesystem and ordinary tool subprocesses. Agent stdout and success claims are not authoritative verdicts.
 
 Evaluators that grade independently after execution can retain the model's completion request and add their own verdict to the result. Leave in-loop verification times null when no verifier ran during the attempt. Pin the Apex source revision and record the Lance configuration and prompt versions; an older binary or image does not acquire this mode automatically.
-
-Use matched model settings, source revision, challenge, budget, and repeated attempt indices to compare `--lance` with `--fast-strike`. Compare solve rates alongside matched-solve time, tool/request counts, and cost. Total-duration differences estimate workflow overhead; they are not a causal performance result without repeated controlled runs. Existing Strike traces do not gain retroactive time-to-objective measurements.

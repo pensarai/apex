@@ -74,7 +74,6 @@ vi.mock("./tools", async () => {
       ctx: Record<string, unknown>,
       requested: readonly string[] | undefined,
     ) => record(ctx, requested ?? REGISTRY),
-    listToolRegistryNames: () => [...REGISTRY],
     createAllTools: (ctx: Record<string, unknown>) => record(ctx, REGISTRY),
     EMAIL_TOOL_NAMES_ACTIVE: [
       "email_list_inboxes",
@@ -95,7 +94,6 @@ vi.mock("./tools", async () => {
     ASK_USER_QUESTIONS_TOOL_NAME: "ask_user_questions",
     WORKSPACE_TOOL_NAMES: ["list_workspace_domains"],
     WORKSPACE_WRITE_TOOL_NAMES: ["create_workspace_domain"],
-    FAST_STRIKE_EXCLUDED_TOOL_NAMES: ["spawn_pentest_agent", "write_plan"],
     PerCommandShell: class {},
     PlaywrightMcpSession: class {},
     resolveBrowserHeaderPolicy: () => ({
@@ -252,50 +250,6 @@ describe("agent-level selective construction", () => {
     expect(constructedSince(m)).toEqual(["execute_command"]);
   });
 
-  it("fast-strike constructs the registry minus exclusions and gates, extras riding along", () => {
-    const m = marker();
-    makeAgent(
-      baseInput({
-        mode: "fast-strike",
-        activeTools: [],
-        extraTools: {
-          custom_extra: {
-            description: "x",
-            inputSchema: {},
-            execute: async () => "custom",
-          },
-        },
-      }) as never,
-    );
-    // Stub registry minus {spawn_pentest_agent, write_plan} and email/SMS
-    // (gated off by default config) plus nothing extra constructed for the
-    // custom tool (not a registry name).
-    // Stub registry minus fast-strike exclusions {spawn_pentest_agent,
-    // write_plan}, email/SMS (no config), and the read-only workspace tool
-    // (non-workspace prompt drops it; the write tool drops with it). This
-    // stubbed list mirrors the real gates — the real-path counts live in
-    // selectiveConstruction.publicPath.test.ts.
-    expect(constructedSince(m).sort()).toEqual(
-      [
-        "browser_navigate",
-        "browser_click",
-        "execute_command",
-        "http_request",
-        "document_vulnerability",
-        "read_file",
-        "list_files",
-        "grep",
-        "web_search",
-        "get_page",
-        "create_file",
-        "submit_plan",
-        "ask_user_questions",
-        "create_workspace_domain",
-      ].sort(),
-    );
-    expect(Object.keys(streamTools())).toContain("custom_extra");
-  });
-
   it("external grading removes the finding tool before default-mode construction and extra-tool merge", () => {
     const m = marker();
     makeAgent(
@@ -327,70 +281,6 @@ describe("agent-level selective construction", () => {
     expect(state.toolContexts.at(-1)).toMatchObject({
       findingPolicy: "external",
     });
-  });
-
-  it("external Fast Strike retains discovery tools while excluding the finding tool", () => {
-    const m = marker();
-    makeAgent(
-      baseInput({
-        mode: "fast-strike",
-        findingPolicy: "external",
-        activeTools: [],
-        responseSchema: { parse: () => {} },
-        extraTools: {
-          document_vulnerability: {
-            description: "caller override",
-            inputSchema: {},
-            execute: async () => "should not run",
-          },
-        },
-      }) as never,
-    );
-
-    expect(constructedSince(m)).not.toContain("document_vulnerability");
-    expect(streamTools()).not.toHaveProperty("document_vulnerability");
-    for (const name of [
-      "browser_navigate",
-      "http_request",
-      "execute_command",
-      "read_file",
-      "response",
-    ]) {
-      expect(streamTools()).toHaveProperty(name);
-    }
-  });
-
-  it("fast-strike keeps a builtin extra override at its builtin position in the provider tool map", () => {
-    // Baseline spread semantics: { ...builtinTools, ...extraTools } replaces
-    // the value but KEEPS the builtin insertion position. A name-only merge
-    // that moves overridden builtins to the tail changes the provider schema
-    // order — this pins the historical order.
-    const m = marker();
-    const override = {
-      description: "override",
-      inputSchema: {},
-      execute: async () => "overridden",
-    };
-    makeAgent(
-      baseInput({
-        mode: "fast-strike",
-        activeTools: [],
-        extraTools: { read_file: override },
-      }) as never,
-    );
-    expect(constructedSince(m)).toContain("read_file");
-    const keys = Object.keys(streamTools());
-    expect(streamTools().read_file).toBe(override);
-    // PARENT contract: the spread merge keeps the overridden builtin at its
-    // canonical registry position — read_file BEFORE list_files, per
-    // tools/index.ts. A name-only merge that moves overrides to the tail
-    // violates this; the map keys must equal the registry-ordered
-    // enumeration. Stubbed wiring test; real-path counts live in
-    // selectiveConstruction.publicPath.test.ts.
-    expect(keys.indexOf("read_file")).toBeLessThan(keys.indexOf("list_files"));
-    expect(keys.indexOf("read_file")).toBeLessThan(keys.indexOf("grep"));
-    // The overridden value still wins.
-    expect(streamTools().read_file).toBe(override);
   });
 
   it("default mode keeps caller order for the constructed selection", () => {

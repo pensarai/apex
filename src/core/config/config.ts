@@ -17,7 +17,6 @@ import {
 const DEFAULT_CONFIG: Config = {
   responsibleUseAccepted: false,
   defaultHeaders: { "User-Agent": "pensar-apex" },
-  strikeMode: false,
   lanceMode: false,
   findingPolicy: "native",
 };
@@ -74,7 +73,6 @@ export interface Config {
     | "ultra"
     | null;
   // Default workflow for newly created TUI operator sessions.
-  strikeMode?: boolean;
   lanceMode?: boolean;
   lanceBudget?: LanceBudget;
   findingPolicy?: FindingPolicy;
@@ -143,7 +141,6 @@ function applyEnvFallbacks(parsedConfig: Partial<Config>): Config {
     responsibleUseAccepted: parsedConfig.responsibleUseAccepted ?? false,
     defaultHeaders:
       parsedConfig.defaultHeaders ?? DEFAULT_CONFIG.defaultHeaders,
-    strikeMode: parsedConfig.strikeMode ?? DEFAULT_CONFIG.strikeMode,
     lanceMode: parsedConfig.lanceMode === true,
     lanceBudget:
       parsedConfig.lanceBudget === undefined
@@ -185,6 +182,13 @@ function applyEnvFallbacks(parsedConfig: Partial<Config>): Config {
   };
 }
 
+function stripRetiredSettings(
+  config: Partial<Config> & { strikeMode?: unknown },
+) {
+  delete config.strikeMode;
+  return config;
+}
+
 export async function get(): Promise<Config> {
   const folder = path.join(os.homedir(), ".pensar");
   const file = path.join(folder, "config.json");
@@ -194,7 +198,7 @@ export async function get(): Promise<Config> {
     .catch(() => false);
   if (!exists) await init();
   const parsedConfig = exists
-    ? JSON.parse(await fs.readFile(file, "utf8"))
+    ? stripRetiredSettings(JSON.parse(await fs.readFile(file, "utf8")))
     : DEFAULT_CONFIG;
   const loaded = applyEnvFallbacks(parsedConfig);
   if (loaded.hoonifyAPIKey?.trim()) {
@@ -238,7 +242,7 @@ export async function update(config: Partial<Config>) {
   const currentConfig = exists
     ? JSON.parse(await fs.readFile(file, "utf8"))
     : DEFAULT_CONFIG;
-  const newConfig = { ...currentConfig, ...config };
+  const newConfig = stripRetiredSettings({ ...currentConfig, ...config });
   delete newConfig.ollama;
   delete newConfig.hoonifyModels;
   delete newConfig.hoonifyCatalogError;

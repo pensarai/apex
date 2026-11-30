@@ -502,7 +502,6 @@ function AppContent({
       initialConfig: {
         requireApproval: false,
         target,
-        strikeMode: false,
         lanceMode: false,
         sandbox: isBlackbox,
         headers: sessionConfig.headers,

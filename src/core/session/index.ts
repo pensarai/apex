@@ -95,8 +95,6 @@ const OperatorSettingsObject = z.object({
   initialMode: z.enum(["plan", "manual", "auto"]).default("manual"),
   requireApproval: z.boolean().default(true),
   enableSuggestions: z.boolean().default(true),
-  /** Run the top-level operator as a focused solo researcher without orchestration tools. */
-  strikeMode: z.boolean().optional(),
   lanceMode: z.boolean().optional(),
   lanceBudget: lanceBudgetSchema.optional(),
   findingPolicy: z.enum(["native", "external"]).optional(),
@@ -1008,6 +1006,17 @@ function fixToolOutputs(messages: ModelMessage[]): ModelMessage[] {
 // Runtime Operator Settings Update
 // ============================================================================
 
+/** Persist the supported operator workflow after a user continues a retired session. */
+async function adoptOperatorWorkflow(id: string): Promise<SessionInfo> {
+  return update(id, (session) => {
+    session.config ??= {};
+    session.config.mode = "operator";
+    session.config.operatorSettings = OperatorSettingsObject.parse(
+      session.config.operatorSettings ?? {},
+    );
+  });
+}
+
 /**
  * Update operator settings for a running session
  * This persists the changes to the session config
@@ -1025,7 +1034,6 @@ export async function updateOperatorSettings(
         initialMode: "manual",
         requireApproval: true,
         enableSuggestions: true,
-        strikeMode: false,
         findingPolicy: "native",
       };
     }
@@ -1049,9 +1057,6 @@ export async function updateOperatorSettings(
     }
     if (settings.lanceMode !== undefined) {
       session.config.operatorSettings.lanceMode = settings.lanceMode;
-    }
-    if (settings.strikeMode !== undefined) {
-      session.config.operatorSettings.strikeMode = settings.strikeMode;
     }
     if (settings.findingPolicy !== undefined) {
       session.config.operatorSettings.findingPolicy = settings.findingPolicy;
@@ -1129,6 +1134,7 @@ export const sessions = {
   loadOperatorState,
   hasOperatorState,
   getResumeMessages,
+  adoptOperatorWorkflow,
   updateOperatorSettings,
   updateSessionHeaders,
   updateModelReasoning,

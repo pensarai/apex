@@ -130,6 +130,7 @@ import {
   buildOperatorSystemPrompt,
   type DashboardStatus,
   filterOperatorAutocomplete,
+  getOperatorResumeAction,
   goalStatusLine,
   resolveAbortAction,
   resolveActiveFindingPolicy,
@@ -137,7 +138,6 @@ import {
   resolveKeyboardShortcut,
   resolveOperatorAgentMode,
   resolveOperatorFindingPolicy,
-  resolveOperatorStrikeMode,
   resolveSubmit,
   routeCommand,
   shouldHandleQueuedMessageKey,
@@ -185,7 +185,6 @@ export default function OperatorDashboard({
     requireApproval?: boolean;
     target?: string;
     operatorMode?: OperatorMode;
-    strikeMode?: boolean;
     lanceMode?: boolean;
     lanceBudget?: LanceBudget;
     findingPolicy?: FindingPolicy;
@@ -242,18 +241,9 @@ export default function OperatorDashboard({
       ? false
       : (initialConfig?.lanceMode ?? config.data.lanceMode ?? false),
   );
-  const initialStrikeModeRef = useRef(
-    resolveOperatorStrikeMode({
-      resuming: !!sessionId,
-      routeOverride: initialConfig?.strikeMode,
-      persistedDefault: config.data.strikeMode,
-    }),
-  );
-  const [strikeMode, setStrikeMode] = useState(initialStrikeModeRef.current);
   const initialFindingPolicyRef = useRef(
     resolveOperatorFindingPolicy({
       resuming: !!sessionId,
-      strikeMode: initialStrikeModeRef.current,
       lanceMode,
       routeOverride: initialConfig?.findingPolicy,
       persistedDefault: config.data.findingPolicy,
@@ -269,26 +259,18 @@ export default function OperatorDashboard({
       allAutocompleteOptions,
     ).filter(
       (option) =>
-        (!strikeMode || option.value !== "/pentest") &&
-        (!lanceMode ||
-          !["/pentest", "/plan", "/skills"].includes(option.value)),
+        !lanceMode || !["/pentest", "/plan", "/skills"].includes(option.value),
     );
-    const skillOptions = skillsRegistry
-      .list()
-      .filter(
-        (skill) =>
-          !lanceMode &&
-          (!strikeMode ||
-            (skill.slug !== "pentest" && skill.slug !== "threat-model")),
-      )
-      .map((skill) => {
+    const skillOptions = (lanceMode ? [] : skillsRegistry.list()).map(
+      (skill) => {
         const slug = `/${skill.slug}`;
         return {
           value: slug,
           label: slug,
           description: skill.manifest.description || "Skill",
         };
-      });
+      },
+    );
     const operatorOnlyOptions = [
       {
         value: "/open-session",
@@ -297,13 +279,7 @@ export default function OperatorDashboard({
       },
     ];
     return [...commandOptions, ...operatorOnlyOptions, ...skillOptions];
-  }, [
-    allAutocompleteOptions,
-    skillsRegistry,
-    skillsVersion,
-    strikeMode,
-    lanceMode,
-  ]);
+  }, [allAutocompleteOptions, skillsRegistry, skillsVersion, lanceMode]);
 
   // Session state
   const [session, setSession] = useState<SessionInfo | null>(null);
@@ -328,6 +304,7 @@ export default function OperatorDashboard({
   const goalsEnabled = config.data?.goalsEnabled !== false;
   const goalNextRef = useRef<GoalNext | null>(null);
   const resumeGoalRef = useRef(false);
+  const retiredSessionRef = useRef<string | null>(null);
 
   // Two-stage abort: first Ctrl+C cancels the running command, second kills the agent.
   // The agent populates cancelHandle.cancel with the shell's cancel function.
@@ -432,7 +409,6 @@ export default function OperatorDashboard({
   );
   const agentMode: AgentMode = resolveOperatorAgentMode(
     operatorMode,
-    strikeMode,
     lanceMode,
   );
   const activeFindingPolicy = resolveActiveFindingPolicy(
@@ -531,7 +507,10 @@ export default function OperatorDashboard({
           const s = await sessions.get(sessionId);
           setSession(s);
           goalRef.current = readGoalFile(s.rootPath);
-          resumeGoalRef.current = goalRef.current?.status === "active";
+          const resumeAction = getOperatorResumeAction(goalRef.current, s);
+          resumeGoalRef.current = resumeAction === "continue-goal";
+          retiredSessionRef.current =
+            resumeAction === "retired-workflow" ? s.id : null;
           setLanceBudget(
             s.config?.operatorSettings?.lanceBudget ?? DEFAULT_LANCE_BUDGET,
           );
@@ -540,15 +519,9 @@ export default function OperatorDashboard({
               (s.config?.operatorSettings?.lanceMode ?? false),
           );
           setSessionCwd(s.rootPath);
-          const resumedStrikeMode = resolveOperatorStrikeMode({
-            resuming: true,
-            savedSessionValue: s.config?.operatorSettings?.strikeMode,
-          });
-          setStrikeMode(resumedStrikeMode);
           setFindingPolicy(
             resolveOperatorFindingPolicy({
               resuming: true,
-              strikeMode: resumedStrikeMode,
               lanceMode: s.config?.operatorSettings?.lanceMode,
               savedSessionValue: s.config?.operatorSettings?.findingPolicy,
             }),
@@ -639,10 +612,20 @@ export default function OperatorDashboard({
             setOperatorState(initialState);
             approvalGateRef.current.updateConfig({ requireApproval });
           }
+          if (resumeAction === "retired-workflow") {
+            setMessages((prev) => [
+              ...prev,
+              {
+                role: "system",
+                content:
+                  "This session used a retired workflow. Check the operator mode before sending a message to continue.",
+                createdAt: new Date(),
+              },
+            ]);
+          }
         } else {
           // New session — just set up operator config; the agent creates the
           // session on the first runAgent call.
-          setStrikeMode(initialStrikeModeRef.current);
           setFindingPolicy(initialFindingPolicyRef.current);
           const newMode = initialConfig?.operatorMode ?? "manual";
           setOperatorMode(newMode);
@@ -880,7 +863,24 @@ export default function OperatorDashboard({
 
   const runAgent = useCallback(
     async (prompt: string | null, opts: { hidden?: boolean } = {}) => {
+      const retiredSession = retiredSessionRef.current;
+      if (retiredSession && opts.hidden) return;
       const gen = ++generationRef.current;
+      if (retiredSession) {
+        try {
+          const adopted = await sessions.adoptOperatorWorkflow(retiredSession);
+          if (gen !== generationRef.current) return;
+          retiredSessionRef.current = null;
+          setSession(adopted);
+        } catch (error) {
+          setError(
+            error instanceof Error
+              ? error.message
+              : "Could not update the session workflow",
+          );
+          return;
+        }
+      }
       displayEvents.finish();
       // Abort any previous run before starting a new one
       if (agentClientRef.current) {
@@ -1132,7 +1132,6 @@ export default function OperatorDashboard({
               initialMode: operatorMode,
               requireApproval,
               enableSuggestions: true,
-              strikeMode,
               lanceMode,
               lanceBudget,
               findingPolicy,
@@ -1331,7 +1330,6 @@ export default function OperatorDashboard({
       initialConfig?.target,
       initialConfig?.headers,
       initialConfig?.promptInjectionLibrarySource,
-      strikeMode,
       lanceMode,
       lanceBudget,
       findingPolicy,
@@ -1707,15 +1705,6 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
           return;
         }
         case "run-skill": {
-          if (
-            strikeMode &&
-            (action.slug === "pentest" || action.slug === "threat-model")
-          ) {
-            addSystemMessage(
-              `/${action.slug} requires standard operator mode. Disable Strike Mode in /advanced, then start a new session.`,
-            );
-            return;
-          }
           if (action.autopilot) {
             setOperatorMode("auto");
             approvalGateRef.current.updateConfig({ requireApproval: false });
@@ -1785,7 +1774,6 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
       showModelPicker,
       addSystemMessage,
       handleHeadersSlash,
-      strikeMode,
       lanceMode,
       status,
       session,
@@ -2269,11 +2257,7 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
       >
         <box flexDirection="row" gap={2}>
           <text fg={colors.text}>{session?.name ?? "New Session"}</text>
-          {lanceMode ? (
-            <text fg={colors.warning}>LANCE</text>
-          ) : (
-            strikeMode && <text fg={colors.warning}>STRIKE</text>
-          )}
+          {lanceMode && <text fg={colors.warning}>LANCE</text>}
           {activeFindingPolicy === "external" && (
             <text fg={colors.textMuted}>JUDGE OFF</text>
           )}

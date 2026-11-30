@@ -19,11 +19,6 @@ const MODES = [
     label: "Standard",
     description: "Full Apex assessment workflow.",
   },
-  {
-    value: "strike",
-    label: "Strike",
-    description: "Focused research; no auto-discovery or agent fan-out.",
-  },
   { value: "lance", label: "Lance", description: LANCE_DESCRIPTION },
 ] as const;
 type ExecutionMode = (typeof MODES)[number]["value"];
@@ -51,11 +46,7 @@ export default function AdvancedSettings({ onClose }: AdvancedSettingsProps) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [draftMode, setDraftMode] = useState<ExecutionMode>(
-    config.data.lanceMode
-      ? "lance"
-      : config.data.strikeMode
-        ? "strike"
-        : "standard",
+    config.data.lanceMode ? "lance" : "standard",
   );
   const [draftFindingPolicy, setDraftFindingPolicy] = useState<FindingPolicy>(
     config.data.findingPolicy ?? "native",
@@ -80,7 +71,7 @@ export default function AdvancedSettings({ onClose }: AdvancedSettingsProps) {
   const [highlightedIndex, setHighlightedIndex] = useState(0);
   const [focusedSetting, setFocusedSetting] = useState<FocusedSetting>("mode");
   const selectedMode = MODES.find((mode) => mode.value === draftMode)!;
-  const judgeAvailable = draftMode !== "standard";
+  const lanceSelected = draftMode === "lance";
   const choices =
     openSelect === "mode"
       ? MODES
@@ -129,10 +120,8 @@ export default function AdvancedSettings({ onClose }: AdvancedSettingsProps) {
     setOpenSelect(null);
   };
   const moveFocus = (direction: number) => {
-    const settings: FocusedSetting[] = judgeAvailable
-      ? draftMode === "lance"
-        ? ["mode", "judge", "budget", "limit", "save"]
-        : ["mode", "judge", "save"]
+    const settings: FocusedSetting[] = lanceSelected
+      ? ["mode", "judge", "budget", "limit", "save"]
       : ["mode", "save"];
     setFocusedSetting(
       (focused) =>
@@ -168,7 +157,6 @@ export default function AdvancedSettings({ onClose }: AdvancedSettingsProps) {
           ? parsedBudget.data
           : undefined;
       await config.update({
-        strikeMode: draftMode === "strike",
         lanceMode: draftMode === "lance",
         findingPolicy: draftFindingPolicy,
         ...(budget ? { lanceBudget: budget } : {}),
@@ -296,7 +284,7 @@ export default function AdvancedSettings({ onClose }: AdvancedSettingsProps) {
                 : selectedMode.description}
             </text>
           )}
-          {judgeAvailable && (
+          {lanceSelected && (
             <>
               <box
                 flexDirection="row"

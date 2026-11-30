@@ -1,17 +1,22 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { OperatorSessionState } from "../../../core/operator";
+import { sessions } from "../../../core/session";
+import * as storage from "../../../core/storage";
 import type { AutocompleteOption } from "../shared";
 import {
   buildOperatorSystemPrompt,
   type DashboardStatus,
   filterOperatorAutocomplete,
+  getOperatorResumeAction,
   resolveAbortAction,
   resolveActiveFindingPolicy,
   resolveInputFocused,
   resolveKeyboardShortcut,
   resolveOperatorAgentMode,
   resolveOperatorFindingPolicy,
-  resolveOperatorStrikeMode,
   resolveSubmit,
   routeCommand,
   shouldHandleQueuedMessageKey,
@@ -75,78 +80,91 @@ describe("filterOperatorAutocomplete", () => {
 // Operator agent mode
 // ---------------------------------------------------------------------------
 
-describe("resolveOperatorAgentMode", () => {
-  it("uses Strike Mode for manual and automatic operator sessions", () => {
-    expect(resolveOperatorAgentMode("manual", true)).toBe("fast-strike");
-    expect(resolveOperatorAgentMode("auto", true)).toBe("fast-strike");
+describe("getOperatorResumeAction", () => {
+  const settings = {
+    initialMode: "auto" as const,
+    requireApproval: false,
+    enableSuggestions: true,
+  };
+  const session = {
+    rootPath: "/session",
+    config: { operatorSettings: settings },
+  };
+
+  it("resumes only an active goal on a supported workflow", () => {
+    expect(getOperatorResumeAction({ status: "active" }, session)).toBe(
+      "continue-goal",
+    );
+    expect(getOperatorResumeAction(null, session)).toBe("wait");
+    expect(getOperatorResumeAction({ status: "complete" }, session)).toBe(
+      "wait",
+    );
   });
 
-  it("keeps the standard agent mode when Strike Mode is disabled", () => {
+  it("automatically resumes a replacement goal after the operator adopts the supported workflow", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "operator-adopt-"));
+    vi.stubEnv("PENSAR_DATA_DIR", dir);
+    try {
+      const id = "saved-operator";
+      const rootPath = join(dir, "sessions", id);
+      await storage.write(["sessions", id, "session"], {
+        id,
+        rootPath,
+        time: { created: 0, updated: 0 },
+        config: {
+          mode: "operator",
+          operatorSettings: { ...settings, strikeMode: true },
+        },
+      });
+      expect(
+        getOperatorResumeAction({ status: "active" }, await sessions.get(id)),
+      ).toBe("retired-workflow");
+      await sessions.adoptOperatorWorkflow(id);
+      const reopened = await sessions.get(id);
+      expect(reopened.config?.operatorSettings).toEqual(settings);
+      expect(getOperatorResumeAction({ status: "active" }, reopened)).toBe(
+        "continue-goal",
+      );
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("requires operator input before resuming an active goal from Auto Strike", () => {
+    const legacySettings = { ...settings, strikeMode: true };
+    expect(
+      getOperatorResumeAction(
+        { status: "active" },
+        { ...session, config: { operatorSettings: legacySettings } },
+      ),
+    ).toBe("retired-workflow");
+  });
+});
+
+describe("resolveOperatorAgentMode", () => {
+  it("uses the standard agent for manual and automatic sessions", () => {
     expect(resolveOperatorAgentMode("manual", false)).toBe("default");
     expect(resolveOperatorAgentMode("auto", false)).toBe("default");
   });
 
-  it("gives plan mode precedence over Strike Mode", () => {
-    expect(resolveOperatorAgentMode("plan", true)).toBe("plan");
-  });
-});
-
-describe("resolveOperatorStrikeMode", () => {
-  it("defaults new operator sessions to off", () => {
-    expect(resolveOperatorStrikeMode({ resuming: false })).toBe(false);
-  });
-
-  it("uses the persisted preference for new operator sessions", () => {
-    expect(
-      resolveOperatorStrikeMode({
-        resuming: false,
-        persistedDefault: true,
-      }),
-    ).toBe(true);
-  });
-
-  it("lets an explicit workflow override the persisted preference", () => {
-    expect(
-      resolveOperatorStrikeMode({
-        resuming: false,
-        routeOverride: false,
-        persistedDefault: true,
-      }),
-    ).toBe(false);
-  });
-
-  it("restores a resumed session's saved mode", () => {
-    expect(
-      resolveOperatorStrikeMode({
-        resuming: true,
-        savedSessionValue: true,
-        persistedDefault: false,
-      }),
-    ).toBe(true);
-  });
-
-  it("keeps legacy resumed sessions off instead of applying a global default", () => {
-    expect(
-      resolveOperatorStrikeMode({
-        resuming: true,
-        persistedDefault: true,
-      }),
-    ).toBe(false);
+  it("uses the plan agent in plan mode", () => {
+    expect(resolveOperatorAgentMode("plan")).toBe("plan");
   });
 });
 
 describe("resolveOperatorFindingPolicy", () => {
   it("defaults new sessions to Apex finding review", () => {
     expect(
-      resolveOperatorFindingPolicy({ resuming: false, strikeMode: true }),
+      resolveOperatorFindingPolicy({ resuming: false, lanceMode: true }),
     ).toBe("native");
   });
 
-  it("uses the saved preference for new Strike sessions", () => {
+  it("uses the saved preference for new Lance sessions", () => {
     expect(
       resolveOperatorFindingPolicy({
         resuming: false,
-        strikeMode: true,
+        lanceMode: true,
         persistedDefault: "external",
       }),
     ).toBe("external");
@@ -156,18 +174,18 @@ describe("resolveOperatorFindingPolicy", () => {
     expect(
       resolveOperatorFindingPolicy({
         resuming: false,
-        strikeMode: true,
+        lanceMode: true,
         routeOverride: "native",
         persistedDefault: "external",
       }),
     ).toBe("native");
   });
 
-  it("restores the policy saved with a resumed Strike session", () => {
+  it("restores the policy saved with a resumed Lance session", () => {
     expect(
       resolveOperatorFindingPolicy({
         resuming: true,
-        strikeMode: true,
+        lanceMode: true,
         savedSessionValue: "external",
         persistedDefault: "native",
       }),
@@ -178,7 +196,7 @@ describe("resolveOperatorFindingPolicy", () => {
     expect(
       resolveOperatorFindingPolicy({
         resuming: true,
-        strikeMode: true,
+        lanceMode: true,
         persistedDefault: "external",
       }),
     ).toBe("native");
@@ -188,7 +206,7 @@ describe("resolveOperatorFindingPolicy", () => {
     expect(
       resolveOperatorFindingPolicy({
         resuming: false,
-        strikeMode: false,
+        lanceMode: false,
         routeOverride: "external",
         persistedDefault: "external",
       }),
@@ -196,7 +214,7 @@ describe("resolveOperatorFindingPolicy", () => {
     expect(
       resolveOperatorFindingPolicy({
         resuming: true,
-        strikeMode: false,
+        lanceMode: false,
         savedSessionValue: "external",
       }),
     ).toBe("native");
@@ -204,27 +222,8 @@ describe("resolveOperatorFindingPolicy", () => {
 });
 
 describe("resolveActiveFindingPolicy", () => {
-  it("preserves the judge toggle in Strike and Lance", () => {
+  it("preserves the judge toggle in Lance", () => {
     expect(resolveActiveFindingPolicy("lance", "external")).toBe("external");
-    expect(
-      resolveOperatorFindingPolicy({
-        resuming: false,
-        strikeMode: false,
-        lanceMode: true,
-        persistedDefault: "external",
-      }),
-    ).toBe("external");
-    expect(
-      resolveOperatorFindingPolicy({
-        resuming: true,
-        strikeMode: false,
-        lanceMode: true,
-        savedSessionValue: "external",
-      }),
-    ).toBe("external");
-    expect(resolveActiveFindingPolicy("fast-strike", "external")).toBe(
-      "external",
-    );
     expect(resolveActiveFindingPolicy("default", "external")).toBe("native");
     expect(resolveActiveFindingPolicy("plan", "external")).toBe("native");
   });
@@ -753,45 +752,6 @@ describe("buildOperatorSystemPrompt", () => {
     expect(prompt).not.toContain("PLAN MODE");
   });
 
-  it("includes the focused research loop in Strike Mode", () => {
-    const prompt = buildOperatorSystemPrompt(target, state, "fast-strike");
-    expect(prompt).toContain("# Strike Mode");
-    expect(prompt).toContain("OBSERVE");
-    expect(prompt).toContain("HYPOTHESIZE");
-    expect(prompt).toContain("Do not delegate");
-    expect(prompt).toContain(
-      "editable script in the session scratchpad directory",
-    );
-    expect(prompt).toContain(
-      "Never create a scratchpad/ directory inside the target repository",
-    );
-    expect(prompt).toContain("extending a working script");
-    expect(prompt).toContain("account for each viable primitive");
-  });
-
-  it("keeps Strike's research loop while leaving finding review to the caller", () => {
-    const prompt = buildOperatorSystemPrompt(target, state, "fast-strike", {
-      findingPolicy: "external",
-    });
-    expect(prompt).toContain("# Strike Mode");
-    expect(prompt).toContain("requested output format");
-    expect(prompt).not.toContain("document_vulnerability");
-    expect(prompt).not.toContain("document confirmed vulnerabilities");
-    expect(prompt).not.toContain("official report is generated automatically");
-  });
-
-  it("does not include Strike Mode instructions in the standard mode", () => {
-    const prompt = buildOperatorSystemPrompt(target, state, "default");
-    expect(prompt).not.toContain("# Strike Mode");
-  });
-
-  it("does not add task-driven instructions when Strike Mode excludes task tools", () => {
-    const prompt = buildOperatorSystemPrompt(target, state, "fast-strike", {
-      taskDriven: true,
-    });
-    expect(prompt).not.toContain("# Task-Driven Testing");
-  });
-
   it("keeps task-driven instructions when the agent mode is omitted", () => {
     const prompt = buildOperatorSystemPrompt(target, state, undefined, {
       taskDriven: true,
@@ -814,14 +774,6 @@ describe("buildOperatorSystemPrompt", () => {
     });
     expect(prompt).toContain("Approved Plan");
     expect(prompt).toContain("Test plan content");
-  });
-
-  it("keeps approved plan content when executing in Strike Mode", () => {
-    const prompt = buildOperatorSystemPrompt(target, state, "fast-strike", {
-      approvedPlanContent: "Focused strike plan",
-    });
-    expect(prompt).toContain("# Strike Mode");
-    expect(prompt).toContain("Focused strike plan");
   });
 
   it("includes refinement block when existingPlanContent provided in plan mode", () => {
@@ -909,8 +861,8 @@ describe("resolveInputFocused", () => {
 
 // ---------------------------------------------------------------------------
 
-it("keeps Lance independent of Strike and planning", () => {
-  expect(resolveOperatorAgentMode("manual", false, true)).toBe("lance");
-  expect(resolveOperatorAgentMode("auto", true, true)).toBe("lance");
-  expect(resolveOperatorAgentMode("plan", false, true)).toBe("lance");
+it("keeps Lance independent of operator mode", () => {
+  expect(resolveOperatorAgentMode("manual", true)).toBe("lance");
+  expect(resolveOperatorAgentMode("auto", true)).toBe("lance");
+  expect(resolveOperatorAgentMode("plan", true)).toBe("lance");
 });
