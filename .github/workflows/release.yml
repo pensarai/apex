@@ -66,8 +66,9 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
           NAME: ${{ matrix.name }}
+        # opentui imports its musl build only when OPENTUI_LIBC=musl; the Linux binaries are glibc.
         run: |
-          bun build src/cli.ts --compile --external electron --external chromium-bidi --external camoufox-js "--target=$TARGET" --outfile pensar
+          bun build src/cli.ts --compile --external electron --external chromium-bidi --external camoufox-js --external @opentui/core-linux-x64-musl --external @opentui/core-linux-arm64-musl "--target=$TARGET" --outfile pensar
           tar -czvf "$NAME.tar.gz" pensar
 
       - name: Build binary (Windows)
