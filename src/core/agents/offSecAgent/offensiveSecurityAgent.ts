@@ -495,6 +495,7 @@ export class OffensiveSecurityAgent<TResult = void> {
 
   constructor(input: OffensiveSecurityAgentInput<TResult>) {
     this.agentMode = AgentModeSchema.parse(input.mode ?? "default");
+    const hostContextRecorder = input.contextRecorder;
     const researchContext =
       input.mode === "default-v2"
         ? new ResearchContext(
@@ -504,7 +505,7 @@ export class OffensiveSecurityAgent<TResult = void> {
                 : input.session.rootPath),
             {
               ...input,
-              recorder: input.contextRecorder,
+              recorder: hostContextRecorder,
             },
           )
         : undefined;
@@ -634,7 +635,7 @@ export class OffensiveSecurityAgent<TResult = void> {
     if (
       !input.sandbox &&
       !input.backends &&
-      !input.contextRecorder &&
+      !hostContextRecorder &&
       !input.toolExecutionRecorder
     ) {
       this.backgroundJobs = new BackgroundJobs((state) => {
