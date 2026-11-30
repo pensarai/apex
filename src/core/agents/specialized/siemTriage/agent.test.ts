@@ -36,6 +36,27 @@ const validResult = {
 };
 
 describe("SiemTriageAgent contracts", () => {
+  it("preserves downstream impact and asks for evidence and uncertainty", () => {
+    const impact =
+      "Active sessions end. Automation dependencies have not been verified.";
+    const result = SiemTriageResultSchema.parse({
+      ...validResult,
+      remediation: [{ ...validResult.remediation[0], whatBreaks: impact }],
+    });
+    expect(result.remediation[0].whatBreaks).toBe(impact);
+    expect(buildSiemTriageSystemPrompt(true, true)).toContain(
+      "every immediate action, include whatBreaks",
+    );
+    expect(buildSiemTriageSystemPrompt(true, true)).toContain(
+      "Distinguish observed dependencies from plausible risks",
+    );
+    expect(
+      SiemTriageResultSchema.safeParse({
+        ...validResult,
+        remediation: [{ ...validResult.remediation[0], whatBreaks: "" }],
+      }).success,
+    ).toBe(false);
+  });
   it("can investigate AWS independently of SIEM logs and cite the observation", async () => {
     expect(buildSiemTriageActiveTools(false, true)).toEqual([
       "web_search",
