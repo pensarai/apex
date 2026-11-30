@@ -13,6 +13,7 @@ import {
   compactLogEvents,
   SEARCH_SIEM_LOGS_TOOL_NAME,
   type SiemLogSearch,
+  SiemTriageResponseSchema,
   SiemTriageResultSchema,
   siemTriageDefinition,
 } from "./agent";
@@ -36,6 +37,36 @@ const validResult = {
 };
 
 describe("SiemTriageAgent contracts", () => {
+  it("requires impact on newly generated immediate actions while preserving legacy reads", () => {
+    expect(SiemTriageResultSchema.safeParse(validResult).success).toBe(true);
+    expect(SiemTriageResponseSchema.safeParse(validResult).success).toBe(false);
+    expect(
+      SiemTriageResponseSchema.safeParse({
+        ...validResult,
+        remediation: [{ ...validResult.remediation[0], whatBreaks: "   " }],
+      }).success,
+    ).toBe(false);
+    expect(
+      SiemTriageResponseSchema.safeParse({
+        ...validResult,
+        remediation: [
+          {
+            ...validResult.remediation[0],
+            whatBreaks:
+              "Sessions end; automation dependencies have not been verified.",
+          },
+        ],
+      }).success,
+    ).toBe(true);
+    expect(
+      SiemTriageResponseSchema.safeParse({
+        ...validResult,
+        remediation: [
+          { ...validResult.remediation[0], priority: "short-term" },
+        ],
+      }).success,
+    ).toBe(true);
+  });
   it("preserves downstream impact and asks for evidence and uncertainty", () => {
     const impact =
       "Active sessions end. Automation dependencies have not been verified.";

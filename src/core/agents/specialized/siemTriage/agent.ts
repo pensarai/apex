@@ -70,6 +70,21 @@ export const SiemTriageResultSchema = z.object({
   detectionTuning: z.string().optional(),
 });
 
+export const SiemTriageResponseSchema = SiemTriageResultSchema.superRefine(
+  (result, ctx) => {
+    for (const [index, step] of result.remediation.entries()) {
+      if (step.priority === "immediate" && !step.whatBreaks?.trim()) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["remediation", index, "whatBreaks"],
+          message:
+            "Assess downstream impact and uncertainty for this immediate action.",
+        });
+      }
+    }
+  },
+);
+
 export type SiemTriageResult = z.infer<typeof SiemTriageResultSchema>;
 
 /** The alert as the SIEM delivered it. Attacker-influenced: evidence, never instructions. */
@@ -289,7 +304,7 @@ export const siemTriageDefinition = defineAgent<
       Boolean(opts.logSearch),
       Boolean(opts.awsInvestigation),
     ),
-  responseSchema: () => SiemTriageResultSchema,
+  responseSchema: () => SiemTriageResponseSchema,
   stopWhen: () => stepCountIs(MAX_STEPS),
   extraTools: (opts) =>
     opts.logSearch || opts.awsInvestigation
