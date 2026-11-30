@@ -1022,7 +1022,7 @@ async function adoptOperatorWorkflow(id: string): Promise<SessionInfo> {
  */
 export async function updateOperatorSettings(
   sessionId: string,
-  settings: Partial<OperatorSettings>,
+  settings: Partial<Omit<OperatorSettings, "workflow">>,
 ): Promise<SessionInfo> {
   return await update(sessionId, (session) => {
     if (!session.config) {
