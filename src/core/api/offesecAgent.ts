@@ -14,7 +14,6 @@ import {
 export interface RunAgentResult {
   streamResult: StreamTextResult<ToolSet, never>;
   session: SessionInfo;
-  lance?: import("../agents/lance").LanceMetrics;
 }
 
 /**
@@ -45,9 +44,6 @@ export async function runOffensiveSecurityAgent(
   return {
     streamResult: agent.streamResult,
     session: agent.session,
-    ...(agent.lanceRuntime
-      ? { lance: agent.lanceRuntime.metrics(input.model) }
-      : {}),
   };
 }
 

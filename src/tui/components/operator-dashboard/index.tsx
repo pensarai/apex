@@ -1,7 +1,3 @@
-import {
-  DEFAULT_LANCE_BUDGET,
-  type LanceBudget,
-} from "../../../core/agents/lanceBudget";
 import { getSavedReasoning } from "../../../core/cli/reasoning";
 import type { PendingModelLoad } from "../../../core/eventBus";
 import { useToast } from "../../context/toast";
@@ -36,7 +32,6 @@ import {
   type AgentMode,
   ALL_TOOL_NAMES,
   ASK_USER_QUESTIONS_TOOL_NAME,
-  type FindingPolicy,
   PLAN_MODE_TOOL_NAMES,
   SKILL_TOOL_NAMES,
 } from "../../../core/agents/offSecAgent";
@@ -133,11 +128,9 @@ import {
   getOperatorResumeAction,
   goalStatusLine,
   resolveAbortAction,
-  resolveActiveFindingPolicy,
   resolveInputFocused,
   resolveKeyboardShortcut,
   resolveOperatorAgentMode,
-  resolveOperatorFindingPolicy,
   resolveSubmit,
   routeCommand,
   shouldHandleQueuedMessageKey,
@@ -185,9 +178,6 @@ export default function OperatorDashboard({
     requireApproval?: boolean;
     target?: string;
     operatorMode?: OperatorMode;
-    lanceMode?: boolean;
-    lanceBudget?: LanceBudget;
-    findingPolicy?: FindingPolicy;
     sandbox?: boolean;
     taskDriven?: boolean;
     headers?: Record<string, string>;
@@ -231,46 +221,17 @@ export default function OperatorDashboard({
   const { refocusPromptIfNoActiveEditor } = useFocus();
   const herdr = useHerdr();
   const { enabled: obfuscateEnabled } = useObfuscation();
-  const [lanceBudget, setLanceBudget] = useState(
-    initialConfig?.lanceBudget ??
-      config.data.lanceBudget ??
-      DEFAULT_LANCE_BUDGET,
-  );
-  const [lanceMode, setLanceMode] = useState(
-    sessionId
-      ? false
-      : (initialConfig?.lanceMode ?? config.data.lanceMode ?? false),
-  );
-  const initialFindingPolicyRef = useRef(
-    resolveOperatorFindingPolicy({
-      resuming: !!sessionId,
-      lanceMode,
-      routeOverride: initialConfig?.findingPolicy,
-      persistedDefault: config.data.findingPolicy,
-    }),
-  );
-  const [findingPolicy, setFindingPolicy] = useState(
-    initialFindingPolicyRef.current,
-  );
-
   // biome-ignore lint/correctness/useExhaustiveDependencies: `skillsVersion` is an intentional cache-buster — forces recomputation when skills are refreshed even though `skillsRegistry` (stable ref) hasn't changed.
   const autocompleteOptions = useMemo(() => {
-    const commandOptions = filterOperatorAutocomplete(
-      allAutocompleteOptions,
-    ).filter(
-      (option) =>
-        !lanceMode || !["/pentest", "/plan", "/skills"].includes(option.value),
-    );
-    const skillOptions = (lanceMode ? [] : skillsRegistry.list()).map(
-      (skill) => {
-        const slug = `/${skill.slug}`;
-        return {
-          value: slug,
-          label: slug,
-          description: skill.manifest.description || "Skill",
-        };
-      },
-    );
+    const commandOptions = filterOperatorAutocomplete(allAutocompleteOptions);
+    const skillOptions = skillsRegistry.list().map((skill) => {
+      const slug = `/${skill.slug}`;
+      return {
+        value: slug,
+        label: slug,
+        description: skill.manifest.description || "Skill",
+      };
+    });
     const operatorOnlyOptions = [
       {
         value: "/open-session",
@@ -279,7 +240,7 @@ export default function OperatorDashboard({
       },
     ];
     return [...commandOptions, ...operatorOnlyOptions, ...skillOptions];
-  }, [allAutocompleteOptions, skillsRegistry, skillsVersion, lanceMode]);
+  }, [allAutocompleteOptions, skillsRegistry, skillsVersion]);
 
   // Session state
   const [session, setSession] = useState<SessionInfo | null>(null);
@@ -407,14 +368,7 @@ export default function OperatorDashboard({
   const [operatorMode, setOperatorMode] = useState<OperatorMode>(
     initialConfig?.operatorMode ?? "manual",
   );
-  const agentMode: AgentMode = resolveOperatorAgentMode(
-    operatorMode,
-    lanceMode,
-  );
-  const activeFindingPolicy = resolveActiveFindingPolicy(
-    agentMode,
-    findingPolicy,
-  );
+  const agentMode: AgentMode = resolveOperatorAgentMode(operatorMode);
   const requireApproval = operatorMode === "manual";
   // Plan mode review state
   const [approvedPlanContent, setApprovedPlanContent] = useState<string | null>(
@@ -511,22 +465,7 @@ export default function OperatorDashboard({
           resumeGoalRef.current = resumeAction === "continue-goal";
           retiredSessionRef.current =
             resumeAction === "retired-workflow" ? s.id : null;
-          setLanceBudget(
-            s.config?.operatorSettings?.lanceBudget ?? DEFAULT_LANCE_BUDGET,
-          );
-          setLanceMode(
-            existsSync(join(s.rootPath, "lance-result.json")) ||
-              (s.config?.operatorSettings?.lanceMode ?? false),
-          );
           setSessionCwd(s.rootPath);
-          setFindingPolicy(
-            resolveOperatorFindingPolicy({
-              resuming: true,
-              lanceMode: s.config?.operatorSettings?.lanceMode,
-              savedSessionValue: s.config?.operatorSettings?.findingPolicy,
-            }),
-          );
-
           const hasState = sessions.hasOperatorState(s);
           if (hasState) {
             const savedState = await sessions.loadOperatorState(sessionId);
@@ -626,7 +565,6 @@ export default function OperatorDashboard({
         } else {
           // New session — just set up operator config; the agent creates the
           // session on the first runAgent call.
-          setFindingPolicy(initialFindingPolicyRef.current);
           const newMode = initialConfig?.operatorMode ?? "manual";
           setOperatorMode(newMode);
           const requireApproval = newMode === "manual";
@@ -1024,9 +962,7 @@ export default function OperatorDashboard({
           ? goalRef.current
           : null;
 
-      const skillsCatalog = lanceMode
-        ? undefined
-        : skillsRegistry.buildCatalog() || undefined;
+      const skillsCatalog = skillsRegistry.buildCatalog() || undefined;
 
       const commonInput = {
         prompt: prompt ?? "",
@@ -1047,10 +983,6 @@ export default function OperatorDashboard({
           ...(activeGoal ? [UPDATE_GOAL_TOOL_NAME] : []),
         ] as string[],
         mode: agentMode,
-        lance: lanceMode
-          ? { interactive: true, budget: lanceBudget }
-          : undefined,
-        findingPolicy: activeFindingPolicy,
         authConfig: buildAuthConfig(config.data),
         approvalGate: approvalGateRef.current,
         commandCancelHandle: cancelHandleRef.current,
@@ -1086,41 +1018,37 @@ export default function OperatorDashboard({
       try {
         let agentResult: RunAgentResult;
 
-        const operatorPrompt = lanceMode
-          ? undefined
-          : buildOperatorSystemPrompt(
-              initialConfig?.target,
-              operatorState,
-              agentMode,
-              {
-                requireApproval,
-                sandboxMode: !!initialConfig?.sandbox,
-                skillsCatalog,
-                planFilePath: sessionRef.current
-                  ? getPlanFilePath(sessionRef.current.rootPath)
-                  : undefined,
-                existingPlanContent:
-                  agentMode === "plan" &&
-                  planRejectedRef.current &&
-                  sessionRef.current
-                    ? readPlan(sessionRef.current.rootPath)
-                    : null,
-                approvedPlanContent:
-                  agentMode !== "plan" ? approvedPlanRef.current : null,
-                taskDriven:
-                  session?.config?.taskDriven ?? initialConfig?.taskDriven,
-                findingPolicy: activeFindingPolicy,
-              },
-            );
-        const systemPrompt =
-          operatorPrompt && activeGoal
-            ? `${operatorPrompt}\n\n${goalPromptSection(activeGoal)}`
-            : operatorPrompt;
+        const operatorPrompt = buildOperatorSystemPrompt(
+          initialConfig?.target,
+          operatorState,
+          agentMode,
+          {
+            requireApproval,
+            sandboxMode: !!initialConfig?.sandbox,
+            skillsCatalog,
+            planFilePath: sessionRef.current
+              ? getPlanFilePath(sessionRef.current.rootPath)
+              : undefined,
+            existingPlanContent:
+              agentMode === "plan" &&
+              planRejectedRef.current &&
+              sessionRef.current
+                ? readPlan(sessionRef.current.rootPath)
+                : null,
+            approvedPlanContent:
+              agentMode !== "plan" ? approvedPlanRef.current : null,
+            taskDriven:
+              session?.config?.taskDriven ?? initialConfig?.taskDriven,
+          },
+        );
+        const systemPrompt = activeGoal
+          ? `${operatorPrompt}\n\n${goalPromptSection(activeGoal)}`
+          : operatorPrompt;
 
         if (session) {
           agentResult = await agentClient.run({
             ...commonInput,
-            ...(lanceMode ? {} : { system: systemPrompt }),
+            system: systemPrompt,
             session,
           });
         } else {
@@ -1132,9 +1060,6 @@ export default function OperatorDashboard({
               initialMode: operatorMode,
               requireApproval,
               enableSuggestions: true,
-              lanceMode,
-              lanceBudget,
-              findingPolicy,
             },
             agentCwd: initialConfig?.sandbox ? undefined : process.cwd(),
             codebasePath: initialConfig?.sandbox ? undefined : process.cwd(),
@@ -1150,7 +1075,7 @@ export default function OperatorDashboard({
           };
           agentResult = await agentClient.run({
             ...commonInput,
-            ...(lanceMode ? {} : { system: systemPrompt }),
+            system: systemPrompt,
             sessionConfig,
             onNameGenerated: (name: string) => {
               pendingNameRef.current = name;
@@ -1165,18 +1090,6 @@ export default function OperatorDashboard({
           }
           setSession(created);
           setSessionCwd(created.rootPath);
-        }
-
-        const lanceResult = agentResult.lance;
-        if (lanceResult && lanceResult.outcome !== "awaiting_input") {
-          setMessages((prev) => [
-            ...prev,
-            {
-              role: "system",
-              content: `Lance: ${lanceResult.outcome}. ${lanceResult.reason}`,
-              createdAt: new Date(),
-            },
-          ]);
         }
 
         // Sync conversationRef from the agent's persisted state.
@@ -1330,10 +1243,6 @@ export default function OperatorDashboard({
       initialConfig?.target,
       initialConfig?.headers,
       initialConfig?.promptInjectionLibrarySource,
-      lanceMode,
-      lanceBudget,
-      findingPolicy,
-      activeFindingPolicy,
       route.data,
       setSessionCwd,
       skillsRegistry.buildCatalog,
@@ -1626,17 +1535,6 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
     async (command: string) => {
       const action = routeCommand(command, resolveSkillContent);
 
-      if (
-        lanceMode &&
-        ["run-skill", "show-plan", "execute-command", "goal"].includes(
-          action.type,
-        )
-      ) {
-        addSystemMessage(
-          "Lance accepts direct objectives only. Start a new session to use production workflows.",
-        );
-        return;
-      }
       switch (action.type) {
         case "show-models":
           showModelPicker();
@@ -1774,7 +1672,6 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
       showModelPicker,
       addSystemMessage,
       handleHeadersSlash,
-      lanceMode,
       status,
       session,
       goalsEnabled,
@@ -2257,10 +2154,6 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
       >
         <box flexDirection="row" gap={2}>
           <text fg={colors.text}>{session?.name ?? "New Session"}</text>
-          {lanceMode && <text fg={colors.warning}>LANCE</text>}
-          {activeFindingPolicy === "external" && (
-            <text fg={colors.textMuted}>JUDGE OFF</text>
-          )}
           {(session?.targets[0] || initialConfig?.target) && (
             <>
               <text fg={colors.textMuted}>•</text>

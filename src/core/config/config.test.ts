@@ -214,48 +214,19 @@ it("drops retired operator settings on load and the next save", async () => {
   const dir = path.join(homeDirectory, ".pensar");
   mkdirSync(dir, { recursive: true });
   const file = path.join(dir, "config.json");
-  writeFileSync(file, JSON.stringify({ strikeMode: true, theme: "light" }));
-  expect(await get()).not.toHaveProperty("strikeMode");
-  const legacyPatch = { strikeMode: true, responsibleUseAccepted: true };
-  await update(legacyPatch);
+  const legacy = {
+    strikeMode: true,
+    lanceMode: true,
+    lanceBudget: { kind: "old" },
+    findingPolicy: "external",
+  };
+  writeFileSync(file, JSON.stringify({ ...legacy, theme: "light" }));
+  const loaded = await get();
+  for (const key of Object.keys(legacy)) expect(loaded).not.toHaveProperty(key);
+  await update({ responsibleUseAccepted: true, ...legacy });
   expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({
     theme: "light",
     responsibleUseAccepted: true,
-  });
-});
-
-describe("finding policy config", () => {
-  it("defaults to Apex finding review for new and legacy installations", async () => {
-    expect((await init()).findingPolicy).toBe("native");
-
-    writeFileSync(
-      path.join(homeDirectory, ".pensar", "config.json"),
-      JSON.stringify({ responsibleUseAccepted: true }),
-    );
-    expect((await get()).findingPolicy).toBe("native");
-  });
-
-  it("persists external evaluation across a fresh config load", async () => {
-    await init();
-    await update({ findingPolicy: "external" });
-
-    vi.resetModules();
-    const { get: getReloadedConfig } = await import("./config");
-    expect((await getReloadedConfig()).findingPolicy).toBe("external");
-
-    const persisted = JSON.parse(
-      readFileSync(path.join(homeDirectory, ".pensar", "config.json"), "utf8"),
-    ) as { findingPolicy?: string };
-    expect(persisted.findingPolicy).toBe("external");
-  });
-
-  it("ignores an invalid stored policy", async () => {
-    await init();
-    writeFileSync(
-      path.join(homeDirectory, ".pensar", "config.json"),
-      JSON.stringify({ findingPolicy: "unknown" }),
-    );
-    expect((await get()).findingPolicy).toBe("native");
   });
 });
 

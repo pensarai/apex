@@ -61,7 +61,7 @@ import { runOffensiveSecurityAgent } from "@pensar/apex/core/api";
   AI SDK stop condition, for example `stepCountIs(200)`.
 </ParamField>
 
-<ParamField path="mode" type="'default' | 'plan' | 'lance'" default="default">
+<ParamField path="mode" type="'default' | 'plan'" default="default">
   `plan` restricts the agent to read-only tools.
 </ParamField>
 
@@ -95,10 +95,6 @@ import { runOffensiveSecurityAgent } from "@pensar/apex/core/api";
 
 <ParamField path="session" type="SessionInfo">
   The session the run used. This is the only way to get it when it was auto-created.
-</ParamField>
-
-<ParamField path="lance" type="LanceMetrics">
-  Run metrics. Only set when `mode` is `lance`.
 </ParamField>
 
 ## Example

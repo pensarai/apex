@@ -24,19 +24,6 @@ function createContext(
   };
 }
 
-describe("advanced settings command", () => {
-  it("opens the Advanced Settings dialog", async () => {
-    const openAdvancedDialog = vi.fn();
-
-    await getCommand("advanced").handler(
-      [],
-      createContext({ openAdvancedDialog }),
-    );
-
-    expect(openAdvancedDialog).toHaveBeenCalledOnce();
-  });
-});
-
 describe("model picker commands", () => {
   it.each(["models", "effort"])("/%s opens the model picker", async (name) => {
     const openModelDialog = vi.fn();
@@ -102,8 +89,8 @@ describe("recorded runs command", () => {
   });
 });
 
-describe("autonomous workflow mode selection", () => {
-  it("keeps direct /pentest launches in standard mode", async () => {
+describe("autonomous workflow commands", () => {
+  it("starts the pentest skill for a direct /pentest launch", async () => {
     const navigate = vi.fn();
 
     await getCommand("pentest").handler(
@@ -114,13 +101,13 @@ describe("autonomous workflow mode selection", () => {
     expect(navigate).toHaveBeenCalledWith(
       expect.objectContaining({
         type: "operator",
-        initialConfig: expect.objectContaining({ lanceMode: false }),
+        initialConfig: expect.objectContaining({ sandbox: true }),
         initialSkill: expect.objectContaining({ slug: "pentest" }),
       }),
     );
   });
 
-  it("keeps /threat-model launches in standard mode", async () => {
+  it("starts the threat-model skill with approval", async () => {
     const navigate = vi.fn();
 
     await getCommand("threat-model").handler([], createContext({ navigate }));
@@ -128,7 +115,7 @@ describe("autonomous workflow mode selection", () => {
     expect(navigate).toHaveBeenCalledWith(
       expect.objectContaining({
         type: "operator",
-        initialConfig: expect.objectContaining({ lanceMode: false }),
+        initialConfig: expect.objectContaining({ requireApproval: true }),
         initialSkill: expect.objectContaining({ slug: "threat-model" }),
       }),
     );

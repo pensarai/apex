@@ -1,8 +1,6 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { type LanceBudget, lanceBudgetSchema } from "../agents/lanceBudget";
-import type { FindingPolicy } from "../agents/offSecAgent";
 import type { ReasoningSetting } from "../ai";
 import { type HoonifyModel, loadHoonifyModels } from "../hoonify";
 import { getCurrentVersion } from "../installation";
@@ -17,8 +15,6 @@ import {
 const DEFAULT_CONFIG: Config = {
   responsibleUseAccepted: false,
   defaultHeaders: { "User-Agent": "pensar-apex" },
-  lanceMode: false,
-  findingPolicy: "native",
 };
 
 export interface Config {
@@ -72,10 +68,6 @@ export interface Config {
     | "max"
     | "ultra"
     | null;
-  // Default workflow for newly created TUI operator sessions.
-  lanceMode?: boolean;
-  lanceBudget?: LanceBudget;
-  findingPolicy?: FindingPolicy;
   // Whitebox attack surface: when false, skip the @pensar/surface deterministic
   // enumeration path and use the legacy pages+apiEndpoints discovery agents.
   // Defaults to true when unset.
@@ -141,13 +133,6 @@ function applyEnvFallbacks(parsedConfig: Partial<Config>): Config {
     responsibleUseAccepted: parsedConfig.responsibleUseAccepted ?? false,
     defaultHeaders:
       parsedConfig.defaultHeaders ?? DEFAULT_CONFIG.defaultHeaders,
-    lanceMode: parsedConfig.lanceMode === true,
-    lanceBudget:
-      parsedConfig.lanceBudget === undefined
-        ? undefined
-        : lanceBudgetSchema.parse(parsedConfig.lanceBudget),
-    findingPolicy:
-      parsedConfig.findingPolicy === "external" ? "external" : "native",
     surfaceIntegrationEnabled:
       parsedConfig.surfaceIntegrationEnabled ??
       parseBoolEnv(process.env.PENSAR_SURFACE_INTEGRATION),
@@ -183,9 +168,12 @@ function applyEnvFallbacks(parsedConfig: Partial<Config>): Config {
 }
 
 function stripRetiredSettings(
-  config: Partial<Config> & { strikeMode?: unknown },
+  config: Partial<Config> & Record<string, unknown>,
 ) {
   delete config.strikeMode;
+  delete config.lanceMode;
+  delete config.lanceBudget;
+  delete config.findingPolicy;
   return config;
 }
 

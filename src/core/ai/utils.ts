@@ -726,8 +726,7 @@ async function summarizeConversation(
     .filter(Boolean)
     .join("\n\n");
 
-  // For very long prompts, replace with just the summary instead of appending
-  // Lance replaces prior summaries instead of appending them on every compaction.
+  // Primary-model-only callers keep the original prompt across compactions.
   const originalPrompt = opts.primaryModelOnly
     ? (opts._initialPrompt ?? opts.prompt)
     : opts.prompt;

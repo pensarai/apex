@@ -109,7 +109,7 @@ export type Finding = Omit<
  * @typeParam TResult - The type returned by `consume()`. Defaults to `void`.
  */
 /** Agent operating mode that controls which tools are available. */
-export const AgentModeSchema = z.enum(["default", "plan", "lance"]);
+export const AgentModeSchema = z.enum(["default", "plan"]);
 export type AgentMode = z.infer<typeof AgentModeSchema>;
 
 /** Selects Apex's native finding judge or a caller-owned evaluation boundary. */
@@ -237,7 +237,6 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
   mode?: AgentMode;
   /** Opts into the general agent harness's compaction and step-cap handling. */
   harness?: AgentHarness;
-  lance?: import("../lance").LanceOptions;
 
   /** Session providing paths for findings, POCs, logs, etc. */
   session: SessionInfo;
