@@ -1164,7 +1164,9 @@ function wrapStreamWithErrorHandler(
 
                 if (
                   chunk.type === "finish" &&
-                  (opts.getPendingMessages || opts.getFinalResponseMessages || opts.steering)
+                  (opts.getPendingMessages ||
+                    opts.getFinalResponseMessages ||
+                    opts.steering)
                 )
                   finish = chunk;
                 else yield chunk;

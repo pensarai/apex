@@ -185,7 +185,10 @@ describe("managed command agent lifecycle", () => {
     expect(savedAgain.slice(0, history.length)).toEqual(history);
   });
 
-  it("retains a completion injected between tool steps in later model context", async () => {
+  it.each([
+    false,
+    true,
+  ])("retains a completion injected between tool steps exactly once (v2 steering: %s)", async (v2) => {
     let calls = 0;
     state.model = new MockLanguageModelV3({
       doStream: async ({ prompt }) => {
@@ -204,7 +207,9 @@ describe("managed command agent lifecycle", () => {
         return textResponse("All done.");
       },
     });
-    await makeAgent().consume();
+    await makeAgent(
+      v2 ? { mode: "default-v2", steering: new TurnSteering() } : {},
+    ).consume();
     expect(calls).toBe(4);
   });
 

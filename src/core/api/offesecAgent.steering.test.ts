@@ -217,6 +217,10 @@ it("continues when input arrives during the final model response", async () => {
     "Verify the crash too",
   );
   expect(await result.streamResult.text).toBe("Followed the correction.");
+  expect(await result.streamResult.totalUsage).toMatchObject({
+    inputTokens: 20,
+    outputTokens: 4,
+  });
 });
 
 it("keeps opaque reasoning and compaction state when steering across steps", async () => {
