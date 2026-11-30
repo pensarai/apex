@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { Renderable, ScrollBoxRenderable } from "@opentui/core";
+import { ScrollBoxRenderable } from "@opentui/core";
 import { testRender } from "@opentui/react/test-utils";
 import { act, useState } from "react";
 import type { DisplayMessage } from "../../src/tui/components/agent-display";
@@ -16,7 +16,6 @@ export async function runScrollingJourney(
   registerBuiltinThemes();
   let layoutReads = 0;
   let transcriptTraversals = 0;
-  const updateFromLayout = Renderable.prototype.updateFromLayout;
   const track = (messages: DisplayMessage[]) => {
     Object.defineProperty(messages, "map", {
       value<T>(callback: (message: DisplayMessage, index: number) => T) {
@@ -63,7 +62,6 @@ export async function runScrollingJourney(
     {
       width: 100,
       height: 30,
-      useThread: false,
       useMouse: true,
       screenMode: "alternate-screen",
       exitOnCtrlC: false,
@@ -84,10 +82,7 @@ export async function runScrollingJourney(
     });
     await act(setup.renderOnce);
     assert.equal(setup.renderer.frameId - before, 1);
-  };
-  Renderable.prototype.updateFromLayout = function () {
-    layoutReads++;
-    return updateFromLayout.call(this);
+    layoutReads += setup.renderer.getNativeStats().frameWork.geometryReads;
   };
   try {
     await frame(() => {});
@@ -205,7 +200,7 @@ export async function runScrollingJourney(
       };
     };
     return {
-      fixture: "transcript-scrolling-v1",
+      fixture: "transcript-scrolling-v2",
       historySize,
       streamEvery,
       work,
@@ -217,7 +212,6 @@ export async function runScrollingJourney(
         "wheel up/down, anchor while streaming, return-to-bottom, follow, resize",
     };
   } finally {
-    Renderable.prototype.updateFromLayout = updateFromLayout;
     await act(() => setup.renderer.destroy());
   }
 }

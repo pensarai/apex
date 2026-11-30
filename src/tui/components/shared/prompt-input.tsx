@@ -4,7 +4,11 @@ import {
   type KeyBinding as TextareaKeyBinding,
   type TextareaRenderable,
 } from "@opentui/core";
-import { useKeyboard, useTerminalDimensions } from "@opentui/react";
+import {
+  useKeyboard,
+  useRenderer,
+  useTerminalDimensions,
+} from "@opentui/react";
 import {
   forwardRef,
   useEffect,
@@ -110,6 +114,7 @@ const SLASH_HL_REF = 99;
 
 // Regex for finding /slug patterns in text (reused per content change)
 const SLASH_PATTERN = /(?:^|(?<=\s))\/[a-zA-Z0-9][-a-zA-Z0-9]*/gm;
+const PROMPT_INDICATOR = "❯ ";
 
 export interface PromptInputRef {
   focus: () => void;
@@ -200,6 +205,7 @@ export const PromptInput = forwardRef<PromptInputRef, PromptInputProps>(
     const { inputValue, setInputValue } = useInput();
     const { registerPromptRef } = useFocus();
     const { width: termWidth } = useTerminalDimensions();
+    const renderer = useRenderer();
     const textareaRef = useRef<TextareaRenderable | null>(null);
     const [selectedSuggestionIndex, setSelectedSuggestionIndex] = useState(-1);
 
@@ -377,7 +383,7 @@ export const PromptInput = forwardRef<PromptInputRef, PromptInputProps>(
 
     useEffect(() => {
       if (!highlightSlashCommands) return;
-      const style = SyntaxStyle.create();
+      const style = SyntaxStyle.create(renderer.nativeScene);
       const styleId = style.registerStyle("slash-cmd", {
         fg: colors.secondary,
       });
@@ -389,7 +395,7 @@ export const PromptInput = forwardRef<PromptInputRef, PromptInputProps>(
         slashStyleRef.current = null;
         style.destroy();
       };
-    }, [highlightSlashCommands, colors.secondary]);
+    }, [highlightSlashCommands, colors.secondary, renderer]);
 
     const applySlashHighlights = (text: string) => {
       const ta = textareaRef.current;
@@ -752,13 +758,17 @@ export const PromptInput = forwardRef<PromptInputRef, PromptInputProps>(
         {/* Input row with optional prompt indicator */}
         <box flexDirection="row">
           {showPromptIndicator && (
-            <text marginRight={2} fg={colors.primary}>
-              {"❯ "}
+            <text flexShrink={0} fg={colors.primary}>
+              {PROMPT_INDICATOR}
             </text>
           )}
           <textarea
             ref={textareaRef}
-            width={width}
+            width={
+              showPromptIndicator && typeof width === "number"
+                ? width - PROMPT_INDICATOR.length
+                : width
+            }
             minHeight={minHeight}
             maxHeight={maxHeight}
             focused={focused}
