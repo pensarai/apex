@@ -135,7 +135,6 @@ try {
     platform: process.platform,
     arch: process.arch,
     cpu: cpus()[0]?.model,
-    useThread: false,
     runs,
     summary,
     results,

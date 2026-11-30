@@ -45,7 +45,6 @@ test("production status bar responds to lifecycle counts, not streamed transcrip
     {
       width: 120,
       height: 5,
-      useThread: false,
     },
   );
   const frame = async (action: () => void) => {

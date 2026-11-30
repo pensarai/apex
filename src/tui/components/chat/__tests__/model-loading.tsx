@@ -35,7 +35,7 @@ try {
         <ThemeProvider initialMode={initialMode}>
           <Host />
         </ThemeProvider>,
-        { width, height: 16, useThread: false },
+        { width, height: 16 },
       );
       const render = async (props: MessageListProps) => {
         await act(() => update(props));

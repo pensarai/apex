@@ -7,11 +7,13 @@
 
 import {
   type CodeRenderable,
+  type MarkdownBlock,
   type Renderable,
+  type RenderNodeContext,
   type ScrollBoxRenderable,
   SyntaxStyle,
 } from "@opentui/core";
-import type { Token } from "marked";
+import { useRenderer } from "@opentui/react";
 import { type ReactNode, useCallback, useMemo, useRef } from "react";
 import { useTheme } from "../../theme";
 
@@ -39,40 +41,44 @@ interface MarkdownViewerProps {
  */
 export function useMarkdownSyntaxStyle() {
   const { colors } = useTheme();
+  const renderer = useRenderer();
   return useMemo(
     () =>
-      SyntaxStyle.fromStyles({
-        default: { fg: colors.text },
-        "markup.heading": { fg: colors.markdownHeading, bold: true },
-        "markup.strong": { fg: colors.markdownStrong, bold: true },
-        "markup.italic": { fg: colors.markdownEmph, italic: true },
-        "markup.raw": { fg: colors.markdownCode },
-        "markup.raw.block": { fg: colors.markdownCode },
-        "markup.link": { fg: colors.markdownLink },
-        "markup.link.url": { fg: colors.markdownLink, dim: true },
-        "markup.link.label": { fg: colors.markdownLink, underline: true },
-        "markup.strikethrough": { fg: colors.textMuted, dim: true },
-        "markup.list": { fg: colors.primary },
-        "markup.quote": { fg: colors.textMuted, italic: true },
-        "punctuation.special": { fg: colors.border },
-      }),
-    [colors],
+      SyntaxStyle.fromStyles(
+        {
+          default: { fg: colors.text },
+          "markup.heading": { fg: colors.markdownHeading, bold: true },
+          "markup.strong": { fg: colors.markdownStrong, bold: true },
+          "markup.italic": { fg: colors.markdownEmph, italic: true },
+          "markup.raw": { fg: colors.markdownCode },
+          "markup.raw.block": { fg: colors.markdownCode },
+          "markup.link": { fg: colors.markdownLink },
+          "markup.link.url": { fg: colors.markdownLink, dim: true },
+          "markup.link.label": { fg: colors.markdownLink, underline: true },
+          "markup.strikethrough": { fg: colors.textMuted, dim: true },
+          "markup.list": { fg: colors.primary },
+          "markup.quote": { fg: colors.textMuted, italic: true },
+          "punctuation.special": { fg: colors.border },
+        },
+        renderer.nativeScene,
+      ),
+    [colors, renderer],
   );
 }
 
 /**
- * Shared renderNode override for code blocks — sets theme-aware fg color.
+ * Shared renderBlock override for code blocks — sets theme-aware fg color.
  * Without this, CodeRenderable defaults to white text (opentui default),
  * which is invisible on light backgrounds.
  */
-export function useMarkdownRenderNode() {
+export function useMarkdownRenderBlock() {
   const { colors } = useTheme();
   return useCallback(
     (
-      token: Token,
-      ctx: { defaultRender: () => Renderable | null },
+      block: MarkdownBlock,
+      ctx: RenderNodeContext,
     ): Renderable | undefined | null => {
-      if (token.type === "code") {
+      if (block.kind === "code") {
         const renderable = ctx.defaultRender();
         if (renderable) {
           (renderable as CodeRenderable).fg = colors.markdownCode;
@@ -98,7 +104,7 @@ function MarkdownViewer({
   const { colors } = useTheme();
   const scrollRef = useRef<ScrollBoxRenderable>(null);
   const syntaxStyle = useMarkdownSyntaxStyle();
-  const renderNode = useMarkdownRenderNode();
+  const renderBlock = useMarkdownRenderBlock();
   const separatorLine = "─".repeat(Math.max(0, width - 2));
 
   return (
@@ -162,8 +168,9 @@ function MarkdownViewer({
           <markdown
             content={content}
             syntaxStyle={syntaxStyle}
+            fg={colors.text}
             conceal={true}
-            renderNode={renderNode}
+            renderBlock={renderBlock}
           />
         )}
       </scrollbox>

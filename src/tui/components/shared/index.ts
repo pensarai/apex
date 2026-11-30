@@ -16,7 +16,7 @@ export {
 // Markdown utilities
 export { markdownToStyledText } from "./markdown";
 export {
-  useMarkdownRenderNode,
+  useMarkdownRenderBlock,
   useMarkdownSyntaxStyle,
 } from "./markdown-viewer";
 export { MessageRenderer } from "./message-renderer";

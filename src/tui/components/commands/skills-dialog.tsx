@@ -238,6 +238,7 @@ export default function SkillsDialog({
               <markdown
                 content={instrText}
                 syntaxStyle={syntaxStyle}
+                fg={colors.text}
                 conceal={true}
               />
             ) : (
