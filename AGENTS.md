@@ -10,11 +10,13 @@
 | Format     | `bun run format` (Biome on JS/TS/JSON/CSS, Prettier on Markdown/YAML)                                                                                                                                                                     |
 | Issues     | GitHub issues in `pensarai/apex` (see [CONTRIBUTING.md](./CONTRIBUTING.md)). PRs link one with `Fixes #N` only when they complete it.                                                                                                     |
 
-## Directory rules
+## Topic rules
 
-| File                                     | Read it when                              |
-| ---------------------------------------- | ----------------------------------------- |
-| [`src/tui/AGENTS.md`](src/tui/AGENTS.md) | Changing the terminal UI under `src/tui/` |
+Rules that apply only to one area live in a topic file under [`docs/agents/`](docs/agents/), not in this file and not in nested `AGENTS.md` files. Before you change an area below, open its topic file and follow it; no agent loads these files on its own. This file still applies everywhere.
+
+| Topic       | Paths and situations                                          | Topic file                                 |
+| ----------- | ------------------------------------------------------------- | ------------------------------------------ |
+| Terminal UI | `src/tui/`: dialogs, views, layout, colors, streaming display | [`docs/agents/tui.md`](docs/agents/tui.md) |
 
 ## Working in this repo
 

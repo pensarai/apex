@@ -1,6 +1,6 @@
-# AGENTS.md — `src/tui/`
+# Terminal UI
 
-Rules for the terminal UI. The root [`AGENTS.md`](../../AGENTS.md) still applies.
+Applies when you change anything under `src/tui/`: dialogs, views, routes, layout, colors, or rendering of streamed output. Indexed from the root [`AGENTS.md`](../../AGENTS.md), which still applies.
 
 ## UI/UX conventions
 
@@ -14,7 +14,7 @@ Rules for the terminal UI. The root [`AGENTS.md`](../../AGENTS.md) still applies
 
 **Terminal size resilience.** Layouts must degrade gracefully on small terminals. All text containers must set `overflow="hidden"`. Fixed-height elements (headers, footers, control bars) must use `flexShrink={0}`. Use terminal dimensions (`stdout.columns`, `stdout.rows`) to compute available space and hide non-essential decorative elements (animations, verbose help text) when space is tight. Never assume a minimum terminal size.
 
-**Theme-aware colors.** All color values must respect the current `ColorMode` (dark/light). Never hardcode RGBA values for a single theme. Use dual-palette maps keyed by `ColorMode` (see `components/shared/syntax-highlight.ts` for the pattern). This applies to syntax highlighting, status indicators, and any styled text output.
+**Theme-aware colors.** All color values must respect the current `ColorMode` (dark/light). Never hardcode RGBA values for a single theme. Use dual-palette maps keyed by `ColorMode` (see `syntax-highlight.ts` for the pattern). This applies to syntax highlighting, status indicators, and any styled text output.
 
 **Stable React keys.** Never include mutable content (message text, streaming output) in React `key` props. Use stable identifiers like `role + timestamp`, tool call IDs, or array indices. Content-derived keys cause unmount/remount on every frame during streaming, which resets scroll position and causes visual flicker.
 
