@@ -3,10 +3,6 @@ import type { AgentEventBus } from "../../../core/eventBus";
 import { attachWandbToEventBus } from "../../../core/integrations/wandb/upload";
 import type { SessionInfo } from "../../../core/session";
 
-// The dashboard awaits cleanup before returning to idle; W&B retries can take
-// minutes, so stop waiting and let the flush finish in the background.
-const CLEANUP_WAIT_MS = 5_000;
-
 type TraceEvent = {
   record: TraceRecord;
   subagentId?: string;
@@ -79,15 +75,9 @@ export class RunTraceSession {
     if (this.cleanup) {
       const fn = this.cleanup;
       this.cleanup = null;
-      const flush = fn().catch((e: unknown) =>
+      await fn().catch((e: unknown) =>
         console.error("[wandb] Flush failed:", e),
       );
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const stopWaiting = new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, CLEANUP_WAIT_MS);
-      });
-      await Promise.race([flush, stopWaiting]);
-      clearTimeout(timer);
     }
   }
 

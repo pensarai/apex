@@ -203,29 +203,4 @@ describe("RunTraceSession", () => {
     await trace.tryAttach(makeSession());
     await expect(trace.cleanupRun()).resolves.toBeUndefined();
   });
-
-  it("stops waiting for a stuck flush after five seconds", async () => {
-    vi.useFakeTimers();
-    try {
-      const bus = new AgentEventBus();
-      const trace = new RunTraceSession(bus, {
-        isCurrent: () => true,
-        recordTokenUsage: () => {},
-        attach: async () => () => new Promise<void>(() => {}),
-      });
-      await trace.tryAttach(makeSession());
-
-      let cleaned = false;
-      const done = trace.cleanupRun().then(() => {
-        cleaned = true;
-      });
-      await vi.advanceTimersByTimeAsync(4_999);
-      expect(cleaned).toBe(false);
-      await vi.advanceTimersByTimeAsync(1);
-      await done;
-      expect(cleaned).toBe(true);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
 });

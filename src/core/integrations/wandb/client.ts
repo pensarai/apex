@@ -144,7 +144,21 @@ export async function createWeaveTracer(config: WandbConfig): Promise<{
     },
     finish: async () => {
       try {
-        await weave.flush();
+        const getClient = (
+          weave as unknown as {
+            getGlobalClient?: () => Record<string, unknown> | null;
+          }
+        ).getGlobalClient;
+        if (!getClient) {
+          log.warn(
+            "getGlobalClient not found — flush skipped. Check weave SDK version.",
+          );
+          return;
+        }
+        const client = getClient();
+        if (client && typeof client.waitForBatchProcessing === "function") {
+          await (client.waitForBatchProcessing as () => Promise<void>)();
+        }
       } catch (e) {
         log.warn("Flush failed", { error: String(e) });
       }
