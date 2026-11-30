@@ -72,6 +72,16 @@ describe("SiemTriageAgent contracts", () => {
       {} as never,
       undefined,
     );
+    for (const whatBreaks of [undefined, "", "   "]) {
+      const submitted = {
+        ...validResult,
+        remediation: [{ ...validResult.remediation[0], whatBreaks }],
+      };
+      expect(SiemTriageResultSchema.safeParse(submitted).success).toBe(true);
+      expect(validate?.(submitted)).toContain(
+        "full investigation in this conversation",
+      );
+    }
     expect(validate?.(validResult)).toContain(
       "full investigation in this conversation",
     );
@@ -103,7 +113,7 @@ describe("SiemTriageAgent contracts", () => {
       "Distinguish observed dependencies from plausible risks",
     );
     expect(
-      SiemTriageResultSchema.safeParse({
+      SiemTriageResponseSchema.safeParse({
         ...validResult,
         remediation: [{ ...validResult.remediation[0], whatBreaks: "" }],
       }).success,

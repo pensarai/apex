@@ -39,7 +39,10 @@ afterEach(() => {
   observed.model = undefined;
 });
 
-function fixture(turns: Array<{ result: unknown } | "finish">) {
+function fixture(
+  turns: Array<{ result: unknown } | "finish">,
+  validateResponse?: (result: unknown) => string | undefined,
+) {
   let calls = 0;
   const model = new MockLanguageModelV3({
     doStream: async () => {
@@ -100,6 +103,7 @@ function fixture(turns: Array<{ result: unknown } | "finish">) {
     toolProtocol: "direct",
     activeTools: ["response"],
     responseSchema: z.object({ done: z.boolean() }),
+    validateResponse,
   });
   return { agent, calls: () => calls };
 }
@@ -110,6 +114,19 @@ describe("structured response through the SDK loop", () => {
     await expect(f.agent.consume()).resolves.toEqual({ done: true });
     await f.agent.drained;
     expect(f.calls()).toBe(2);
+  });
+
+  it("preserves semantic feedback when the run ends before a correction", async () => {
+    const f = fixture(
+      [{ result: { done: true } }, "finish"],
+      () => "Assess downstream impact using the investigation",
+    );
+    const failure = await f.agent.consume().catch((error: unknown) => error);
+    await f.agent.drained;
+    expect(failure).toMatchObject({
+      message: "Structured agent ended without a validated response",
+      cause: { message: "Assess downstream impact using the investigation" },
+    });
   });
 
   it("rejects a finished run without validated output and preserves the tool error", async () => {

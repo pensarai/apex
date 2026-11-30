@@ -48,7 +48,6 @@ export const SiemTriageRemediationSchema = z.object({
   rationale: z.string().min(1),
   whatBreaks: z
     .string()
-    .min(1)
     .describe(
       "Downstream impact, affected dependencies, evidence and uncertainty if this action is applied. Required for immediate actions.",
     )
