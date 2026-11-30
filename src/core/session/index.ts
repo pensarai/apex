@@ -4,7 +4,6 @@ import path from "node:path";
 import type { ModelMessage } from "ai";
 import z from "zod";
 import { generateRandomName, generateSessionName } from "../../util/name";
-import { lanceBudgetSchema } from "../agents/lanceBudget";
 import type { AIAuthConfig, AIModel } from "../ai";
 import { CredentialManager } from "../credentials";
 import * as Identifier from "../id/id";
@@ -95,9 +94,6 @@ const OperatorSettingsObject = z.object({
   initialMode: z.enum(["plan", "manual", "auto"]).default("manual"),
   requireApproval: z.boolean().default(true),
   enableSuggestions: z.boolean().default(true),
-  lanceMode: z.boolean().optional(),
-  lanceBudget: lanceBudgetSchema.optional(),
-  findingPolicy: z.enum(["native", "external"]).optional(),
 });
 
 export type OperatorSettings = z.infer<typeof OperatorSettingsObject>;
@@ -1034,7 +1030,6 @@ export async function updateOperatorSettings(
         initialMode: "manual",
         requireApproval: true,
         enableSuggestions: true,
-        findingPolicy: "native",
       };
     }
 
@@ -1049,17 +1044,6 @@ export async function updateOperatorSettings(
     if (settings.enableSuggestions !== undefined) {
       session.config.operatorSettings.enableSuggestions =
         settings.enableSuggestions;
-    }
-    if (settings.lanceBudget !== undefined) {
-      session.config.operatorSettings.lanceBudget = lanceBudgetSchema.parse(
-        settings.lanceBudget,
-      );
-    }
-    if (settings.lanceMode !== undefined) {
-      session.config.operatorSettings.lanceMode = settings.lanceMode;
-    }
-    if (settings.findingPolicy !== undefined) {
-      session.config.operatorSettings.findingPolicy = settings.findingPolicy;
     }
   });
 }

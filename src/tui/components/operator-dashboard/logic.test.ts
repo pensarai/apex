@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -12,11 +12,9 @@ import {
   filterOperatorAutocomplete,
   getOperatorResumeAction,
   resolveAbortAction,
-  resolveActiveFindingPolicy,
   resolveInputFocused,
   resolveKeyboardShortcut,
   resolveOperatorAgentMode,
-  resolveOperatorFindingPolicy,
   resolveSubmit,
   routeCommand,
   shouldHandleQueuedMessageKey,
@@ -33,11 +31,6 @@ const allOptions: AutocompleteOption[] = [
   { value: "/models", label: "/models", description: "Switch model" },
   { value: "/effort", label: "/effort", description: "Adjust model effort" },
   { value: "/skills", label: "/skills", description: "View skills" },
-  {
-    value: "/advanced",
-    label: "/advanced",
-    description: "Advanced settings",
-  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -45,13 +38,12 @@ const allOptions: AutocompleteOption[] = [
 // ---------------------------------------------------------------------------
 
 describe("filterOperatorAutocomplete", () => {
-  it("includes allowed commands (/models, /effort, /skills, /advanced)", () => {
+  it("includes allowed commands (/models, /effort, /skills)", () => {
     const result = filterOperatorAutocomplete(allOptions);
     const values = result.map((o) => o.value);
     expect(values).toContain("/models");
     expect(values).toContain("/effort");
     expect(values).toContain("/skills");
-    expect(values).toContain("/advanced");
   });
 
   it("excludes commands that are not in the allowed set", () => {
@@ -62,7 +54,7 @@ describe("filterOperatorAutocomplete", () => {
 
   it("returns only allowed commands", () => {
     const result = filterOperatorAutocomplete(allOptions);
-    expect(result).toHaveLength(6);
+    expect(result).toHaveLength(5);
   });
 
   it("preserves description on allowed commands", () => {
@@ -101,7 +93,19 @@ describe("getOperatorResumeAction", () => {
     );
   });
 
-  it("automatically resumes a replacement goal after the operator adopts the supported workflow", async () => {
+  it.each([
+    [
+      "Strike",
+      { mode: "operator", operatorSettings: { ...settings, strikeMode: true } },
+      false,
+    ],
+    [
+      "Lance",
+      { mode: "operator", operatorSettings: { ...settings, lanceMode: true } },
+      true,
+    ],
+    ["headless Lance", {}, true],
+  ] as const)("resumes new goals after adopting a saved %s session", async (_name, config, hasResult) => {
     const dir = mkdtempSync(join(tmpdir(), "operator-adopt-"));
     vi.stubEnv("PENSAR_DATA_DIR", dir);
     try {
@@ -111,121 +115,62 @@ describe("getOperatorResumeAction", () => {
         id,
         rootPath,
         time: { created: 0, updated: 0 },
-        config: {
-          mode: "operator",
-          operatorSettings: { ...settings, strikeMode: true },
-        },
+        config,
       });
+      if (hasResult) writeFileSync(join(rootPath, "lance-result.json"), "{}");
       expect(
         getOperatorResumeAction({ status: "active" }, await sessions.get(id)),
       ).toBe("retired-workflow");
       await sessions.adoptOperatorWorkflow(id);
       const reopened = await sessions.get(id);
-      expect(reopened.config?.operatorSettings).toEqual(settings);
+      expect(reopened.config?.mode).toBe("operator");
+      expect(reopened.config?.operatorSettings).not.toHaveProperty(
+        "strikeMode",
+      );
+      expect(reopened.config?.operatorSettings).not.toHaveProperty("lanceMode");
       expect(getOperatorResumeAction({ status: "active" }, reopened)).toBe(
         "continue-goal",
       );
+      if (hasResult)
+        expect(existsSync(join(rootPath, "lance-result.json"))).toBe(true);
     } finally {
       vi.unstubAllEnvs();
       rmSync(dir, { recursive: true, force: true });
     }
   });
 
-  it("requires operator input before resuming an active goal from Auto Strike", () => {
-    const legacySettings = { ...settings, strikeMode: true };
-    expect(
-      getOperatorResumeAction(
-        { status: "active" },
-        { ...session, config: { operatorSettings: legacySettings } },
-      ),
-    ).toBe("retired-workflow");
+  it.each([
+    { ...settings, strikeMode: true },
+    { ...settings, lanceMode: true },
+  ])("waits for input when restoring a retired workflow", (legacySettings) => {
+    const legacy = { ...session, config: { operatorSettings: legacySettings } };
+    expect(getOperatorResumeAction({ status: "active" }, legacy)).toBe(
+      "retired-workflow",
+    );
+    expect(getOperatorResumeAction(null, legacy)).toBe("retired-workflow");
+  });
+
+  it("recognizes a Lance result in sessions that predate the saved mode setting", () => {
+    const rootPath = mkdtempSync(join(tmpdir(), "operator-resume-"));
+    try {
+      writeFileSync(join(rootPath, "lance-result.json"), "{}");
+      expect(getOperatorResumeAction({ status: "active" }, { rootPath })).toBe(
+        "retired-workflow",
+      );
+    } finally {
+      rmSync(rootPath, { recursive: true, force: true });
+    }
   });
 });
 
 describe("resolveOperatorAgentMode", () => {
   it("uses the standard agent for manual and automatic sessions", () => {
-    expect(resolveOperatorAgentMode("manual", false)).toBe("default");
-    expect(resolveOperatorAgentMode("auto", false)).toBe("default");
+    expect(resolveOperatorAgentMode("manual")).toBe("default");
+    expect(resolveOperatorAgentMode("auto")).toBe("default");
   });
 
   it("uses the plan agent in plan mode", () => {
     expect(resolveOperatorAgentMode("plan")).toBe("plan");
-  });
-});
-
-describe("resolveOperatorFindingPolicy", () => {
-  it("defaults new sessions to Apex finding review", () => {
-    expect(
-      resolveOperatorFindingPolicy({ resuming: false, lanceMode: true }),
-    ).toBe("native");
-  });
-
-  it("uses the saved preference for new Lance sessions", () => {
-    expect(
-      resolveOperatorFindingPolicy({
-        resuming: false,
-        lanceMode: true,
-        persistedDefault: "external",
-      }),
-    ).toBe("external");
-  });
-
-  it("lets an explicit workflow override the saved preference", () => {
-    expect(
-      resolveOperatorFindingPolicy({
-        resuming: false,
-        lanceMode: true,
-        routeOverride: "native",
-        persistedDefault: "external",
-      }),
-    ).toBe("native");
-  });
-
-  it("restores the policy saved with a resumed Lance session", () => {
-    expect(
-      resolveOperatorFindingPolicy({
-        resuming: true,
-        lanceMode: true,
-        savedSessionValue: "external",
-        persistedDefault: "native",
-      }),
-    ).toBe("external");
-  });
-
-  it("keeps legacy resumed sessions native despite a newer global preference", () => {
-    expect(
-      resolveOperatorFindingPolicy({
-        resuming: true,
-        lanceMode: true,
-        persistedDefault: "external",
-      }),
-    ).toBe("native");
-  });
-
-  it("keeps standard sessions native despite external preferences or overrides", () => {
-    expect(
-      resolveOperatorFindingPolicy({
-        resuming: false,
-        lanceMode: false,
-        routeOverride: "external",
-        persistedDefault: "external",
-      }),
-    ).toBe("native");
-    expect(
-      resolveOperatorFindingPolicy({
-        resuming: true,
-        lanceMode: false,
-        savedSessionValue: "external",
-      }),
-    ).toBe("native");
-  });
-});
-
-describe("resolveActiveFindingPolicy", () => {
-  it("preserves the judge toggle in Lance", () => {
-    expect(resolveActiveFindingPolicy("lance", "external")).toBe("external");
-    expect(resolveActiveFindingPolicy("default", "external")).toBe("native");
-    expect(resolveActiveFindingPolicy("plan", "external")).toBe("native");
   });
 });
 
@@ -237,9 +182,9 @@ describe("shouldHandleQueuedMessageKey", () => {
   it("leaves queue navigation to the dashboard only when no dialog owns the keyboard", () => {
     expect(shouldHandleQueuedMessageKey("running", 2, "", false)).toBe(true);
     expect(shouldHandleQueuedMessageKey("running", 2, "", true)).toBe(false);
-    expect(
-      shouldHandleQueuedMessageKey("running", 2, " /advanced ", false),
-    ).toBe(false);
+    expect(shouldHandleQueuedMessageKey("running", 2, " /models ", false)).toBe(
+      false,
+    );
   });
 });
 
@@ -857,12 +802,4 @@ describe("resolveInputFocused", () => {
   it("returns true when waiting (input is active for redirects)", () => {
     expect(resolveInputFocused("waiting", 0, false, -1)).toBe(true);
   });
-});
-
-// ---------------------------------------------------------------------------
-
-it("keeps Lance independent of operator mode", () => {
-  expect(resolveOperatorAgentMode("manual", true)).toBe("lance");
-  expect(resolveOperatorAgentMode("auto", true)).toBe("lance");
-  expect(resolveOperatorAgentMode("plan", true)).toBe("lance");
 });

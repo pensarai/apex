@@ -8,14 +8,6 @@
 //    eliminate the split. The lint rule for module barriers exempts this.
 
 export type {
-  LanceMetrics,
-  LanceOptions,
-  ObjectiveCandidate,
-  ObjectiveVerification,
-} from "../agents/lance";
-export { LANCE_CONFIG, LANCE_DESCRIPTION } from "../agents/lance";
-export type { LanceBudget } from "../agents/lanceBudget";
-export type {
   FindingPolicy,
   OffensiveSecurityAgentInput,
 } from "../agents/offSecAgent";
@@ -202,7 +194,6 @@ export {
   listKnowledge,
   updateKnowledge,
 } from "./knowledge";
-export { type RunLanceInput, runLance } from "./lance";
 export { serveLocalRunWorker } from "./localWorker";
 export type {
   OffensiveSecurityAgentClientInput,

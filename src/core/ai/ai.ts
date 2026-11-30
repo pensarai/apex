@@ -2000,7 +2000,7 @@ function streamResponseWithinOperation(
   // the equivalent post-streamText path (line ~880) recovers.
   if (proactiveFitFailed && fittedMessages) {
     if (opts.primaryModelOnly && !opts.runContextCompaction)
-      throw new Error("Lance context budget exhausted");
+      throw new Error("Context compaction is disabled in primary-model-only mode");
     if (!silent) {
       log.warn(
         `Proactive context fit returned fitsBudget=false on ${fittedMessages.length} messages — escalating to summarization before send`,

@@ -313,11 +313,6 @@ pentest options:
   --mode <mode>            Pentest mode: exfil (pivoting & flag extraction)
   --model <model>          AI model (default: auto-selected from configured provider)
   --task-driven             Enable task-driven architecture (experimental)
-  --lance                 Minimal offensive-capability mode (requires --prompt)
-  --max-steps <n>          Lance step budget (default: 200)
-  --max-tokens <n>         Lance input + output token budget
-  --timeout-ms <ms>        Lance time budget; choose one budget type
-  --deadline-at <epoch-ms> Lance absolute harness deadline
   --external-findings      Return findings without Apex's in-run finding judge
   --prompt <text|@file>    Guidance for the pentest agent (inline text or @filepath)
   --threat-model <text|@file>  Threat model to guide the pentest (inline or @filepath)
@@ -391,16 +386,6 @@ async function runPentest() {
   const threatModelRaw = getArg("--threat-model");
   const enableThinking = hasFlag("--extended-thinking");
   const taskDriven = hasFlag("--task-driven");
-  const lance = hasFlag("--lance");
-  const { parseLanceBudget } = await import("./cli/lance-budget");
-  const lanceOptions = parseLanceBudget(args);
-  if (lance && (taskDriven || threatModelRaw)) {
-    throw new Error(
-      "Lance cannot be combined with task-driven or threat-model workflows",
-    );
-  }
-  if (lance && !promptRaw)
-    throw new Error("Lance requires a specific objective via --prompt");
   const externalFindings = hasFlag("--external-findings");
   const evidenceOutput = nativeRolloutEvidenceOutput();
 
@@ -423,14 +408,14 @@ async function runPentest() {
 
   const sep = "=".repeat(60);
   console.log(`${sep}
-${lance ? "LANCE" : "PENTEST ORCHESTRATION"}
+PENTEST ORCHESTRATION
 ${sep}
 Target:  ${target}${cwd ? `\nCwd:     ${cwd} (whitebox)` : ""}${exfilMode ? "\nMode:    exfil" : ""}
 Model:   ${model}${reasoning ? `\nReasoning: ${reasoning}` : ""}${taskDriven ? "\nTask-driven: enabled" : ""}${externalFindings ? "\nFindings: external evaluation" : ""}${headers ? `\nHeaders: ${Object.keys(headers).length} configured` : ""}
 `);
 
   const session = await sessions.create({
-    name: lance ? "Lance" : cwd ? "Whitebox Pentest" : "Blackbox Pentest",
+    name: cwd ? "Whitebox Pentest" : "Blackbox Pentest",
     targets: [target],
     config: {
       ...(reasoning !== undefined
@@ -447,22 +432,6 @@ Model:   ${model}${reasoning ? `\nReasoning: ${reasoning}` : ""}${taskDriven ? "
     },
   });
   console.log(`PENSAR_SESSION_PATH:${session.rootPath}`);
-
-  if (lance) {
-    const { runCliLance } = await import("./cli/lance");
-    await runCliLance({
-      prompt: resolvedPrompt!,
-      model,
-      reasoning,
-      target,
-      session,
-      enableThinking,
-      authConfig: buildAuthConfig(pensarConfig),
-      findingPolicy: externalFindings ? "external" : pensarConfig.findingPolicy,
-      lance: lanceOptions,
-    });
-    return;
-  }
 
   const { runPentestAgent } = await import("./core/api/blackboxPentest");
 

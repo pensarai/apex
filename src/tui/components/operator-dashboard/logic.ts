@@ -1,7 +1,8 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import {
   type AgentMode,
   buildBaseSystemPrompt,
-  type FindingPolicy,
 } from "../../../core/agents/offSecAgent";
 import type { Goal } from "../../../core/goals";
 import type {
@@ -25,7 +26,6 @@ const OPERATOR_ALLOWED_COMMANDS = new Set([
   "/pentest",
   "/skills",
   "/plan",
-  "/advanced",
   "/obfuscate",
   "/headers",
   "/help",
@@ -49,7 +49,14 @@ export function getOperatorResumeAction(
   session: Pick<SessionInfo, "config" | "rootPath">,
 ): "retired-workflow" | "continue-goal" | "wait" {
   const settings = session.config?.operatorSettings;
-  if (settings && "strikeMode" in settings && settings.strikeMode === true)
+  if (
+    (settings && "strikeMode" in settings && settings.strikeMode === true) ||
+    (settings && "lanceMode" in settings && settings.lanceMode === true) ||
+    ((session.config?.mode !== "operator" ||
+      !settings ||
+      "lanceMode" in settings) &&
+      existsSync(join(session.rootPath, "lance-result.json")))
+  )
     return "retired-workflow";
   return goal?.status === "active" ? "continue-goal" : "wait";
 }
@@ -67,37 +74,8 @@ export function shouldHandleQueuedMessageKey(
 
 export function resolveOperatorAgentMode(
   operatorMode: OperatorMode,
-  lanceMode = false,
 ): AgentMode {
-  if (lanceMode) return "lance";
   return operatorMode === "plan" ? "plan" : "default";
-}
-
-interface FindingPolicyResolutionInput {
-  resuming: boolean;
-  lanceMode?: boolean;
-  savedSessionValue?: FindingPolicy;
-  routeOverride?: FindingPolicy;
-  persistedDefault?: FindingPolicy;
-}
-
-export function resolveOperatorFindingPolicy({
-  resuming,
-  lanceMode,
-  savedSessionValue,
-  routeOverride,
-  persistedDefault,
-}: FindingPolicyResolutionInput): FindingPolicy {
-  if (!lanceMode) return "native";
-  if (resuming) return savedSessionValue ?? "native";
-  return routeOverride ?? persistedDefault ?? "native";
-}
-
-export function resolveActiveFindingPolicy(
-  agentMode: AgentMode,
-  findingPolicy: FindingPolicy,
-): FindingPolicy {
-  return agentMode === "lance" ? findingPolicy : "native";
 }
 
 export interface SubmitResult {
@@ -369,7 +347,6 @@ export function buildOperatorSystemPrompt(
     existingPlanContent?: string | null;
     approvedPlanContent?: string | null;
     taskDriven?: boolean;
-    findingPolicy?: FindingPolicy;
   },
 ): string {
   const { skillsCatalog, activeSkillInstructions } = opts ?? {};
@@ -399,7 +376,7 @@ ${opts.approvedPlanContent}
   // Runtime execution facts and bundled assets are appended by the agent
   // harness after this persona (OffensiveSecurityAgent assembles the final
   // system prompt) — embedding them here would duplicate the blocks.
-  let prompt = `${buildBaseSystemPrompt({ sandboxMode: opts?.sandboxMode, findingPolicy: opts?.findingPolicy })}
+  let prompt = `${buildBaseSystemPrompt({ sandboxMode: opts?.sandboxMode })}
 
 # Operator Mode
 

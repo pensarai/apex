@@ -106,7 +106,6 @@ export type SubagentSpec =
   | {
       type: "finding-judge";
       judgeInput: FindingJudgeInput;
-      waitForDrain?: boolean;
       target?: string;
     };
 
@@ -597,7 +596,6 @@ const runJudgeChild: SubagentRunner<"finding-judge"> = async (spec, ctx) => {
   return {
     run: () =>
       judgeFinding(spec.judgeInput, {
-        waitForDrain: spec.waitForDrain,
         ...getModelSettings(ctx),
         session: ctx.session,
         abortSignal: ctx.abortSignal,
