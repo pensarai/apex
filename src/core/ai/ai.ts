@@ -865,8 +865,6 @@ function combineUsage(
         b.outputTokenDetails?.reasoningTokens,
       ),
     },
-    reasoningTokens: sum(a.reasoningTokens, b.reasoningTokens),
-    cachedInputTokens: sum(a.cachedInputTokens, b.cachedInputTokens),
   };
 }
 

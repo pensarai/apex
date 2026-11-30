@@ -2353,6 +2353,7 @@ describe("background vulnerability validation", () => {
     return (await documentVulnerability(ctx).execute!(input, {
       toolCallId: "verdict-call",
       messages: [],
+      context: {},
     })) as {
       jobId: string;
       status: string;
@@ -2381,7 +2382,7 @@ describe("background vulnerability validation", () => {
     await vi.waitFor(() => expect(mockedJudgeFinding).toHaveBeenCalledOnce());
     const foreground = await executeCommand(ctx).execute!(
       { command: "printf independent-work", toolCallDescription: "foreground" },
-      { toolCallId: "other", messages: [] },
+      { context: {}, toolCallId: "other", messages: [] },
     );
     expect(foreground).toMatchObject({
       stdout: "independent-work",
@@ -2739,14 +2740,14 @@ describe("background vulnerability validation", () => {
     mockedJudgeFinding.mockResolvedValue(verdict);
     const sync = await documentVulnerability(context()).execute!(
       { ...makeDocumentInput(), background: false },
-      { toolCallId: "sync", messages: [] },
+      { context: {}, toolCallId: "sync", messages: [] },
     );
     expect(sync).toMatchObject({ judgeRejected: true });
     expect(jobs.hasPending).toBe(false);
     const unsupported = await documentVulnerability(makeToolContext(rootPath))
       .execute!(
       { ...makeDocumentInput(), background: true },
-      { toolCallId: "unsupported", messages: [] },
+      { context: {}, toolCallId: "unsupported", messages: [] },
     );
     expect(unsupported).toMatchObject({
       success: false,
