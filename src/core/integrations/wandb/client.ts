@@ -41,6 +41,8 @@ export function resolveConfig(
 // Weave client initialization (single project per process)
 // ---------------------------------------------------------------------------
 
+export const FLUSH_TIMEOUT_MS = 5_000;
+
 let weaveReady: Promise<typeof import("weave") | null> | null = null;
 let cachedConfigKey: string | null = null;
 
@@ -143,10 +145,20 @@ export async function createWeaveTracer(config: WandbConfig): Promise<{
       });
     },
     finish: async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        await weave.flush();
+        // weave retries rate-limited batches for minutes; callers await this.
+        const timedOut = new Promise<"timeout">((resolve) => {
+          timer = setTimeout(() => resolve("timeout"), FLUSH_TIMEOUT_MS);
+          timer.unref?.();
+        });
+        if ((await Promise.race([weave.flush(), timedOut])) === "timeout") {
+          log.warn(`Weave flush still pending after ${FLUSH_TIMEOUT_MS}ms`);
+        }
       } catch (e) {
         log.warn("Flush failed", { error: String(e) });
+      } finally {
+        clearTimeout(timer);
       }
     },
   };
