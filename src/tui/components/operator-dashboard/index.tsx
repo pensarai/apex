@@ -118,8 +118,8 @@ import { QuestionsForm } from "../chat/questions-form";
 import { collectScreenshotPaths, ScreenshotModal } from "../screenshot-modal";
 import { deriveApprovedActionLabel, isToolMessage } from "../shared";
 import {
-  recoverAbortedTranscript,
   readPreservedConversation,
+  recoverAbortedTranscript,
   rewriteToolResultOutput,
 } from "./conversation";
 import {
