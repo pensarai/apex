@@ -332,6 +332,11 @@ const SessionConfigObject = z.object({
    * orchestrated path is more thorough but spends a full agent run per objective.
    */
   disableSubagents: z.boolean().optional(),
+  /**
+   * Opt-out for hosts that read findings and command results from tool results:
+   * every command and finding validation runs inline instead of as a background job.
+   */
+  disableBackgroundJobs: z.boolean().optional(),
   /** Local filesystem path for prompt-injection payload library */
   promptInjectionLibrarySource: z.string().optional(),
 });

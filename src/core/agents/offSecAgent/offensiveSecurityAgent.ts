@@ -668,6 +668,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       !input.backends &&
       !input.contextRecorder &&
       !input.toolExecutionRecorder &&
+      !input.session.config?.disableBackgroundJobs &&
       input.mode !== "lance"
     ) {
       this.backgroundJobs = new BackgroundJobs((state) => {

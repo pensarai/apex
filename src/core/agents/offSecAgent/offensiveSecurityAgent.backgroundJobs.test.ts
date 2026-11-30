@@ -73,7 +73,10 @@ function command(id: string, command: string, background = false) {
     true,
   );
 }
-function makeAgent(extra: Partial<OffensiveSecurityAgentInput<void>> = {}) {
+function makeAgent(
+  extra: Partial<OffensiveSecurityAgentInput<void>> = {},
+  config?: { disableBackgroundJobs?: boolean },
+) {
   const rootPath = mkdtempSync(join(tmpdir(), "apex-background-agent-"));
   roots.push(rootPath);
   for (const dir of ["pocs", "findings", "logs"])
@@ -92,6 +95,7 @@ function makeAgent(extra: Partial<OffensiveSecurityAgentInput<void>> = {}) {
       findingsPath: join(rootPath, "findings"),
       logsPath: join(rootPath, "logs"),
       scratchpadPath: rootPath,
+      ...(config ? { config } : {}),
     },
     ...extra,
   } as OffensiveSecurityAgentInput<void>);
@@ -137,6 +141,25 @@ describe("managed command agent lifecycle", () => {
     expect(messages).toContain("Background command completed");
     expect(messages).toContain("foreground-finished");
     expect(messages).toContain("Scan result received.");
+  });
+
+  it("runs a requested background command inline when the session opts out", async () => {
+    let calls = 0;
+    state.model = new MockLanguageModelV3({
+      doStream: async ({ prompt }) => {
+        calls++;
+        if (calls === 1) return command("slow", "printf inline-finished", true);
+        expect(JSON.stringify(prompt)).toContain("inline-finished");
+        return textResponse("Done.");
+      },
+    });
+    const bus = new AgentEventBus();
+    const updates: BackgroundJobState[] = [];
+    bus.on("background-job", (job) => updates.push(job));
+    const agent = makeAgent({ eventBus: bus }, { disableBackgroundJobs: true });
+    await agent.consume();
+    expect(calls).toBe(2);
+    expect(updates).toEqual([]);
   });
 
   it("retains a completion injected between tool steps in later model context", async () => {
