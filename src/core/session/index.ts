@@ -95,7 +95,6 @@ const OperatorSettingsObject = z.object({
   initialMode: z.enum(["plan", "manual", "auto"]).default("manual"),
   requireApproval: z.boolean().default(true),
   enableSuggestions: z.boolean().default(true),
-  /** Run the top-level operator as a focused solo researcher without orchestration tools. */
   lanceMode: z.boolean().optional(),
   lanceBudget: lanceBudgetSchema.optional(),
   findingPolicy: z.enum(["native", "external"]).optional(),

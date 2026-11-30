@@ -182,8 +182,9 @@ function applyEnvFallbacks(parsedConfig: Partial<Config>): Config {
   };
 }
 
-function parseStoredConfig(raw: string): Partial<Config> {
-  const config = JSON.parse(raw);
+function stripRetiredSettings(
+  config: Partial<Config> & { strikeMode?: unknown },
+) {
   delete config.strikeMode;
   return config;
 }
@@ -197,7 +198,7 @@ export async function get(): Promise<Config> {
     .catch(() => false);
   if (!exists) await init();
   const parsedConfig = exists
-    ? parseStoredConfig(await fs.readFile(file, "utf8"))
+    ? stripRetiredSettings(JSON.parse(await fs.readFile(file, "utf8")))
     : DEFAULT_CONFIG;
   const loaded = applyEnvFallbacks(parsedConfig);
   if (loaded.hoonifyAPIKey?.trim()) {
@@ -239,9 +240,9 @@ export async function update(config: Partial<Config>) {
     .then(() => true)
     .catch(() => false);
   const currentConfig = exists
-    ? parseStoredConfig(await fs.readFile(file, "utf8"))
+    ? JSON.parse(await fs.readFile(file, "utf8"))
     : DEFAULT_CONFIG;
-  const newConfig = { ...currentConfig, ...config };
+  const newConfig = stripRetiredSettings({ ...currentConfig, ...config });
   delete newConfig.ollama;
   delete newConfig.hoonifyModels;
   delete newConfig.hoonifyCatalogError;

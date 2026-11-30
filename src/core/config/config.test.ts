@@ -216,7 +216,8 @@ it("drops retired operator settings on load and the next save", async () => {
   const file = path.join(dir, "config.json");
   writeFileSync(file, JSON.stringify({ strikeMode: true, theme: "light" }));
   expect(await get()).not.toHaveProperty("strikeMode");
-  await update({ responsibleUseAccepted: true });
+  const legacyPatch = { strikeMode: true, responsibleUseAccepted: true };
+  await update(legacyPatch);
   expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({
     theme: "light",
     responsibleUseAccepted: true,

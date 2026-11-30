@@ -8,6 +8,7 @@ import type {
   OperatorMode,
   OperatorSessionState,
 } from "../../../core/operator";
+import type { SessionInfo } from "../../../core/session";
 import type { AutocompleteOption } from "../shared";
 
 // ---------------------------------------------------------------------------
@@ -42,6 +43,16 @@ export function filterOperatorAutocomplete(
 // ---------------------------------------------------------------------------
 
 export type DashboardStatus = "idle" | "running" | "waiting" | "done";
+
+export function getOperatorResumeAction(
+  goal: Pick<Goal, "status"> | null,
+  session: Pick<SessionInfo, "config" | "rootPath">,
+): "retired-workflow" | "continue-goal" | "wait" {
+  const settings = session.config?.operatorSettings;
+  if (settings && "strikeMode" in settings && settings.strikeMode === true)
+    return "retired-workflow";
+  return goal?.status === "active" ? "continue-goal" : "wait";
+}
 
 export function shouldHandleQueuedMessageKey(
   status: DashboardStatus,

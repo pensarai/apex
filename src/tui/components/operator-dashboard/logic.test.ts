@@ -5,6 +5,7 @@ import {
   buildOperatorSystemPrompt,
   type DashboardStatus,
   filterOperatorAutocomplete,
+  getOperatorResumeAction,
   resolveAbortAction,
   resolveActiveFindingPolicy,
   resolveInputFocused,
@@ -73,6 +74,38 @@ describe("filterOperatorAutocomplete", () => {
 // ---------------------------------------------------------------------------
 // Operator agent mode
 // ---------------------------------------------------------------------------
+
+describe("getOperatorResumeAction", () => {
+  const settings = {
+    initialMode: "auto" as const,
+    requireApproval: false,
+    enableSuggestions: true,
+  };
+  const session = {
+    rootPath: "/session",
+    config: { operatorSettings: settings },
+  };
+
+  it("resumes only an active goal on a supported workflow", () => {
+    expect(getOperatorResumeAction({ status: "active" }, session)).toBe(
+      "continue-goal",
+    );
+    expect(getOperatorResumeAction(null, session)).toBe("wait");
+    expect(getOperatorResumeAction({ status: "complete" }, session)).toBe(
+      "wait",
+    );
+  });
+
+  it("requires operator input before resuming an active goal from Auto Strike", () => {
+    const legacySettings = { ...settings, strikeMode: true };
+    expect(
+      getOperatorResumeAction(
+        { status: "active" },
+        { ...session, config: { operatorSettings: legacySettings } },
+      ),
+    ).toBe("retired-workflow");
+  });
+});
 
 describe("resolveOperatorAgentMode", () => {
   it("uses the standard agent for manual and automatic sessions", () => {

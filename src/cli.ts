@@ -16,7 +16,10 @@ import { type AIModel, buildAuthConfig } from "./core/ai";
 import { setCurrentCommand } from "./core/api/clientIdentity";
 import { resolveCliLogLevel } from "./core/cli/logLevelArgs";
 import { resolveExplicitCliModel } from "./core/cli/model";
-import { resolvePentestMode } from "./core/cli/pentestMode";
+import {
+  assertSupportedPentestOptions,
+  resolvePentestMode,
+} from "./core/cli/pentestMode";
 import { parseTuiArgs } from "./core/cli/tuiArgs";
 import { AgentEventBus } from "./core/eventBus";
 import { getCurrentVersion, upgrade } from "./core/installation";
@@ -380,8 +383,7 @@ async function runPentest() {
   const { sessions } = await import("./core/session");
   const { config: appConfig } = await import("./core/config");
 
-  if (hasFlag("--fast-strike"))
-    throw new Error("--fast-strike has been removed");
+  assertSupportedPentestOptions(args);
   const target = getArgRequired("--target");
   const cwd = getArg("--cwd");
   const mode = getArg("--mode");

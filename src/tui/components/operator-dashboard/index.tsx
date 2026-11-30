@@ -130,6 +130,7 @@ import {
   buildOperatorSystemPrompt,
   type DashboardStatus,
   filterOperatorAutocomplete,
+  getOperatorResumeAction,
   goalStatusLine,
   resolveAbortAction,
   resolveActiveFindingPolicy,
@@ -505,7 +506,8 @@ export default function OperatorDashboard({
           const s = await sessions.get(sessionId);
           setSession(s);
           goalRef.current = readGoalFile(s.rootPath);
-          resumeGoalRef.current = goalRef.current?.status === "active";
+          const resumeAction = getOperatorResumeAction(goalRef.current, s);
+          resumeGoalRef.current = resumeAction === "continue-goal";
           setLanceBudget(
             s.config?.operatorSettings?.lanceBudget ?? DEFAULT_LANCE_BUDGET,
           );
@@ -606,6 +608,17 @@ export default function OperatorDashboard({
             );
             setOperatorState(initialState);
             approvalGateRef.current.updateConfig({ requireApproval });
+          }
+          if (resumeAction === "retired-workflow") {
+            setMessages((prev) => [
+              ...prev,
+              {
+                role: "system",
+                content:
+                  "This session used a retired workflow. Check the operator mode before sending a message to continue.",
+                createdAt: new Date(),
+              },
+            ]);
           }
         } else {
           // New session — just set up operator config; the agent creates the
