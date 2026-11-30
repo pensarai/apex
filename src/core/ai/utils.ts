@@ -807,6 +807,9 @@ async function summarizeConversation(
 
   if (
     opts._compactionTrigger === "proactive" &&
+    (!opts.preserveHistory ||
+      !resumeMessages ||
+      opts._proactiveSummaryMayFit !== false) &&
     estimateMessageTokens(resumedHistory) >=
       estimateMessageTokens(messages) * 0.8
   ) {

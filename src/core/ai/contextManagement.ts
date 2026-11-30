@@ -660,8 +660,11 @@ export function splitResumeTail(
   messages: ModelMessage[],
 ): ReturnType<typeof splitPendingApprovals> & { latestUser?: ModelMessage } {
   const split = splitPendingApprovals(messages);
-  if (split.pinned.some((message) => message.role === "user")) return split;
-  const latestUser = split.head.findLast((message) => message.role === "user");
+  const isUserRequest = (message: ModelMessage) =>
+    message.role === "user" &&
+    message.providerOptions?.apex?.backgroundNotification !== true;
+  if (split.pinned.some(isUserRequest)) return split;
+  const latestUser = split.head.findLast(isUserRequest);
   return latestUser ? { ...split, latestUser } : split;
 }
 

@@ -119,6 +119,7 @@ import { collectScreenshotPaths, ScreenshotModal } from "../screenshot-modal";
 import { deriveApprovedActionLabel, isToolMessage } from "../shared";
 import {
   recoverAbortedTranscript,
+  readPreservedConversation,
   rewriteToolResultOutput,
 } from "./conversation";
 import {
@@ -1021,10 +1022,19 @@ export default function OperatorDashboard({
         );
       };
 
+      let completedResearchStep = false;
       const onStepFinish = (event: {
+        response?: { id?: string };
         contextWindow?: number;
         usage?: { inputTokens?: number; outputTokens?: number };
       }) => {
+        if (
+          event.response &&
+          event.response.id !== "summarization" &&
+          event.response.id !== "tool-repair"
+        ) {
+          completedResearchStep = true;
+        }
         recordRootStepUsage(event);
       };
 
@@ -1072,6 +1082,10 @@ export default function OperatorDashboard({
           ...(activeGoal ? [UPDATE_GOAL_TOOL_NAME] : []),
         ] as string[],
         mode: agentMode,
+        harness:
+          defaultV2Mode && agentMode === "plan"
+            ? ("general" as const)
+            : undefined,
         findingPolicy: activeFindingPolicy,
         authConfig: buildAuthConfig(config.data),
         approvalGate: approvalGateRef.current,
@@ -1240,17 +1254,19 @@ export default function OperatorDashboard({
         if (gen !== generationRef.current) return;
         displayEvents.finish();
         if ((e as Error).name !== "AbortError") {
-          // Roll back the eagerly-appended user message so the conversation
-          // state stays clean.  Without this, a schema validation failure
-          // (e.g. from the AI SDK) leaves the user message in place and
-          // subsequent retries stack consecutive user messages, permanently
-          // breaking the session.
-          conversationRef.current = prevMessages;
+          // Accepted v2 steps are already durable. A rejected first request can
+          // roll back the optimistic user message before the next submission.
+          const keepCheckpoint = defaultV2Mode && completedResearchStep;
+          conversationRef.current =
+            keepCheckpoint && sessionRef.current
+              ? (readPreservedConversation(sessionRef.current.rootPath) ??
+                nextMessages)
+              : prevMessages;
           // Clear pending-questions state so the finally block doesn't set
           // status to "waiting" over a rolled-back conversation.
           pendingToolCallIdRef.current = null;
           setPendingQuestions(null);
-          if (sessionRef.current) {
+          if (!keepCheckpoint && sessionRef.current) {
             try {
               const mp = join(sessionRef.current.rootPath, "messages.json");
               writeFileSync(mp, JSON.stringify(prevMessages, null, 2));

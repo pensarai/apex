@@ -249,6 +249,60 @@ const user: ModelMessage = { role: "user", content: "go" };
 describe("preserved model history", () => {
   const extra = { harness: "general", preserveHistory: true };
 
+  it("accepts a fitting required summary even when the verbatim request occupies most of the budget", async () => {
+    const t = setup();
+    const request: ModelMessage = {
+      role: "user",
+      content: "scope ".repeat(4300),
+    };
+    await t.drive(
+      t.model({ main: ["ok"] }),
+      [{ role: "assistant", content: "notes ".repeat(700) }, request],
+      { contextLength: SMALL, extra },
+    );
+    expect(t.summaryRequests).toHaveLength(1);
+    expect(t.prepared[0]).toEqual([
+      { role: "user", content: compactedHistoryNotice("sum") },
+      request,
+    ]);
+    expect(t.mainRequests).toHaveLength(1);
+  });
+
+  it("recovers the prepared input when a provider rejects the step after a tool call", async () => {
+    const t = setup();
+    const request: ModelMessage = {
+      role: "user",
+      content: "Compare only the two parsers.",
+    };
+    await t.drive(
+      t.model({ main: [readStep("completed-read"), "context-error", "ok"] }),
+      [user, { role: "assistant", content: "earlier evidence" }, request],
+      { extra },
+    );
+    expect(t.summaryRequests).toHaveLength(1);
+    const summarized = JSON.stringify(t.summaryRequests[0].prompt);
+    expect(summarized).toContain("earlier evidence");
+    expect(summarized).toContain("completed-read");
+    expect(t.prepared.at(-1)?.at(-1)).toEqual(request);
+    expect(t.executed).toEqual(["read"]);
+  });
+
+  it("replays the user's request when a background completion is the newest message", async () => {
+    const t = setup();
+    const notice: ModelMessage = {
+      role: "user",
+      content: "Asynchronous tool output",
+      providerOptions: { apex: { backgroundNotification: true } },
+    };
+    await t.drive(t.model({ main: ["context-error", "ok"] }), [user, notice], {
+      extra,
+    });
+    expect(JSON.stringify(t.summaryRequests[0].prompt)).toContain(
+      "Asynchronous tool output",
+    );
+    expect(t.prepared.at(-1)?.at(-1)).toEqual(user);
+  });
+
   it("replays the same reasoning and tool-result prefix through ordinary tool rounds", async () => {
     const t = setup();
     await t.drive(
