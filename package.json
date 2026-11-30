@@ -343,7 +343,7 @@
   "module": "src/tui/index.tsx",
   "name": "@pensar/apex",
   "optionalDependencies": {
-    "weave": "0.12.1"
+    "weave": "0.16.11"
   },
   "overrides": {
     "body-parser": "2.4.0",
