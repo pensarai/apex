@@ -168,13 +168,7 @@ function applyEnvFallbacks(parsedConfig: Partial<Config>): Config {
 }
 
 function stripRetiredSettings(
-  config: Partial<Config> &
-    Partial<
-      Record<
-        "strikeMode" | "lanceMode" | "lanceBudget" | "findingPolicy",
-        unknown
-      >
-    >,
+  config: Partial<Config> & Record<string, unknown>,
 ) {
   delete config.strikeMode;
   delete config.lanceMode;
