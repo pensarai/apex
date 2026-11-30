@@ -132,6 +132,7 @@ import {
   resolveInputFocused,
   resolveKeyboardShortcut,
   resolveOperatorAgentMode,
+  resolveOperatorDefaultV2Mode,
   resolveSubmit,
   routeCommand,
   shouldHandleQueuedMessageKey,
@@ -225,7 +226,12 @@ export default function OperatorDashboard({
   const herdr = useHerdr();
   const { enabled: obfuscateEnabled } = useObfuscation();
   const [defaultV2Mode, setDefaultV2Mode] = useState(
-    !sessionId && !initialConfig?.taskDriven && (initialConfig?.defaultV2Mode ?? config.data.defaultV2Mode ?? false),
+    resolveOperatorDefaultV2Mode({
+      resuming: !!sessionId,
+      routeOverride: initialConfig?.defaultV2Mode,
+      persistedDefault: config.data.defaultV2Mode,
+      taskDriven: initialConfig?.taskDriven,
+    }),
   );
   const [findingPolicy, setFindingPolicy] = useState<FindingPolicy>(
     defaultV2Mode ? initialConfig?.findingPolicy ?? config.data.findingPolicy ?? "native" : "native",
@@ -477,7 +483,7 @@ export default function OperatorDashboard({
             resumeAction === "retired-workflow" ? s.id : null;
           setSessionCwd(s.rootPath);
           const settings = s.config?.operatorSettings;
-          setDefaultV2Mode(settings?.defaultV2Mode === true && !s.config?.taskDriven && resumeAction !== "retired-workflow");
+          setDefaultV2Mode(resumeAction !== "retired-workflow" && resolveOperatorDefaultV2Mode({ resuming: true, savedSessionValue: settings?.defaultV2Mode, taskDriven: s.config?.taskDriven }));
           setFindingPolicy(resumeAction === "retired-workflow" ? "native" : settings?.findingPolicy ?? "native");
           const hasState = sessions.hasOperatorState(s);
           if (hasState) {

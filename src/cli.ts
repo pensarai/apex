@@ -833,12 +833,15 @@ async function runUpgrade() {
 // ---------------------------------------------------------------------------
 
 const tuiRequested = args.length === 0 || command === "--resume";
+const operatorRequested =
+  hasFlag("-p") ||
+  command === "--prompt" ||
+  (command === "--default-v2" && hasFlag("--prompt"));
 const headlessHerdr =
   !tuiRequested &&
   process.stdin.isTTY &&
   process.stdout.isTTY &&
-  (hasFlag("-p") ||
-    command === "--prompt" ||
+  (operatorRequested ||
     command === "pentest" ||
     command === "targeted-pentest" ||
     command === "threat-model")
@@ -891,11 +894,7 @@ try {
       const { startTui } = await import("./tui/index.tsx");
       await startTui(options);
     }
-  } else if (
-    hasFlag("-p") ||
-    command === "--prompt" ||
-    (command === "--default-v2" && hasFlag("--prompt"))
-  ) {
+  } else if (operatorRequested) {
     await runOperator();
   } else if (
     command === "version" ||
