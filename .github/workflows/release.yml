@@ -52,7 +52,7 @@ jobs:
       # A release never restores a cache another run could have written.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: latest
+          bun-version: 1.4.5
           no-cache: true
 
       - name: Install dependencies
@@ -171,7 +171,7 @@ jobs:
       # A release never restores a cache another run could have written.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: latest
+          bun-version: 1.4.5
           no-cache: true
 
       - name: Install dependencies
