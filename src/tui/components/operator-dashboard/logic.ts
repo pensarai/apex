@@ -80,6 +80,18 @@ export function resolveOperatorAgentMode(
   return defaultV2Mode ? "default-v2" : "default";
 }
 
+export function resolveOperatorDefaultV2Mode(input: {
+  resuming: boolean;
+  savedSessionValue?: boolean;
+  routeOverride?: boolean;
+  persistedDefault?: boolean;
+  taskDriven?: boolean;
+}): boolean {
+  if (input.taskDriven) return false;
+  if (input.resuming) return input.savedSessionValue ?? false;
+  return input.routeOverride ?? input.persistedDefault ?? false;
+}
+
 export interface SubmitResult {
   action: "run" | "blocked" | "empty";
   prompt?: string;

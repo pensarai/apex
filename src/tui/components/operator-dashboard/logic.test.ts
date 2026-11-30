@@ -15,6 +15,7 @@ import {
   resolveInputFocused,
   resolveKeyboardShortcut,
   resolveOperatorAgentMode,
+  resolveOperatorDefaultV2Mode,
   resolveSubmit,
   routeCommand,
   shouldHandleQueuedMessageKey,
@@ -830,4 +831,24 @@ it("selects v2 for operator runs and keeps read-only planning", () => {
   expect(resolveOperatorAgentMode("manual", true)).toBe("default-v2");
   expect(resolveOperatorAgentMode("auto", true)).toBe("default-v2");
   expect(resolveOperatorAgentMode("plan", true)).toBe("plan");
+});
+
+it("restores the saved v2 harness and honors an explicit task-driven workflow", () => {
+  expect(
+    resolveOperatorDefaultV2Mode({
+      resuming: true,
+      savedSessionValue: true,
+      persistedDefault: false,
+    }),
+  ).toBe(true);
+  expect(
+    resolveOperatorDefaultV2Mode({ resuming: true, persistedDefault: true }),
+  ).toBe(false);
+  expect(
+    resolveOperatorDefaultV2Mode({
+      resuming: false,
+      persistedDefault: true,
+      taskDriven: true,
+    }),
+  ).toBe(false);
 });
