@@ -8,7 +8,7 @@
 # build, plus bun + git so the smoke orchestrator can clone & install apex and
 # run its REAL MCP browser code inside the sandbox.
 
-FROM oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d AS bun
+FROM oven/bun:1.4.5@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18 AS bun
 
 FROM node:22.23.5-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
 
@@ -25,7 +25,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libavcodec59 \
     && rm -rf /var/lib/apt/lists/*
 
-# Bun, the same release as console's (packageManager), copied from the
+# Bun, the same release as CI's (setup-bun), copied from the
 # digest-pinned official image above.
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 RUN ln -s bun /usr/local/bin/bunx && bun --version

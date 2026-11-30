@@ -1,4 +1,4 @@
-FROM oven/bun:1.4.4@sha256:1d22548f177f4ff38e0c15baa3c2c46c6c2060ba2d1bc573bb4720b407548f1d AS bun
+FROM oven/bun:1.4.5@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18 AS bun
 
 FROM node:22.23.5-slim@sha256:e9f565d32859f0cbfb52125eafe8be39390f24dac302dc3cdf566e8ba3ab21ee AS node
 
@@ -39,7 +39,7 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
     ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack && \
     node --version && npm --version && corepack --version
 
-# bun system-wide (required for @pensar/apex), the same release as console's,
+# bun system-wide (required for @pensar/apex), the same release as CI's (setup-bun),
 # from the digest-pinned official image. BUN_INSTALL puts global installs in
 # /usr/local so the non-root user can run them.
 ENV BUN_INSTALL="/usr/local"
