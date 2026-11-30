@@ -37,7 +37,7 @@ COPY --from=node /usr/local/LICENSE /usr/local/share/doc/node/LICENSE
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm && \
     ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx && \
     ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack && \
-    node --version && npm --version
+    node --version && npm --version && corepack --version
 
 # bun system-wide (required for @pensar/apex), the same release as console's,
 # from the digest-pinned official image. BUN_INSTALL puts global installs in
