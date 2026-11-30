@@ -8,7 +8,7 @@ const weave = vi.hoisted(() => ({
 }));
 vi.mock("weave", () => weave);
 
-import { createWeaveTracer, FLUSH_TIMEOUT_MS } from "./client";
+import { createWeaveTracer } from "./client";
 
 describe("createWeaveTracer", () => {
   it("flushes pending weave calls on finish", async () => {
@@ -24,26 +24,26 @@ describe("createWeaveTracer", () => {
     expect(weave.flush).toHaveBeenCalledOnce();
   });
 
-  it("stops waiting for a flush that is still retrying", async () => {
-    vi.useFakeTimers();
-    try {
-      weave.flush.mockReturnValueOnce(new Promise<void>(() => {}));
-      const tracer = await createWeaveTracer({
-        apiKey: "key",
-        entity: "entity",
-        project: "project",
-      });
-      let finished = false;
-      const done = tracer?.finish().then(() => {
-        finished = true;
-      });
-      await vi.advanceTimersByTimeAsync(FLUSH_TIMEOUT_MS - 1);
-      expect(finished).toBe(false);
-      await vi.advanceTimersByTimeAsync(1);
-      await done;
-      expect(finished).toBe(true);
-    } finally {
-      vi.useRealTimers();
-    }
+  it("waits for the whole flush, however long weave retries", async () => {
+    let release = () => {};
+    weave.flush.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+    );
+    const tracer = await createWeaveTracer({
+      apiKey: "key",
+      entity: "entity",
+      project: "project",
+    });
+    let finished = false;
+    const done = tracer?.finish().then(() => {
+      finished = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(finished).toBe(false);
+    release();
+    await done;
+    expect(finished).toBe(true);
   });
 });
