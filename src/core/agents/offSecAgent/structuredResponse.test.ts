@@ -116,6 +116,18 @@ describe("structured response through the SDK loop", () => {
     expect(f.calls()).toBe(2);
   });
 
+  it("reports the latest semantic rejection after an earlier schema failure", async () => {
+    const f = fixture(
+      [{ result: {} }, { result: { done: true } }, "finish"],
+      () => "Assess downstream impact using the investigation",
+    );
+    const failure = await f.agent.consume().catch((error: unknown) => error);
+    await f.agent.drained;
+    expect(failure).toMatchObject({
+      cause: { message: "Assess downstream impact using the investigation" },
+    });
+  });
+
   it("preserves semantic feedback when the run ends before a correction", async () => {
     const f = fixture(
       [{ result: { done: true } }, "finish"],

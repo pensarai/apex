@@ -1303,8 +1303,10 @@ export class OffensiveSecurityAgent<TResult = void> {
           if (
             chunk.type === "tool-error" &&
             chunk.toolName === RESPONSE_TOOL_NAME
-          )
+          ) {
             responseError = chunk.error;
+            this.responseValidationError = undefined;
+          }
           if (
             chunk.type === "tool-result" &&
             chunk.toolName === REPORT_ERROR_TOOL_NAME &&
@@ -1359,7 +1361,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       ) {
         throw Object.assign(
           new Error("Structured agent ended without a validated response", {
-            cause: responseError ?? this.responseValidationError,
+            cause: this.responseValidationError ?? responseError,
           }),
           { sessionId: this.busSessionId },
         );
