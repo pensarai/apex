@@ -1060,7 +1060,9 @@ export class OffensiveSecurityAgent<TResult = void> {
         prompt: input.prompt,
         system: baseWithFacts + workspaceSection,
         harness: input.mode === "default-v2" ? "general" : input.harness,
-        preserveHistory: input.mode === "default-v2",
+        preserveHistory:
+          input.mode === "default-v2" ||
+          (input.mode === "plan" && input.harness === "general"),
         model: input.model,
         messages: input.messages,
         tools,
