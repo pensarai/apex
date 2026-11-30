@@ -12,6 +12,7 @@ import type { RunContextRecorder } from "./runContext";
 
 interface ResearchState {
   version: 1;
+  lastSubmissionId?: string;
   messages: ModelMessage[];
   system?: string;
   currentSystem?: string;
@@ -39,6 +40,7 @@ export class ResearchContext implements RunContextRecorder {
       prompt: string;
       messages?: ModelMessage[];
       newMessages?: ModelMessage[];
+      submissionId?: string;
       recorder?: RunContextRecorder;
     },
   ) {
@@ -71,7 +73,11 @@ export class ResearchContext implements RunContextRecorder {
       this.state.messages = structuredClone(bootstrap);
     let additions: ModelMessage[];
     if (input.newMessages !== undefined) {
-      additions = input.newMessages;
+      additions =
+        input.submissionId && stored?.lastSubmissionId === input.submissionId
+          ? []
+          : input.newMessages;
+      this.state.lastSubmissionId = input.submissionId;
     } else if (stored && input.messages) {
       const history = this.state.messages;
       if (
