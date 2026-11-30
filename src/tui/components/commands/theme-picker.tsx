@@ -6,12 +6,14 @@
  * Escape reverts to the previous theme.
  */
 
+import type { ScrollBoxRenderable } from "@opentui/core";
 import { useKeyboard } from "@opentui/react";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { config } from "../../../core/config";
 import { Dialog } from "../../context/dialog";
 import { useDimensions } from "../../context/dimensions";
 import { useTheme } from "../../theme";
+import { scrollToChild } from "../../utils/scroll";
 import DialogLayout from "../dialog-layout";
 
 interface ThemePickerProps {
@@ -103,25 +105,13 @@ export default function ThemePicker({ onClose }: ThemePickerProps) {
     }
   });
 
-  const panelWidth = Math.min(50, dimensions.width - 4);
-  const panelHeight = Math.min(
-    availableThemes.length + 6,
-    dimensions.height - 4,
-  );
+  const scrollRef = useRef<ScrollBoxRenderable>(null);
+  useEffect(() => {
+    const themeName = availableThemes[selectedIndex];
+    if (themeName) scrollToChild(scrollRef.current, `theme-${themeName}`);
+  }, [availableThemes, selectedIndex]);
 
-  // Calculate visible window for scrolling
-  const listHeight = panelHeight - 5; // header + footer + borders
-  const scrollOffset = Math.max(
-    0,
-    Math.min(
-      selectedIndex - Math.floor(listHeight / 2),
-      availableThemes.length - listHeight,
-    ),
-  );
-  const visibleThemes = availableThemes.slice(
-    scrollOffset,
-    scrollOffset + listHeight,
-  );
+  const panelWidth = Math.min(50, dimensions.width - 4);
 
   return (
     <Dialog size="large" onClose={handleClose}>
@@ -147,14 +137,36 @@ export default function ThemePicker({ onClose }: ThemePickerProps) {
         </box>
 
         {/* Theme List */}
-        <box flexDirection="column" flexGrow={1} overflow="hidden">
-          {visibleThemes.map((themeName) => {
-            const actualIndex = availableThemes.indexOf(themeName);
-            const isSelected = actualIndex === selectedIndex;
+        <scrollbox
+          ref={scrollRef}
+          style={{
+            rootOptions: {
+              flexShrink: 1,
+              width: "100%",
+              overflow: "hidden",
+              maxHeight: availableThemes.length,
+            },
+            contentOptions: { flexDirection: "column" },
+            scrollbarOptions: {
+              trackOptions: {
+                foregroundColor: colors.textMuted,
+                backgroundColor: colors.backgroundElement,
+              },
+            },
+          }}
+          stickyScroll={false}
+        >
+          {availableThemes.map((themeName, index) => {
+            const isSelected = index === selectedIndex;
             const isCurrent = themeName === originalThemeRef.current;
 
             return (
-              <box key={themeName} flexDirection="row" flexShrink={0}>
+              <box
+                key={themeName}
+                id={`theme-${themeName}`}
+                flexDirection="row"
+                flexShrink={0}
+              >
                 <text fg={isSelected ? colors.primary : colors.textMuted}>
                   {isSelected ? "❯ " : "  "}
                 </text>
@@ -165,7 +177,7 @@ export default function ThemePicker({ onClose }: ThemePickerProps) {
               </box>
             );
           })}
-        </box>
+        </scrollbox>
 
         {/* Separator */}
         <box width="100%" height={1}>
