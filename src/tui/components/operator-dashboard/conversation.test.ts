@@ -11,6 +11,7 @@ import type { ModelMessage } from "ai";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { DisplayMessage } from "../agent-display";
 import {
+  readPreservedConversation,
   recoverAbortedConversation,
   recoverAbortedTranscript,
   rewriteToolResultOutput,
@@ -288,6 +289,33 @@ describe("recoverAbortedTranscript", () => {
   function writeDisk(value: unknown): void {
     writeFileSync(messagesPath(), JSON.stringify(value, null, 2), "utf-8");
   }
+
+  it("reloads a completed tool step after failure without changing its checkpoint", () => {
+    const messages = [
+      { role: "user", content: "Investigate the parser" },
+      {
+        role: "assistant",
+        content: [
+          { type: "tool-call", toolCallId: "c1", toolName: "read", input: {} },
+        ],
+      },
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "c1",
+            toolName: "read",
+            output: { type: "text", value: "parser evidence" },
+          },
+        ],
+      },
+    ];
+    expect(readPreservedConversation(rootPath)).toBeUndefined();
+    writeDisk(messages);
+    expect(readPreservedConversation(rootPath)).toEqual(messages);
+    expect(readDisk()).toEqual(messages);
+  });
 
   it("preserves v2 history when an interrupted turn is reloaded", () => {
     const conversation: ModelMessage[] = Array.from({ length: 80 }, (_, i) => ({

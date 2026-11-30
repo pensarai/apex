@@ -1471,7 +1471,13 @@ function wrapStreamWithErrorHandler(
                   error instanceof InStreamCompactionRequired
                     ? error.fitted.messages
                     : messagesContainer.current;
-                if (!(error instanceof InStreamCompactionRequired)) {
+                if (
+                  opts.preserveHistory &&
+                  !(error instanceof InStreamCompactionRequired)
+                ) {
+                  currentMessages =
+                    messagesContainer.completed ?? messagesContainer.current;
+                } else if (!(error instanceof InStreamCompactionRequired)) {
                   try {
                     const response = await originalStream.response;
                     if (response.messages && response.messages.length > 0) {
@@ -2903,8 +2909,9 @@ function streamResponseWithinOperation(
             system: effectiveSystem ?? null,
           });
         }
-        // Update the container with the latest messages
+        // The prepared input now includes completed output and newly delivered messages.
         messagesContainer.current = stepMessages;
+        messagesContainer.completed = undefined;
         preparedInputEstimateTokens =
           estimateMessageTokens(stepMessages) +
           estimatedOverheadTokens +

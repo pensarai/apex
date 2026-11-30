@@ -123,6 +123,25 @@ export function rewriteToolResultOutput(
 // Abort transcript recovery operation
 // ---------------------------------------------------------------------------
 
+/** Reload an accepted turn after failure without modifying its durable checkpoint. */
+export function readPreservedConversation(
+  rootPath: string,
+): ModelMessage[] | undefined {
+  try {
+    const raw = JSON.parse(
+      readFileSync(join(rootPath, "messages.json"), "utf-8"),
+    );
+    if (Array.isArray(raw) && raw.length > 0) {
+      return prepareConversationMessages(raw, {
+        preserveHistory: true,
+        resume: true,
+      });
+    }
+  } catch {
+    // The caller still has its in-memory input if no checkpoint can be read.
+  }
+}
+
 export interface RecoverAbortedTranscriptInput {
   preserveHistory?: boolean;
   /** Session root — `messages.json` is read from and written here. */
@@ -137,7 +156,7 @@ export interface RecoverAbortedTranscriptInput {
 
 /**
  * The abort-path transcript operation: read the persisted messages, reload the
- * resumable window into a normalized conversation, recover the aborted turn
+ * full preserved history or the normalized legacy window, recover the aborted turn
  * via {@link recoverAbortedConversation}, and persist the corrected transcript
  * when recovery produced one. Best-effort throughout — read and write failures
  * keep whatever conversation is already available.

@@ -10,7 +10,7 @@ describe("preserved conversation history", () => {
         content: "Investigate request boundaries; do not scan other hosts.",
       },
       ...Array.from(
-        { length: 80 },
+        { length: 240 },
         (_, i): ModelMessage => ({
           role: i % 2 === 0 ? "assistant" : "user",
           content: `turn ${i}`,
