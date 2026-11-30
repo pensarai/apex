@@ -67,6 +67,27 @@ describe("SiemTriageAgent contracts", () => {
       }).success,
     ).toBe(true);
   });
+  it("returns missing-impact feedback to the investigating agent instead of schema repair", () => {
+    const validate = siemTriageDefinition.validateResponse?.(
+      {} as never,
+      undefined,
+    );
+    expect(validate?.(validResult)).toContain(
+      "full investigation in this conversation",
+    );
+    expect(
+      validate?.({
+        ...validResult,
+        remediation: [
+          {
+            ...validResult.remediation[0],
+            whatBreaks: "Sessions end; automation has not been verified.",
+          },
+        ],
+      }),
+    ).toBeUndefined();
+  });
+
   it("preserves downstream impact and asks for evidence and uncertainty", () => {
     const impact =
       "Active sessions end. Automation dependencies have not been verified.";

@@ -304,7 +304,11 @@ export const siemTriageDefinition = defineAgent<
       Boolean(opts.logSearch),
       Boolean(opts.awsInvestigation),
     ),
-  responseSchema: () => SiemTriageResponseSchema,
+  responseSchema: () => SiemTriageResultSchema,
+  validateResponse: () => (result) =>
+    SiemTriageResponseSchema.safeParse(result).success
+      ? undefined
+      : "Every immediate action needs a nonblank whatBreaks assessment. Use the full investigation in this conversation to assess downstream impact and uncertainty, then resubmit the response. Do not invent dependencies or change the runbook to avoid assessing it.",
   stopWhen: () => stepCountIs(MAX_STEPS),
   extraTools: (opts) =>
     opts.logSearch || opts.awsInvestigation
