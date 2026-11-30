@@ -25,11 +25,7 @@ import {
   startCallbackListener,
   stopCallbackListener,
 } from "./callbackListener";
-import {
-  ALL_TOOL_NAMES,
-  FAST_STRIKE_EXCLUDED_TOOL_NAMES,
-  PLAN_MODE_TOOL_NAMES,
-} from "./index";
+import { ALL_TOOL_NAMES, PLAN_MODE_TOOL_NAMES } from "./index";
 import type { ToolContext } from "./types";
 
 const CALLBACK_TOOLS = [
@@ -165,10 +161,9 @@ afterEach(async () => {
 });
 
 describe("callback helper tool selection", () => {
-  it("registers the helper surface: fast-strike available, plan mode and exclusions without", () => {
+  it("registers callback helpers outside plan mode", () => {
     for (const name of CALLBACK_TOOLS) {
       expect(ALL_TOOL_NAMES).toContain(name);
-      expect(FAST_STRIKE_EXCLUDED_TOOL_NAMES).not.toContain(name);
       expect(PLAN_MODE_TOOL_NAMES).not.toContain(name);
     }
   });

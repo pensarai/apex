@@ -69,8 +69,6 @@ export type Route =
         requireApproval?: boolean;
         target?: string;
         operatorMode?: import("../../core/operator").OperatorMode;
-        /** Overrides the persisted Strike Mode preference for this new session. */
-        strikeMode?: boolean;
         lanceMode?: boolean;
         lanceBudget?: LanceBudget;
         findingPolicy?: import("../../core/agents/offSecAgent").FindingPolicy;

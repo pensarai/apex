@@ -70,8 +70,6 @@ import {
   createResponseTool,
   createToolsForNames,
   EMAIL_TOOL_NAMES_ACTIVE,
-  FAST_STRIKE_EXCLUDED_TOOL_NAMES,
-  listToolRegistryNames,
   PerCommandShell,
   PLAN_MODE_TOOL_NAMES,
   PlaywrightMcpSession,
@@ -86,11 +84,12 @@ import {
 } from "./tools";
 import type { ToolContext } from "./tools/types";
 import { StepTraceWriter } from "./trace";
-import type {
-  AgentMode,
-  CreateAgentInput,
-  OffensiveSecurityAgentInput,
-  StreamIdFactory,
+import {
+  type AgentMode,
+  AgentModeSchema,
+  type CreateAgentInput,
+  type OffensiveSecurityAgentInput,
+  type StreamIdFactory,
 } from "./types";
 
 function isGenericAbortError(error: unknown): boolean {
@@ -452,6 +451,7 @@ export class OffensiveSecurityAgent<TResult = void> {
   ): Promise<OffensiveSecurityAgent<TResult>> {
     let session = input.session;
     if (!session) {
+      AgentModeSchema.parse(input.mode ?? "default");
       session = await createSession({
         ...(input.mode === "lance" ? { name: "Lance" } : {}),
         targets: input.target ? [input.target] : [],
@@ -488,6 +488,7 @@ export class OffensiveSecurityAgent<TResult = void> {
   private lanceModel?: string;
 
   constructor(input: OffensiveSecurityAgentInput<TResult>) {
+    this.agentMode = AgentModeSchema.parse(input.mode ?? "default");
     this.usesOllama = input.model.startsWith("ollama:");
     if (this.usesOllama && input.authConfig?.ollama) {
       // Loading updates this run's metadata, never the picker or another run.
@@ -559,7 +560,6 @@ export class OffensiveSecurityAgent<TResult = void> {
     this._session = input.session;
     this.subagentId = input.subagentId;
     this.subagentName = input.subagentName;
-    this.agentMode = input.mode ?? "default";
     this.requiresResponse = Boolean(input.responseSchema);
     this.abortSignal = input.abortSignal;
     this.streamIdFactory = input.streamIdFactory;
@@ -748,9 +748,6 @@ export class OffensiveSecurityAgent<TResult = void> {
     };
 
     // -- Effective tool selection (names only — factories run below) ---------
-    // Resolved BEFORE construction so inactive factories never run. Fast
-    // strike enumerates the live registry (conditional availability plus
-    // any extra tools) exactly as Object.keys on the merged map did.
     const hasEmail =
       (input.session.config?.emailIntegration?.inboxes?.length ?? 0) > 0;
     const hasSmtp = !!input.session.config?.smtpConfig;
@@ -772,29 +769,6 @@ export class OffensiveSecurityAgent<TResult = void> {
     } else if (input.mode === "plan") {
       const planSet = new Set<string>(PLAN_MODE_TOOL_NAMES);
       activeTools = activeTools.filter((t) => planSet.has(t));
-    } else if (input.mode === "fast-strike") {
-      const excluded = new Set<string>(FAST_STRIKE_EXCLUDED_TOOL_NAMES);
-      // Mirror Object.keys({...builtins, ...extras}): an own extra replaces
-      // the builtin's value but keeps its insertion position; new extras
-      // append. Object.keys already yields own enumerable keys only.
-      const mergedNames = input.extraTools
-        ? Object.keys({
-            ...Object.fromEntries(
-              listToolRegistryNames(toolCtx).map((n) => [n, null]),
-            ),
-            ...input.extraTools,
-          })
-        : listToolRegistryNames(toolCtx);
-      activeTools = mergedNames.filter((t) => {
-        if (excluded.has(t)) return false;
-        return passesEmailSmsGates(t);
-      });
-      // Baseline enumerated Object.keys(tools) AFTER response injection, so
-      // fast-strike + responseSchema activates the injected response tool
-      // even when the input list omits it. Default mode stays caller-explicit.
-      if (input.responseSchema && !activeTools.includes(RESPONSE_TOOL_NAME)) {
-        activeTools = [...activeTools, RESPONSE_TOOL_NAME];
-      }
     }
 
     if (input.findingPolicy === "external") {
@@ -1549,11 +1523,7 @@ export class OffensiveSecurityAgent<TResult = void> {
           if (!isSubagent) registerActiveRootSpan(span);
           // Root-level input/output for trace previews — ONLY under full
           // payload capture (sensitive: objectives can name internal hosts).
-          // Fast Strike uses a synthetic subagent id for UI routing but is the
-          // primary run in that workflow.
-          const recordRootIO =
-            (!isSubagent || this.agentMode === "fast-strike") &&
-            shouldRecordAiPayloads();
+          const recordRootIO = !isSubagent && shouldRecordAiPayloads();
           if (recordRootIO && this.userPrompt) {
             span.setAttribute("gen_ai.prompt", this.userPrompt);
           }

@@ -96,7 +96,6 @@ const OperatorSettingsObject = z.object({
   requireApproval: z.boolean().default(true),
   enableSuggestions: z.boolean().default(true),
   /** Run the top-level operator as a focused solo researcher without orchestration tools. */
-  strikeMode: z.boolean().optional(),
   lanceMode: z.boolean().optional(),
   lanceBudget: lanceBudgetSchema.optional(),
   findingPolicy: z.enum(["native", "external"]).optional(),
@@ -1025,7 +1024,6 @@ export async function updateOperatorSettings(
         initialMode: "manual",
         requireApproval: true,
         enableSuggestions: true,
-        strikeMode: false,
         findingPolicy: "native",
       };
     }
@@ -1049,9 +1047,6 @@ export async function updateOperatorSettings(
     }
     if (settings.lanceMode !== undefined) {
       session.config.operatorSettings.lanceMode = settings.lanceMode;
-    }
-    if (settings.strikeMode !== undefined) {
-      session.config.operatorSettings.strikeMode = settings.strikeMode;
     }
     if (settings.findingPolicy !== undefined) {
       session.config.operatorSettings.findingPolicy = settings.findingPolicy;

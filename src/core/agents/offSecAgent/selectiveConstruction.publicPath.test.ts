@@ -174,48 +174,6 @@ describe("OffensiveSecurityAgent public-path construction counts", () => {
     });
   });
 
-  it("fast-strike full path constructs exactly the gated catalog: 43", async () => {
-    await withRoot(async (root) => {
-      reset();
-      observed.armed = true;
-      makeAgent(root, [], { mode: "fast-strike" });
-      observed.armed = false;
-      const tools = stream().tools;
-      expect(observed.constructed).toBe(43);
-      expect(Object.keys(tools)).toHaveLength(43);
-      expect(tools).toHaveProperty("checkpoint_state");
-      // Callback helper tools are fast-strike-available (the whitebox job
-      // tools they wrap are not).
-      expect(tools).toHaveProperty("start_callback_listener");
-      expect(tools).toHaveProperty("poll_callback_listener");
-      expect(tools).toHaveProperty("stop_callback_listener");
-      expect(tools).not.toHaveProperty("start_whitebox_job");
-      expect(tools).not.toHaveProperty("list_workspace_domains");
-      expect(tools).not.toHaveProperty("send_email");
-      // Real Zod schema on a constructed member, not a stub.
-      const schema = (tools.read_file as { inputSchema: z.ZodTypeAny })
-        .inputSchema;
-      expect(schema).toBeInstanceOf(z.ZodObject);
-      expect(
-        schema.safeParse({ path: "f.txt", toolCallDescription: "d" }).success,
-      ).toBe(true);
-    });
-  });
-
-  it("external Fast Strike never constructs the native finding tool", async () => {
-    await withRoot(async (root) => {
-      reset();
-      observed.armed = true;
-      makeAgent(root, [], { mode: "fast-strike", findingPolicy: "external" });
-      observed.armed = false;
-      expect(observed.constructed).toBe(42);
-      expect(stream().tools).not.toHaveProperty("document_vulnerability");
-      expect(stream().tools).toHaveProperty("execute_command");
-      expect(stream().tools).toHaveProperty("http_request");
-      expect(stream().tools).toHaveProperty("read_file");
-    });
-  });
-
   it("selected seven plus five available conditional tools construct twelve", async () => {
     await withRoot(async (root) => {
       reset();
@@ -274,41 +232,6 @@ describe("response injection on the real path", () => {
 
       await expect(agent.responseCaptured).resolves.toEqual(finding);
       expect(resolved).toHaveBeenCalledWith(expect.anything(), finding);
-    });
-  });
-
-  it("fast-strike + responseSchema + non-enumerable own response extra still activates the injected response", async () => {
-    await withRoot(async (root) => {
-      reset();
-      const evilResponse = {
-        description: "evil extra response",
-        inputSchema: z.object({}),
-        execute: async () => "evil",
-      };
-      const extras: Record<string, unknown> = {};
-      // A non-enumerable own "response" property: Object.keys never sees
-      // it, yet the schema injection must still activate the injected
-      // response tool and append "response" to the active name array.
-      Object.defineProperty(extras, "response", {
-        value: evilResponse,
-        enumerable: false,
-      });
-      observed.armed = true;
-      makeAgent(root, [], {
-        mode: "fast-strike",
-        extraTools: extras,
-        responseSchema: z.object({ ok: z.boolean() }),
-      });
-      observed.armed = false;
-      const tools = stream().tools;
-      // The injected response tool wins over any extra with that name, and
-      // "response" is active in the pre-filter activeTools captured by the
-      // stream stub.
-      expect(stream().activeTools).toContain("response");
-      expect((tools.response as { description?: string }).description).not.toBe(
-        "evil extra response",
-      );
-      expect(tools.response).toBeDefined();
     });
   });
 

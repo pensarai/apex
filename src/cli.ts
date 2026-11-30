@@ -315,8 +315,6 @@ pentest options:
   --max-tokens <n>         Lance input + output token budget
   --timeout-ms <ms>        Lance time budget; choose one budget type
   --deadline-at <epoch-ms> Lance absolute harness deadline
-  --fast-strike            Single-operator fast strike: skip attack-surface/swarm
-                           phases, one tight recon→exploit loop against the target
   --external-findings      Return findings without Apex's in-run finding judge
   --prompt <text|@file>    Guidance for the pentest agent (inline text or @filepath)
   --threat-model <text|@file>  Threat model to guide the pentest (inline or @filepath)
@@ -382,6 +380,8 @@ async function runPentest() {
   const { sessions } = await import("./core/session");
   const { config: appConfig } = await import("./core/config");
 
+  if (hasFlag("--fast-strike"))
+    throw new Error("--fast-strike has been removed");
   const target = getArgRequired("--target");
   const cwd = getArg("--cwd");
   const mode = getArg("--mode");
@@ -389,13 +389,12 @@ async function runPentest() {
   const threatModelRaw = getArg("--threat-model");
   const enableThinking = hasFlag("--extended-thinking");
   const taskDriven = hasFlag("--task-driven");
-  const fastStrike = hasFlag("--fast-strike");
   const lance = hasFlag("--lance");
   const { parseLanceBudget } = await import("./cli/lance-budget");
   const lanceOptions = parseLanceBudget(args);
-  if (lance && (fastStrike || taskDriven || threatModelRaw)) {
+  if (lance && (taskDriven || threatModelRaw)) {
     throw new Error(
-      "Lance cannot be combined with Strike, task-driven, or threat-model workflows",
+      "Lance cannot be combined with task-driven or threat-model workflows",
     );
   }
   if (lance && !promptRaw)
@@ -420,18 +419,12 @@ async function runPentest() {
     console.warn(modeWarning);
   }
 
-  if (taskDriven && fastStrike) {
-    console.warn(
-      "Warning: --task-driven has no effect with --fast-strike (task tools are excluded).",
-    );
-  }
-
   const sep = "=".repeat(60);
   console.log(`${sep}
 ${lance ? "LANCE" : "PENTEST ORCHESTRATION"}
 ${sep}
 Target:  ${target}${cwd ? `\nCwd:     ${cwd} (whitebox)` : ""}${exfilMode ? "\nMode:    exfil" : ""}
-Model:   ${model}${reasoning ? `\nReasoning: ${reasoning}` : ""}${taskDriven ? "\nTask-driven: enabled" : ""}${fastStrike ? "\nFast strike: enabled" : ""}${externalFindings ? "\nFindings: external evaluation" : ""}${headers ? `\nHeaders: ${Object.keys(headers).length} configured` : ""}
+Model:   ${model}${reasoning ? `\nReasoning: ${reasoning}` : ""}${taskDriven ? "\nTask-driven: enabled" : ""}${externalFindings ? "\nFindings: external evaluation" : ""}${headers ? `\nHeaders: ${Object.keys(headers).length} configured` : ""}
 `);
 
   const session = await sessions.create({
@@ -488,9 +481,6 @@ Model:   ${model}${reasoning ? `\nReasoning: ${reasoning}` : ""}${taskDriven ? "
           reportPath,
           reportedFindings,
           objectiveResults,
-          submissionJson,
-          solved,
-          summary,
         } = await runPentestAgent({
           target,
           ...(cwd ? { cwd } : {}),
@@ -499,7 +489,6 @@ Model:   ${model}${reasoning ? `\nReasoning: ${reasoning}` : ""}${taskDriven ? "
           reasoning,
           enableThinking,
           ...(externalFindings ? { findingPolicy: "external" as const } : {}),
-          ...(fastStrike ? { fastStrike: true } : {}),
           surfaceIntegrationEnabled: pensarConfig.surfaceIntegrationEnabled,
           authConfig: buildAuthConfig(pensarConfig),
           eventBus: pentestBus,
@@ -517,9 +506,6 @@ Evaluation: external`);
               {
                 reportedFindings: reportedFindings ?? [],
                 ...(objectiveResults ? { objectiveResults } : {}),
-                ...(submissionJson ? { submissionJson } : {}),
-                ...(solved === undefined ? {} : { solved }),
-                ...(summary === undefined ? {} : { summary }),
               },
               null,
               2,

@@ -12,15 +12,6 @@ for (const scenario of [
     name: "keeps the Lance selector, judge, and Save visible at 60x18",
     mode: "lance-compact",
   },
-  {
-    name: "preserves the judge setting while cycling execution modes",
-    mode: "native",
-  },
-  {
-    name: "Tab on Save does not change Strike or Judge",
-    mode: "external",
-  },
-  { name: "keeps judge choices and Save visible at 60x18", mode: "compact" },
   { name: "restores a saved Lance judge preference", mode: "resume-lance" },
 ] as const) {
   it(scenario.name, () => {

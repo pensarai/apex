@@ -216,7 +216,7 @@ function withConcurrencyLimit(
  * {@link inProcessSeams}. Console (or any durable host) overrides members to
  * swap in DBOS-backed child workflows, DB-backed registries, deterministic
  * ids, browser reattach-by-lease, and persistence hooks, without the
- * workflows (`pentest.ts` / `whiteboxAttackSurface.ts` / `fastStrike.ts`)
+ * workflows (`pentest.ts` / `whiteboxAttackSurface.ts`)
  * changing.
  */
 export interface WorkflowSeams {
