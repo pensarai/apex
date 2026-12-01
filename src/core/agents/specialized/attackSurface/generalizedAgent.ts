@@ -5,7 +5,10 @@ import { AgentRuntime } from "../../agentRuntime";
 import { defineAgent } from "../../defineAgent";
 import type { SpecializedAgentInput } from "../../offSecAgent";
 import { describeDocumentedTopology } from "../../offSecAgent/tools/documentTopology";
-import type { TopologyChangeSet } from "../../offSecAgent/tools/topologyRecords";
+import {
+  type TopologyChangeSet,
+  writeClientArtifacts,
+} from "../../offSecAgent/tools/topologyRecords";
 import {
   buildCredentialsBlock,
   buildGeneralizedAttackSurfacePrompt,
@@ -18,6 +21,17 @@ import {
   loadAttackSurfaceResults,
   type PentestTarget,
 } from "./types";
+
+/** A built client app the host placed in the session workspace before the run. */
+export interface ClientArtifact {
+  /** Stable id; the client component's artifact reference carries it. */
+  id: string;
+  /** Display name, e.g. the app's store name. */
+  name: string;
+  platform: "android" | "ios";
+  /** Location of the APK or IPA inside the session workspace. */
+  path: string;
+}
 
 export interface GeneralizedAttackSurfaceAgentInput
   extends SpecializedAgentInput {
@@ -35,6 +49,8 @@ export interface GeneralizedAttackSurfaceAgentInput
    * documented, so this pass continues instead of starting over.
    */
   continuation?: string;
+  /** Client binaries to map alongside the origins and repositories. */
+  clientArtifacts?: ClientArtifact[];
   /** Re-map from an earlier run's map instead of from scratch. */
   update?: ReconUpdate;
   /** Set by {@link runGeneralizedReconToReport}: the update section of the prompt. */
@@ -75,6 +91,14 @@ export const generalizedAttackSurfaceDefinition = defineAgent<
     if (!existsSync(subagentFolder)) {
       mkdirSync(subagentFolder, { recursive: true });
     }
+    writeClientArtifacts(
+      opts.session.rootPath,
+      (opts.clientArtifacts ?? []).map(({ id, name, platform }) => ({
+        id,
+        name,
+        platform,
+      })),
+    );
     return { target: opts.target, subagentFolder };
   },
   system: () => GENERALIZED_ATTACK_SURFACE_SYSTEM_PROMPT,
@@ -102,6 +126,7 @@ export const generalizedAttackSurfaceDefinition = defineAgent<
         )?.formatForPrompt(),
         opts.session.config?.authenticationInstructions,
       ),
+      opts.clientArtifacts,
     ),
   resolveResult: (opts) => {
     const resultsPath = join(
@@ -152,7 +177,11 @@ export async function runGeneralizedReconToReport(
   const root = input.session.rootPath;
   let first = input;
   if (input.update) {
-    const start = startUpdate(input.update, root);
+    const start = startUpdate(
+      input.update,
+      root,
+      !!input.clientArtifacts?.length,
+    );
     if (start.skip)
       return {
         results: null,

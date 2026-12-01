@@ -26,6 +26,7 @@ import {
   readRecordFiles,
   resolveTopology,
   seedFromBaseline,
+  writeClientArtifacts,
   writeRecord,
   writeRecordFiles,
 } from "./topologyRecords";
@@ -886,12 +887,82 @@ describe("record schemas", () => {
       expect(controlRecordSchema.safeParse(c).success).toBe(true);
   });
 
+  it("takes an artifact reference on a client component", () => {
+    const ref = (platform: string) =>
+      componentRecordSchema.shape.artifact.safeParse({
+        id: "art_1",
+        platform,
+      }).success;
+    expect(ref("android")).toBe(true);
+    expect(ref("windows")).toBe(false);
+  });
+
   it("reject an unknown evidence source", () => {
     expect(
       componentRecordSchema.safeParse({
         evidence: [{ source: "guess", detail: "x" }],
       }).success,
     ).toBe(false);
+  });
+});
+
+describe("client artifact references", () => {
+  const input = (id: string) => ({
+    ...app("Shop iOS"),
+    kind: "client",
+    artifact: { id },
+  });
+
+  it("accepts only the ids of this run's client artifacts", async () => {
+    const ctx = makeCtx();
+    await baseline(ctx);
+    writeClientArtifacts(ctx.session.rootPath, [
+      { id: "art_1", name: "Shop", platform: "ios" },
+    ]);
+    const schema = documentComponent(ctx).inputSchema as {
+      safeParse(v: unknown): { success: boolean };
+    };
+    const parse = (id: string) =>
+      schema.safeParse({
+        ...input(id),
+        toolCallDescription: "t",
+        evidence,
+      }).success;
+    expect(parse("art_1")).toBe(true);
+    expect(parse("Shop")).toBe(false);
+  });
+
+  it("keeps the reference when the component is documented again without it", async () => {
+    const ctx = makeCtx();
+    await baseline(ctx);
+    await run(documentComponent(ctx), input("art_1"));
+    await run(documentComponent(ctx), app("Shop iOS"));
+    const rec = loadTopology(ctx.session.rootPath).components.find(
+      (c) => c.name === "Shop iOS",
+    );
+    expect(rec?.artifact).toEqual({ id: "art_1" });
+  });
+});
+
+describe("client artifact link across a rename", () => {
+  it("survives a rename of a baseline-seeded client that omits the field", async () => {
+    const base = makeCtx();
+    await baseline(base);
+    await run(documentComponent(base), {
+      ...app("Shop Android"),
+      kind: "client",
+      artifact: { id: "art_1" },
+    });
+    const next = update(base);
+    await run(documentComponent(next), {
+      ...app("Shop Mobile"),
+      kind: "client",
+      renameFrom: "Shop Android",
+    });
+    const rec = loadTopology(next.session.rootPath).components.find(
+      (c) => c.name === "Shop Mobile",
+    );
+    expect(rec?.artifact).toEqual({ id: "art_1" });
   });
 });
 

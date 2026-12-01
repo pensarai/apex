@@ -19,6 +19,7 @@ import {
   loadTopology,
   newRecordId,
   type RecordKind,
+  readClientArtifacts,
   THREAT_CATEGORIES,
   type TopologyRecord,
   threatFields,
@@ -405,6 +406,26 @@ Call again with the same name to update a boundary.`,
   });
 }
 
+/** The artifact reference is a closed set: only ids of this run's client artifacts are accepted. */
+function componentFieldsFor(ctx: ToolContext) {
+  const { artifact, ...rest } = componentFields;
+  const ids = readClientArtifacts(ctx.session.rootPath).map((a) => a.id);
+  // Without client artifacts the field is absent from the schema, so a stray reference is dropped.
+  if (!ids.length) return rest as typeof componentFields;
+  const [first, ...others] = ids;
+  return {
+    ...rest,
+    artifact: z
+      .object({
+        id: z.enum([first as string, ...others]),
+        name: z.string().optional(),
+        platform: z.enum(["android", "ios"]).optional(),
+      })
+      .optional()
+      .describe(artifact.description ?? ""),
+  };
+}
+
 export function documentComponent(ctx: ToolContext) {
   return tool({
     description: `Document a component of the system on an attack path: an application users or attackers reach, or anything applications are reached through or that attacker-influenced data flows into — entry points (CDN distributions, load balancers, API gateways, function URLs, MQTT endpoints), databases, caches, queues, object stores, brokers, shared workers, identity providers, LLM providers, SaaS. Supporting infrastructure nothing attacker-influenced flows into (secret stores, key management, deploy roles, alerting, log forwarding, housekeeping jobs) is not a component.
@@ -417,7 +438,7 @@ Every component gets a threat model. Record what is at stake and what the compon
 
 Call again with the same name to update a component — never create a second record for the same thing.`,
     inputSchema: z.object({
-      ...componentFields,
+      ...componentFieldsFor(ctx),
       renameFrom: renameFromSchema,
       distinctFrom: distinctFromSchema,
       evidence: evidenceSchema,
@@ -465,6 +486,7 @@ Call again with the same name to update a component — never create a second re
           ...record,
           ...keepAssertion(identity.previous, input.evidence),
           repository: input.repository ?? identity.previous?.repository,
+          artifact: input.artifact ?? identity.previous?.artifact,
           id: identity.id,
           boundaryId: boundary.id,
           ...(input.usedBy
