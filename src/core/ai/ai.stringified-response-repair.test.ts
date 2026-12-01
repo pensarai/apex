@@ -15,7 +15,7 @@ const usage = {
 it("decodes a stringified response result in code, with no model repair call", async () => {
   const primary: LanguageModelV3CallOptions[] = [];
   const repairs: LanguageModelV3CallOptions[] = [];
-  const execute = vi.fn(async () => "ok");
+  const execute = vi.fn(async (_input: unknown) => "ok");
   const result = streamResponse({
     model: "global.anthropic.claude-opus-4-6-v1",
     silent: true,
