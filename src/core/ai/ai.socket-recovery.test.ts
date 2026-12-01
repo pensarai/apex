@@ -170,9 +170,17 @@ describe("interrupted inference connections", () => {
     ).toHaveLength(1);
     expect(
       parts.filter(
-        (p) => p.type === "tool-error" && p.toolCallId === "partial",
+        (p) => p.type === "tool-result" && p.toolCallId === "partial",
       ),
     ).toHaveLength(1);
+    const closed = parts.findIndex(
+      (part) => part.type === "tool-result" && part.toolCallId === "partial",
+    );
+    const nextStep = parts.findIndex(
+      (part, index) => index > closed && part.type === "start-step",
+    );
+    expect(nextStep).toBeGreaterThan(closed);
+    expect(parts[closed]).toMatchObject({ output: { type: "error-text" } });
   });
 
   it("does not replay a tool whose outcome is unknown", async () => {

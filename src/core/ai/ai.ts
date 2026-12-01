@@ -1097,13 +1097,14 @@ function wrapStreamWithErrorHandler(
 
                 for (const [toolCallId, toolName] of pendingToolInputs) {
                   yield {
-                    type: "tool-error",
+                    type: "tool-result",
                     toolCallId,
                     toolName,
                     input: {},
-                    error: new Error(
-                      "Model stream interrupted before tool execution",
-                    ),
+                    output: {
+                      type: "error-text",
+                      value: "Model stream interrupted before tool execution",
+                    },
                   };
                 }
                 const retriedStream = streamResponse({
