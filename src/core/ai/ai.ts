@@ -1769,7 +1769,9 @@ export interface StreamResponseOpts {
   /** Drain asynchronous tool notifications; wait only when the model has no immediate work. */
   getPendingMessages?: (wait: boolean) => Promise<ModelMessage[]>;
   /** Bounded structured-output correction after a natural or truncated ending. */
-  getFinalResponseMessages?: (finishReason: string) => ModelMessage[];
+  getFinalResponseMessages?: (
+    finishReason: "stop" | "length",
+  ) => ModelMessage[];
   messages?: Array<ModelMessage>;
   stopWhen?:
     | StopCondition<NoInfer<ToolSet>>
