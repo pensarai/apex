@@ -28,5 +28,13 @@ export function isToolObservation(toolName: string, output: unknown): boolean {
       output.capture.complete === false
     );
   }
+  if (toolName === "command_job")
+    return (
+      "status" in output &&
+      output.status === "completed" &&
+      !("toolName" in output && output.toolName === "document_vulnerability") &&
+      "success" in output &&
+      output.success === true
+    );
   return !("success" in output && output.success === false);
 }
