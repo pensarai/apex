@@ -36,7 +36,7 @@ vi.mock("../../ai", async (importOriginal) => {
           },
         });
       return streamText({
-        model: observed.model,
+        model,
         tools: request.tools,
         activeTools: request.activeTools,
         stopWhen: request.stopWhen,
