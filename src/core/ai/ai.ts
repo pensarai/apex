@@ -10,6 +10,7 @@ import {
   type LanguageModelMiddleware,
   type LanguageModelUsage,
   type ModelMessage,
+  NoOutputGeneratedError,
   Output,
   RetryError,
   type StepResult,
@@ -842,6 +843,7 @@ function wrapStreamWithErrorHandler(
   let finalAttempt: StreamTextResult<ToolSet, never> = originalStream;
   let continuedAfterSuccess = false;
   let continuedAfterTransportFailure = false;
+  let recoveredAttemptSteps: StepResult<ToolSet>[] = [];
   let consumptionStarted = false;
   let settleAttempts!: () => void;
   const attemptsSettled = new Promise<void>((resolve) => {
@@ -1051,9 +1053,18 @@ function wrapStreamWithErrorHandler(
               )
                 throw error;
 
-              const attemptSteps = connectionReset
-                ? await originalStream.steps
-                : [];
+              let attemptSteps: StepResult<ToolSet>[] = [];
+              if (connectionReset) {
+                try {
+                  attemptSteps = await originalStream.steps;
+                } catch (error) {
+                  if (
+                    !NoOutputGeneratedError.isInstance(error) ||
+                    currentStepToolCalls.size > 0
+                  )
+                    throw error;
+                }
+              }
               const recoverySteps = [
                 ...((opts as InternalStreamResponseOpts)[
                   TRANSPORT_RETRY_STEPS
@@ -1113,7 +1124,21 @@ function wrapStreamWithErrorHandler(
                   )
                 ).some(Boolean);
                 if (stopped) {
-                  if (currentStepToolCalls.size === 0) throw error;
+                  const failedToolOutcome = attemptSteps.some((step) =>
+                    step.content.some(
+                      (part) =>
+                        (part.type === "tool-error" &&
+                          currentStepToolCalls.has(part.toolCallId)) ||
+                        (part.type === "tool-result" &&
+                          currentStepToolCalls.has(part.toolCallId) &&
+                          typeof part.output === "object" &&
+                          part.output !== null &&
+                          (part.output as { success?: unknown }).success ===
+                            false),
+                    ),
+                  );
+                  if (currentStepToolCalls.size === 0 || failedToolOutcome)
+                    throw error;
                   yield* interruptedInputs;
                   yield* errorTail;
                   return;
@@ -1154,11 +1179,21 @@ function wrapStreamWithErrorHandler(
                     : {}),
                 });
                 continuedAfterTransportFailure = connectionReset;
-
+                recoveredAttemptSteps = attemptSteps;
                 finalAttempt = retriedStream;
 
                 for await (const chunk of retriedStream.fullStream) {
-                  yield chunk;
+                  yield connectionReset &&
+                  attemptSteps.length > 0 &&
+                  chunk.type === "finish"
+                    ? {
+                        ...chunk,
+                        totalUsage: combineUsage(
+                          await originalStream.totalUsage,
+                          chunk.totalUsage,
+                        ),
+                      }
+                    : chunk;
                 }
                 return;
               }
@@ -1485,17 +1520,22 @@ function wrapStreamWithErrorHandler(
                 prop === "steps"
               )
                 return [
-                  ...(await originalStream.steps),
+                  ...(continuedAfterTransportFailure
+                    ? recoveredAttemptSteps
+                    : await originalStream.steps),
                   ...(await finalAttempt.steps),
                 ];
               if (
                 (continuedAfterSuccess || continuedAfterTransportFailure) &&
                 prop === "totalUsage"
               )
-                return combineUsage(
-                  await originalStream.totalUsage,
-                  await finalAttempt.totalUsage,
-                );
+                return continuedAfterTransportFailure &&
+                  recoveredAttemptSteps.length === 0
+                  ? finalAttempt.totalUsage
+                  : combineUsage(
+                      await originalStream.totalUsage,
+                      await finalAttempt.totalUsage,
+                    );
               return finalAttempt === originalStream
                 ? original()
                 : (finalAttempt as unknown as Record<string | symbol, unknown>)[
