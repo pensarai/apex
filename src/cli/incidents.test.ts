@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,13 +8,27 @@ import { describe, expect, it } from "vitest";
 const CLI = join(import.meta.dirname, "incidents.ts");
 const ID = "11111111-1111-4111-8111-111111111111";
 
-async function request(args: string[], response: unknown, statusCode = 200) {
+const WORKSPACE_ID = "22222222-2222-4222-8222-222222222222";
+const jwtPayload = Buffer.from(
+  JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }),
+).toString("base64url");
+const USER_TOKEN = `test-header.${jwtPayload}.test-signature`;
+
+async function request(
+  args: string[],
+  response: unknown,
+  { statusCode = 200, signedIn = false } = {},
+) {
   let url = "";
   let method = "";
   let body = "";
+  let authorization: string | undefined;
+  let workspaceId: string | string[] | undefined;
   const server = createServer((req, res) => {
     url = req.url ?? "";
     method = req.method ?? "";
+    authorization = req.headers.authorization;
+    workspaceId = req.headers["x-workspace-id"];
     req.setEncoding("utf8");
     req.on("data", (chunk) => {
       body += chunk;
@@ -32,12 +46,21 @@ async function request(args: string[], response: unknown, statusCode = 200) {
   let stdout = "";
   let stderr = "";
   try {
+    if (signedIn) {
+      const configDir = join(taskHome, ".pensar");
+      mkdirSync(configDir);
+      writeFileSync(
+        join(configDir, "config.json"),
+        JSON.stringify({ accessToken: USER_TOKEN, workspaceId: WORKSPACE_ID }),
+      );
+    }
     const code = await new Promise<number | null>((resolve, reject) => {
       const child = spawn("bun", [CLI, ...args], {
         env: {
           ...process.env,
           HOME: taskHome,
-          PENSAR_API_KEY: "test-key",
+          USERPROFILE: taskHome,
+          PENSAR_API_KEY: signedIn ? "" : "test-key",
           PENSAR_API_URL: `http://127.0.0.1:${address.port}`,
         },
         stdio: ["ignore", "pipe", "pipe"],
@@ -51,7 +74,16 @@ async function request(args: string[], response: unknown, statusCode = 200) {
       child.on("error", reject);
       child.on("close", resolve);
     });
-    return { url, method, body, stdout, stderr, code };
+    return {
+      url,
+      method,
+      body,
+      authorization,
+      workspaceId,
+      stdout,
+      stderr,
+      code,
+    };
   } finally {
     server.close();
     rmSync(taskHome, { recursive: true, force: true });
@@ -179,11 +211,14 @@ describe("pensar incidents", () => {
         "--json",
       ],
       response,
+      { signedIn: true },
     );
     expect(result).toMatchObject({
       code: 0,
       method: "PATCH",
       url: `/incidents/${ID}`,
+      authorization: `Bearer ${USER_TOKEN}`,
+      workspaceId: WORKSPACE_ID,
     });
     expect(JSON.parse(result.body)).toEqual({
       status,
@@ -197,7 +232,7 @@ describe("pensar incidents", () => {
     const result = await request(
       ["get", ID],
       { error: "Missing incidents:read" },
-      403,
+      { statusCode: 403 },
     );
     expect(result.code).toBe(1);
     expect(result.stderr).toContain("Missing incidents:read");
