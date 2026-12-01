@@ -1,7 +1,13 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { hasToolCall, simulateReadableStream, streamText } from "ai";
+import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
+import {
+  hasToolCall,
+  simulateReadableStream,
+  stepCountIs,
+  streamText,
+} from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -57,6 +63,8 @@ afterEach(() => {
 function fixture(
   turns: Array<{ result: unknown } | "finish">,
   validateResponse?: (result: unknown) => string | undefined,
+  recoverIncompleteResponse = false,
+  stopWhen?: Parameters<typeof streamText>[0]["stopWhen"],
 ) {
   let calls = 0;
   const model = new MockLanguageModelV3({
@@ -64,7 +72,7 @@ function fixture(
       const turn = turns[calls++];
       if (!turn) throw new Error("Unexpected fixture model turn");
       return {
-        stream: simulateReadableStream({
+        stream: simulateReadableStream<LanguageModelV3StreamPart>({
           chunks: [
             { type: "stream-start", warnings: [] },
             ...(turn === "finish"
@@ -119,11 +127,118 @@ function fixture(
     activeTools: ["response"],
     responseSchema: z.object({ done: z.boolean() }),
     validateResponse,
+    recoverIncompleteResponse,
+    stopWhen,
   });
   return { agent, calls: () => calls };
 }
 
 describe("structured response through the SDK loop", () => {
+  it("corrects a prose-only ending in the same conversation", async () => {
+    const f = fixture(["finish", { result: { done: true } }], undefined, true);
+    observed.useRecovery = true;
+    await expect(f.agent.consume()).resolves.toEqual({ done: true });
+    await f.agent.drained;
+    expect(f.calls()).toBe(2);
+  });
+
+  it("bounds unsuccessful corrections and still fails loudly", async () => {
+    const f = fixture(["finish", "finish", "finish"], undefined, true);
+    observed.useRecovery = true;
+    await expect(f.agent.consume()).rejects.toThrow(
+      "Structured agent ended without a validated response",
+    );
+    await f.agent.drained;
+    expect(f.calls()).toBe(3);
+  });
+
+  it("does not extend an explicit step limit", async () => {
+    const f = fixture(["finish"], undefined, true, stepCountIs(1));
+    observed.useRecovery = true;
+    await expect(f.agent.consume()).rejects.toThrow(
+      "Structured agent ended without a validated response",
+    );
+    await f.agent.drained;
+    expect(f.calls()).toBe(1);
+  });
+
+  it("recovers an unfinished response after output truncation with retained context", async () => {
+    const f = fixture([], undefined, true);
+    observed.useRecovery = true;
+    const doStream = vi.fn().mockImplementation(async ({ prompt }) => ({
+      stream: simulateReadableStream<LanguageModelV3StreamPart>({
+        chunks:
+          doStream.mock.calls.length === 1
+            ? [
+                {
+                  type: "tool-input-start",
+                  id: "partial",
+                  toolName: "response",
+                },
+                {
+                  type: "tool-input-delta",
+                  id: "partial",
+                  delta: '{"result":',
+                },
+                {
+                  type: "finish",
+                  finishReason: { unified: "length", raw: "max_tokens" },
+                  usage: {
+                    inputTokens: {
+                      total: 1,
+                      noCache: 1,
+                      cacheRead: 0,
+                      cacheWrite: 0,
+                    },
+                    outputTokens: { total: 1, text: 1, reasoning: 0 },
+                  },
+                },
+              ]
+            : [
+                {
+                  type: "tool-call",
+                  toolCallId: "corrected",
+                  toolName: "response",
+                  input: JSON.stringify({ result: { done: true } }),
+                },
+                {
+                  type: "finish",
+                  finishReason: { unified: "tool-calls", raw: "tool_use" },
+                  usage: {
+                    inputTokens: {
+                      total: 1,
+                      noCache: 1,
+                      cacheRead: 0,
+                      cacheWrite: 0,
+                    },
+                    outputTokens: { total: 1, text: 1, reasoning: 0 },
+                  },
+                },
+              ],
+      }),
+      request: { body: JSON.stringify(prompt) },
+    }));
+    observed.model = new MockLanguageModelV3({ doStream });
+    await expect(f.agent.consume()).resolves.toEqual({ done: true });
+    await f.agent.drained;
+    expect(doStream).toHaveBeenCalledTimes(2);
+    const correctionPrompt = JSON.stringify(doStream.mock.calls[1][0].prompt);
+    expect(correctionPrompt).toContain("Submit the fixture result");
+    expect(correctionPrompt).toContain("do not restart the investigation");
+  });
+
+  it("keeps semantic validation active during final-response correction", async () => {
+    const f = fixture(
+      [{ result: { done: false } }, "finish", { result: { done: true } }],
+      (value) =>
+        (value as { done: boolean }).done ? undefined : "Finish the coverage",
+      true,
+    );
+    observed.useRecovery = true;
+    await expect(f.agent.consume()).resolves.toEqual({ done: true });
+    await f.agent.drained;
+    expect(f.calls()).toBe(3);
+  });
   it("continues after invalid response arguments and stops after valid capture", async () => {
     const f = fixture([{ result: {} }, { result: { done: true } }]);
     await expect(f.agent.consume()).resolves.toEqual({ done: true });
