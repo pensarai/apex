@@ -359,16 +359,19 @@ describe("CanonicalCapabilityInvoker", () => {
         toolCallId: "exec_parallel:nested:1",
         toolName: "example",
         status: "succeeded",
+        observed: true,
       },
       {
         toolCallId: "exec_parallel:nested:2",
         toolName: "example",
         status: "succeeded",
+        observed: true,
       },
       {
         toolCallId: "exec_parallel:nested:3",
         toolName: "example",
         status: "succeeded",
+        observed: true,
       },
     ]);
     expect(observation.guidance).toEqual([]);
