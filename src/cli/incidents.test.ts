@@ -11,11 +11,18 @@ const ID = "11111111-1111-4111-8111-111111111111";
 async function request(args: string[], response: unknown, statusCode = 200) {
   let url = "";
   let method = "";
+  let body = "";
   const server = createServer((req, res) => {
     url = req.url ?? "";
     method = req.method ?? "";
-    res.writeHead(statusCode, { "Content-Type": "application/json" });
-    res.end(JSON.stringify(response));
+    req.setEncoding("utf8");
+    req.on("data", (chunk) => {
+      body += chunk;
+    });
+    req.on("end", () => {
+      res.writeHead(statusCode, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(response));
+    });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
@@ -44,7 +51,7 @@ async function request(args: string[], response: unknown, statusCode = 200) {
       child.on("error", reject);
       child.on("close", resolve);
     });
-    return { url, method, stdout, stderr, code };
+    return { url, method, body, stdout, stderr, code };
   } finally {
     server.close();
     rmSync(taskHome, { recursive: true, force: true });
@@ -75,6 +82,13 @@ describe("pensar incidents", () => {
       ["--status", "unknown"],
       ["get", ID, "--cursor", "x"],
       ["--group-of", ID],
+      ["resolve"],
+      ["dismiss", ID],
+      ["resolve", ID, "--reason", "invalid"],
+      ["dismiss", ID, "--reason", "duplicate"],
+      ["dismiss", ID, "--reason", "other", "--note", "  "],
+      ["resolve", ID, "--reason", "fixed-manually", "--note", "x".repeat(2001)],
+      ["get", ID, "--note", "not allowed"],
     ].map((args) => ({ args })),
   )("rejects invalid arguments before an API call", ({ args }) => {
     const result = spawnSync("bun", [CLI, ...args], { encoding: "utf8" });
@@ -147,6 +161,36 @@ describe("pensar incidents", () => {
     const downloaded = await request(["attachment", ID, "part_1"], attachment);
     expect(downloaded.url).toBe(`/incidents/${ID}/logs/part_1/attachment`);
     expect(JSON.parse(downloaded.stdout)).toEqual(attachment);
+  });
+
+  it.each([
+    ["resolve", "resolved", "fixed-manually"],
+    ["dismiss", "dismissed", "duplicate"],
+  ])("records a %s decision via the incident status route", async (command, status, reason) => {
+    const response = { id: ID, status, resolutionReason: reason };
+    const result = await request(
+      [
+        command,
+        ID,
+        "--reason",
+        reason,
+        "--note",
+        " Related incident. ",
+        "--json",
+      ],
+      response,
+    );
+    expect(result).toMatchObject({
+      code: 0,
+      method: "PATCH",
+      url: `/incidents/${ID}`,
+    });
+    expect(JSON.parse(result.body)).toEqual({
+      status,
+      reason,
+      note: "Related incident.",
+    });
+    expect(JSON.parse(result.stdout)).toEqual(response);
   });
 
   it("surfaces authorization errors and exits unsuccessfully", async () => {
