@@ -949,7 +949,10 @@ function wrapStreamWithErrorHandler(
                   budget.idleResume = 0;
                 }
 
-                if (chunk.type === "finish" && opts.getPendingMessages)
+                if (
+                  chunk.type === "finish" &&
+                  (opts.getPendingMessages || opts.getFinalResponseMessages)
+                )
                   finish = chunk;
                 else yield chunk;
               }
@@ -960,7 +963,7 @@ function wrapStreamWithErrorHandler(
                 await Promise.resolve(originalStream.response).catch(() => {});
                 throw streamError;
               }
-              if (opts.getPendingMessages && finish) {
+              if (finish) {
                 const conditions = opts.stopWhen
                   ? Array.isArray(opts.stopWhen)
                     ? opts.stopWhen
@@ -976,8 +979,19 @@ function wrapStreamWithErrorHandler(
                 opts.abortSignal?.throwIfAborted();
                 const notifications =
                   !stopped && finish.finishReason === "stop"
-                    ? await opts.getPendingMessages(true)
+                    ? ((await opts.getPendingMessages?.(true)) ?? [])
                     : [];
+                if (
+                  !stopped &&
+                  notifications.length === 0 &&
+                  (finish.finishReason === "stop" ||
+                    finish.finishReason === "length")
+                ) {
+                  notifications.push(
+                    ...(opts.getFinalResponseMessages?.(finish.finishReason) ??
+                      []),
+                  );
+                }
                 opts.abortSignal?.throwIfAborted();
                 if (notifications.length) {
                   const continued = streamResponse({
@@ -1754,6 +1768,10 @@ export interface StreamResponseOpts {
   model: AIModel;
   /** Drain asynchronous tool notifications; wait only when the model has no immediate work. */
   getPendingMessages?: (wait: boolean) => Promise<ModelMessage[]>;
+  /** Bounded structured-output correction after a natural or truncated ending. */
+  getFinalResponseMessages?: (
+    finishReason: "stop" | "length",
+  ) => ModelMessage[];
   messages?: Array<ModelMessage>;
   stopWhen?:
     | StopCondition<NoInfer<ToolSet>>
@@ -2015,7 +2033,11 @@ function streamResponseWithinOperation(
       step.response?.id !== "summarization" &&
       step.response?.id !== "tool-repair"
     ) {
-      if (opts.harness === "general" || opts.getPendingMessages)
+      if (
+        opts.harness === "general" ||
+        opts.getPendingMessages ||
+        opts.getFinalResponseMessages
+      )
         streamSteps.push(step);
       if (step.response?.messages) {
         messagesContainer.completed = [

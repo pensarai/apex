@@ -447,6 +447,8 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
   responseSchema?: z.ZodSchema;
   /** Semantic validation runs in the tool so the original agent can correct its response. */
   validateResponse?: (result: unknown) => string | undefined;
+  /** Allow two in-context corrections when the model ends without a result. */
+  recoverIncompleteResponse?: boolean;
 
   /**
    * Skills registry for on-demand skill loading.

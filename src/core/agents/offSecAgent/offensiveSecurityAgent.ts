@@ -995,6 +995,7 @@ export class OffensiveSecurityAgent<TResult = void> {
     // backend-probed facts. The synchronous escape hatch calls the same
     // factory with settled-or-unknown facts — never host facts — guarded so
     // exactly one model stream exists either way.
+    let responseCorrections = 0;
     this.createStream = (facts) => {
       // The detached resolver belongs to the stream owner, not its closing response tool.
       resolveInStreamContext = AsyncLocalStorage.snapshot();
@@ -1033,6 +1034,26 @@ export class OffensiveSecurityAgent<TResult = void> {
         activeTools,
         stopWhen,
         toolChoice: "auto",
+        getFinalResponseMessages:
+          input.recoverIncompleteResponse && input.responseSchema
+            ? (finishReason) => {
+                if (this._responseToolFired || responseCorrections >= 2)
+                  return [];
+                responseCorrections++;
+                rlog.warn("Retrying incomplete structured response", {
+                  sessionId: this.busSessionId,
+                  finishReason,
+                  attempt: responseCorrections,
+                });
+                return [
+                  {
+                    role: "user",
+                    content:
+                      "Your run ended without an accepted response tool result. Continue from the evidence already collected; do not restart the investigation. Submit the required response tool with concise results and every required coverage entry. If a previous response was rejected, correct its validation feedback. Keep limitations explicit; never invent evidence or claim untested work is complete.",
+                  },
+                ];
+              }
+            : undefined,
         getPendingMessages: this.backgroundJobs
           ? (wait) =>
               this.backgroundJobs?.notifications(wait, toolCtx) ??
