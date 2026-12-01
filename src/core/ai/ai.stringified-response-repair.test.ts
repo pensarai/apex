@@ -29,7 +29,11 @@ it("decodes a stringified response result in code, with no model repair call", a
     },
     tools: {
       response: {
-        inputSchema: z.object({ result: z.object({ summary: z.string() }) }),
+        inputSchema: z.object({
+          result: z.object({
+            summary: z.string().transform((s) => `checked: ${s}`),
+          }),
+        }),
         execute,
       },
     },
@@ -80,6 +84,6 @@ it("decodes a stringified response result in code, with no model repair call", a
   expect(repairs).toHaveLength(0);
   expect(execute).toHaveBeenCalledTimes(1);
   expect(execute.mock.calls[0]?.[0]).toEqual({
-    result: { summary: "re-verified secure" },
+    result: { summary: "checked: re-verified secure" },
   });
 });
