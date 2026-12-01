@@ -17,26 +17,41 @@ import {
 
 const observed = vi.hoisted(() => ({
   model: undefined as MockLanguageModelV3 | undefined,
+  useRecovery: false,
 }));
-vi.mock("../../ai", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../ai")>()),
-  streamResponse: (request: Parameters<typeof streamResponse>[0]) => {
-    if (!observed.model) throw new Error("Missing fixture model");
-    return streamText({
-      model: observed.model,
-      tools: request.tools,
-      activeTools: request.activeTools,
-      stopWhen: request.stopWhen,
-      prompt: "Submit the fixture result",
-    });
-  },
-}));
+vi.mock("../../ai", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../ai")>();
+  return {
+    ...actual,
+    streamResponse: (request: Parameters<typeof streamResponse>[0]) => {
+      const model = observed.model;
+      if (!model) throw new Error("Missing fixture model");
+      if (observed.useRecovery)
+        return actual.streamResponse({
+          ...request,
+          model: "claude-haiku-4-5",
+          languageModelMiddleware: {
+            specificationVersion: "v3",
+            wrapStream: ({ params }) => model.doStream(params),
+          },
+        });
+      return streamText({
+        model: observed.model,
+        tools: request.tools,
+        activeTools: request.activeTools,
+        stopWhen: request.stopWhen,
+        prompt: "Submit the fixture result",
+      });
+    },
+  };
+});
 
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0))
     rmSync(root, { recursive: true, force: true });
   observed.model = undefined;
+  observed.useRecovery = false;
 });
 
 function fixture(
@@ -286,4 +301,69 @@ describe("report_error as a structured terminal result", () => {
     });
     expect(failure).not.toMatchObject({ name: "PentestReportedError" });
   });
+});
+
+it("rejects interrupted report_error input when recovery never submits a terminal result", async () => {
+  const reported = vi.fn();
+  const resolveResult = vi.fn(() => ({ done: true }));
+  const f = reportErrorAgent({ input: {}, onError: reported, resolveResult });
+  observed.useRecovery = true;
+  const doStream = vi
+    .fn()
+    .mockResolvedValueOnce({
+      stream: simulateReadableStream({
+        chunks: [
+          {
+            type: "tool-input-start",
+            id: "partial-error",
+            toolName: REPORT_ERROR_TOOL_NAME,
+          },
+          {
+            type: "tool-input-delta",
+            id: "partial-error",
+            delta: '{"reason":"blocked","message":',
+          },
+          {
+            type: "error",
+            error: Object.assign(new TypeError("socket reset"), {
+              code: "ECONNRESET",
+            }),
+          },
+        ],
+      }),
+    })
+    .mockResolvedValueOnce({
+      stream: simulateReadableStream({
+        chunks: [
+          { type: "text-start", id: "done" },
+          {
+            type: "text-delta",
+            id: "done",
+            delta: "Stopped without a response",
+          },
+          { type: "text-end", id: "done" },
+          {
+            type: "finish",
+            finishReason: { unified: "stop", raw: "stop" },
+            usage: {
+              inputTokens: {
+                total: 1,
+                noCache: 1,
+                cacheRead: 0,
+                cacheWrite: 0,
+              },
+              outputTokens: { total: 1, text: 1, reasoning: 0 },
+            },
+          },
+        ],
+      }),
+    });
+  observed.model = new MockLanguageModelV3({ doStream });
+  await expect(f.agent.consume()).rejects.toThrow(
+    "Structured agent ended without a validated response",
+  );
+  await f.agent.drained;
+  expect(doStream).toHaveBeenCalledTimes(2);
+  expect(reported).not.toHaveBeenCalled();
+  expect(resolveResult).not.toHaveBeenCalled();
 });

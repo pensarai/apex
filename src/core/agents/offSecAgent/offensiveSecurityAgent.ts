@@ -1310,7 +1310,10 @@ export class OffensiveSecurityAgent<TResult = void> {
           if (
             chunk.type === "tool-result" &&
             chunk.toolName === REPORT_ERROR_TOOL_NAME &&
-            !chunk.preliminary
+            !chunk.preliminary &&
+            typeof chunk.output === "object" &&
+            chunk.output !== null &&
+            (chunk.output as { success?: unknown }).success === true
           ) {
             reportErrorCompleted = true;
           }
