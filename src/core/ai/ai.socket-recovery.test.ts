@@ -1,0 +1,300 @@
+import type {
+  LanguageModelV3StreamPart,
+  LanguageModelV3StreamResult,
+} from "@ai-sdk/provider";
+import {
+  simulateReadableStream,
+  stepCountIs,
+  type TextStreamPart,
+  type ToolSet,
+} from "ai";
+import { MockLanguageModelV3 } from "ai/test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { createRunInferenceRecorder } from "../runtime/runInference";
+import type { RunModelStore } from "../runtime/runModelStore";
+import type { ModelRetryDecision } from "./inference-attempt";
+
+const state: { model?: MockLanguageModelV3 } = {};
+vi.mock("./utils", async () => ({
+  ...(await vi.importActual<typeof import("./utils")>("./utils")),
+  getProviderModel: () => state.model,
+}));
+const { streamResponse } = await import("./ai");
+const MODEL = "claude-haiku-4-5";
+const usage = {
+  inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+  outputTokens: { total: 1, text: 1, reasoning: 0 },
+};
+const reset = () =>
+  Object.assign(new TypeError("socket connection closed unexpectedly"), {
+    code: "ECONNRESET",
+  });
+const streamOf = (
+  chunks: LanguageModelV3StreamPart[],
+): LanguageModelV3StreamResult => ({
+  stream: simulateReadableStream({ chunks }),
+});
+const complete = () =>
+  streamOf([
+    { type: "text-start", id: "t" },
+    { type: "text-delta", id: "t", delta: "Recovered" },
+    { type: "text-end", id: "t" },
+    { type: "finish", finishReason: { unified: "stop", raw: "stop" }, usage },
+  ]);
+async function drain(result: {
+  fullStream: AsyncIterable<TextStreamPart<ToolSet>>;
+}) {
+  const parts: TextStreamPart<ToolSet>[] = [];
+  for await (const part of result.fullStream) parts.push(part);
+  return parts;
+}
+function recordingRetries() {
+  const retries: ModelRetryDecision[] = [];
+  const store = {
+    startModelAttempt: async () => {},
+    observeModelToolCall: async () => {},
+    settleModelAttempt: async () => {},
+    recordRetry: async (
+      _a: string,
+      _b: string,
+      decision: ModelRetryDecision,
+    ) => {
+      retries.push(decision);
+    },
+    listModelAttempts: async () => [],
+    listRetries: async () => [],
+  } as unknown as RunModelStore;
+  return {
+    retries,
+    recorder: createRunInferenceRecorder({
+      runId: "run_socket_recovery",
+      executionAttemptId: "exec_00000000-0000-4000-8000-000000000002",
+      store,
+    }),
+  };
+}
+beforeEach(() => {
+  state.model = undefined;
+});
+
+describe("interrupted inference connections", () => {
+  it.each([
+    "error-part",
+    "reader-rejection",
+  ])("recovers a socket reset reported as %s", async (mode) => {
+    const { retries, recorder } = recordingRetries();
+    const doStream = vi
+      .fn()
+      .mockResolvedValueOnce(
+        mode === "error-part"
+          ? streamOf([{ type: "error", error: reset() }])
+          : {
+              stream: new ReadableStream({
+                pull(controller) {
+                  controller.error(reset());
+                },
+              }),
+            },
+      )
+      .mockImplementation(async () => complete());
+    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+    const result = streamResponse({
+      prompt: "Continue reconnaissance",
+      model: MODEL,
+      silent: true,
+      inferenceRecorder: recorder,
+    });
+    await drain(result);
+    expect(await result.text).toBe("Recovered");
+    expect(doStream).toHaveBeenCalledTimes(2);
+    expect(retries).toEqual([
+      expect.objectContaining({
+        authority: "stream-transport",
+        count: 1,
+        maxRetries: 3,
+      }),
+    ]);
+  });
+
+  it.each([
+    "error-part",
+    "reader-rejection",
+  ])("preserves executed tools and closes unfinished input after %s", async (mode) => {
+    const effect = vi.fn(async () => "Saved evidence");
+    const chunks: LanguageModelV3StreamPart[] = [
+      {
+        type: "tool-call",
+        toolCallId: "saved",
+        toolName: "effect",
+        input: "{}",
+      },
+      { type: "tool-input-start", id: "partial", toolName: "effect" },
+      { type: "tool-input-delta", id: "partial", delta: '{"target":' },
+    ];
+    let index = 0;
+    const failed =
+      mode === "error-part"
+        ? streamOf([...chunks, { type: "error", error: reset() }])
+        : {
+            stream: new ReadableStream<LanguageModelV3StreamPart>({
+              pull(controller) {
+                if (index < chunks.length) controller.enqueue(chunks[index++]);
+                else controller.error(reset());
+              },
+            }),
+          };
+    const doStream = vi
+      .fn()
+      .mockResolvedValueOnce(failed)
+      .mockImplementation(async () => complete());
+    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+    const result = streamResponse({
+      prompt: "Save evidence",
+      model: MODEL,
+      silent: true,
+      stopWhen: stepCountIs(10),
+      tools: { effect: { inputSchema: z.object({}), execute: effect } },
+    });
+    const parts = await drain(result);
+    expect(await result.text).toBe("Recovered");
+    expect(effect).toHaveBeenCalledTimes(1);
+    expect(doStream).toHaveBeenCalledTimes(2);
+    const prompt = doStream.mock.calls[1][0].prompt;
+    expect(prompt[0]).toMatchObject({ role: "user" });
+    expect(JSON.stringify(prompt)).toContain("Saved evidence");
+    expect(
+      prompt
+        .flatMap((m: { content: unknown }) => m.content)
+        .filter((p: { type: string }) => p.type === "tool-call"),
+    ).toHaveLength(1);
+    expect(
+      parts.filter(
+        (p) => p.type === "tool-error" && p.toolCallId === "partial",
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("does not replay a tool whose outcome is unknown", async () => {
+    const { retries, recorder } = recordingRetries();
+    const doStream = vi.fn(async () =>
+      streamOf([
+        {
+          type: "tool-call",
+          toolCallId: "unconfirmed",
+          toolName: "effect",
+          input: "{}",
+        },
+        { type: "error", error: reset() },
+      ]),
+    );
+    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+    const result = streamResponse({
+      prompt: "p",
+      model: MODEL,
+      silent: true,
+      inferenceRecorder: recorder,
+      tools: { effect: { inputSchema: z.object({}) } },
+      stopWhen: stepCountIs(10),
+    });
+    await expect(drain(result)).rejects.toMatchObject({ code: "ECONNRESET" });
+    expect(doStream).toHaveBeenCalledTimes(1);
+    expect(retries).toEqual([]);
+  });
+
+  it("stops after three consecutive recovery attempts", async () => {
+    const { retries, recorder } = recordingRetries();
+    const doStream = vi.fn(async () =>
+      streamOf([{ type: "error", error: reset() }]),
+    );
+    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+    await expect(
+      drain(
+        streamResponse({
+          prompt: "p",
+          model: MODEL,
+          silent: true,
+          inferenceRecorder: recorder,
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "ECONNRESET" });
+    expect(doStream).toHaveBeenCalledTimes(4);
+    expect(retries.map(({ count }) => count)).toEqual([1, 2, 3]);
+  });
+
+  it("does not recover after user cancellation", async () => {
+    const abort = new AbortController();
+    const doStream = vi.fn(async () => {
+      abort.abort(new Error("Cancelled"));
+      return streamOf([{ type: "error", error: reset() }]);
+    });
+    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+    await drain(
+      streamResponse({
+        prompt: "p",
+        model: MODEL,
+        silent: true,
+        abortSignal: abort.signal,
+      }),
+    );
+    expect(doStream).toHaveBeenCalledTimes(1);
+  });
+});
+
+it.each([
+  400, 401, 403, 422,
+])("does not recover provider status %s even with a socket error cause", async (statusCode) => {
+  const error = Object.assign(new Error("Provider rejected request"), {
+    statusCode,
+    cause: reset(),
+  });
+  const doStream = vi.fn(async () => streamOf([{ type: "error", error }]));
+  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  await expect(
+    drain(streamResponse({ prompt: "p", model: MODEL, silent: true })),
+  ).rejects.toBe(error);
+  expect(doStream).toHaveBeenCalledTimes(1);
+});
+
+it("forwards a tool result that settles while the failed stream drains", async () => {
+  const effect = vi.fn(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    return "Saved during drain";
+  });
+  const doStream = vi
+    .fn()
+    .mockResolvedValueOnce(
+      streamOf([
+        {
+          type: "tool-call",
+          toolCallId: "late",
+          toolName: "effect",
+          input: "{}",
+        },
+        { type: "error", error: reset() },
+      ]),
+    )
+    .mockImplementation(async () => complete());
+  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  const parts = await drain(
+    streamResponse({
+      prompt: "p",
+      model: MODEL,
+      silent: true,
+      tools: { effect: { inputSchema: z.object({}), execute: effect } },
+      stopWhen: stepCountIs(10),
+    }),
+  );
+  expect(effect).toHaveBeenCalledTimes(1);
+  expect(doStream).toHaveBeenCalledTimes(2);
+  expect(parts).toContainEqual(
+    expect.objectContaining({
+      type: "tool-result",
+      toolCallId: "late",
+      output: "Saved during drain",
+    }),
+  );
+  expect(JSON.stringify(doStream.mock.calls[1][0].prompt)).toContain(
+    "Saved during drain",
+  );
+});
