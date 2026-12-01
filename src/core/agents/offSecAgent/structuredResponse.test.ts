@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
@@ -7,12 +7,14 @@ import {
   simulateReadableStream,
   stepCountIs,
   streamText,
+  tool,
 } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { streamResponse } from "../../ai";
 import type { SessionInfo } from "../../session";
+import { TargetedPentestAgent } from "../specialized/pentest/agent";
 import { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
 import {
   createReportErrorTool,
@@ -134,6 +136,105 @@ function fixture(
 }
 
 describe("structured response through the SDK loop", () => {
+  it("returns a native pentest result after foreground writes despite stalled transcript settlement", async () => {
+    const root = mkdtempSync(join(tmpdir(), "native-final-step-"));
+    roots.push(root);
+    const findingsPath = join(root, "findings");
+    mkdirSync(findingsPath);
+    const writeStarted = Promise.withResolvers<void>();
+    const allowWrite = Promise.withResolvers<void>();
+    const allowTeardown = Promise.withResolvers<void>();
+    const finding = { title: "Final-step finding" };
+    observed.useRecovery = true;
+    observed.model = new MockLanguageModelV3({
+      doStream: async () => ({
+        stream: simulateReadableStream<LanguageModelV3StreamPart>({
+          chunks: [
+            { type: "stream-start", warnings: [] },
+            {
+              type: "tool-call",
+              toolCallId: "final",
+              toolName: "response",
+              input: JSON.stringify({
+                result: {
+                  summary: "Finished",
+                  findingsDocumented: 1,
+                  objectivesCovered: [],
+                  objectiveResults: [],
+                },
+              }),
+            },
+            {
+              type: "tool-call",
+              toolCallId: "write",
+              toolName: "save_fixture_finding",
+              input: "{}",
+            },
+            {
+              type: "finish",
+              finishReason: { unified: "tool-calls", raw: "tool_calls" },
+              usage: {
+                inputTokens: {
+                  total: 1,
+                  noCache: 1,
+                  cacheRead: 0,
+                  cacheWrite: 0,
+                },
+                outputTokens: { total: 1, text: 1, reasoning: 0 },
+              },
+            },
+          ],
+        }),
+      }),
+    });
+    const agent = new TargetedPentestAgent({
+      session: {
+        id: "ses_native_final_step",
+        version: "test",
+        rootPath: root,
+        targets: [],
+        time: { created: 1, updated: 1 },
+        logsPath: join(root, "logs"),
+        findingsPath,
+        scratchpadPath: join(root, "scratchpad"),
+        pocsPath: join(root, "pocs"),
+      },
+      model: "fixture-model",
+      target: "https://app.acme.example",
+      objectives: [],
+      role: "worker",
+      toolProtocol: "direct",
+      extraTools: {
+        save_fixture_finding: tool({
+          inputSchema: z.object({}),
+          execute: async () => {
+            writeStarted.resolve();
+            await allowWrite.promise;
+            writeFileSync(
+              join(findingsPath, "last.json"),
+              JSON.stringify(finding),
+            );
+            return { success: true };
+          },
+        }),
+      },
+      onStepFinish: async () => allowTeardown.promise,
+    });
+    const result = agent.consume();
+    const settled = vi.fn();
+    void result.then(settled);
+    await writeStarted.promise;
+    expect(settled).not.toHaveBeenCalled();
+    try {
+      allowWrite.resolve();
+      expect((await result).findings).toEqual([finding]);
+    } finally {
+      allowWrite.resolve();
+      allowTeardown.resolve();
+      await agent.drained;
+    }
+  }, 5000);
+
   it("corrects a prose-only ending in the same conversation", async () => {
     const f = fixture(["finish", { result: { done: true } }], undefined, true);
     observed.useRecovery = true;

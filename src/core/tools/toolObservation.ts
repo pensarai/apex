@@ -12,6 +12,7 @@ export function isToolObservation(toolName: string, output: unknown): boolean {
       (output.type === "error-text" || output.type === "error-json"))
   )
     return false;
+  if ("status" in output && output.status === "running") return false;
   if (toolName === "http_request") {
     if (
       !("status" in output) ||
