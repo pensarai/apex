@@ -326,6 +326,7 @@ export class OffensiveSecurityAgent<TResult = void> {
 
   /** Set synchronously when `response` fires, ahead of any async `resolveResult`, to distinguish a clean finish from an abort. */
   private _responseToolFired = false;
+  private responseValidationError: Error | undefined;
 
   /** Raw structured result submitted to the response tool, retained for root-span output. */
   private _responseToolResult: unknown;
@@ -792,6 +793,15 @@ export class OffensiveSecurityAgent<TResult = void> {
             this._capturedResponse = result as TResult;
             this._resolveResponseCaptured(result as TResult);
           },
+          input.validateResponse
+            ? (result) => {
+                const feedback = input.validateResponse!(result);
+                this.responseValidationError = feedback
+                  ? new Error(feedback)
+                  : undefined;
+                return feedback;
+              }
+            : undefined,
         ),
       };
     }
@@ -1293,8 +1303,10 @@ export class OffensiveSecurityAgent<TResult = void> {
           if (
             chunk.type === "tool-error" &&
             chunk.toolName === RESPONSE_TOOL_NAME
-          )
+          ) {
             responseError = chunk.error;
+            this.responseValidationError = undefined;
+          }
           if (
             chunk.type === "tool-result" &&
             chunk.toolName === REPORT_ERROR_TOOL_NAME &&
@@ -1349,7 +1361,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       ) {
         throw Object.assign(
           new Error("Structured agent ended without a validated response", {
-            cause: responseError,
+            cause: this.responseValidationError ?? responseError,
           }),
           { sessionId: this.busSessionId },
         );

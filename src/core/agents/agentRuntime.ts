@@ -109,6 +109,7 @@ export class AgentRuntime<
       prompt: definition.prompt(opts, state),
       activeTools: definition.activeTools(opts, state),
       responseSchema: definition.responseSchema?.(opts, state),
+      validateResponse: definition.validateResponse?.(opts, state),
       stopWhen: definition.stopWhen?.(opts, state) ?? opts.stopWhen,
       extraTools: mergeExtraTools(
         opts.extraTools,

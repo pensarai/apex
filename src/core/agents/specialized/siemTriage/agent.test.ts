@@ -13,6 +13,7 @@ import {
   compactLogEvents,
   SEARCH_SIEM_LOGS_TOOL_NAME,
   type SiemLogSearch,
+  SiemTriageResponseSchema,
   SiemTriageResultSchema,
   siemTriageDefinition,
 } from "./agent";
@@ -36,6 +37,88 @@ const validResult = {
 };
 
 describe("SiemTriageAgent contracts", () => {
+  it("requires impact on newly generated immediate actions while preserving legacy reads", () => {
+    expect(SiemTriageResultSchema.safeParse(validResult).success).toBe(true);
+    expect(SiemTriageResponseSchema.safeParse(validResult).success).toBe(false);
+    expect(
+      SiemTriageResponseSchema.safeParse({
+        ...validResult,
+        remediation: [{ ...validResult.remediation[0], whatBreaks: "   " }],
+      }).success,
+    ).toBe(false);
+    expect(
+      SiemTriageResponseSchema.safeParse({
+        ...validResult,
+        remediation: [
+          {
+            ...validResult.remediation[0],
+            whatBreaks:
+              "Sessions end; automation dependencies have not been verified.",
+          },
+        ],
+      }).success,
+    ).toBe(true);
+    expect(
+      SiemTriageResponseSchema.safeParse({
+        ...validResult,
+        remediation: [
+          { ...validResult.remediation[0], priority: "short-term" },
+        ],
+      }).success,
+    ).toBe(true);
+  });
+  it("returns missing-impact feedback to the investigating agent instead of schema repair", () => {
+    const validate = siemTriageDefinition.validateResponse?.(
+      {} as never,
+      undefined,
+    );
+    for (const whatBreaks of [undefined, "", "   "]) {
+      const submitted = {
+        ...validResult,
+        remediation: [{ ...validResult.remediation[0], whatBreaks }],
+      };
+      expect(SiemTriageResultSchema.safeParse(submitted).success).toBe(true);
+      expect(validate?.(submitted)).toContain(
+        "full investigation in this conversation",
+      );
+    }
+    expect(validate?.(validResult)).toContain(
+      "full investigation in this conversation",
+    );
+    expect(
+      validate?.({
+        ...validResult,
+        remediation: [
+          {
+            ...validResult.remediation[0],
+            whatBreaks: "Sessions end; automation has not been verified.",
+          },
+        ],
+      }),
+    ).toBeUndefined();
+  });
+
+  it("preserves downstream impact and asks for evidence and uncertainty", () => {
+    const impact =
+      "Active sessions end. Automation dependencies have not been verified.";
+    const result = SiemTriageResultSchema.parse({
+      ...validResult,
+      remediation: [{ ...validResult.remediation[0], whatBreaks: impact }],
+    });
+    expect(result.remediation[0].whatBreaks).toBe(impact);
+    expect(buildSiemTriageSystemPrompt(true, true)).toContain(
+      "every immediate action, include whatBreaks",
+    );
+    expect(buildSiemTriageSystemPrompt(true, true)).toContain(
+      "Distinguish observed dependencies from plausible risks",
+    );
+    expect(
+      SiemTriageResponseSchema.safeParse({
+        ...validResult,
+        remediation: [{ ...validResult.remediation[0], whatBreaks: "" }],
+      }).success,
+    ).toBe(false);
+  });
   it("can investigate AWS independently of SIEM logs and cite the observation", async () => {
     expect(buildSiemTriageActiveTools(false, true)).toEqual([
       "web_search",

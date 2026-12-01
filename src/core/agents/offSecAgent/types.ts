@@ -445,6 +445,8 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
    * `activeTools` to get typed structured output from `consume()`.
    */
   responseSchema?: z.ZodSchema;
+  /** Semantic validation runs in the tool so the original agent can correct its response. */
+  validateResponse?: (result: unknown) => string | undefined;
 
   /**
    * Skills registry for on-demand skill loading.
