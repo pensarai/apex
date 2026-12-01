@@ -2242,8 +2242,10 @@ describe("background vulnerability validation", () => {
     rootPath = mkdtempSync(join(tmpdir(), "apex-bg-verdict-"));
     jobs = new BackgroundJobs();
     eventBus = new AgentEventBus();
+    const parentBus = new AgentEventBus();
+    AgentEventBus.attachChild(eventBus, parentBus, "worker-1");
     onDocumented = vi.fn();
-    eventBus.on("background-finding-documented", onDocumented);
+    parentBus.on("background-finding-documented", onDocumented);
     mockedJudgeFinding.mockReset();
   });
   afterEach(async () => {
@@ -2333,6 +2335,8 @@ describe("background vulnerability validation", () => {
     expect(String(notices[0].content)).toContain('"finding"');
     expect(onDocumented).toHaveBeenCalledExactlyOnceWith({
       toolCallId: "verdict-call",
+      sessionId: "worker-1",
+      subagentId: "worker-1",
       output: {
         success: true,
         filepath: expect.stringContaining(receipt.jobId),
@@ -2355,6 +2359,23 @@ describe("background vulnerability validation", () => {
         name.endsWith(".json"),
       ),
     ).toBe(true);
+  });
+
+  it("preserves the documented result if a completion subscriber throws", async () => {
+    mockedJudgeFinding.mockResolvedValue({ ...verdict, valid: true });
+    onDocumented.mockImplementationOnce(() => {
+      throw new Error("subscriber failed");
+    });
+    const ctx = context();
+    const receipt = await launch(ctx);
+    await jobs.notifications(true, ctx);
+
+    expect(jobs.status(receipt.jobId)).toMatchObject({
+      success: true,
+      status: "completed",
+      finding: expect.objectContaining({ title: makeDocumentInput().title }),
+    });
+    expect(onDocumented).toHaveBeenCalledTimes(1);
   });
 
   it("propagates cancellation to the judge without persisting a finding", async () => {

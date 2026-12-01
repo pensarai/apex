@@ -415,14 +415,22 @@ CRITICAL RULES — READ BEFORE CALLING:
               redacted.finding?.judge.findingType === "vulnerability"
             ) {
               // Background notifications are model context and can omit the full finding.
-              ctx.eventBus?.emit("background-finding-documented", {
-                toolCallId,
-                output: {
-                  success: true,
-                  finding: redacted.finding,
-                  filepath: redacted.filepath,
-                },
-              });
+              try {
+                ctx.eventBus?.emit("background-finding-documented", {
+                  toolCallId,
+                  output: {
+                    success: true,
+                    finding: redacted.finding,
+                    filepath: redacted.filepath,
+                  },
+                });
+              } catch (error: unknown) {
+                log.error("Documented finding subscriber failed", {
+                  error: error instanceof Error ? error.message : String(error),
+                  sessionId: ctx.session.id,
+                  toolCallId,
+                });
+              }
             }
             return redacted;
           },
