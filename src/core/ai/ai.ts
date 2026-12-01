@@ -10,6 +10,7 @@ import {
   type LanguageModelMiddleware,
   type LanguageModelUsage,
   type ModelMessage,
+  NoOutputGeneratedError,
   Output,
   RetryError,
   type StepResult,
@@ -17,6 +18,7 @@ import {
   type StreamTextOnFinishCallback,
   type StreamTextOnStepFinishCallback,
   type StreamTextResult,
+  stepCountIs,
   streamText,
   type TextStreamPart,
   type ToolChoice,
@@ -91,6 +93,7 @@ import {
   resolveReasoningSetting,
 } from "./reasoning";
 import { STREAM_DEBUG } from "./streamTelemetry";
+import { isStreamTransportError } from "./streamTransportError";
 import {
   type AIAuthConfig,
   CompactionRejectedError,
@@ -839,6 +842,9 @@ function wrapStreamWithErrorHandler(
   // chunks, not the attempt that failed and was replaced.
   let finalAttempt: StreamTextResult<ToolSet, never> = originalStream;
   let continuedAfterSuccess = false;
+  let continuedAfterTransportFailure = false;
+  let recoveredAttemptSteps: StepResult<ToolSet>[] = [];
+  let recoveredAttemptUsage: LanguageModelUsage | undefined;
   let consumptionStarted = false;
   let settleAttempts!: () => void;
   const attemptsSettled = new Promise<void>((resolve) => {
@@ -861,7 +867,9 @@ function wrapStreamWithErrorHandler(
           wrappedStream = (async function* () {
             consumptionStarted = true;
             let streamError: unknown;
-            let currentStepHadToolCall = false;
+            const errorTail: TextStreamPart<ToolSet>[] = [];
+            const currentStepToolCalls = new Set<string>();
+            const pendingToolInputs = new Map<string, string>();
             let finish:
               | Extract<TextStreamPart<ToolSet>, { type: "finish" }>
               | undefined;
@@ -872,7 +880,14 @@ function wrapStreamWithErrorHandler(
                 toolGate.shouldEnforceIdleTimeout,
               )) {
                 toolGate.observe(chunk);
-                if (chunk.type === "tool-call") currentStepHadToolCall = true;
+                if (chunk.type === "tool-input-start")
+                  pendingToolInputs.set(chunk.id, chunk.toolName);
+                if (chunk.type === "tool-call") {
+                  currentStepToolCalls.add(chunk.toolCallId);
+                  pendingToolInputs.delete(chunk.toolCallId);
+                }
+                if (chunk.type === "tool-error")
+                  pendingToolInputs.delete(chunk.toolCallId);
 
                 // [response-debug] Log AI-SDK-level response-tool chunks / finish-step, below the consume() loop.
                 if (RESPONSE_DEBUG) {
@@ -913,17 +928,23 @@ function wrapStreamWithErrorHandler(
                   generationSpans?.markFailed(streamError);
                   continue;
                 }
-                // Drain the post-error tail silently: the terminal parts
-                // must be consumed for the SDK's finalization, but consumers
-                // must not observe step-close-out after a fatal error.
+                // Keep tool outcomes visible while draining; defer step closure until recovery decides its outcome.
                 if (streamError !== undefined) {
+                  if (
+                    chunk.type === "tool-result" ||
+                    chunk.type === "tool-error"
+                  )
+                    yield chunk;
+                  if (chunk.type === "finish-step" || chunk.type === "finish")
+                    errorTail.push(chunk);
                   continue;
                 }
 
                 // Retry caps bound consecutive failures; a completed step is
                 // progress, so a long run is not charged for old recoveries.
                 if (chunk.type === "finish-step") {
-                  currentStepHadToolCall = false;
+                  currentStepToolCalls.clear();
+                  pendingToolInputs.clear();
                   budget.rateLimit = 0;
                   budget.idleResume = 0;
                 }
@@ -1021,14 +1042,95 @@ function wrapStreamWithErrorHandler(
               }
 
               const incomplete = isIncompleteModelStreamError(error);
+              const connectionReset = isStreamTransportError(error);
               const transportInterruption =
-                isStreamIdleTimeoutError(error) || incomplete;
+                isStreamIdleTimeoutError(error) ||
+                incomplete ||
+                connectionReset;
               if (transportInterruption) await drainIdleStream?.(error);
               if (
                 opts.abortSignal?.aborted ||
-                (incomplete && currentStepHadToolCall)
+                (incomplete && currentStepToolCalls.size > 0)
               )
                 throw error;
+
+              let attemptSteps: StepResult<ToolSet>[] = [];
+              if (connectionReset) {
+                try {
+                  attemptSteps = await originalStream.steps;
+                } catch (error) {
+                  if (
+                    !NoOutputGeneratedError.isInstance(error) ||
+                    currentStepToolCalls.size > 0
+                  )
+                    throw error;
+                }
+              }
+              const recoverySteps = [
+                ...((opts as InternalStreamResponseOpts)[
+                  TRANSPORT_RETRY_STEPS
+                ] ?? []),
+                ...attemptSteps,
+              ];
+              const accumulatedSteps = (opts as InternalStreamResponseOpts)[
+                STREAM_STEPS
+              ];
+              const logicalSteps = accumulatedSteps?.length
+                ? accumulatedSteps
+                : recoverySteps;
+              const interruptedInputs: TextStreamPart<ToolSet>[] = [
+                ...pendingToolInputs,
+              ].map(([toolCallId, toolName]) => ({
+                type: "tool-result",
+                toolCallId,
+                toolName,
+                input: {},
+                output: {
+                  type: "error-text",
+                  value: "Model stream interrupted before tool execution",
+                },
+              }));
+              let resumeMessages = messagesContainer.current;
+              if (connectionReset && currentStepToolCalls.size > 0) {
+                const completed = messagesContainer.completed;
+                const results = new Set(
+                  completed?.flatMap((message) =>
+                    message.role === "tool"
+                      ? message.content
+                          .filter((part) => part.type === "tool-result")
+                          .map((part) => part.toolCallId)
+                      : [],
+                  ),
+                );
+                // A missing result leaves the tool's side effects ambiguous; never replay it.
+                if (
+                  !completed ||
+                  [...currentStepToolCalls].some((id) => !results.has(id))
+                )
+                  throw error;
+                resumeMessages = projectFailedToolCalls(
+                  completed,
+                  attemptSteps.flatMap((step) => step.toolCalls),
+                );
+              }
+              if (connectionReset && opts.stopWhen) {
+                const conditions = Array.isArray(opts.stopWhen)
+                  ? opts.stopWhen
+                  : [opts.stopWhen];
+                const stopped = (
+                  await Promise.all(
+                    conditions.map((condition) =>
+                      condition({ steps: logicalSteps }),
+                    ),
+                  )
+                ).some(Boolean);
+                if (stopped) {
+                  if (currentStepToolCalls.size === 0) throw error;
+                  yield* interruptedInputs;
+                  yield* errorTail;
+                  return;
+                }
+              }
 
               // Resume interrupted transport from accumulated messages after drain.
               if (
@@ -1039,7 +1141,11 @@ function wrapStreamWithErrorHandler(
               ) {
                 const nextIdleCount = ++budget.idleResume;
                 await getInferenceRecorder(opts)?.retry({
-                  authority: incomplete ? "stream-incomplete" : "stream-idle",
+                  authority: connectionReset
+                    ? "stream-transport"
+                    : incomplete
+                      ? "stream-incomplete"
+                      : "stream-idle",
                   count: nextIdleCount,
                   maxRetries: MAX_IDLE_RESUME_RETRIES,
                   delayMs: 0,
@@ -1051,15 +1157,37 @@ function wrapStreamWithErrorHandler(
                   );
                 }
 
+                yield* interruptedInputs;
                 const retriedStream = streamResponse({
                   ...opts,
-                  messages: messagesContainer.current,
+                  messages: resumeMessages,
+                  ...(connectionReset
+                    ? { [TRANSPORT_RETRY_STEPS]: [...logicalSteps] }
+                    : {}),
                 });
-
+                continuedAfterTransportFailure = connectionReset;
+                recoveredAttemptSteps = attemptSteps;
+                recoveredAttemptUsage = attemptSteps.reduce<
+                  LanguageModelUsage | undefined
+                >(
+                  (total, step) =>
+                    total ? combineUsage(total, step.usage) : step.usage,
+                  undefined,
+                );
                 finalAttempt = retriedStream;
 
                 for await (const chunk of retriedStream.fullStream) {
-                  yield chunk;
+                  yield connectionReset &&
+                  recoveredAttemptUsage &&
+                  chunk.type === "finish"
+                    ? {
+                        ...chunk,
+                        totalUsage: combineUsage(
+                          recoveredAttemptUsage,
+                          chunk.totalUsage,
+                        ),
+                      }
+                    : chunk;
                 }
                 return;
               }
@@ -1381,17 +1509,31 @@ function wrapStreamWithErrorHandler(
       const fromFinalAttempt = (original: () => unknown) =>
         consumptionStarted
           ? attemptsSettled.then(async () => {
-              // A wake-up continues a successful segment; recovery replaces a failed one.
-              if (continuedAfterSuccess && prop === "steps")
+              if (
+                (continuedAfterSuccess || continuedAfterTransportFailure) &&
+                prop === "steps"
+              )
                 return [
-                  ...(await originalStream.steps),
+                  ...(continuedAfterTransportFailure
+                    ? recoveredAttemptSteps
+                    : await originalStream.steps),
                   ...(await finalAttempt.steps),
                 ];
-              if (continuedAfterSuccess && prop === "totalUsage")
-                return combineUsage(
-                  await originalStream.totalUsage,
-                  await finalAttempt.totalUsage,
-                );
+              if (
+                (continuedAfterSuccess || continuedAfterTransportFailure) &&
+                prop === "totalUsage"
+              )
+                return continuedAfterTransportFailure
+                  ? recoveredAttemptUsage
+                    ? combineUsage(
+                        recoveredAttemptUsage,
+                        await finalAttempt.totalUsage,
+                      )
+                    : finalAttempt.totalUsage
+                  : combineUsage(
+                      await originalStream.totalUsage,
+                      await finalAttempt.totalUsage,
+                    );
               return finalAttempt === originalStream
                 ? original()
                 : (finalAttempt as unknown as Record<string | symbol, unknown>)[
@@ -1702,20 +1844,25 @@ interface StreamRetryBudget {
 
 /** Steps completed by every re-entry of one logical stream, so stop conditions span restarts. */
 const STREAM_STEPS = Symbol("stream-steps");
+const TRANSPORT_RETRY_STEPS = Symbol("transport-retry-steps");
 
 type InternalStreamResponseOpts = StreamResponseOpts & {
   [NATIVE_STREAM_RECOVERY]?: NativeStreamRecovery;
   [STREAM_RETRY_BUDGET]?: StreamRetryBudget;
   [STREAM_STEPS]?: StepResult<ToolSet>[];
+  [TRANSPORT_RETRY_STEPS]?: StepResult<ToolSet>[];
 };
 
 /** Evaluates each condition over the steps earlier re-entries already completed plus this stream's. */
 function spanningPriorSteps(
   stopWhen: StreamResponseOpts["stopWhen"],
   priorSteps: StepResult<ToolSet>[],
-): StreamResponseOpts["stopWhen"] {
-  if (stopWhen === undefined || priorSteps.length === 0) return stopWhen;
-  return (Array.isArray(stopWhen) ? stopWhen : [stopWhen]).map(
+): StopCondition<ToolSet>[] {
+  const conditions = Array.isArray(stopWhen)
+    ? stopWhen
+    : [stopWhen ?? stepCountIs(1)];
+  if (stopWhen === undefined || priorSteps.length === 0) return conditions;
+  return conditions.map(
     (condition): StopCondition<ToolSet> =>
       ({ steps }) =>
         condition({ steps: [...priorSteps, ...steps] }),
@@ -1770,7 +1917,13 @@ function streamResponseWithinOperation(
   const streamSteps: StepResult<ToolSet>[] =
     (opts as InternalStreamResponseOpts)[STREAM_STEPS] ?? [];
   (opts as InternalStreamResponseOpts)[STREAM_STEPS] = streamSteps;
-  const priorSteps = [...streamSteps];
+  const priorSteps =
+    streamSteps.length > 0
+      ? [...streamSteps]
+      : [
+          ...((opts as InternalStreamResponseOpts)[TRANSPORT_RETRY_STEPS] ??
+            []),
+        ];
   // Bound recovery recursion (summarize → resume → overflow → …).
   const restartDepth = opts._restartDepth ?? 0;
   if (restartDepth > MAX_RESTART_DEPTH) {
@@ -1864,7 +2017,7 @@ function streamResponseWithinOperation(
     ) {
       if (opts.harness === "general" || opts.getPendingMessages)
         streamSteps.push(step);
-      if (opts.getPendingMessages && step.response?.messages) {
+      if (step.response?.messages) {
         messagesContainer.completed = [
           ...messagesContainer.current,
           ...step.response.messages.slice(responseMessageLength),
@@ -2174,9 +2327,16 @@ function streamResponseWithinOperation(
             ...source,
             stream: new ReadableStream({
               async pull(controller) {
-                const next = await ownedReader.read();
-                if (next.done) controller.close();
-                else controller.enqueue(next.value);
+                try {
+                  const next = await ownedReader.read();
+                  if (next.done) controller.close();
+                  else controller.enqueue(next.value);
+                } catch (error) {
+                  if (!isStreamTransportError(error)) throw error;
+                  // Let the SDK finalize tool results before recovery reads its transcript.
+                  controller.enqueue({ type: "error", error });
+                  controller.close();
+                }
               },
               cancel: cancelSource,
             }),
@@ -2235,12 +2395,16 @@ function streamResponseWithinOperation(
       }
       if (repairDrainFailure !== undefined) throw repairDrainFailure;
     };
+    let attemptFailed = false;
     const responseOptions: Parameters<typeof streamText>[0] = {
       model: attemptModel,
       system: effectiveSystem,
       ...(effectiveMessages ? { messages: effectiveMessages } : { prompt }),
       allowSystemInMessages: true,
-      stopWhen: spanningPriorSteps(stopWhen, priorSteps),
+      stopWhen: [
+        ...spanningPriorSteps(stopWhen, priorSteps),
+        () => attemptFailed,
+      ],
       toolChoice,
       tools: effectiveTools,
       maxRetries: 3,
@@ -2371,6 +2535,7 @@ function streamResponseWithinOperation(
           : { messages: stepMessages };
       },
       onError: async ({ error }: { error: unknown }) => {
+        attemptFailed = true;
         if (opts.primaryModelOnly) return;
         // Never throw here: the SDK calls this inside its stream pipeline,
         // and a thrown callback kills the pipeline's terminal lifecycle —
