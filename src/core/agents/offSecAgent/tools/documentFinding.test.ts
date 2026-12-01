@@ -2220,6 +2220,12 @@ describe("documentVulnerability declared artifact resolution (execution cwd vs f
 describe("background vulnerability validation", () => {
   let rootPath: string;
   let jobs: BackgroundJobs;
+  let eventBus: AgentEventBus;
+  let onDocumented: ReturnType<
+    typeof vi.fn<
+      (event: AgentEventMap["background-finding-documented"]) => void
+    >
+  >;
   const verdict: FindingJudgeResult = {
     valid: false,
     findingType: "vulnerability",
@@ -2235,6 +2241,11 @@ describe("background vulnerability validation", () => {
   beforeEach(() => {
     rootPath = mkdtempSync(join(tmpdir(), "apex-bg-verdict-"));
     jobs = new BackgroundJobs();
+    eventBus = new AgentEventBus();
+    const parentBus = new AgentEventBus();
+    AgentEventBus.attachChild(eventBus, parentBus, "worker-1");
+    onDocumented = vi.fn();
+    parentBus.on("background-finding-documented", onDocumented);
     mockedJudgeFinding.mockReset();
   });
   afterEach(async () => {
@@ -2242,7 +2253,7 @@ describe("background vulnerability validation", () => {
     rmSync(rootPath, { recursive: true, force: true });
   });
   function context() {
-    return { ...makeToolContext(rootPath), backgroundJobs: jobs };
+    return { ...makeToolContext(rootPath), backgroundJobs: jobs, eventBus };
   }
   async function launch(ctx = context(), input = makeDocumentInput()) {
     return (await documentVulnerability(ctx).execute!(input, {
@@ -2272,6 +2283,7 @@ describe("background vulnerability validation", () => {
     const receipt = await launch(ctx);
     expect(receipt.status).toBe("running");
     expect(receipt.judgeRejected).toBeUndefined();
+    expect(onDocumented).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(mockedJudgeFinding).toHaveBeenCalledOnce());
     const foreground = await executeCommand(ctx).execute!(
       { command: "printf independent-work", toolCallDescription: "foreground" },
@@ -2296,6 +2308,7 @@ describe("background vulnerability validation", () => {
     expect(await jobs.notifications(false)).toEqual([]);
     expect(jobs.hasPending).toBe(false);
     expect(readdirSync(ctx.session.findingsPath)).toEqual([]);
+    expect(onDocumented).not.toHaveBeenCalled();
   });
 
   it("persists accepted findings before announcing completion", async () => {
@@ -2310,12 +2323,32 @@ describe("background vulnerability validation", () => {
     });
     const ctx = context();
     const receipt = await launch(ctx);
+    expect(onDocumented).not.toHaveBeenCalled();
+    onDocumented.mockImplementation(({ output }) => {
+      expect(existsSync(output.filepath)).toBe(true);
+    });
     const notices = await jobs.notifications(true, ctx);
     expect(jobs.status(receipt.jobId)).toMatchObject({
       success: true,
       status: "completed",
     });
     expect(String(notices[0].content)).toContain('"finding"');
+    expect(onDocumented).toHaveBeenCalledExactlyOnceWith({
+      toolCallId: "verdict-call",
+      sessionId: "worker-1",
+      subagentId: "worker-1",
+      output: {
+        success: true,
+        filepath: expect.stringContaining(receipt.jobId),
+        finding: expect.objectContaining({
+          title: makeDocumentInput().title,
+          judge: expect.objectContaining({
+            valid: true,
+            findingType: "vulnerability",
+          }),
+        }),
+      },
+    });
     expect(progress).toContain("Running proof of concept…");
     expect(progress).toContain(
       "Finding Judge accepted the finding. Calculating CVSS severity…",
@@ -2326,6 +2359,23 @@ describe("background vulnerability validation", () => {
         name.endsWith(".json"),
       ),
     ).toBe(true);
+  });
+
+  it("preserves the documented result if a completion subscriber throws", async () => {
+    mockedJudgeFinding.mockResolvedValue({ ...verdict, valid: true });
+    onDocumented.mockImplementationOnce(() => {
+      throw new Error("subscriber failed");
+    });
+    const ctx = context();
+    const receipt = await launch(ctx);
+    await jobs.notifications(true, ctx);
+
+    expect(jobs.status(receipt.jobId)).toMatchObject({
+      success: true,
+      status: "completed",
+      finding: expect.objectContaining({ title: makeDocumentInput().title }),
+    });
+    expect(onDocumented).toHaveBeenCalledTimes(1);
   });
 
   it("propagates cancellation to the judge without persisting a finding", async () => {
@@ -2350,6 +2400,24 @@ describe("background vulnerability validation", () => {
     });
     expect(judgeSignal?.aborted).toBe(true);
     expect(readdirSync(ctx.session.findingsPath)).toEqual([]);
+    expect(onDocumented).not.toHaveBeenCalled();
+  });
+
+  it("keeps accepted informational notes out of the issue handoff", async () => {
+    mockedJudgeFinding.mockResolvedValue({
+      ...verdict,
+      valid: true,
+      findingType: "informational",
+    });
+    const ctx = context();
+    const receipt = await launch(ctx);
+    await jobs.notifications(true, ctx);
+
+    expect(jobs.status(receipt.jobId)).toMatchObject({
+      success: true,
+      status: "completed",
+    });
+    expect(onDocumented).not.toHaveBeenCalled();
   });
 
   it("does not turn cancelled scoring into an accepted fallback finding", async () => {
