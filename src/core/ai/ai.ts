@@ -844,6 +844,7 @@ function wrapStreamWithErrorHandler(
   let continuedAfterSuccess = false;
   let continuedAfterTransportFailure = false;
   let recoveredAttemptSteps: StepResult<ToolSet>[] = [];
+  let recoveredAttemptUsage: LanguageModelUsage | undefined;
   let consumptionStarted = false;
   let settleAttempts!: () => void;
   const attemptsSettled = new Promise<void>((resolve) => {
@@ -1124,21 +1125,7 @@ function wrapStreamWithErrorHandler(
                   )
                 ).some(Boolean);
                 if (stopped) {
-                  const failedToolOutcome = attemptSteps.some((step) =>
-                    step.content.some(
-                      (part) =>
-                        (part.type === "tool-error" &&
-                          currentStepToolCalls.has(part.toolCallId)) ||
-                        (part.type === "tool-result" &&
-                          currentStepToolCalls.has(part.toolCallId) &&
-                          typeof part.output === "object" &&
-                          part.output !== null &&
-                          (part.output as { success?: unknown }).success ===
-                            false),
-                    ),
-                  );
-                  if (currentStepToolCalls.size === 0 || failedToolOutcome)
-                    throw error;
+                  if (currentStepToolCalls.size === 0) throw error;
                   yield* interruptedInputs;
                   yield* errorTail;
                   return;
@@ -1180,16 +1167,23 @@ function wrapStreamWithErrorHandler(
                 });
                 continuedAfterTransportFailure = connectionReset;
                 recoveredAttemptSteps = attemptSteps;
+                recoveredAttemptUsage = attemptSteps.reduce<
+                  LanguageModelUsage | undefined
+                >(
+                  (total, step) =>
+                    total ? combineUsage(total, step.usage) : step.usage,
+                  undefined,
+                );
                 finalAttempt = retriedStream;
 
                 for await (const chunk of retriedStream.fullStream) {
                   yield connectionReset &&
-                  attemptSteps.length > 0 &&
+                  recoveredAttemptUsage &&
                   chunk.type === "finish"
                     ? {
                         ...chunk,
                         totalUsage: combineUsage(
-                          await originalStream.totalUsage,
+                          recoveredAttemptUsage,
                           chunk.totalUsage,
                         ),
                       }
@@ -1529,9 +1523,13 @@ function wrapStreamWithErrorHandler(
                 (continuedAfterSuccess || continuedAfterTransportFailure) &&
                 prop === "totalUsage"
               )
-                return continuedAfterTransportFailure &&
-                  recoveredAttemptSteps.length === 0
-                  ? finalAttempt.totalUsage
+                return continuedAfterTransportFailure
+                  ? recoveredAttemptUsage
+                    ? combineUsage(
+                        recoveredAttemptUsage,
+                        await finalAttempt.totalUsage,
+                      )
+                    : finalAttempt.totalUsage
                   : combineUsage(
                       await originalStream.totalUsage,
                       await finalAttempt.totalUsage,

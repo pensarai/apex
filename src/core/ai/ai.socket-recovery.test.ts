@@ -507,36 +507,59 @@ it("recovers before any SDK step exists without retaining rejected result promis
   });
 });
 
-it("does not mask a reset when a terminal submission returned failure", async () => {
-  const submit = vi.fn(async () => ({
-    success: false,
-    error: "Plan file missing",
-  }));
-  const doStream = vi.fn(async () =>
-    streamOf([
-      {
-        type: "tool-call",
-        toolCallId: "rejected-plan",
-        toolName: "submit_plan",
-        input: "{}",
-      },
-      { type: "error", error: reset() },
-    ]),
-  );
+it("lets a caller reject a failed terminal submission and continue recovery", async () => {
+  const submit = vi
+    .fn()
+    .mockResolvedValueOnce({ success: false, error: "Plan file missing" })
+    .mockResolvedValueOnce({ success: true });
+  const doStream = vi
+    .fn()
+    .mockResolvedValueOnce(
+      streamOf([
+        {
+          type: "tool-call",
+          toolCallId: "rejected-plan",
+          toolName: "submit_plan",
+          input: "{}",
+        },
+        { type: "error", error: reset() },
+      ]),
+    )
+    .mockResolvedValueOnce(
+      streamOf([
+        {
+          type: "tool-call",
+          toolCallId: "accepted-plan",
+          toolName: "submit_plan",
+          input: "{}",
+        },
+        {
+          type: "finish",
+          finishReason: { unified: "tool-calls", raw: "tool_use" },
+          usage,
+        },
+      ]),
+    );
   state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
-  await expect(
-    drain(
-      streamResponse({
-        prompt: "p",
-        model: MODEL,
-        silent: true,
-        stopWhen: hasToolCall("submit_plan"),
-        tools: { submit_plan: { inputSchema: z.object({}), execute: submit } },
-      }),
-    ),
-  ).rejects.toMatchObject({ code: "ECONNRESET" });
-  expect(submit).toHaveBeenCalledTimes(1);
-  expect(doStream).toHaveBeenCalledTimes(1);
+  await drain(
+    streamResponse({
+      prompt: "p",
+      model: MODEL,
+      silent: true,
+      stopWhen: ({ steps }) =>
+        steps
+          .at(-1)
+          ?.toolResults.some(
+            (result) =>
+              typeof result.output === "object" &&
+              result.output !== null &&
+              (result.output as { success?: unknown }).success === true,
+          ) ?? false,
+      tools: { submit_plan: { inputSchema: z.object({}), execute: submit } },
+    }),
+  );
+  expect(submit).toHaveBeenCalledTimes(2);
+  expect(doStream).toHaveBeenCalledTimes(2);
 });
 
 it("reports the same accumulated usage in the finish event and result fields", async () => {
@@ -629,4 +652,83 @@ it("does not let an earlier handled tool failure invalidate a later successful t
     }),
   );
   expect(doStream).toHaveBeenCalledTimes(2);
+});
+
+it("preserves a completed authentication barrier as the caller's accepted result", async () => {
+  const completeAuthentication = vi.fn(async () => ({
+    success: false,
+    barrier: "mfa",
+  }));
+  const doStream = vi.fn(async () =>
+    streamOf([
+      {
+        type: "tool-call",
+        toolCallId: "recorded-login",
+        toolName: "complete_authentication",
+        input: "{}",
+      },
+      { type: "error", error: reset() },
+    ]),
+  );
+  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  const result = streamResponse({
+    prompt: "p",
+    model: MODEL,
+    silent: true,
+    stopWhen: hasToolCall("complete_authentication"),
+    tools: {
+      complete_authentication: {
+        inputSchema: z.object({}),
+        execute: completeAuthentication,
+      },
+    },
+  });
+  await drain(result);
+  expect(completeAuthentication).toHaveBeenCalledTimes(1);
+  expect(doStream).toHaveBeenCalledTimes(1);
+  expect((await result.steps)[0].toolResults).toContainEqual(
+    expect.objectContaining({ output: { success: false, barrier: "mfa" } }),
+  );
+});
+
+it("retains completed-step usage when the next stream acquisition resets", async () => {
+  const doStream = vi
+    .fn()
+    .mockResolvedValueOnce(
+      streamOf([
+        {
+          type: "tool-call",
+          toolCallId: "saved",
+          toolName: "effect",
+          input: "{}",
+        },
+        {
+          type: "finish",
+          finishReason: { unified: "tool-calls", raw: "tool_use" },
+          usage,
+        },
+      ]),
+    )
+    .mockRejectedValueOnce(reset())
+    .mockResolvedValueOnce(complete());
+  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  const result = streamResponse({
+    prompt: "p",
+    model: MODEL,
+    silent: true,
+    stopWhen: stepCountIs(10),
+    tools: {
+      effect: { inputSchema: z.object({}), execute: async () => "Saved" },
+    },
+  });
+  const parts = await drain(result);
+  expect(doStream).toHaveBeenCalledTimes(3);
+  expect(await result.totalUsage).toMatchObject({
+    inputTokens: 20,
+    outputTokens: 2,
+  });
+  expect(parts.at(-1)).toMatchObject({
+    type: "finish",
+    totalUsage: await result.totalUsage,
+  });
 });
