@@ -398,20 +398,33 @@ CRITICAL RULES — READ BEFORE CALLING:
             const abortSignal = ctx.abortSignal
               ? AbortSignal.any([signal, ctx.abortSignal])
               : signal;
-            try {
-              const result = await runDocumentVulnerability(
-                { ...ctx, commandShell: shell, abortSignal },
-                { ...input, pocName: `${jobId}-${slugify(input.pocName, 12)}` },
+            const result = await runDocumentVulnerability(
+              { ...ctx, commandShell: shell, abortSignal },
+              { ...input, pocName: `${jobId}-${slugify(input.pocName, 12)}` },
+              toolCallId,
+              output,
+              jobId,
+            ).finally(() => shell.dispose());
+            const redacted = JSON.parse(
+              redactSecretValues(JSON.stringify(result), ctx.secretValues),
+            ) as typeof result;
+            if (
+              !abortSignal.aborted &&
+              redacted.success &&
+              "finding" in redacted &&
+              redacted.finding?.judge.findingType === "vulnerability"
+            ) {
+              // Background notifications are model context and can omit the full finding.
+              ctx.eventBus?.emit("background-finding-documented", {
                 toolCallId,
-                output,
-                jobId,
-              );
-              return JSON.parse(
-                redactSecretValues(JSON.stringify(result), ctx.secretValues),
-              ) as Awaited<ReturnType<typeof runDocumentVulnerability>>;
-            } finally {
-              await shell.dispose();
+                output: {
+                  success: true,
+                  finding: redacted.finding,
+                  filepath: redacted.filepath,
+                },
+              });
             }
+            return redacted;
           },
         );
       } catch (error) {

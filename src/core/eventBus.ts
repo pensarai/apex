@@ -183,6 +183,14 @@ export type AgentEventMap = {
     partId?: string;
   };
   "background-job": BackgroundJobState;
+  "background-finding-documented": {
+    toolCallId: string;
+    output: {
+      success: true;
+      finding: Record<string, unknown>;
+      filepath: string;
+    };
+  };
   "command-output": { data: string; subagentId?: string };
   error: { error: unknown; subagentId?: string };
   "trace-record": {
@@ -229,6 +237,7 @@ const CHILD_BUS_FORWARD_POLICY: {
   "step-finish": "forward",
   "context-compacted": "forward",
   "background-job": "forward",
+  "background-finding-documented": "forward",
   "command-output": "forward",
   error: "forward",
   "trace-record": "forward",
