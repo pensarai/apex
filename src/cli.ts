@@ -281,7 +281,7 @@ Usage:
   pensar pentests                     List and manage pentests
   pensar agent-runs                   Record and inspect local agent runs
   pensar targets                      List pentest targets and view their agent logs
-  pensar incidents                    Read alerts, raw events, and triage logs
+  pensar incidents                    Read incidents and record decisions
   pensar issues                       List and manage security issues
   pensar fixes                        View security fixes
   pensar knowledge                    Read and edit the workspace knowledge base

@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,14 +8,35 @@ import { describe, expect, it } from "vitest";
 const CLI = join(import.meta.dirname, "incidents.ts");
 const ID = "11111111-1111-4111-8111-111111111111";
 
-async function request(args: string[], response: unknown, statusCode = 200) {
+const WORKSPACE_ID = "22222222-2222-4222-8222-222222222222";
+const jwtPayload = Buffer.from(
+  JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }),
+).toString("base64url");
+const USER_TOKEN = `test-header.${jwtPayload}.test-signature`;
+
+async function request(
+  args: string[],
+  response: unknown,
+  { statusCode = 200, signedIn = false } = {},
+) {
   let url = "";
   let method = "";
+  let body = "";
+  let authorization: string | undefined;
+  let workspaceId: string | string[] | undefined;
   const server = createServer((req, res) => {
     url = req.url ?? "";
     method = req.method ?? "";
-    res.writeHead(statusCode, { "Content-Type": "application/json" });
-    res.end(JSON.stringify(response));
+    authorization = req.headers.authorization;
+    workspaceId = req.headers["x-workspace-id"];
+    req.setEncoding("utf8");
+    req.on("data", (chunk) => {
+      body += chunk;
+    });
+    req.on("end", () => {
+      res.writeHead(statusCode, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(response));
+    });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
@@ -25,12 +46,21 @@ async function request(args: string[], response: unknown, statusCode = 200) {
   let stdout = "";
   let stderr = "";
   try {
+    if (signedIn) {
+      const configDir = join(taskHome, ".pensar");
+      mkdirSync(configDir);
+      writeFileSync(
+        join(configDir, "config.json"),
+        JSON.stringify({ accessToken: USER_TOKEN, workspaceId: WORKSPACE_ID }),
+      );
+    }
     const code = await new Promise<number | null>((resolve, reject) => {
       const child = spawn("bun", [CLI, ...args], {
         env: {
           ...process.env,
           HOME: taskHome,
-          PENSAR_API_KEY: "test-key",
+          USERPROFILE: taskHome,
+          PENSAR_API_KEY: signedIn ? "" : "test-key",
           PENSAR_API_URL: `http://127.0.0.1:${address.port}`,
         },
         stdio: ["ignore", "pipe", "pipe"],
@@ -44,7 +74,16 @@ async function request(args: string[], response: unknown, statusCode = 200) {
       child.on("error", reject);
       child.on("close", resolve);
     });
-    return { url, method, stdout, stderr, code };
+    return {
+      url,
+      method,
+      body,
+      authorization,
+      workspaceId,
+      stdout,
+      stderr,
+      code,
+    };
   } finally {
     server.close();
     rmSync(taskHome, { recursive: true, force: true });
@@ -75,6 +114,13 @@ describe("pensar incidents", () => {
       ["--status", "unknown"],
       ["get", ID, "--cursor", "x"],
       ["--group-of", ID],
+      ["resolve"],
+      ["dismiss", ID],
+      ["resolve", ID, "--reason", "invalid"],
+      ["dismiss", ID, "--reason", "duplicate"],
+      ["dismiss", ID, "--reason", "other", "--note", "  "],
+      ["resolve", ID, "--reason", "fixed-manually", "--note", "x".repeat(2001)],
+      ["get", ID, "--note", "not allowed"],
     ].map((args) => ({ args })),
   )("rejects invalid arguments before an API call", ({ args }) => {
     const result = spawnSync("bun", [CLI, ...args], { encoding: "utf8" });
@@ -149,11 +195,44 @@ describe("pensar incidents", () => {
     expect(JSON.parse(downloaded.stdout)).toEqual(attachment);
   });
 
+  it.each([
+    ["resolve", "resolved", "fixed-manually"],
+    ["dismiss", "dismissed", "duplicate"],
+  ])("records a %s decision via the incident status route", async (command, status, reason) => {
+    const response = { id: ID, status, resolutionReason: reason };
+    const result = await request(
+      [
+        command,
+        ID,
+        "--reason",
+        reason,
+        "--note",
+        " Related incident. ",
+        "--json",
+      ],
+      response,
+      { signedIn: true },
+    );
+    expect(result).toMatchObject({
+      code: 0,
+      method: "PATCH",
+      url: `/incidents/${ID}`,
+      authorization: `Bearer ${USER_TOKEN}`,
+      workspaceId: WORKSPACE_ID,
+    });
+    expect(JSON.parse(result.body)).toEqual({
+      status,
+      reason,
+      note: "Related incident.",
+    });
+    expect(JSON.parse(result.stdout)).toEqual(response);
+  });
+
   it("surfaces authorization errors and exits unsuccessfully", async () => {
     const result = await request(
       ["get", ID],
       { error: "Missing incidents:read" },
-      403,
+      { statusCode: 403 },
     );
     expect(result.code).toBe(1);
     expect(result.stderr).toContain("Missing incidents:read");

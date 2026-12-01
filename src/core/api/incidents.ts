@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { apiRequest } from "./apiClient";
 import type { SiemTriageResult } from "./siemTriage";
 
@@ -19,6 +20,31 @@ export interface IncidentSummary {
   confidence: SiemTriageResult["confidence"] | null;
   assessedSeverity: SiemTriageResult["severity"] | null;
   triageSummary: string | null;
+}
+
+export const IncidentResolutionReason = z.enum([
+  "fixed-manually",
+  "fixed-by-agent",
+  "risk-accepted",
+  "false-positive",
+  "expected-activity",
+  "duplicate",
+  "other",
+]);
+
+interface IncidentStatusUpdate {
+  status: "resolved" | "dismissed";
+  reason: z.infer<typeof IncidentResolutionReason>;
+  note?: string;
+}
+
+interface IncidentStatusUpdateResult {
+  id: string;
+  status: IncidentSummary["status"];
+  resolutionReason: IncidentStatusUpdate["reason"] | null;
+  resolutionNote: string | null;
+  resolvedAt: string | null;
+  resolvedBy: string | null;
 }
 
 export interface IncidentDetail extends IncidentSummary {
@@ -48,6 +74,8 @@ export interface IncidentDetail extends IncidentSummary {
   sessionId: string | null;
   triageStartedAt: string | null;
   triageCompletedAt: string | null;
+  resolutionReason?: IncidentStatusUpdate["reason"] | null;
+  resolutionNote?: string | null;
   resolvedAt: string | null;
   resolvedBy: string | null;
   createdAt: string;
@@ -118,6 +146,17 @@ export function listIncidentEvents(
 
 export function getIncident(incidentId: string): Promise<IncidentDetail> {
   return apiRequest("GET", `/incidents/${encodeURIComponent(incidentId)}`);
+}
+
+export function updateIncidentStatus(
+  incidentId: string,
+  decision: IncidentStatusUpdate,
+): Promise<IncidentStatusUpdateResult> {
+  return apiRequest(
+    "PATCH",
+    `/incidents/${encodeURIComponent(incidentId)}`,
+    decision,
+  );
 }
 
 export function listIncidentLogs(
