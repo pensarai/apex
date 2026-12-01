@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { asSchema, type ModelMessage, type Tool, type ToolSet } from "ai";
 import type { AgentEventBus } from "../eventBus";
 import { newPartId } from "../id/id";
+import { isToolObservation } from "../tools/toolObservation";
 
 type InvokeOptions = {
   parentToolCallId: string;
@@ -31,6 +32,7 @@ export type CodeModeEvidenceReference = {
   toolCallId: string;
   toolName: string;
   status: "succeeded" | "failed";
+  observed?: boolean;
 };
 
 export type CodeModeCellObservation = {
@@ -367,7 +369,12 @@ export class CanonicalCapabilityInvoker {
         ...eventIdentity,
         result: output,
       });
-      cell.evidence.push({ toolCallId, toolName, status: "succeeded" });
+      cell.evidence.push({
+        toolCallId,
+        toolName,
+        status: "succeeded",
+        observed: isToolObservation(toolName, output),
+      });
       this.recordResult(cell, callFingerprint, output);
       if (toolName === "response") this.terminal = true;
       return output;
@@ -377,7 +384,12 @@ export class CanonicalCapabilityInvoker {
         ...eventIdentity,
         result: { type: "error-text", value: message },
       });
-      cell.evidence.push({ toolCallId, toolName, status: "failed" });
+      cell.evidence.push({
+        toolCallId,
+        toolName,
+        status: "failed",
+        observed: false,
+      });
       this.recordResult(cell, callFingerprint, {
         type: "error-text",
         value: message,

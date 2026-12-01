@@ -146,11 +146,13 @@ describe("CodeModeRuntime", () => {
         toolCallId: "exec_1:nested:1",
         toolName: "double",
         status: "succeeded",
+        observed: true,
       },
       {
         toolCallId: "exec_1:nested:2",
         toolName: "double",
         status: "succeeded",
+        observed: true,
       },
     ]);
     await runtime.dispose();
