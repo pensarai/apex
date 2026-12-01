@@ -116,6 +116,18 @@ describe("structured response through the SDK loop", () => {
     expect(f.calls()).toBe(2);
   });
 
+  it("reports a newer schema failure instead of stale semantic feedback", async () => {
+    const f = fixture(
+      [{ result: { done: true } }, { result: {} }, "finish"],
+      () => "Earlier impact feedback",
+    );
+    const failure = await f.agent.consume().catch((error: unknown) => error);
+    await f.agent.drained;
+    expect(failure).toMatchObject({
+      cause: expect.stringContaining("Invalid input for tool response"),
+    });
+  });
+
   it("reports the latest semantic rejection after an earlier schema failure", async () => {
     const f = fixture(
       [{ result: {} }, { result: { done: true } }, "finish"],
