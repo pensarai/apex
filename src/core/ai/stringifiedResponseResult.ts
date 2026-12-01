@@ -8,11 +8,7 @@ function parseJson(text: string): unknown {
   }
 }
 
-/**
- * Models sometimes send the `response` tool's `result` as a JSON string instead
- * of the object it holds. Returns the call's input with `result` decoded, when
- * that decoded input passes the tool's schema; otherwise `undefined`.
- */
+/** Models sometimes send the `response` tool's `result` as the JSON string of the object it expects. */
 export async function unwrapStringifiedResponseResult(
   input: string,
   inputSchema: FlexibleSchema<unknown>,
@@ -25,5 +21,5 @@ export async function unwrapStringifiedResponseResult(
   if (typeof decoded !== "object" || decoded === null) return undefined;
   const candidate = { ...args, result: decoded };
   const validation = await asSchema(inputSchema).validate?.(candidate);
-  return validation?.success ? JSON.stringify(validation.value) : undefined;
+  return validation?.success ? JSON.stringify(candidate) : undefined;
 }
