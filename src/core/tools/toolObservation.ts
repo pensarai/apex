@@ -1,6 +1,11 @@
 export function isToolObservation(toolName: string, output: unknown): boolean {
   if (output === null || typeof output !== "object")
-    return typeof output === "string" && output.length > 0;
+    return (
+      toolName !== "http_request" &&
+      toolName !== "spawn_pentest_agent" &&
+      typeof output === "string" &&
+      output.length > 0
+    );
   if (
     ("isError" in output && output.isError === true) ||
     ("type" in output &&
