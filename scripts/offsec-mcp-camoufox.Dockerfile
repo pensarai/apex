@@ -19,7 +19,9 @@ FROM node:22.23.5-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b
 # libavcodec59: Camoufox decodes AAC audio with the system libavcodec. Newer
 # Playwright lists it among Firefox's Debian 12 deps; 1.53.1's install-deps
 # does not.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# apt-get upgrade installs Debian security fixes published after the base
+# image was built.
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     python3 build-essential \
     git curl wget ca-certificates unzip \
     libavcodec59 \
