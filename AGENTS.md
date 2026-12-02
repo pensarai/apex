@@ -14,10 +14,10 @@
 
 Rules that apply only to one area live in a topic file under [`docs/agents/`](docs/agents/), not in this file and not in nested `AGENTS.md` files. Before you change an area below, open its topic file and follow it; no agent loads these files on its own. This file still applies everywhere.
 
-| Topic         | Paths and situations                                                    | Topic file                                                     |
-| ------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------- |
-| Terminal UI   | `src/tui/`: dialogs, views, layout, colors, streaming display           | [`docs/agents/tui.md`](docs/agents/tui.md)                     |
-| Docker images | `Dockerfile`, `Dockerfile.*`, `*.Dockerfile` and the files they copy in | [`docs/agents/docker-images.md`](docs/agents/docker-images.md) |
+| Topic         | Paths and situations                                                                                   | Topic file                                                     |
+| ------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
+| Terminal UI   | `src/tui/`: dialogs, views, layout, colors, streaming display                                          | [`docs/agents/tui.md`](docs/agents/tui.md)                     |
+| Docker images | `Dockerfile`, `Dockerfile.*`, `*.Dockerfile`, the files they copy in, `.grype.yaml` and the image scan | [`docs/agents/docker-images.md`](docs/agents/docker-images.md) |
 
 ## Working in this repo
 
@@ -127,6 +127,8 @@ The CI pipeline (`.github/workflows/ci.yml`) runs these jobs in parallel on ever
 - **Windows tool contracts** — the Windows-specific tool tests on `windows-latest`
 - **vulnerable-dependencies** — the osv gate (PRs only; see below)
 - **zizmor** — static analysis of the workflows themselves
+
+The **Image scan** workflow (`.github/workflows/image-scan.yml`, PRs only) builds and scans each container image a PR changes; see [`docs/agents/docker-images.md`](docs/agents/docker-images.md).
 
 ### GitHub Actions — pinned to a commit SHA
 

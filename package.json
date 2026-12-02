@@ -372,6 +372,7 @@
     "check:ci": "biome check",
     "check:dependency-pins": "bun scripts/check-dependency-pins.ts",
     "check:dockerfile-pins": "bun scripts/check-dockerfile-pins.ts",
+    "check:grype-config": "bun scripts/check-grype-config.ts",
     "check:osv-gate": "bun scripts/osv-gate.ts",
     "daytona-benchmark": "bun run scripts/daytona-benchmark.ts",
     "dev": "bun run scripts/watch.ts",
