@@ -2427,19 +2427,55 @@ function streamResponseWithinOperation(
             },
           );
           const ownedReader = reader;
+          let localCallPending = false;
+          let transportFailed = false;
+          const close = (
+            controller: ReadableStreamDefaultController<LanguageModelV4StreamPart>,
+          ) => {
+            // SDK 7 executes queued local calls at model-call-end. Let a fully
+            // received call settle on transport loss before checking its receipt.
+            // The original error still drives recovery, and usage is unknown.
+            if (transportFailed && localCallPending && !attemptSignal.aborted) {
+              controller.enqueue({
+                type: "finish",
+                finishReason: { unified: "tool-calls", raw: undefined },
+                usage: {
+                  inputTokens: {
+                    total: undefined,
+                    noCache: undefined,
+                    cacheRead: undefined,
+                    cacheWrite: undefined,
+                  },
+                  outputTokens: {
+                    total: undefined,
+                    text: undefined,
+                    reasoning: undefined,
+                  },
+                },
+              });
+            }
+            controller.close();
+          };
           return {
             ...source,
             stream: new ReadableStream({
               async pull(controller) {
                 try {
                   const next = await ownedReader.read();
-                  if (next.done) controller.close();
-                  else controller.enqueue(next.value);
+                  if (next.done) return close(controller);
+                  const part = next.value;
+                  if (part.type === "tool-call" && !part.providerExecuted)
+                    localCallPending = true;
+                  if (part.type === "finish") localCallPending = false;
+                  if (part.type === "error")
+                    transportFailed = isStreamTransportError(part.error);
+                  controller.enqueue(part);
                 } catch (error) {
                   if (!isStreamTransportError(error)) throw error;
                   // Let the SDK finalize tool results before recovery reads its transcript.
+                  transportFailed = true;
                   controller.enqueue({ type: "error", error });
-                  controller.close();
+                  close(controller);
                 }
               },
               cancel: cancelSource,
