@@ -11,6 +11,10 @@ import {
   buildGeneralizedAttackSurfacePrompt,
   GENERALIZED_ATTACK_SURFACE_SYSTEM_PROMPT,
 } from "./generalizedPrompts";
+import {
+  infrastructureThreatModelGuidance,
+  infrastructureThreatModelSkills,
+} from "./infrastructureThreatModelSkills";
 import { GENERALIZED_ATTACK_SURFACE_TOOLS } from "./reconToolset";
 import { finishUpdate, type ReconUpdate, startUpdate } from "./reconUpdate";
 import {
@@ -77,7 +81,9 @@ export const generalizedAttackSurfaceDefinition = defineAgent<
     }
     return { target: opts.target, subagentFolder };
   },
-  system: () => GENERALIZED_ATTACK_SURFACE_SYSTEM_PROMPT,
+  system: (opts) =>
+    GENERALIZED_ATTACK_SURFACE_SYSTEM_PROMPT +
+    infrastructureThreatModelGuidance(opts.excludeTools),
   activeTools: (opts) => {
     if (!opts.excludeTools?.length)
       return [...GENERALIZED_ATTACK_SURFACE_TOOLS];
@@ -190,6 +196,9 @@ export class GeneralizedAttackSurfaceAgent extends AgentRuntime<
   GeneralizedState
 > {
   constructor(opts: GeneralizedAttackSurfaceAgentInput) {
-    super(generalizedAttackSurfaceDefinition, opts);
+    super(generalizedAttackSurfaceDefinition, {
+      ...opts,
+      skillsRegistry: infrastructureThreatModelSkills,
+    });
   }
 }
