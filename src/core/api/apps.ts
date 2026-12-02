@@ -318,6 +318,73 @@ export async function deleteEndpoint(
   return apiRequest<DeleteResult>("DELETE", `/endpoints/${endpointId}`);
 }
 
+export interface ComponentThreatFields {
+  title: string;
+  category:
+    | "spoofing"
+    | "tampering"
+    | "repudiation"
+    | "information-disclosure"
+    | "denial-of-service"
+    | "elevation-of-privilege";
+  scenario: string;
+  impact: string;
+  severity: "critical" | "high" | "medium" | "low" | null;
+  likelihood: "low" | "medium" | "high";
+  likelihoodRationale: string;
+}
+
+interface ComponentThreat extends ComponentThreatFields {
+  id: string;
+}
+
+export function listComponents() {
+  return apiRequest<{
+    components: { id: string; name: string; kind: string }[];
+  }>("GET", "/components");
+}
+
+function componentThreatsPath(componentId: string) {
+  return `/components/${encodeURIComponent(componentId)}/threats`;
+}
+
+export function listComponentThreats(componentId: string) {
+  return apiRequest<{ threats: ComponentThreat[] }>(
+    "GET",
+    componentThreatsPath(componentId),
+  );
+}
+
+export function createComponentThreat(
+  componentId: string,
+  fields: ComponentThreatFields,
+) {
+  return apiRequest<ComponentThreat>(
+    "POST",
+    componentThreatsPath(componentId),
+    fields,
+  );
+}
+
+export function updateComponentThreat(
+  componentId: string,
+  threatId: string,
+  fields: Partial<ComponentThreatFields>,
+) {
+  return apiRequest<ComponentThreat>(
+    "PATCH",
+    `${componentThreatsPath(componentId)}/${encodeURIComponent(threatId)}`,
+    fields,
+  );
+}
+
+export function deleteComponentThreat(componentId: string, threatId: string) {
+  return apiRequest<{ id: string }>(
+    "DELETE",
+    `${componentThreatsPath(componentId)}/${encodeURIComponent(threatId)}`,
+  );
+}
+
 // ── Search (Tier 1: substring ILIKE) ─────────────────────────────────
 
 export interface SearchAppsOptions {

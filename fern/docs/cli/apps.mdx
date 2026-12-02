@@ -196,6 +196,34 @@ pensar apps endpoint-delete <endpointId>
 
 Deletes an endpoint. Returns `{ success, endpointId }`.
 
+## Component threat models
+
+Workspace admins and owners can maintain threats in the Console system map using the selected workspace.
+
+```bash
+pensar apps components
+pensar apps threats <componentId>
+pensar apps threat-create <componentId> --file threat.json
+pensar apps threat-update <componentId> <threatId> --file changes.json
+pensar apps threat-delete <componentId> <threatId>
+```
+
+Get the stable component ID from `components` and the threat ID from `threats`. For creation, include every field shown below. For updates, include only the fields you want to change. Use `null` to clear severity.
+
+```json
+{
+  "title": "Loss of audit history",
+  "category": "repudiation",
+  "scenario": "A retention policy removes audit records before the review period ends.",
+  "impact": "The security team cannot reconstruct changes during a review.",
+  "severity": "medium",
+  "likelihood": "low",
+  "likelihoodRationale": "Retention is monitored centrally."
+}
+```
+
+See the Console API reference for [component threat fields](/console/api/api-reference/components/create-component-threat).
+
 ## Search Subcommands
 
 Both search commands run a substring match across the selected workspace and return paginated JSON (`{ ..., hasMore, limit, offset, query }`). Search pages default to 50 (max 200).

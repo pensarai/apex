@@ -4,7 +4,15 @@ const apiRequest = vi.hoisted(() => vi.fn());
 
 vi.mock("./apiClient", () => ({ apiRequest }));
 
-import { createEndpoint, updateEndpoint } from "./apps";
+import {
+  createComponentThreat,
+  createEndpoint,
+  deleteComponentThreat,
+  listComponents,
+  listComponentThreats,
+  updateComponentThreat,
+  updateEndpoint,
+} from "./apps";
 
 const APP_ID = "44444444-4444-4444-4444-444444444444";
 const ENDPOINT_ID = "55555555-5555-5555-5555-555555555555";
@@ -74,5 +82,32 @@ describe("updateEndpoint", () => {
       `/endpoints/${ENDPOINT_ID}`,
       { transport: "connect" },
     );
+  });
+});
+
+describe("component threat model client", () => {
+  it("uses stable component and threat IDs on the inventory routes", async () => {
+    apiRequest.mockClear();
+    const fields = {
+      title: "Audit history loss",
+      category: "repudiation",
+      scenario: "",
+      impact: "Reviewers cannot reconstruct changes.",
+      severity: "medium",
+      likelihood: "low",
+      likelihoodRationale: "",
+    } as const;
+    await listComponents();
+    await listComponentThreats("cmp_1");
+    await createComponentThreat("cmp_1", fields);
+    await updateComponentThreat("cmp_1", "thr_1", { severity: null });
+    await deleteComponentThreat("cmp_1", "thr_1");
+    expect(apiRequest.mock.calls).toEqual([
+      ["GET", "/components"],
+      ["GET", "/components/cmp_1/threats"],
+      ["POST", "/components/cmp_1/threats", fields],
+      ["PATCH", "/components/cmp_1/threats/thr_1", { severity: null }],
+      ["DELETE", "/components/cmp_1/threats/thr_1"],
+    ]);
   });
 });

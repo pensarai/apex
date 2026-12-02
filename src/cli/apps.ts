@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 
 /**
- * pensar apps — Manage the workspace attack surface (apps & endpoints).
+ * pensar apps — Manage the workspace attack surface.
  *
  * All commands operate on the selected workspace (set via `pensar login`).
  *
@@ -20,6 +20,8 @@
  *   pensar apps endpoint-delete <endpointId>                Delete endpoint
  */
 
+import { readFile } from "node:fs/promises";
+import { parseArgs } from "node:util";
 import {
   type ApplicationType,
   type CreateAppInput,
@@ -44,6 +46,14 @@ import {
   updateApp,
   updateEndpoint,
 } from "../core/api";
+import {
+  type ComponentThreatFields,
+  createComponentThreat,
+  deleteComponentThreat,
+  listComponents,
+  listComponentThreats,
+  updateComponentThreat,
+} from "../core/api/apps";
 import { markCommandFailed } from "./command-exit";
 
 const APPLICATION_TYPES: ApplicationType[] = [
@@ -146,7 +156,7 @@ function parseNumber(
 }
 
 function showHelp(): void {
-  console.log(`pensar apps — Manage the workspace attack surface (apps & endpoints)
+  console.log(`pensar apps — Manage the workspace attack surface
 
 All commands operate on the selected workspace (set via \`pensar login\`).
 
@@ -163,6 +173,11 @@ Usage:
   pensar apps endpoint-create <appId> [options]            Create an endpoint
   pensar apps endpoint-update <endpointId> [options]       Update an endpoint
   pensar apps endpoint-delete <endpointId>                 Delete an endpoint
+  pensar apps components                                   List system map components
+  pensar apps threats <componentId>                        List component threats
+  pensar apps threat-create <componentId> --file <json>    Add a threat
+  pensar apps threat-update <componentId> <threatId> --file <json>
+  pensar apps threat-delete <componentId> <threatId>
   pensar apps search <query> [options]                     Substring-search apps
   pensar apps search-endpoints <query> [options]           Substring-search endpoints
 
@@ -338,6 +353,78 @@ function parseEndpointUpdateOptions(argv: string[]): UpdateEndpointInput {
   return update;
 }
 
+async function readThreatFields(
+  path: string | undefined,
+): Promise<ComponentThreatFields> {
+  if (!path) throw new Error("--file <json> is required");
+  const content = await readFile(path, "utf8");
+  let value: unknown;
+  try {
+    value = JSON.parse(content);
+  } catch {
+    throw new Error("Threat file must contain valid JSON");
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Threat file must contain a JSON object");
+  }
+  return value as ComponentThreatFields;
+}
+
+type ComponentThreatCommand =
+  | "components"
+  | "threats"
+  | "threat-create"
+  | "threat-update"
+  | "threat-delete";
+
+async function runComponentThreats(
+  command: ComponentThreatCommand,
+  args: string[],
+) {
+  const writesFields =
+    command === "threat-create" || command === "threat-update";
+  const { positionals, values } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: { file: { type: "string" } },
+  });
+  if (!writesFields && values.file !== undefined) {
+    throw new Error(
+      "--file is only supported for threat-create and threat-update",
+    );
+  }
+  const [componentId, threatId] = positionals;
+  const needsThreat =
+    command === "threat-update" || command === "threat-delete";
+  const count = command === "components" ? 0 : needsThreat ? 2 : 1;
+  if (positionals.length !== count || positionals.some((id) => !id.trim())) {
+    const suffix =
+      command === "components"
+        ? ""
+        : ` <componentId>${needsThreat ? " <threatId>" : ""}${writesFields ? " --file <json>" : ""}`;
+    throw new Error(`Usage: pensar apps ${command}${suffix}`);
+  }
+  switch (command) {
+    case "components":
+      return listComponents();
+    case "threats":
+      return listComponentThreats(componentId);
+    case "threat-create":
+      return createComponentThreat(
+        componentId,
+        await readThreatFields(values.file),
+      );
+    case "threat-update":
+      return updateComponentThreat(
+        componentId,
+        threatId,
+        await readThreatFields(values.file),
+      );
+    case "threat-delete":
+      return deleteComponentThreat(componentId, threatId);
+  }
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const sub = args[0];
@@ -455,6 +542,15 @@ async function main(): Promise<void> {
         return markCommandFailed();
       }
       const result = await deleteEndpoint(endpointId);
+      console.log(JSON.stringify(result, null, 2));
+    } else if (
+      sub === "components" ||
+      sub === "threats" ||
+      sub === "threat-create" ||
+      sub === "threat-update" ||
+      sub === "threat-delete"
+    ) {
+      const result = await runComponentThreats(sub, args.slice(1));
       console.log(JSON.stringify(result, null, 2));
     } else if (sub === "search") {
       const query = args[1];

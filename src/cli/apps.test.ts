@@ -21,6 +21,12 @@ describe("pensar apps CLI", () => {
     expect(status).toBe(0);
     expect(stdout).toContain("pensar apps domains");
     expect(stdout).toContain("pensar apps domain-create <domain>");
+    expect(stdout).toContain(
+      "pensar apps threat-create <componentId> --file <json>",
+    );
+    expect(stdout).toContain(
+      "pensar apps threat-delete <componentId> <threatId>",
+    );
     expect(stdout).toContain("--transport <transport>");
     expect(stdout).toContain("http, grpc, grpc_web, connect");
   });
@@ -59,5 +65,26 @@ describe("pensar apps CLI", () => {
 
     expect(status).toBe(1);
     expect(stderr).toContain("Usage: pensar apps domain-create <domain>");
+  });
+
+  it("requires component and threat IDs for threat updates", () => {
+    const { status, stderr } = runApps([
+      "threat-update",
+      "cmp_1",
+      "--file",
+      "threat.json",
+    ]);
+
+    expect(status).toBe(1);
+    expect(stderr).toContain(
+      "Usage: pensar apps threat-update <componentId> <threatId> --file <json>",
+    );
+  });
+
+  it("requires a file for threat creation", () => {
+    const { status, stderr } = runApps(["threat-create", "cmp_1"]);
+
+    expect(status).toBe(1);
+    expect(stderr).toContain("--file <json> is required");
   });
 });
