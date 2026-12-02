@@ -23,5 +23,15 @@
         '# renovate: datasource=(?<datasource>npm) depName=\\S+\\s+RUN bun install -g (?<depName>@?[^@\\s]+)@(?<currentValue>\\d\\S*)',
       ],
     },
+    {
+      // The Fern CLI version the docs workflows install. JSON has no comments,
+      // so the manager names the file.
+      customType: 'regex',
+      description: 'Fern CLI in fern.config.json',
+      managerFilePatterns: ['/^fern/fern\\.config\\.json$/'],
+      matchStrings: ['"version":\\s*"(?<currentValue>[^"]+)"'],
+      datasourceTemplate: 'npm',
+      depNameTemplate: 'fern-api',
+    },
   ],
 }

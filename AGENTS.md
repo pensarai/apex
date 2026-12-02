@@ -160,7 +160,7 @@ A tag such as `@v4` can be repointed by whoever controls the action's repository
 
 ### Upgrades — Renovate
 
-The Renovate bot opens a PR against `canary` for every pin it can update: npm packages in `package.json`, `bun.lock` and `scripts/offsec-sandbox/package-lock.json`, action SHAs, image digests and tags, `bun-version` and `node-version` in workflows, and every version under a `# renovate:` comment. Every merged upgrade ships to users in the next release. Its config is in two places, each with the reason for every rule beside it:
+The Renovate bot opens a PR against `canary` for every pin it can update: npm packages in `package.json`, `bun.lock` and `scripts/offsec-sandbox/package-lock.json`, action SHAs, image digests and tags, `bun-version` and `node-version` in workflows, the Fern CLI version in `fern/fern.config.json`, and every version under a `# renovate:` comment. Every merged upgrade ships to users in the next release. Its config is in two places, each with the reason for every rule beside it:
 
 - **The shared preset, [`pensarai/renovate-config`](https://github.com/pensarai/renovate-config) (`default.json5`), is the policy for every Pensar repo**: the release-age wait, no auto-merge, exact pins and digests, security fixes, lockfile maintenance, the dependency dashboard, the shared groups, and the managers for `# renovate:` comments. Change policy there, in a PR to that repo: a change there changes upgrades in every repo as soon as it merges.
 - **[`.github/renovate.json5`](.github/renovate.json5) is apex's own**: it extends the preset as `github>pensarai/renovate-config:default.json5` and adds only what is specific to this repo. A rule another repo would need goes in the preset, not here.
