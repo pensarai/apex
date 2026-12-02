@@ -12,8 +12,6 @@ const snapshot = (
   revision: 1,
   status: "idle",
   mode: "manual",
-  strike: false,
-  lance: false,
   messages: [],
   subagents: [],
   approvals: [],

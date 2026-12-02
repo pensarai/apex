@@ -23,8 +23,6 @@ export function operatorArguments(
       skill: "threat-model",
       skillOutput: values.output,
       model: values.model,
-      strikeMode: false,
-      lanceMode: false,
     };
   }
   if (name === "/prompt-injection" || name === "/pi") {
@@ -38,8 +36,6 @@ export function operatorArguments(
         ? resolve(cwd, values.library)
         : undefined,
       target: values.target,
-      strikeMode: false,
-      lanceMode: false,
     };
   }
   if (name !== "/operator" && name !== "/o")

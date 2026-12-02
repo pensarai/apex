@@ -1,7 +1,6 @@
 import { readFile, realpath, writeFile } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { hasToolCall, type ModelMessage, stepCountIs } from "ai";
-import { DEFAULT_LANCE_BUDGET } from "../../../src/core/agents/lanceBudget";
 import {
   ASK_USER_QUESTIONS_TOOL_NAME,
   type CommandCancelHandle,
@@ -81,11 +80,10 @@ import {
 import { markInFlightToolsErrored } from "../../../src/tui/components/operator-dashboard/display-state";
 import {
   buildOperatorSystemPrompt,
+  getOperatorResumeAction,
   goalStatusLine,
   parseGoalSlashCommand,
-  resolveActiveFindingPolicy,
   resolveOperatorAgentMode,
-  resolveOperatorFindingPolicy,
   routeCommand,
 } from "../../../src/tui/components/operator-dashboard/logic";
 import {
@@ -228,8 +226,6 @@ class OperatorHost {
           : undefined,
       model: this.model,
       modelLoading: this.modelLoading,
-      strike: !!s?.config?.operatorSettings?.strikeMode,
-      lance: !!s?.config?.operatorSettings?.lanceMode,
       error: this.error,
       approvals: this.gate
         .getPendingApprovals()
@@ -399,28 +395,16 @@ class OperatorHost {
           parsed.value.map(({ name, value }) => [name, value]),
         );
       }
-      const strikeMode = input.strikeMode ?? cfg.strikeMode ?? false;
-      const lanceMode = input.lanceMode ?? cfg.lanceMode ?? false;
       this.goalsEnabled = cfg.goalsEnabled !== false;
       const goalInput = input.goal
         ? newGoalSchema.parse(input.goal)
         : undefined;
-      if (goalInput && (!this.goalsEnabled || lanceMode))
+      if (goalInput && !this.goalsEnabled)
         throw new Error(
-          lanceMode
-            ? "Goals are unavailable in Lance mode."
-            : "Goals are disabled. Enable them in Advanced settings.",
+          "Goals are disabled. Enable them in Advanced settings.",
         );
       if (goalInput && (input.skill || input.prompt))
         throw new Error("Start a goal with its objective only.");
-      if (input.skill && lanceMode)
-        throw new Error("Lance accepts direct objectives only.");
-      if (
-        input.skill &&
-        strikeMode &&
-        ["pentest", "threat-model"].includes(input.skill)
-      )
-        throw new Error("This skill needs standard operator mode.");
       const mode = input.mode ?? "manual";
       if (!OPERATOR_MODE_CYCLE.includes(mode))
         throw new Error("Invalid operator mode.");
@@ -440,15 +424,6 @@ class OperatorHost {
             initialMode: mode,
             requireApproval: mode === "manual",
             enableSuggestions: true,
-            strikeMode,
-            lanceMode,
-            lanceBudget: cfg.lanceBudget ?? DEFAULT_LANCE_BUDGET,
-            findingPolicy: resolveOperatorFindingPolicy({
-              resuming: false,
-              strikeMode,
-              lanceMode,
-              persistedDefault: cfg.findingPolicy,
-            }),
           },
           agentCwd: input.sandbox ? undefined : (input.codebasePath ?? cwd),
           codebasePath: input.sandbox ? undefined : (input.codebasePath ?? cwd),
@@ -579,6 +554,13 @@ class OperatorHost {
           typeof message.content !== "string" ||
           !isGoalControlMessage(message.content),
       );
+      if (getOperatorResumeAction(this.goal, session) === "retired-workflow")
+        this.messages.push({
+          role: "system",
+          content:
+            "This session used a retired workflow. Check the operator mode before sending a message to continue.",
+          createdAt: new Date(),
+        });
       const cfg = await config.get();
       this.goalsEnabled = cfg.goalsEnabled !== false;
       this.goalPaused = this.goal?.status === "active";
@@ -762,51 +744,42 @@ class OperatorHost {
       if (this.modelOverride && this.globalModelAtStart !== cfg.selectedModelId)
         this.modelOverride = undefined;
       const model = this.resolveModel(cfg, this.modelOverride);
-      const persistedSession = await sessions.get(session.id);
+      let persistedSession = await sessions.get(session.id);
+      if (!current()) return;
+      if (
+        getOperatorResumeAction(this.goal, persistedSession) ===
+        "retired-workflow"
+      ) {
+        if (hidden) {
+          this.goalPaused = true;
+          return;
+        }
+        persistedSession = await sessions.adoptOperatorWorkflow(session.id);
+      }
       if (!current()) return;
       session.config = persistedSession.config;
       session.name = persistedSession.name;
       this.model = model;
-      const saved = session.config?.operatorSettings;
-      const lance = !!saved?.lanceMode;
-      const agentMode = resolveOperatorAgentMode(
-        this.mode,
-        !!saved?.strikeMode,
-        lance,
-      );
-      const policy = resolveActiveFindingPolicy(
-        agentMode,
-        saved?.findingPolicy ?? "native",
-      );
+      const agentMode = resolveOperatorAgentMode(this.mode);
       const target = session.targets[0];
-      if (hidden && lance) {
-        this.goalPaused = true;
-        return;
-      }
       this.goal = readGoalFile(session.rootPath);
       turnGoal =
-        this.goalsEnabled && !lance && this.goal?.status === "active"
-          ? this.goal
-          : null;
-      let system = lance
-        ? undefined
-        : buildOperatorSystemPrompt(
-            target,
-            createInitialOperatorState(this.mode, this.mode === "manual"),
-            agentMode,
-            {
-              requireApproval: this.mode === "manual",
-              sandboxMode: !session.config?.agentCwd,
-              skillsCatalog: this.skills.buildCatalog(),
-              planFilePath: planFilePath(session.rootPath),
-              existingPlanContent:
-                agentMode === "plan" && this.rejectedPlan ? this.plan : null,
-              approvedPlanContent:
-                agentMode !== "plan" ? this.approvedPlan : null,
-              taskDriven: session.config?.taskDriven,
-              findingPolicy: policy,
-            },
-          );
+        this.goalsEnabled && this.goal?.status === "active" ? this.goal : null;
+      let system = buildOperatorSystemPrompt(
+        target,
+        createInitialOperatorState(this.mode, this.mode === "manual"),
+        agentMode,
+        {
+          requireApproval: this.mode === "manual",
+          sandboxMode: !session.config?.agentCwd,
+          skillsCatalog: this.skills.buildCatalog(),
+          planFilePath: planFilePath(session.rootPath),
+          existingPlanContent:
+            agentMode === "plan" && this.rejectedPlan ? this.plan : null,
+          approvedPlanContent: agentMode !== "plan" ? this.approvedPlan : null,
+          taskDriven: session.config?.taskDriven,
+        },
+      );
       if (session.config?.agentCwd)
         system +=
           "\n\nYour browser tools control the same persistent browser shown in the desktop Browser sidebar. The user can navigate and sign in there between your actions. Inspect the current page before navigating away; preserve their tabs and login state. Your browser actions are visible to the user.";
@@ -857,18 +830,11 @@ class OperatorHost {
           ]),
           ...(turnGoal ? [UPDATE_GOAL_TOOL_NAME] : []),
         ],
-        lance: lance
-          ? {
-              interactive: true,
-              budget: saved?.lanceBudget ?? DEFAULT_LANCE_BUDGET,
-            }
-          : undefined,
         stopWhen: [
           stepCountIs(10000),
           hasToolCall(ASK_USER_QUESTIONS_TOOL_NAME),
           ...(turnGoal ? [goalStopCondition] : []),
         ],
-        findingPolicy: policy,
         approvalGate: this.gate,
         commandCancelHandle: this.command,
         eventBus: bus,
@@ -916,12 +882,6 @@ class OperatorHost {
         );
         this.goal = readGoalFile(session.rootPath);
       }
-      if (result.lance && result.lance.outcome !== "awaiting_input")
-        this.messages.push({
-          role: "system",
-          createdAt: new Date(),
-          content: `Lance: ${result.lance.outcome}. ${result.lance.reason}`,
-        });
     } catch (e) {
       if (current()) {
         this.error = e instanceof Error ? e.message : String(e);
@@ -1077,7 +1037,7 @@ class OperatorHost {
       }
       return;
     }
-    if (!this.goalsEnabled || session.config?.operatorSettings?.lanceMode)
+    if (!this.goalsEnabled)
       throw new Error(
         "Goals are unavailable with the current execution settings.",
       );
@@ -1171,7 +1131,7 @@ class OperatorHost {
       case "resume-goal": {
         const cfg = await config.get();
         this.goalsEnabled = cfg.goalsEnabled !== false;
-        if (!this.goalsEnabled || session.config?.operatorSettings?.lanceMode)
+        if (!this.goalsEnabled)
           throw new Error(
             "Goals are unavailable with the current execution settings.",
           );
@@ -1180,6 +1140,8 @@ class OperatorHost {
         this.goal = readGoalFile(session.rootPath);
         if (this.goal?.status !== "active")
           throw new Error("No active goal to resume.");
+        if (getOperatorResumeAction(this.goal, session) === "retired-workflow")
+          throw new Error("Send a message to continue this session first.");
         this.goalPaused = false;
         this.run(continuationMessage(), undefined, true);
         break;
@@ -1200,13 +1162,6 @@ class OperatorHost {
         if (this.questions || this.reviewPlan)
           throw new Error("Resolve the pending review first.");
         const attachments = decodeAttachments(action.attachments);
-        if (session.config?.operatorSettings?.lanceMode)
-          throw new Error("Lance accepts direct objectives only.");
-        if (
-          session.config?.operatorSettings?.strikeMode &&
-          ["pentest", "threat-model"].includes(action.slug)
-        )
-          throw new Error("This skill needs standard operator mode.");
         const { content } = await this.skills.readSkillContent(action.slug);
         if (action.autopilot) await this.modeChange("auto");
         const prompt =

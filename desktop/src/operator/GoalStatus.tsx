@@ -67,7 +67,7 @@ export function GoalStatus({
               <Button
                 size="xs"
                 variant="default"
-                disabled={busy || state.goalsEnabled === false || state.lance}
+                disabled={busy || state.goalsEnabled === false}
                 onClick={onResume}
               >
                 Resume goal

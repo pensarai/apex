@@ -1,4 +1,3 @@
-import type { LanceBudget } from "../../../src/core/agents/lanceBudget";
 import type { ReasoningSetting } from "../../../src/core/ai";
 import type { ProviderType } from "../../../src/core/providers";
 
@@ -22,9 +21,6 @@ export type Appearance = {
   obfuscate: boolean;
 };
 export type Advanced = {
-  mode: "standard" | "strike" | "lance";
-  findingPolicy: "native" | "external";
-  budget: LanceBudget;
   surface: boolean;
   goals?: boolean;
 };

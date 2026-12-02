@@ -91,6 +91,38 @@ describe("desktop operator", () => {
       "local sessions",
     );
   });
+  it("waits for a message before continuing a retired workflow", async () => {
+    sdk.run.mockImplementation(async (input) => ({
+      session: input.session,
+      streamResult: { response: { messages: [] } },
+    }));
+    const { sessionId } = await host.start({ name: "Saved operator" });
+    const { rootPath } = await sessions.get(sessionId);
+    const resultPath = join(rootPath, "lance-result.json");
+    await writeFile(resultPath, "{}");
+    await host.close();
+    host = createOperatorHost({
+      cwd: () => dir,
+      requireAcceptance() {},
+      emit() {},
+    });
+
+    const snapshot = await host.requests.operatorResume({ id: sessionId });
+    expect(snapshot.messages.at(-1)?.content).toContain("retired workflow");
+    expect(sdk.run).not.toHaveBeenCalled();
+
+    await host.requests.operatorAction({
+      sessionId,
+      action: { type: "send", text: "Continue reviewing these notes" },
+    });
+    await vi.waitFor(() =>
+      expect(host.requests.operatorState().status).toBe("idle"),
+    );
+    expect(sdk.run).toHaveBeenCalledOnce();
+    const session = await sessions.get(sessionId);
+    expect(session.config?.operatorSettings?.workflow).toBe("standard");
+    expect(await readFile(resultPath, "utf8")).toBe("{}");
+  });
   it("uses generalized recon on resumed sessions even with saved legacy tools enabled", async () => {
     sdk.run.mockImplementation(async (input) => ({
       session: input.session,

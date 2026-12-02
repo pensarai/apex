@@ -85,14 +85,6 @@ export function OperatorSetup({
           skillOutput: value("output") || undefined,
           promptInjectionLibrarySource: value("library") || undefined,
           taskDriven: f.has("tasks"),
-          ...(workflow !== "conversation" && {
-            strikeMode: false,
-            lanceMode: false,
-          }),
-          ...(value("profile") !== "default" && {
-            strikeMode: value("profile") === "strike",
-            lanceMode: value("profile") === "lance",
-          }),
           scopeConstraints: {
             allowedHosts: value("hosts")
               .split(/[\s,]+/)
@@ -201,17 +193,6 @@ export function OperatorSetup({
                 <option value="session">Session directory</option>
               </select>
             </label>
-            {workflow === "conversation" && (
-              <label>
-                Operator profile
-                <select name="profile">
-                  <option value="default">Settings default</option>
-                  <option value="standard">Standard</option>
-                  <option value="strike">Strike</option>
-                  <option value="lance">Lance</option>
-                </select>
-              </label>
-            )}
             <label>
               Request headers
               <select

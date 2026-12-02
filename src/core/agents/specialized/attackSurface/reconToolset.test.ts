@@ -4,7 +4,6 @@ import { createToolsetState, toggleTool } from "../../../toolset";
 import { inProcessSubagentSpawner } from "../../offSecAgent/subagentSpawner";
 import {
   createToolsForNames,
-  FAST_STRIKE_EXCLUDED_TOOL_NAMES,
   listToolRegistryNames,
   OPERATOR_TOOL_NAMES,
   PLAN_MODE_TOOL_NAMES,
@@ -63,7 +62,7 @@ describe("recon toolsets", () => {
 });
 
 describe("operator reconnaissance access", () => {
-  it("excludes legacy recon entry points from operator and strike mode", () => {
+  it("excludes legacy recon entry points from the default and plan rosters", () => {
     for (const name of [
       "document_app",
       "document_endpoint",
@@ -71,7 +70,6 @@ describe("operator reconnaissance access", () => {
       "spawn_coding_agent",
     ] as const) {
       expect(OPERATOR_TOOL_NAMES).not.toContain(name);
-      expect(FAST_STRIKE_EXCLUDED_TOOL_NAMES).toContain(name);
       expect(PLAN_MODE_TOOL_NAMES).not.toContain(name);
     }
   });
@@ -105,10 +103,9 @@ describe("operator reconnaissance access", () => {
     );
   });
 
-  it("does not enable topology mutation or delegation in plan or strike mode", () => {
+  it("does not enable topology mutation or delegation in plan mode", () => {
     for (const name of topologyTools) {
       expect(PLAN_MODE_TOOL_NAMES).not.toContain(name);
-      expect(FAST_STRIKE_EXCLUDED_TOOL_NAMES).toContain(name);
     }
   });
 

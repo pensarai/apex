@@ -140,12 +140,7 @@ test("serialized edits preserve unrelated settings and case-insensitive header n
     }),
     host.requests.changeSettings({
       kind: "advanced",
-      value: {
-        mode: "lance",
-        findingPolicy: "external",
-        budget: { kind: "time", limit: 5000 },
-        surface: false,
-      },
+      value: { surface: false, goals: false },
     }),
     host.requests.changeSettings({
       kind: "header",
@@ -160,19 +155,8 @@ test("serialized edits preserve unrelated settings and case-insensitive header n
   );
   expect(stored.defaultHeaders["X-Target"]).toBeUndefined();
   expect(stored.defaultHeaders["x-target"]).toBe("two");
-  expect(stored.lanceMode).toBe(true);
-  expect(stored.lanceBudget).toEqual({ kind: "time", limit: 5000 });
-  await expect(
-    host.requests.changeSettings({
-      kind: "advanced",
-      value: {
-        mode: "lance",
-        findingPolicy: "external",
-        budget: { kind: "time", limit: 1 },
-        surface: false,
-      },
-    }),
-  ).rejects.toThrow();
+  expect(stored.surfaceIntegrationEnabled).toBe(false);
+  expect(stored.goalsEnabled).toBe(false);
 });
 test("model selections persist recent history and supported effort", async () => {
   await config.update({ openAiAPIKey: "fixture" });

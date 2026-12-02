@@ -30,8 +30,6 @@ export interface OperatorLaunch {
   name?: string;
   mode?: OperatorMode;
   sandbox?: boolean;
-  strikeMode?: boolean;
-  lanceMode?: boolean;
   taskDriven?: boolean;
   model?: string;
   headers?: Record<string, string>;
@@ -99,8 +97,6 @@ export interface OperatorSnapshot {
   mode: OperatorMode;
   model?: string;
   modelLoading?: string;
-  strike: boolean;
-  lance: boolean;
   error?: string;
   messages: OperatorMessage[];
   subagents: {

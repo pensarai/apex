@@ -303,8 +303,7 @@ export default function OperatorSessionView({
     setPanel(next);
     setInspecting(true);
   }
-  const modeLocked =
-    busy || !!state?.questions || !!state?.reviewPlan || !!state?.lance;
+  const modeLocked = busy || !!state?.questions || !!state?.reviewPlan;
   function cycleMode() {
     if (modeLocked) return;
     const next =
@@ -1144,7 +1143,7 @@ export default function OperatorSessionView({
                             {state.sessionId && (
                               <ToolPicker
                                 sessionId={state.sessionId}
-                                disabled={active || state.strike || state.lance}
+                                disabled={active}
                                 open={isFocused && toolsOpen}
                                 onOpenChange={setToolsOpen}
                               />
@@ -1167,10 +1166,6 @@ export default function OperatorSessionView({
                                   );
                               }}
                             />
-                            {state.sessionId &&
-                              (state.lance || state.strike) && (
-                                <span>{state.lance ? "Lance" : "Strike"}</span>
-                              )}
                             {active && (
                               <span className="op-status">
                                 {state.approvals.length
@@ -1362,7 +1357,7 @@ export default function OperatorSessionView({
                             <p>{s.description}</p>
                             <Button
                               size="xs"
-                              disabled={!state.sessionId || busy || state.lance}
+                              disabled={!state.sessionId || busy}
                               onClick={() =>
                                 action({ type: "skill", slug: s.slug })
                               }

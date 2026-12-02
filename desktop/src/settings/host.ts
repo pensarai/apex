@@ -1,8 +1,4 @@
 import {
-  DEFAULT_LANCE_BUDGET,
-  lanceBudgetSchema,
-} from "../../../src/core/agents/lanceBudget";
-import {
   addRecentModelId,
   getReasoningCapabilities,
   getReasoningChoices,
@@ -136,9 +132,6 @@ export function settingsSnapshot(
     selected: selected?.id,
     recent: cfg.recentModelIds ?? [],
     advanced: {
-      mode: cfg.lanceMode ? "lance" : cfg.strikeMode ? "strike" : "standard",
-      findingPolicy: cfg.findingPolicy ?? "native",
-      budget: cfg.lanceBudget ?? DEFAULT_LANCE_BUDGET,
       surface: cfg.surfaceIntegrationEnabled ?? true,
       goals: cfg.goalsEnabled !== false,
     },
@@ -232,23 +225,15 @@ async function change(action: SettingsChange) {
       break;
     }
     case "advanced": {
-      const { mode, findingPolicy, budget, surface, goals } = action.value;
+      const { surface, goals } = action.value;
       if (
-        !["standard", "strike", "lance"].includes(mode) ||
-        !["native", "external"].includes(findingPolicy) ||
         typeof surface !== "boolean" ||
         (goals !== undefined && typeof goals !== "boolean")
       )
         throw new Error("Unknown execution setting.");
       await config.update({
-        strikeMode: mode === "strike",
-        lanceMode: mode === "lance",
-        findingPolicy,
         surfaceIntegrationEnabled: surface,
         ...(goals !== undefined && { goalsEnabled: goals }),
-        ...(mode === "lance" && {
-          lanceBudget: lanceBudgetSchema.parse(budget),
-        }),
       });
       break;
     }

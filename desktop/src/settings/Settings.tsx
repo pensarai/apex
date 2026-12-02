@@ -366,9 +366,6 @@ function Models({ data, save }: EditorProps) {
 
 function AdvancedPanel({ data, save }: EditorProps) {
   const [draft, setDraft] = useState<Advanced>(data.advanced);
-  const [limit, setLimit] = useState(
-    String(draft.budget.limit / (draft.budget.kind === "time" ? 1000 : 1)),
-  );
   const [service, setService] = useState<ServiceKey>("daytonaAPIKey");
   const [secret, setSecret] = useState("");
   const [header, setHeader] = useState("");
@@ -379,86 +376,9 @@ function AdvancedPanel({ data, save }: EditorProps) {
         className="settings-stack"
         onSubmit={async (e) => {
           e.preventDefault();
-          await save({
-            kind: "advanced",
-            value: {
-              ...draft,
-              budget: {
-                kind: draft.budget.kind,
-                limit:
-                  Number(limit) * (draft.budget.kind === "time" ? 1000 : 1),
-              },
-            },
-          });
+          await save({ kind: "advanced", value: draft });
         }}
       >
-        <label>
-          Operator execution mode
-          <select
-            value={draft.mode}
-            onChange={(e) =>
-              setDraft({ ...draft, mode: e.target.value as Advanced["mode"] })
-            }
-          >
-            <option value="standard">Standard</option>
-            <option value="strike">Strike</option>
-            <option value="lance">Lance</option>
-          </select>
-        </label>
-        {draft.mode !== "standard" && (
-          <label>
-            Finding judge
-            <select
-              value={draft.findingPolicy}
-              onChange={(e) =>
-                setDraft({
-                  ...draft,
-                  findingPolicy: e.target.value as Advanced["findingPolicy"],
-                })
-              }
-            >
-              <option value="native">Enabled (Apex judge)</option>
-              <option value="external">Disabled</option>
-            </select>
-          </label>
-        )}
-        {draft.mode === "lance" && (
-          <>
-            <label>
-              Budget
-              <select
-                value={draft.budget.kind}
-                onChange={(e) => {
-                  const kind = e.target.value as Advanced["budget"]["kind"];
-                  setDraft({ ...draft, budget: { ...draft.budget, kind } });
-                  setLimit(
-                    kind === "time"
-                      ? "900"
-                      : kind === "steps"
-                        ? "200"
-                        : "1000000",
-                  );
-                }}
-              >
-                <option value="steps">Steps</option>
-                <option value="tokens">Tokens</option>
-                <option value="time">Time</option>
-              </select>
-            </label>
-            <label>
-              Limit (
-              {draft.budget.kind === "time" ? "seconds" : draft.budget.kind})
-              <Input
-                type="number"
-                required
-                step={draft.budget.kind === "time" ? 0.001 : 1}
-                min={draft.budget.kind === "time" ? 0.002 : 1}
-                value={limit}
-                onChange={(e) => setLimit(e.target.value)}
-              />
-            </label>
-          </>
-        )}
         <label className="settings-check">
           <input
             type="checkbox"

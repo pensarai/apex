@@ -510,16 +510,13 @@ describe("desktop goal lifecycle", () => {
       await viewer.close(true);
     }
   });
-  it("does not create sessions for status or invalid goals and respects disabled goals and Lance", async () => {
+  it("does not create sessions for status or invalid goals and respects disabled goals", async () => {
     await host.requests.operatorGoal({ command: "" });
     await host.requests.operatorGoal({ command: "clear" });
     expect(host.sessionId).toBeUndefined();
     await expect(
       host.requests.operatorGoal({ command: "Inspect --rounds 201" }),
     ).rejects.toThrow();
-    await expect(
-      host.start({ goal: { objective: "Inspect" }, lanceMode: true }),
-    ).rejects.toThrow("Lance");
     const cfg = await config.get();
     vi.mocked(config.get).mockResolvedValue({ ...cfg, goalsEnabled: false });
     await expect(
