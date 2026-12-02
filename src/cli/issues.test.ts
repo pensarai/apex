@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -367,6 +367,129 @@ describe("issue renames", () => {
     ]);
     expect(status).toBe(1);
     expect(stderr).toContain("--name");
+  });
+});
+
+describe("staff-only commands", () => {
+  const VECTOR =
+    "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N";
+
+  it("keeps create and every staff flag out of the main help", () => {
+    const { stdout } = runIssues(["--help"]);
+    for (const hidden of [
+      "issues create",
+      "--name",
+      "--cvss-vector",
+      "--cwe",
+    ]) {
+      expect(stdout).not.toContain(hidden);
+    }
+  });
+
+  it("lists them under help --staff", () => {
+    const { status, stdout } = runIssues(["help", "--staff"]);
+    expect(status).toBe(0);
+    for (const listed of [
+      "issues create",
+      "--name",
+      "--cvss-vector",
+      "--cwe",
+    ]) {
+      expect(stdout).toContain(listed);
+    }
+  });
+
+  it("creates a finding with the technical fields, reading JSON files", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pensar-create-"));
+    try {
+      const poc = join(dir, "poc.json");
+      const evidence = join(dir, "evidence.json");
+      writeFileSync(
+        poc,
+        JSON.stringify({ fileName: "poc.sh", contents: "curl" }),
+      );
+      writeFileSync(evidence, JSON.stringify({ status: "pending" }));
+      const request = await captureRequest(
+        [
+          "create",
+          "--name",
+          "IDOR on order lookup",
+          "--description",
+          "Any user can read any order.",
+          "--severity",
+          "high",
+          "--cwe",
+          "CWE-639, CWE-284",
+          "--start-line",
+          "12",
+          "--endpoint-id",
+          "11111111-1111-4111-8111-111111111111",
+          "--poc-file",
+          poc,
+          "--evidence-file",
+          evidence,
+          "--idempotency-key",
+          "run-42/finding-1",
+        ],
+        { success: true, created: true, issue: {} },
+        201,
+      );
+      expect(request.method).toBe("POST");
+      expect(request.url).toBe("/issues");
+      expect(request.body).toEqual({
+        name: "IDOR on order lookup",
+        description: "Any user can read any order.",
+        severity: "high",
+        cweMapping: ["CWE-639", "CWE-284"],
+        startLineNumber: 12,
+        endpointId: "11111111-1111-4111-8111-111111111111",
+        poc: { fileName: "poc.sh", contents: "curl" },
+        evidenceSteps: { status: "pending" },
+        idempotencyKey: "run-42/finding-1",
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("requires a name and description to create", () => {
+    const { status, stderr } = runIssues(["create", "--name", "Only a title"]);
+    expect(status).toBe(1);
+    expect(stderr).toContain("--name and --description are required");
+  });
+
+  it("sends the technical fields on update, with CVSS as a vector", async () => {
+    const request = await captureRequest([
+      "update",
+      "VULN-000045",
+      "--cvss-vector",
+      VECTOR,
+      "--cwe",
+      "CWE-89",
+      "--location=src/orders/search.ts",
+      "--end-line",
+      "52",
+      "--application-id",
+      "22222222-2222-4222-8222-222222222222",
+    ]);
+    expect(request.body).toEqual({
+      cvss: { vector: VECTOR },
+      cweMapping: ["CWE-89"],
+      location: "src/orders/search.ts",
+      endLineNumber: 52,
+      application: "22222222-2222-4222-8222-222222222222",
+    });
+  });
+
+  it("refuses a line number that is not a number, sending nothing", () => {
+    const { status, stderr } = runIssues([
+      "update",
+      "VULN-000045",
+      "--start-line",
+      "forty",
+    ]);
+    expect(status).toBe(1);
+    expect(stderr).toContain("not a line number: forty");
   });
 });
 

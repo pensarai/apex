@@ -22,10 +22,16 @@
 import { readFile } from "node:fs/promises";
 import { text } from "node:stream/consumers";
 import { parseArgs } from "node:util";
-import type { BulkUpdateIssuesResult, ClosedDisposition } from "../core/api";
+import type {
+  BulkUpdateIssuesResult,
+  ClosedDisposition,
+  CreateIssueInput,
+  StaffIssueFields,
+} from "../core/api";
 import {
   bulkUpdateIssues,
   CLOSED_DISPOSITIONS,
+  createIssue,
   createIssueComment,
   getIssue,
   getIssueEvidence,
@@ -115,6 +121,107 @@ Options:
   -h, --help                Show this help message`);
 }
 
+// Hidden from showHelp: only Pensar staff can use these.
+function showStaffHelp(): void {
+  console.log(`pensar issues: Pensar staff commands (other credentials get a 403)
+
+  pensar issues create --name <title> --description <text> [options]
+  pensar issues update <issueId> [options]
+
+Create only:
+  --severity <sev>            Default medium; ignored when --cvss-vector is set
+  --status <status>           Default open
+  --endpoint-id <uuid>        Also sets the application
+  --idempotency-key <key>     A retry with the same key returns the first finding
+
+Create and update:
+  --name <title>
+  --description <text>
+  --cvss-vector <vector>      CVSS 4.0; score and severity are derived
+  --cwe <ids>                 Comma-separated, e.g. CWE-89,CWE-564
+  --location <path>
+  --start-line <n>
+  --end-line <n>
+  --branch <branch>
+  --application-id <uuid>
+  --poc-file <file.json>      {"fileName": "...", "contents": "..."}
+  --evidence-file <file.json> The evidence steps envelope
+  --pr-title <title>
+  --pr-description <text>`);
+}
+
+const STAFF_OPTIONS = {
+  name: { type: "string" },
+  description: { type: "string" },
+  "cvss-vector": { type: "string" },
+  cwe: { type: "string" },
+  location: { type: "string" },
+  "start-line": { type: "string" },
+  "end-line": { type: "string" },
+  branch: { type: "string" },
+  "application-id": { type: "string" },
+  "poc-file": { type: "string" },
+  "evidence-file": { type: "string" },
+  "pr-title": { type: "string" },
+  "pr-description": { type: "string" },
+} as const;
+
+type StaffValues = Partial<Record<keyof typeof STAFF_OPTIONS, string>>;
+
+async function staffFields(v: StaffValues): Promise<StaffIssueFields> {
+  const line = (value?: string) => {
+    if (value === undefined) return undefined;
+    if (!/^\d+$/.test(value)) throw new Error(`not a line number: ${value}`);
+    return Number(value);
+  };
+  const json = async (file?: string) =>
+    file === undefined ? undefined : JSON.parse(await readFile(file, "utf8"));
+  return {
+    cvss:
+      v["cvss-vector"] === undefined ? undefined : { vector: v["cvss-vector"] },
+    cweMapping: v.cwe
+      ?.split(",")
+      .map((id) => id.trim())
+      .filter(Boolean),
+    location: v.location,
+    startLineNumber: line(v["start-line"]),
+    endLineNumber: line(v["end-line"]),
+    branch: v.branch,
+    application: v["application-id"],
+    poc: await json(v["poc-file"]),
+    evidenceSteps: await json(v["evidence-file"]),
+    prTitle: v["pr-title"],
+    prDescription: v["pr-description"],
+  };
+}
+
+async function create(args: string[]): Promise<void> {
+  const { values } = parseArgs({
+    args,
+    options: {
+      ...STAFF_OPTIONS,
+      severity: { type: "string" },
+      status: { type: "string" },
+      "endpoint-id": { type: "string" },
+      "idempotency-key": { type: "string" },
+    },
+  });
+  if (!values.name || !values.description) {
+    console.error("Error: --name and --description are required");
+    return markCommandFailed();
+  }
+  const result = await createIssue({
+    ...(await staffFields(values)),
+    name: values.name,
+    description: values.description,
+    severity: values.severity as CreateIssueInput["severity"],
+    status: values.status as IssueStatus | undefined,
+    endpointId: values["endpoint-id"],
+    idempotencyKey: values["idempotency-key"],
+  });
+  console.log(JSON.stringify(result, null, 2));
+}
+
 const UPDATE_OPTIONS = {
   status: { type: "string" },
   "closed-reason": { type: "string" },
@@ -123,8 +230,7 @@ const UPDATE_OPTIONS = {
   "duplicate-of": { type: "string" },
   "false-positive": { type: "boolean" },
   "fp-reason": { type: "string" },
-  name: { type: "string" },
-  description: { type: "string" },
+  ...STAFF_OPTIONS,
 } as const;
 
 async function update(args: string[]): Promise<void> {
@@ -168,6 +274,7 @@ async function update(args: string[]): Promise<void> {
     userFlaggedFalsePositiveReason: values["fp-reason"],
     name: values.name,
     description: values.description,
+    ...(await staffFields(values)),
   });
   console.log(JSON.stringify(result, null, 2));
 }
@@ -257,6 +364,10 @@ async function main(): Promise<void> {
 
   // `--help` anywhere wins, so `pensar issues update --help` prints usage
   // instead of forwarding "--help" through as an issue id.
+  if (sub === "help" && args.includes("--staff")) {
+    showStaffHelp();
+    return;
+  }
   if (sub === "help" || args.includes("--help") || args.includes("-h")) {
     showHelp();
     return;
@@ -285,6 +396,8 @@ async function main(): Promise<void> {
       await update(args.slice(1));
     } else if (sub === "bulk-update") {
       await bulkUpdate(args.slice(1));
+    } else if (sub === "create") {
+      await create(args.slice(1));
     } else if (sub === "retest") {
       const issueId = args[1];
       if (!issueId) {

@@ -136,6 +136,8 @@ export type {
   BulkUpdateIssuesResult,
   ClosedDisposition,
   CommentAuthor,
+  CreateIssueInput,
+  CreateIssueResult,
   DispatchPentestInput,
   DispatchPentestResult,
   FixDetail,
@@ -156,11 +158,13 @@ export type {
   ScanSummary,
   SearchAgentLogsResult,
   SearchTargetLogsResult,
+  StaffIssueFields,
   UpdateIssueResult,
 } from "./issues";
 export {
   bulkUpdateIssues,
   CLOSED_DISPOSITIONS,
+  createIssue,
   createIssueComment,
   dispatchPentest,
   getFix,
