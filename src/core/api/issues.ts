@@ -423,9 +423,55 @@ export async function updateIssue(
     name?: string;
     /** Pensar staff only; other credentials get a 403. */
     description?: string;
-  },
+  } & StaffIssueFields,
 ): Promise<UpdateIssueResult> {
   return apiRequest<UpdateIssueResult>("PATCH", `/issues/${issueId}`, data);
+}
+
+/**
+ * Technical finding fields only Pensar staff may write; other credentials get
+ * a 403. The Console derives the CVSS score and severity from the metrics.
+ */
+export interface StaffIssueFields {
+  cvss?: { vector: string } | { metrics: Record<string, string> };
+  cweMapping?: string[];
+  location?: string;
+  startLineNumber?: number;
+  endLineNumber?: number;
+  branch?: string;
+  /** Application UUID in the selected workspace. */
+  application?: string;
+  poc?: { fileName: string; contents: string };
+  prTitle?: string;
+  prDescription?: string;
+  /** The evidence envelope: `{ status: "ready", steps: [...], generatedAt }`. */
+  evidenceSteps?: unknown;
+}
+
+export interface CreateIssueInput extends StaffIssueFields {
+  name: string;
+  description: string;
+  /** Turned into a severity-default CVSS when no `cvss` is sent. */
+  severity?: "critical" | "high" | "medium" | "low";
+  status?: "open" | "closed" | "false-positive" | "in-review";
+  /** Endpoint UUID in the selected workspace; also sets the application. */
+  endpointId?: string;
+  /** A retry with the same key returns the finding the first call created. */
+  idempotencyKey?: string;
+}
+
+export interface CreateIssueResult {
+  success: boolean;
+  /** False when a retry returned the finding an earlier call created. */
+  created: boolean;
+  issue: UpdateIssueResult["issue"] & { issueLabel: string | null };
+}
+
+/** Create a finding in the selected workspace. Pensar staff only. */
+export async function createIssue(
+  input: CreateIssueInput,
+): Promise<CreateIssueResult> {
+  return apiRequest<CreateIssueResult>("POST", "/issues", input);
 }
 
 export interface BulkUpdateIssuesInput {
