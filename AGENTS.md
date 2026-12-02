@@ -14,9 +14,10 @@
 
 Rules that apply only to one area live in a topic file under [`docs/agents/`](docs/agents/), not in this file and not in nested `AGENTS.md` files. Before you change an area below, open its topic file and follow it; no agent loads these files on its own. This file still applies everywhere.
 
-| Topic       | Paths and situations                                          | Topic file                                 |
-| ----------- | ------------------------------------------------------------- | ------------------------------------------ |
-| Terminal UI | `src/tui/`: dialogs, views, layout, colors, streaming display | [`docs/agents/tui.md`](docs/agents/tui.md) |
+| Topic         | Paths and situations                                                    | Topic file                                                     |
+| ------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------- |
+| Terminal UI   | `src/tui/`: dialogs, views, layout, colors, streaming display           | [`docs/agents/tui.md`](docs/agents/tui.md)                     |
+| Docker images | `Dockerfile`, `Dockerfile.*`, `*.Dockerfile` and the files they copy in | [`docs/agents/docker-images.md`](docs/agents/docker-images.md) |
 
 ## Working in this repo
 
@@ -185,18 +186,6 @@ An upgrade is a reviewed change of its own, so a stale pin is fixed through the 
 **A pin no manager can read is bumped by hand.** Prefer a `# renovate:` comment or a new custom manager (in the preset if the shape could occur in any repo, in `.github/renovate.json5` if only apex has it). If neither works, list the pin in this section with where it lives and why, and bump it by changing the version or URL and its hash in one commit: take the hash from the release's published checksums and confirm it by hashing the file yourself.
 
 After changing `.github/renovate.json5`, run `renovate-config-validator --strict --no-global .github/renovate.json5` from the `renovate/renovate` image at a pinned version (without `--no-global` it checks the file as self-hosted global config), and check that a lookup dry run (`RENOVATE_PLATFORM=local`, `RENOVATE_DRY_RUN=lookup`) finds the pin. The dry run reads the preset from its `main`; to try a preset branch, add `#<branch>` to the `extends` entry in a scratch copy, never in a commit.
-
-### Docker images — pinned bases and checked downloads
-
-A tag such as `node:22-slim` or `latest` can be repointed, and an install script fetched at build time runs whatever its host serves that day. So every image builds from inputs a diff has to change. `bun run check:dockerfile-pins` enforces this for every tracked `Dockerfile`, `Dockerfile.*` and `*.Dockerfile` in the CI lint job. Its rules are structural, so it never has to work out what a shell command does. They match text anywhere in an instruction, quoted or not, so a URL or `npm install` in an `echo` fails too; keep such text out of Dockerfiles.
-
-- **Images are literal and digest-pinned**: `FROM node:22.23.5-slim@sha256:<digest>`. Keep the tag for readers; the digest is what is pulled. The same holds for an image named in `COPY --from=` or `RUN --mount=…,from=`. A build stage defined earlier in the file and `scratch` need no digest. No `$` in an image reference.
-- **Downloads use `ADD --checksum` in a download stage, and nothing else**: a URL may appear only in an `ADD` with a literal `--checksum=sha256:<hash>`, inside a `FROM scratch AS <name>` stage that holds only such `ADD`s. A URL anywhere else (`RUN`, including `curl`, `wget` and `git clone`, or `ENV`, `ARG`, `COPY`) fails. For a per-architecture file, `ADD` each architecture's file with its own hash. Take each hash from the release's published checksums and confirm it by hashing the file yourself.
-- **A download stage is used only through `RUN --mount=type=bind,from=<name>,target=<dir>`**, never `COPY --from` or `FROM`. The legacy (non-BuildKit) builder ignores `--checksum` but cannot run `RUN --mount`, so the build fails there instead of installing an unchecked file. BuildKit is the default in Docker Engine 23+, `docker compose` and Daytona; `ADD --checksum` needs Engine 25+.
-- **No heredocs**: any `<<` in a `RUN`, `COPY`, `ADD` or `ONBUILD` instruction fails, quoted or not, so the check never has to work out where a heredoc ends. Put a multi-line script in a committed file and `COPY` it in, or bind-mount it with `RUN --mount=type=bind,source=<path>,target=<path>`.
-- **No `curl | bash`**: copy a tool from its digest-pinned official image (`COPY --from=oven/bun:<version>@sha256:…`), or download its release as above.
-- **npm packages come from a committed lockfile**: install with `npm ci` from a `package-lock.json` in this repository, never `npm install <pkg>`. Add that lockfile to `GATED_LOCKFILES` in `scripts/osv-gate.ts` so the vulnerable-dependency gate scans it; the check fails on a committed `package-lock.json` that is not listed there. Run `npx` and `bunx` as `npx --no-install` / `bunx --no-install`, so they only run what the lockfile installed. A global `bun install -g` names a literal exact version (`@pensar/apex@2.7.0`), under a `# renovate:` comment (see [Upgrades — Renovate](#upgrades--renovate)).
-- **System packages** (`apt-get`, `apk`) are not pinned by version; the pinned base image fixes the distribution release they come from.
 
 ### Vulnerable dependencies — the osv gate
 

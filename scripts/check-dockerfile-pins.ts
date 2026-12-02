@@ -263,7 +263,7 @@ async function main() {
       `::error file=${v.path},line=${v.line}::${v.problem}; ${v.fix}.`,
     );
   console.error(
-    `check-dockerfile-pins: ${violations.length} problems. See "Docker images" in AGENTS.md.`,
+    `check-dockerfile-pins: ${violations.length} problems. See docs/agents/docker-images.md.`,
   );
   process.exit(1);
 }
