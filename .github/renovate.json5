@@ -1,0 +1,37 @@
+// Renovate opens upgrade PRs against canary for every pin it can read here; a
+// human reviews and merges each one. The policy and the managers every Pensar
+// repo shares are in the preset this extends (github.com/pensarai/renovate-config);
+// this file holds only apex's own managers.
+// Agent rules for bot PRs, hand-bumped pins and `# renovate:` comments:
+// AGENTS.md, "Upgrades — Renovate".
+{
+  $schema: 'https://docs.renovatebot.com/renovate-schema.json',
+  extends: ['github>pensarai/renovate-config:default.json5'],
+
+  customManagers: [
+    {
+      // A global npm install in a Dockerfile, with the comment above it:
+      //   # renovate: datasource=npm depName=@pensar/apex
+      //   RUN bun install -g @pensar/apex@2.7.0
+      // The package is read from the install line, so the comment cannot point
+      // the lookup at another package. The preset exempts @pensar/apex on this
+      // manager from the release-age wait.
+      customType: 'regex',
+      description: 'Global npm installs in Dockerfiles',
+      managerFilePatterns: ['**/[Dd]ockerfile*', '**/*.[Dd]ockerfile*'],
+      matchStrings: [
+        '# renovate: datasource=(?<datasource>npm) depName=\\S+\\s+RUN bun install -g (?<depName>@?[^@\\s]+)@(?<currentValue>\\d\\S*)',
+      ],
+    },
+    {
+      // The Fern CLI version the docs workflows install. JSON has no comments,
+      // so the manager names the file.
+      customType: 'regex',
+      description: 'Fern CLI in fern.config.json',
+      managerFilePatterns: ['/^fern/fern\\.config\\.json$/'],
+      matchStrings: ['"version":\\s*"(?<currentValue>[^"]+)"'],
+      datasourceTemplate: 'npm',
+      depNameTemplate: 'fern-api',
+    },
+  ],
+}

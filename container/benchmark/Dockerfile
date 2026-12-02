@@ -1,12 +1,14 @@
 # Docker-in-Docker image for Daytona benchmark sandboxes
 # Based on official Docker DinD image for reliable nested container support
 
-# docker-compose 2.24.5 standalone, checked against the SHA-256 published with
-# the release. BuildKit verifies --checksum; the legacy builder ignores it but
+# docker-compose standalone, checked against the SHA-256 published with the
+# release. BuildKit verifies --checksum; the legacy builder ignores it but
 # cannot run the RUN --mount below, so it fails instead of skipping the check.
 FROM scratch AS compose
+# renovate: datasource=github-release-attachments depName=docker/compose
 ADD --checksum=sha256:94355be1d1d395040bbda1490f98d5c7627c30798a7955e1f2a78fda33a4b3e1 \
     https://github.com/docker/compose/releases/download/v2.24.5/docker-compose-linux-x86_64 /
+# renovate: datasource=github-release-attachments depName=docker/compose
 ADD --checksum=sha256:535e90ff9a7f24384f8a38f9f9ad49125485af7ae5ffda7226d091e5b8126948 \
     https://github.com/docker/compose/releases/download/v2.24.5/docker-compose-linux-aarch64 /
 
