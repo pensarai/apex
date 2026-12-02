@@ -178,7 +178,7 @@ An upgrade is a reviewed change of its own, so a stale pin is fixed through the 
 - `ADD --checksum` of a GitHub release file in a Dockerfile: `# renovate: datasource=github-release-attachments depName=<owner>/<repo>` above each `ADD`, then `ADD --checksum=sha256:<hash> \` with the URL on the next line (a one-line `ADD` is not matched), and the exact release tag in the URL. Not `github-releases`, whose digest is a commit, not the file's SHA-256.
 - `ARG` / `ENV` `*_VERSION` in a Dockerfile: `# renovate: datasource=<datasource> depName=<name>`, with `extractVersion` if the tag has a `v`.
 - A global install in a Dockerfile: `# renovate: datasource=npm depName=<package>` above `RUN bun install -g <package>@<version>`.
-- A tool in a workflow: the comment, then `<TOOL>_VERSION:` (or an action's `version:` input) and, for a download, `<TOOL>_SHA256:` on the next line, so the version and hash move together. With `github-release-attachments` the version is the exact release tag, `v` included.
+- A tool in a workflow: the comment, then `<TOOL>_VERSION:` and, for a download, `<TOOL>_SHA256:` on the next line, so the version and hash move together. With `github-release-attachments` the version is the exact release tag, `v` included. An action that installs its tool (zizmor-action) keeps `version: latest` with no comment: it installs only versions it bundles a lock for, so its SHA pin, which Renovate updates, sets the version.
 
 **Keep `# renovate:` comments correct.** When you change a commented line, keep the comment directly above it with nothing in between, and keep its `depName` and datasource naming what the line installs. A comment that no longer matches is skipped without an error, and the pin silently stops moving.
 

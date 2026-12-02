@@ -32,8 +32,8 @@ jobs:
       - name: Audit workflows and local actions
         uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # v0.8.1
         with:
-          # renovate: datasource=github-releases depName=zizmorcore/zizmor extractVersion=^v(?<version>.+)$
-          version: 1.32.0
+          # The SHA-pinned action installs the zizmor version it bundles a lock for.
+          version: latest
           # Pedantic reports an image pinned to a tag instead of a digest.
           persona: pedantic
           advanced-security: false
