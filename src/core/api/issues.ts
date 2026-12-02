@@ -366,6 +366,7 @@ export interface DispatchPentestInput {
   branch?: string;
   scanLevel?: "priority" | "full";
   endpointIds?: string[];
+  applicationIds?: string[];
   knowledgeEntryIds?: string[];
 }
 

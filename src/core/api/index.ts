@@ -244,6 +244,22 @@ export type {
 } from "./threatModel";
 export { runThreatModelWorkflow } from "./threatModel";
 export type {
+  AppTopology,
+  TopologyListFilters,
+  TopologyPage,
+  TopologyRecordVersion,
+} from "./topology";
+export {
+  createTopologyRecord,
+  excludeTopologyRecord,
+  getAppTopology,
+  getTopologyRecord,
+  listTopology,
+  listTopologyVersions,
+  restoreTopologyVersion,
+  updateTopologyRecord,
+} from "./topology";
+export type {
   TrajectoryEvidenceFile,
   TrajectoryExportErrorCode,
   TrajectoryExportFile,
