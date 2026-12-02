@@ -77,6 +77,33 @@ export function topologyDir(sessionRoot: string): string {
   return join(sessionRoot, "topology");
 }
 
+const CLIENT_ARTIFACTS_FILE = "client-artifacts.json";
+
+export interface ClientArtifactRef {
+  id: string;
+  name: string;
+  platform: "android" | "ios";
+}
+
+/** Record the run's client artifacts in the session so every tool, including workers', sees the same set. */
+export function writeClientArtifacts(
+  sessionRoot: string,
+  artifacts: readonly ClientArtifactRef[],
+): void {
+  mkdirSync(sessionRoot, { recursive: true });
+  writeFileSync(
+    join(sessionRoot, CLIENT_ARTIFACTS_FILE),
+    JSON.stringify(artifacts, null, 2),
+  );
+}
+
+export function readClientArtifacts(sessionRoot: string): ClientArtifactRef[] {
+  const file = join(sessionRoot, CLIENT_ARTIFACTS_FILE);
+  return existsSync(file)
+    ? (JSON.parse(readFileSync(file, "utf8")) as ClientArtifactRef[])
+    : [];
+}
+
 export function newRecordId(kind: RecordKind): string {
   return `${ID_PREFIX[kind]}_${randomUUID().replace(/-/g, "").slice(0, 10)}`;
 }

@@ -234,9 +234,10 @@ export interface UpdateStart {
 export function startUpdate(
   update: ReconUpdate,
   sessionRoot: string,
+  hasClientArtifacts = false,
 ): UpdateStart {
   seedFromBaseline(sessionRoot, update.baselineSessionRoot);
-  if (update.trigger.kind === "commit") {
+  if (update.trigger.kind === "commit" && !hasClientArtifacts) {
     const scope = scopeCommit(
       loadTopology(sessionRoot),
       update.trigger.changedFiles,

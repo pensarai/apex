@@ -170,6 +170,16 @@ export const componentFields = {
     .describe(
       "For applications: what it does, its actors, and its sensitive operations, fusing wire observations with source. Markdown.",
     ),
+  artifact: z
+    .object({
+      id: z.string(),
+      name: z.string().optional(),
+      platform: z.enum(["android", "ios"]).optional(),
+    })
+    .optional()
+    .describe(
+      "For a client mapped from an uploaded artifact: the id of that artifact in the run's client artifacts, copied exactly. name and platform are for display.",
+    ),
   members: z
     .array(z.string())
     .optional()
