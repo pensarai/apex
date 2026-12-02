@@ -384,6 +384,8 @@ Target: ${target || "unknown"}
 Stage: ${operatorState.currentStage}
 Command approval: ${approvalEnabled ? "enabled — the operator will approve each tool call" : "disabled — tool calls execute automatically"}
 
+For live testing, confirmed findings require evidence of the observed behavior on the authorized running target. Treat source-only observations as unverified.
+
 ## Session-wide Custom HTTP Headers
 
 The operator can attach custom HTTP headers (Authorization tokens, X-API-Key,

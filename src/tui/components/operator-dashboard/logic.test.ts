@@ -673,6 +673,13 @@ describe("buildOperatorSystemPrompt", () => {
     expect(prompt).toContain("# Tool Reference");
   });
 
+  it("requires runtime evidence for confirmed live findings", () => {
+    const prompt = buildOperatorSystemPrompt(target, state);
+    expect(prompt).toContain(
+      "For live testing, confirmed findings require evidence of the observed behavior on the authorized running target. Treat source-only observations as unverified.",
+    );
+  });
+
   // Regression guard (both directions): the agent harness appends runtime
   // facts ([RUNTIME CONTEXT]) and the [BUNDLED ASSETS] inventory to every
   // system prompt it assembles — custom personas included. The operator
