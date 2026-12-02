@@ -114,7 +114,10 @@ describe("autonomous workflow commands", () => {
     expect(navigate).toHaveBeenCalledWith(
       expect.objectContaining({
         type: "operator",
-        initialConfig: expect.objectContaining({ sandbox: true, defaultV2Mode: false }),
+        initialConfig: expect.objectContaining({
+          sandbox: true,
+          defaultV2Mode: false,
+        }),
         initialSkill: expect.objectContaining({ slug: "pentest" }),
       }),
     );
@@ -128,7 +131,10 @@ describe("autonomous workflow commands", () => {
     expect(navigate).toHaveBeenCalledWith(
       expect.objectContaining({
         type: "operator",
-        initialConfig: expect.objectContaining({ requireApproval: true, defaultV2Mode: false }),
+        initialConfig: expect.objectContaining({
+          requireApproval: true,
+          defaultV2Mode: false,
+        }),
         initialSkill: expect.objectContaining({ slug: "threat-model" }),
       }),
     );

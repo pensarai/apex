@@ -234,7 +234,9 @@ export default function OperatorDashboard({
     }),
   );
   const [findingPolicy, setFindingPolicy] = useState<FindingPolicy>(
-    defaultV2Mode ? initialConfig?.findingPolicy ?? config.data.findingPolicy ?? "native" : "native",
+    defaultV2Mode
+      ? (initialConfig?.findingPolicy ?? config.data.findingPolicy ?? "native")
+      : "native",
   );
   // biome-ignore lint/correctness/useExhaustiveDependencies: `skillsVersion` is an intentional cache-buster — forces recomputation when skills are refreshed even though `skillsRegistry` (stable ref) hasn't changed.
   const autocompleteOptions = useMemo(() => {
@@ -383,7 +385,10 @@ export default function OperatorDashboard({
   const [operatorMode, setOperatorMode] = useState<OperatorMode>(
     initialConfig?.operatorMode ?? "manual",
   );
-  const agentMode: AgentMode = resolveOperatorAgentMode(operatorMode, defaultV2Mode);
+  const agentMode: AgentMode = resolveOperatorAgentMode(
+    operatorMode,
+    defaultV2Mode,
+  );
   const activeFindingPolicy = agentMode === "plan" ? "native" : findingPolicy;
   const requireApproval = operatorMode === "manual";
   // Plan mode review state
@@ -483,8 +488,19 @@ export default function OperatorDashboard({
             resumeAction === "retired-workflow" ? s.id : null;
           setSessionCwd(s.rootPath);
           const settings = s.config?.operatorSettings;
-          setDefaultV2Mode(resumeAction !== "retired-workflow" && resolveOperatorDefaultV2Mode({ resuming: true, savedSessionValue: settings?.defaultV2Mode, taskDriven: s.config?.taskDriven }));
-          setFindingPolicy(resumeAction === "retired-workflow" ? "native" : settings?.findingPolicy ?? "native");
+          setDefaultV2Mode(
+            resumeAction !== "retired-workflow" &&
+              resolveOperatorDefaultV2Mode({
+                resuming: true,
+                savedSessionValue: settings?.defaultV2Mode,
+                taskDriven: s.config?.taskDriven,
+              }),
+          );
+          setFindingPolicy(
+            resumeAction === "retired-workflow"
+              ? "native"
+              : (settings?.findingPolicy ?? "native"),
+          );
           const hasState = sessions.hasOperatorState(s);
           if (hasState) {
             const savedState = await sessions.loadOperatorState(sessionId);
@@ -1059,7 +1075,7 @@ export default function OperatorDashboard({
               agentMode !== "plan" ? approvedPlanRef.current : null,
             taskDriven:
               session?.config?.taskDriven ?? initialConfig?.taskDriven,
-              findingPolicy: activeFindingPolicy,
+            findingPolicy: activeFindingPolicy,
           },
         );
         const systemPrompt = activeGoal
@@ -2181,7 +2197,9 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
         <box flexDirection="row" gap={2}>
           <text fg={colors.text}>{session?.name ?? "New Session"}</text>
           {defaultV2Mode && <text fg={colors.warning}>DEFAULT V2</text>}
-          {activeFindingPolicy === "external" && <text fg={colors.textMuted}>JUDGE OFF</text>}
+          {activeFindingPolicy === "external" && (
+            <text fg={colors.textMuted}>JUDGE OFF</text>
+          )}
           {(session?.targets[0] || initialConfig?.target) && (
             <>
               <text fg={colors.textMuted}>•</text>

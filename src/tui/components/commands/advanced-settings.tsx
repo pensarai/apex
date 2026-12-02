@@ -29,12 +29,13 @@ export default function AdvancedSettings({ onClose }: AdvancedSettingsProps) {
     config.data.defaultV2Mode ?? false,
   );
   const [draftFindingPolicy, setDraftFindingPolicy] = useState<FindingPolicy>(
-    config.data.defaultV2Mode ? (config.data.findingPolicy ?? "native") : "native",
+    config.data.defaultV2Mode
+      ? (config.data.findingPolicy ?? "native")
+      : "native",
   );
   const [findingSelectOpen, setFindingSelectOpen] = useState(false);
   const [highlightedFindingIndex, setHighlightedFindingIndex] = useState(0);
-  const [focusedSetting, setFocusedSetting] =
-    useState<FocusedSetting>("mode");
+  const [focusedSetting, setFocusedSetting] = useState<FocusedSetting>("mode");
 
   const openFindingSelect = useCallback(() => {
     if (!draftDefaultV2Mode) return;
@@ -53,9 +54,7 @@ export default function AdvancedSettings({ onClose }: AdvancedSettingsProps) {
     if (draftDefaultV2Mode) {
       setDraftFindingPolicy("native");
       setFindingSelectOpen(false);
-      setFocusedSetting((focused) =>
-        focused === "judge" ? "mode" : focused,
-      );
+      setFocusedSetting((focused) => (focused === "judge" ? "mode" : focused));
     }
     setDraftDefaultV2Mode(!draftDefaultV2Mode);
   }, [draftDefaultV2Mode]);
@@ -191,9 +190,7 @@ export default function AdvancedSettings({ onClose }: AdvancedSettingsProps) {
               toggleDefaultV2Mode();
             }}
           >
-            <text
-              fg={focusedSetting === "mode" ? colors.primary : colors.text}
-            >
+            <text fg={focusedSetting === "mode" ? colors.primary : colors.text}>
               {focusedSetting === "mode" ? "❯ " : "  "}Default v2
             </text>
             <text fg={draftDefaultV2Mode ? colors.warning : colors.textMuted}>

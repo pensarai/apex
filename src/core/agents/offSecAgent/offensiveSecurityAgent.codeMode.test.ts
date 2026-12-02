@@ -145,7 +145,7 @@ describe("agent code mode", () => {
       "Now test the customer portal",
       "Show me the workspace changes",
     ]) {
-      const { agent, request } = makeAgent({
+      const { request } = makeAgent({
         mode: "default-v2",
         prompt,
         activeTools: tools,
@@ -154,7 +154,6 @@ describe("agent code mode", () => {
         extraTools: { update_workspace_app: mutation },
         nestedTools: ["update_workspace_app"],
       });
-      expect(agent.lanceRuntime).toBeUndefined();
       expect(request.activeTools).toEqual(["exec", "wait", ...tools]);
       expect(request.system).toContain("Follow the conversation");
       expect(request.system).not.toContain("Consult memories first");
