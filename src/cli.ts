@@ -279,6 +279,7 @@ Usage:
   pensar uninstall                    Uninstall Pensar (keeps sessions, memories, skills)
   pensar apps                         Manage the attack surface (apps & endpoints)
   pensar pentests                     List and manage pentests
+  pensar topology                     Read and edit the system topology
   pensar agent-runs                   Record and inspect local agent runs
   pensar targets                      List pentest targets and view their agent logs
   pensar incidents                    Read incidents and record decisions
@@ -876,6 +877,9 @@ try {
   } else if (command === "apps") {
     process.argv = [process.argv[0], process.argv[1], ...args.slice(1)];
     await import("./cli/apps");
+  } else if (command === "topology") {
+    process.argv = [process.argv[0], process.argv[1], ...args.slice(1)];
+    await import("./cli/topology");
   } else if (command === "pentests") {
     process.argv = [process.argv[0], process.argv[1], ...args.slice(1)];
     await import("./cli/pentests");

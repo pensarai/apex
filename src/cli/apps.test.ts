@@ -60,4 +60,9 @@ describe("pensar apps CLI", () => {
     expect(status).toBe(1);
     expect(stderr).toContain("Usage: pensar apps domain-create <domain>");
   });
+
+  it("warns that apps endpoints is deprecated", () => {
+    const { stderr } = runApps(["endpoints", "app-1"]);
+    expect(stderr).toContain('"pensar apps endpoints" is deprecated');
+  });
 });
