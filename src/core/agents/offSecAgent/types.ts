@@ -581,6 +581,9 @@ export type CommandCancelHandle = {
  * lived past the constructor that forgot to forward it.
  */
 export interface SpecializedAgentInput extends AgentHooks {
+  /** Catalog exposed through read_skill when the agent enables it. */
+  skillsRegistry?: SkillsRegistry;
+
   /** AI model to drive the agent */
   model: AIModel;
 

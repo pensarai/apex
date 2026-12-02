@@ -3,6 +3,10 @@ import { AgentRuntime } from "../../agentRuntime";
 import { type AgentDefinition, defineAgent } from "../../defineAgent";
 import type { SpecializedAgentInput } from "../../offSecAgent";
 import { buildCredentialsBlock } from "../attackSurface/generalizedPrompts";
+import {
+  infrastructureThreatModelGuidance,
+  infrastructureThreatModelSkills,
+} from "../attackSurface/infrastructureThreatModelSkills";
 import { RECON_WORKER_TOOLS } from "../attackSurface/reconToolset";
 import { buildReconWorkerPrompt, RECON_WORKER_SYSTEM_PROMPT } from "./prompts";
 
@@ -30,7 +34,9 @@ export function reconWorkerDefinition(): AgentDefinition<
   return defineAgent<ReconWorkerInput, string>({
     name: "recon-worker",
     role: "worker",
-    system: () => RECON_WORKER_SYSTEM_PROMPT,
+    system: (opts) =>
+      RECON_WORKER_SYSTEM_PROMPT +
+      infrastructureThreatModelGuidance(opts.excludeTools),
     activeTools: (opts) => {
       if (!opts.excludeTools?.length) return [...RECON_WORKER_TOOLS];
       const excluded = new Set(opts.excludeTools);
@@ -56,6 +62,9 @@ export function reconWorkerDefinition(): AgentDefinition<
 
 export class ReconWorkerAgent extends AgentRuntime<ReconWorkerInput, string> {
   constructor(opts: ReconWorkerInput) {
-    super(reconWorkerDefinition(), opts);
+    super(reconWorkerDefinition(), {
+      ...opts,
+      skillsRegistry: infrastructureThreatModelSkills,
+    });
   }
 }

@@ -67,6 +67,8 @@ export const BOUNDARY_KINDS = [
   "region",
   "vpc",
   "subnet",
+  "on-premises-site",
+  "network-segment",
   "third-party",
   "user-device",
 ] as const;

@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import { BUILTIN_SKILLS } from "./builtins";
 import { parseSkillMd } from "./parser";
 import { scanSkillRoots } from "./scanner";
-import type { SkillEntry } from "./types";
+import type { BuiltInSkill, SkillEntry } from "./types";
 
 /**
  * Central registry for all discovered skills.
@@ -14,6 +14,25 @@ export class SkillsRegistry {
   private skills = new Map<string, SkillEntry>();
   private projectRoot?: string;
 
+  /** Supply a fixed catalog to make skills available without filesystem discovery. */
+  constructor(private readonly fixedSkills?: readonly BuiltInSkill[]) {
+    if (fixedSkills) this.skills = this.builtinEntries(fixedSkills);
+  }
+
+  private builtinEntries(builtins: readonly BuiltInSkill[]) {
+    const entries = new Map<string, SkillEntry>();
+    for (const builtin of builtins) {
+      entries.set(builtin.slug, {
+        slug: builtin.slug,
+        source: "builtin",
+        filePath: "",
+        manifest: builtin.manifest,
+        scripts: [],
+      });
+    }
+    return entries;
+  }
+
   // -- Init ------------------------------------------------------------------
 
   async load(opts?: { projectRoot?: string }): Promise<void> {
@@ -24,27 +43,16 @@ export class SkillsRegistry {
   }
 
   async refresh(): Promise<void> {
-    const newMap = new Map<string, SkillEntry>();
+    if (this.fixedSkills) return;
 
-    // 1. Load built-in skills first — they take precedence on slug collision
-    for (const builtin of BUILTIN_SKILLS) {
-      newMap.set(builtin.slug, {
-        slug: builtin.slug,
-        source: "builtin",
-        filePath: "",
-        manifest: builtin.manifest,
-        scripts: [],
-      });
-    }
-
-    // 2. Scan filesystem skills — first-write-wins guard in scanner + here
+    // Built-in skills take precedence on slug collision.
+    const newMap = this.builtinEntries(BUILTIN_SKILLS);
     const entries = await scanSkillRoots({ projectRoot: this.projectRoot });
     for (const entry of entries) {
       if (!newMap.has(entry.slug)) {
         newMap.set(entry.slug, entry);
       }
     }
-
     this.skills = newMap;
   }
 
@@ -71,7 +79,9 @@ export class SkillsRegistry {
     if (!entry) throw new Error(`Skill "${slug}" not found`);
 
     if (entry.source === "builtin") {
-      const builtin = BUILTIN_SKILLS.find((b) => b.slug === slug);
+      const builtin = (this.fixedSkills ?? BUILTIN_SKILLS).find(
+        (skill) => skill.slug === slug,
+      );
       if (!builtin) throw new Error(`Built-in skill "${slug}" not found`);
       return { name: builtin.manifest.name, content: builtin.instructions };
     }

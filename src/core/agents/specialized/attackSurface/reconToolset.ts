@@ -29,6 +29,7 @@ export const RECON_WORKER_TOOLS: string[] = [
   // Research.
   "web_search",
   "get_page",
+  "read_skill",
   // Map an origin to source and document the topology behind it.
   "clone_repository",
   "document_boundary",

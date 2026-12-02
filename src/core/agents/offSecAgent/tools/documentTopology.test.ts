@@ -96,6 +96,32 @@ describe("document_boundary", () => {
     expect(res.error).toBe("unknown_boundary");
   });
 
+  it("documents an on-premises site and its network segment", async () => {
+    const ctx = makeCtx();
+    const tool = documentBoundary(ctx);
+    const site = {
+      name: "Office",
+      kind: "on-premises-site",
+      evidence: fromSource,
+    };
+    const segment = {
+      name: "Management VLAN",
+      kind: "network-segment",
+      parent: site.name,
+      evidence: fromSource,
+    };
+    for (const record of [site, segment]) {
+      expect(parses(tool, record)).toBe(true);
+      expect(await run(tool, record)).toMatchObject({ success: true });
+    }
+    expect(loadTopology(ctx.session.rootPath).boundaries).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining(site),
+        expect.objectContaining(segment),
+      ]),
+    );
+  });
+
   it("rejects a record without evidence", () => {
     expect(
       parses(documentBoundary(makeCtx()), {
