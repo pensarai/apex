@@ -132,6 +132,8 @@ export {
 } from "./incidents";
 export type {
   AgentLogEntry,
+  BulkUpdateIssuesInput,
+  BulkUpdateIssuesResult,
   ClosedDisposition,
   CommentAuthor,
   DispatchPentestInput,
@@ -157,6 +159,7 @@ export type {
   UpdateIssueResult,
 } from "./issues";
 export {
+  bulkUpdateIssues,
   CLOSED_DISPOSITIONS,
   createIssueComment,
   dispatchPentest,

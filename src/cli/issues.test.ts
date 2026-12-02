@@ -22,6 +22,7 @@ async function captureRequest(
   args: string[],
   response: unknown = { success: true, issue: {} },
   statusCode = 200,
+  stdin = "",
 ) {
   let request:
     | { method?: string; url?: string; body: Record<string, unknown> }
@@ -57,8 +58,9 @@ async function captureRequest(
           PENSAR_API_KEY: "test-key",
           PENSAR_API_URL: `http://127.0.0.1:${address.port}`,
         },
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: ["pipe", "pipe", "pipe"],
       });
+      child.stdin.end(stdin);
       child.stdout.on("data", (data) => {
         stdout += data.toString();
       });
@@ -242,6 +244,129 @@ describe("pensar issues CLI", () => {
 
     expect(status).toBe(0);
     expect(stdout).toContain("Posting requires a user login");
+  });
+});
+
+describe("bulk update", () => {
+  const RESULT = {
+    dryRun: false,
+    updated: [
+      {
+        id: "11111111-1111-4111-8111-111111111111",
+        issueLabel: "VULN-000045",
+        changes: [{ field: "status", from: "open", to: "closed" }],
+      },
+      {
+        id: "22222222-2222-4222-8222-222222222222",
+        issueLabel: "VULN-000046",
+        changes: [],
+      },
+    ],
+  };
+
+  it("closes several issues as duplicates of one original in one request", async () => {
+    const request = await captureRequest(
+      [
+        "bulk-update",
+        "VULN-000045",
+        "VULN-000046,VULN-000045",
+        "--status",
+        "closed",
+        "--disposition",
+        "duplicate",
+        "--duplicate-of",
+        "VULN-000044",
+      ],
+      RESULT,
+    );
+    expect(request.method).toBe("PATCH");
+    expect(request.url).toBe("/issues");
+    expect(request.body).toEqual({
+      issueIds: ["VULN-000045", "VULN-000046"],
+      status: "closed",
+      closedDisposition: "duplicate",
+      duplicateOf: "VULN-000044",
+    });
+    expect(request.stdout).toBe(
+      "VULN-000045: status open -> closed\nVULN-000046: no change\n",
+    );
+  });
+
+  it("maps --dry-run to dryRun and says nothing was written", async () => {
+    const request = await captureRequest(
+      ["bulk-update", "VULN-000045", "--status", "in-review", "--dry-run"],
+      { ...RESULT, dryRun: true },
+    );
+    expect(request.body).toEqual({
+      issueIds: ["VULN-000045"],
+      status: "in-review",
+      dryRun: true,
+    });
+    expect(request.stdout).toContain("Dry run: nothing written.");
+  });
+
+  it("prints the unchanged API JSON with --json", async () => {
+    const request = await captureRequest(
+      ["bulk-update", "VULN-000045", "--status", "closed", "--json"],
+      RESULT,
+    );
+    expect(JSON.parse(request.stdout)).toEqual(RESULT);
+  });
+
+  it("reads ids from --ids-file - on stdin, one per line", async () => {
+    const request = await captureRequest(
+      ["bulk-update", "VULN-000045", "--status", "closed", "--ids-file", "-"],
+      RESULT,
+      200,
+      "VULN-000046\n\n VULN-000045 \r\nVULN-000047\n",
+    );
+    expect(request.body.issueIds).toEqual([
+      "VULN-000045",
+      "VULN-000046",
+      "VULN-000047",
+    ]);
+  });
+});
+
+describe("issue renames", () => {
+  it("sends --name and --description to the single-issue update", async () => {
+    const request = await captureRequest([
+      "update",
+      "VULN-000045",
+      "--name",
+      "IDOR on order lookup",
+      "--description",
+      "Any user can read any order.",
+    ]);
+    expect(request.url).toBe("/issues/VULN-000045");
+    expect(request.body).toEqual({
+      name: "IDOR on order lookup",
+      description: "Any user can read any order.",
+    });
+  });
+
+  it("prints the API's 403 for a non-staff rename, without a stack trace", async () => {
+    const request = await captureRequest(
+      ["update", "VULN-000045", "--name", "Renamed"],
+      { error: "Only Pensar can change name on a finding" },
+      403,
+    );
+    expect(request.stderr).toContain(
+      "Error: API error (403): Only Pensar can change name on a finding",
+    );
+    expect(request.stderr).not.toContain("    at ");
+  });
+
+  it("refuses a flag where the new title should be, sending nothing", () => {
+    const { status, stderr } = runIssues([
+      "update",
+      "VULN-000045",
+      "--name",
+      "--description",
+      "text",
+    ]);
+    expect(status).toBe(1);
+    expect(stderr).toContain("--name");
   });
 });
 

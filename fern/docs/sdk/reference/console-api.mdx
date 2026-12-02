@@ -36,6 +36,7 @@ import { dispatchPentest, listIssues, updateIssue } from "@pensar/apex/core/api"
 | `getIssue(issueId)` | `IssueDetail` | Full issue detail, including CVSS, CWEs, and location |
 | `getIssueEvidence(issueId)` | `IssueEvidence` | POC, POC output, and reproduction steps |
 | `updateIssue(issueId, data)` | `UpdateIssueResult` | Change status, close with a disposition, or flag a false positive |
+| `bulkUpdateIssues(input)` | `BulkUpdateIssuesResult` | Move up to 500 issues to one status with one shared close record; `dryRun` previews it |
 | `retestIssue(issueId)` | `RetestIssueResult` | Queue a retest of the issue |
 | `listIssueRetests(issueId)` | `IssueRetest[]` | Retest history |
 | `listIssueComments(issueId, options?)` | `IssueCommentPage` | Paginated comments (`page`, `pageSize`) |
@@ -45,6 +46,10 @@ import { dispatchPentest, listIssues, updateIssue } from "@pensar/apex/core/api"
 
 <ParamField path="updateIssue(issueId, data)" type="{ status?: 'open' | 'closed' | 'false-positive' | 'in-review'; closedDisposition?: 'resolved' | 'duplicate' | 'wont-fix' | 'out-of-scope' | 'risk-accepted'; duplicateOf?: string; closedReason?: string; closedComments?: string; userFlaggedFalsePositive?: boolean; userFlaggedFalsePositiveReason?: string }">
   `duplicateOf` (the UUID or label of the original) is only sent with the `duplicate` disposition. The accepted dispositions are exported as `CLOSED_DISPOSITIONS`.
+</ParamField>
+
+<ParamField path="bulkUpdateIssues(input)" type="{ issueIds: string[]; status: 'open' | 'closed' | 'false-positive' | 'in-review'; closedDisposition?: ClosedDisposition; duplicateOf?: string; closedReason?: string; closedComments?: string; dryRun?: boolean }">
+  `issueIds` takes 1 to 500 UUIDs or labels. Returns `{ dryRun, updated: [{ id, issueLabel, changes: [{ field, from, to }] }] }`.
 </ParamField>
 
 ## Incidents
