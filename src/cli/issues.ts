@@ -11,6 +11,7 @@
  *   pensar issues evidence <issueId> [--json]     Get finding evidence
  *   pensar issues retests <issueId> [--json]      List retest history
  *   pensar issues update <issueId> [opts]         Update an issue
+ *   pensar issues bulk-update <issueId...> [opts] Update up to 500 issues at once
  *   pensar issues retest <issueId>                Retest an issue
  *   pensar issues link-pr <issueId> --url <url>   Link a pull request to an issue
  *   pensar issues prs <issueId>                   List pull requests linked to an issue
@@ -18,8 +19,12 @@
  *   pensar issues comment <issueId> --body <text> Post a comment on an issue
  */
 
-import type { ClosedDisposition } from "../core/api";
+import { readFile } from "node:fs/promises";
+import { text } from "node:stream/consumers";
+import { parseArgs } from "node:util";
+import type { BulkUpdateIssuesResult, ClosedDisposition } from "../core/api";
 import {
+  bulkUpdateIssues,
   CLOSED_DISPOSITIONS,
   createIssueComment,
   getIssue,
@@ -50,6 +55,8 @@ Usage:
   pensar issues evidence <issueId> [--json]      Get finding evidence
   pensar issues retests <issueId> [--json]       List retest history
   pensar issues update <issueId> [options]       Update an issue
+  pensar issues bulk-update <issueId...> --status <status> [options]
+                                                 Update up to 500 issues at once
   pensar issues retest <issueId>                 Retest an issue
   pensar issues link-pr <issueId> --url <url>    Link a pull request to an issue
   pensar issues prs <issueId>                    List pull requests linked to an issue
@@ -78,6 +85,17 @@ Update options:
   --false-positive          Flag as false positive
   --fp-reason <reason>      Reason for false positive flag
 
+Bulk-update options:
+  --status <status>         Status for every issue (required)
+  --closed-reason <reason>  Reason for closing, shared by every issue
+  --closed-comments <text>  Comments, shared by every issue
+  --disposition <value>     Close verdict for every issue (as for update)
+  --duplicate-of <issueId>  The original every issue duplicates
+  --ids-file <file|->       Read issue IDs or labels, one per line; - reads stdin
+  --dry-run                 Show what would change without writing anything
+
+  Issues come as arguments (comma-separated is fine), from --ids-file, or both.
+
 Link-pr options:
   --url <url>               URL of the pull request to link (required)
 
@@ -92,8 +110,121 @@ Comments are returned oldest first. Posting requires a user login; a workspace
 API key has no author to attribute a comment to.
 
 Options:
-  --json                   Print the unchanged API JSON for get, evidence, retests
+  --json                   Print the unchanged API JSON for get, evidence,
+                           retests, bulk-update
   -h, --help                Show this help message`);
+}
+
+const UPDATE_OPTIONS = {
+  status: { type: "string" },
+  "closed-reason": { type: "string" },
+  "closed-comments": { type: "string" },
+  disposition: { type: "string" },
+  "duplicate-of": { type: "string" },
+  "false-positive": { type: "boolean" },
+  "fp-reason": { type: "string" },
+  name: { type: "string" },
+  description: { type: "string" },
+} as const;
+
+async function update(args: string[]): Promise<void> {
+  const { values, positionals } = parseArgs({
+    args,
+    options: UPDATE_OPTIONS,
+    allowPositionals: true,
+  });
+  const issueId = positionals[0];
+  if (!issueId) {
+    console.error("Error: issue ID is required");
+    console.error(
+      "Usage: pensar issues update <issueId> [--status <status>] ...",
+    );
+    return markCommandFailed();
+  }
+  const disposition = values.disposition;
+  if (
+    disposition !== undefined &&
+    !(CLOSED_DISPOSITIONS as readonly string[]).includes(disposition)
+  ) {
+    console.error(
+      `Error: invalid --disposition "${disposition}". Accepted: ${CLOSED_DISPOSITIONS.join(", ")}`,
+    );
+    return markCommandFailed();
+  }
+  const duplicateOf = values["duplicate-of"];
+  if ((disposition === "duplicate") !== (duplicateOf !== undefined)) {
+    console.error(
+      "Error: --disposition duplicate requires --duplicate-of <issueId>, and --duplicate-of requires --disposition duplicate",
+    );
+    return markCommandFailed();
+  }
+  const result = await updateIssue(issueId, {
+    status: values.status as IssueStatus | undefined,
+    closedReason: values["closed-reason"],
+    closedComments: values["closed-comments"],
+    closedDisposition: disposition as ClosedDisposition | undefined,
+    duplicateOf,
+    userFlaggedFalsePositive: values["false-positive"] || undefined,
+    userFlaggedFalsePositiveReason: values["fp-reason"],
+    name: values.name,
+    description: values.description,
+  });
+  console.log(JSON.stringify(result, null, 2));
+}
+
+type IssueStatus = "open" | "closed" | "false-positive" | "in-review";
+
+function formatBulkResult(result: BulkUpdateIssuesResult): string {
+  const show = (value: unknown) =>
+    value == null
+      ? "none"
+      : typeof value === "string"
+        ? value
+        : JSON.stringify(value);
+  const lines = result.updated.map(({ issueLabel, id, changes }) => {
+    const summary = changes
+      .map((c) => `${c.field} ${show(c.from)} -> ${show(c.to)}`)
+      .join("; ");
+    return `${issueLabel ?? id}: ${summary || "no change"}`;
+  });
+  if (result.dryRun) lines.push("Dry run: nothing written.");
+  return lines.join("\n");
+}
+
+async function bulkUpdate(args: string[]): Promise<void> {
+  const { values, positionals } = parseArgs({
+    args,
+    options: {
+      status: { type: "string" },
+      "closed-reason": { type: "string" },
+      "closed-comments": { type: "string" },
+      disposition: { type: "string" },
+      "duplicate-of": { type: "string" },
+      "ids-file": { type: "string" },
+      "dry-run": { type: "boolean" },
+      json: { type: "boolean" },
+    },
+    allowPositionals: true,
+  });
+  const ids = positionals.flatMap((value) => value.split(","));
+  const file = values["ids-file"];
+  if (file !== undefined) {
+    const lines =
+      file === "-" ? await text(process.stdin) : await readFile(file, "utf8");
+    ids.push(...lines.split(/\r?\n/));
+  }
+  const result = await bulkUpdateIssues({
+    issueIds: [...new Set(ids.map((id) => id.trim()).filter(Boolean))],
+    status: values.status as IssueStatus,
+    closedDisposition: values.disposition as ClosedDisposition | undefined,
+    duplicateOf: values["duplicate-of"],
+    closedReason: values["closed-reason"],
+    closedComments: values["closed-comments"],
+    dryRun: values["dry-run"] || undefined,
+  });
+  console.log(
+    values.json ? JSON.stringify(result, null, 2) : formatBulkResult(result),
+  );
 }
 
 function formatIssueRead(value: unknown, indent = ""): string {
@@ -151,61 +282,9 @@ async function main(): Promise<void> {
           : formatIssueRead(result),
       );
     } else if (sub === "update") {
-      const issueId = args[1];
-      if (!issueId) {
-        console.error("Error: issue ID is required");
-        console.error(
-          "Usage: pensar issues update <issueId> [--status <status>] ...",
-        );
-        return markCommandFailed();
-      }
-      const status = getFlag("--status", args) as
-        | "open"
-        | "closed"
-        | "false-positive"
-        | "in-review"
-        | undefined;
-      const closedReason = getFlag("--closed-reason", args);
-      const closedComments = getFlag("--closed-comments", args);
-      const dispositionFlag = getFlag("--disposition", args);
-      if (
-        dispositionFlag !== undefined &&
-        !(CLOSED_DISPOSITIONS as readonly string[]).includes(dispositionFlag)
-      ) {
-        console.error(
-          `Error: invalid --disposition "${dispositionFlag}". Accepted: ${CLOSED_DISPOSITIONS.join(", ")}`,
-        );
-        return markCommandFailed();
-      }
-      const closedDisposition = dispositionFlag as
-        | ClosedDisposition
-        | undefined;
-      const duplicateOf = getFlag("--duplicate-of", args);
-      if (closedDisposition === "duplicate" && duplicateOf === undefined) {
-        console.error(
-          "Error: --disposition duplicate requires --duplicate-of <issueId>",
-        );
-        return markCommandFailed();
-      }
-      if (duplicateOf !== undefined && closedDisposition !== "duplicate") {
-        console.error("Error: --duplicate-of requires --disposition duplicate");
-        return markCommandFailed();
-      }
-      const userFlaggedFalsePositive = args.includes("--false-positive")
-        ? true
-        : undefined;
-      const userFlaggedFalsePositiveReason = getFlag("--fp-reason", args);
-
-      const result = await updateIssue(issueId, {
-        status,
-        closedReason,
-        closedComments,
-        closedDisposition,
-        duplicateOf,
-        userFlaggedFalsePositive,
-        userFlaggedFalsePositiveReason,
-      });
-      console.log(JSON.stringify(result, null, 2));
+      await update(args.slice(1));
+    } else if (sub === "bulk-update") {
+      await bulkUpdate(args.slice(1));
     } else if (sub === "retest") {
       const issueId = args[1];
       if (!issueId) {

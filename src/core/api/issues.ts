@@ -419,9 +419,42 @@ export async function updateIssue(
     closedDisposition?: ClosedDisposition;
     /** UUID or label of the original; sent only with the `duplicate` disposition. */
     duplicateOf?: string;
+    /** Pensar staff only; other credentials get a 403. */
+    name?: string;
+    /** Pensar staff only; other credentials get a 403. */
+    description?: string;
   },
 ): Promise<UpdateIssueResult> {
   return apiRequest<UpdateIssueResult>("PATCH", `/issues/${issueId}`, data);
+}
+
+export interface BulkUpdateIssuesInput {
+  /** 1 to 500 UUIDs or labels in the selected workspace. */
+  issueIds: string[];
+  status: "open" | "closed" | "false-positive" | "in-review";
+  closedDisposition?: ClosedDisposition;
+  /** UUID or label of the original; sent only with the `duplicate` disposition. */
+  duplicateOf?: string;
+  closedReason?: string;
+  closedComments?: string;
+  /** Check permissions and report the changes without writing them. */
+  dryRun?: boolean;
+}
+
+export interface BulkUpdateIssuesResult {
+  dryRun: boolean;
+  updated: {
+    id: string;
+    issueLabel: string | null;
+    changes: { field: string; from?: unknown; to?: unknown }[];
+  }[];
+}
+
+/** One status and one shared close record applied to every issue, in a single request. */
+export async function bulkUpdateIssues(
+  input: BulkUpdateIssuesInput,
+): Promise<BulkUpdateIssuesResult> {
+  return apiRequest<BulkUpdateIssuesResult>("PATCH", "/issues", input);
 }
 
 /**
