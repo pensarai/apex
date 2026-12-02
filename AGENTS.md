@@ -147,6 +147,16 @@ A tag such as `@v4` can be repointed by whoever controls the action's repository
 - **CI workflows set a `concurrency` group** that cancels superseded PR runs. A workflow where every event must run (a release, a publish, an event handler) uses a shared group with `queue: max`, so runs go one at a time and none is dropped. Without `queue: max` a group keeps only one pending run and cancels the older one, so `cancel-in-progress: false` alone is not a queue.
 - **Never disable an audit or add an ignore to get a check green.** Each ignore in `.github/zizmor.yml` or inline `# zizmor: ignore[...]` comment says why the finding is safe. A new one needs the same, and a review. Otherwise fix the finding, or ask.
 
+### Releases — verifiable assets and npm provenance
+
+Customers run Apex with access to their targets and credentials, so each release says what built it and lets anyone check a download. `release.yml` (pushes to `release`) and `prerelease.yml` (pushes to `canary`) do this for every release.
+
+- **Every release ships `checksums.txt`**: one `<sha256 hex>  <asset name>` line (`sha256sum` format) for every other asset of the release. The install scripts on pensar.dev check the binary they download against it, so its name and format do not change, and an asset added to a release gets a line in it.
+- **Every asset and `checksums.txt` carry a build provenance attestation** from `actions/attest-build-provenance`. Only the job that attests gets `id-token: write` and `attestations: write`.
+- **Verify a download** with `gh attestation verify <file> --repo pensarai/apex`, or download `checksums.txt` from the same release and run `sha256sum -c checksums.txt --ignore-missing` (`shasum -a 256 -c` on macOS).
+- **npm publishes only from these two workflows, with `--provenance`**: `latest` from `release.yml`, `canary` from `prerelease.yml`. Never publish `@pensar/apex` from a laptop or another workflow; a version without provenance did not come from here.
+- **The release workflows never run a remote script.** They check the assets they just built; the install scripts are documented in the release notes, not executed.
+
 ### Dependencies — exact versions
 
 `bun.lock` pins what CI installs. `package.json` pins what we ask for: every version is exact, so a version only changes when a diff says so. A range such as `^1.2.3` lets `bun add <pkg>`, `bun update` or a regenerated lockfile pull a release nobody chose, and a compromised release arrives the same way. `bun run check:dependency-pins` enforces this in the CI lint job.
