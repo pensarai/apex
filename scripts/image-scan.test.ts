@@ -103,7 +103,10 @@ const match = (severity: string, state: string): GrypeMatch => ({
 
 const report = (...matches: GrypeMatch[]) => ({
   matches,
-  ignoredMatches: [match("High", "fixed")],
+  ignoredMatches: [
+    { ...match("High", "fixed"), appliedIgnoreRules: [{ reason: "x: y" }] },
+    { ...match("High", "fixed"), appliedIgnoreRules: [{}] },
+  ],
   descriptor: { version: "0.122.1" },
 });
 
@@ -129,8 +132,11 @@ describe("judge", () => {
     expect(verdict.counts.Medium).toEqual({ total: 1, fixable: 1 });
   });
 
-  it("does not count accepted findings against the image", () => {
+  it("does not count ignored findings against the image", () => {
     expect(judge(report()).passed).toBe(true);
-    expect(judge(report()).accepted).toBe(1);
+  });
+
+  it("counts .grype.yaml entries apart from Grype's default rules", () => {
+    expect(judge(report())).toMatchObject({ accepted: 1, ignoredByDefault: 1 });
   });
 });

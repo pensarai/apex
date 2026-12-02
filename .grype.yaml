@@ -185,39 +185,48 @@ ignore:
   - vulnerability: CVE-2026-107778
     package:
       location: /var/lib/dpkg/status
+      version: 1.22.1-3
     reason: "no-upstream-fix: Kali rolling ships krb5 1.22.1-3; fixed in krb5 1.22.3-1, arrives with Kali rolling importing it from Debian testing."
   - vulnerability: CVE-2026-112314
     package:
       location: /var/lib/dpkg/status
+      version: 1.22.1-3
     reason: "no-upstream-fix: Kali rolling ships krb5 1.22.1-3; fixed in krb5 1.22.3-1, arrives with Kali rolling importing it from Debian testing."
   - vulnerability: CVE-2026-112320
     package:
       location: /var/lib/dpkg/status
+      version: 1.22.1-3
     reason: "no-upstream-fix: Kali rolling ships krb5 1.22.1-3; fixed in krb5 1.22.3-1, arrives with Kali rolling importing it from Debian testing."
   - vulnerability: CVE-2026-112321
     package:
       location: /var/lib/dpkg/status
+      version: 1.22.1-3
     reason: "no-upstream-fix: Kali rolling ships krb5 1.22.1-3; fixed in krb5 1.22.3-1, arrives with Kali rolling importing it from Debian testing."
   - vulnerability: CVE-2026-112322
     package:
       location: /var/lib/dpkg/status
+      version: 1.22.1-3
     reason: "no-upstream-fix: Kali rolling ships krb5 1.22.1-3; fixed in krb5 1.22.3-1, arrives with Kali rolling importing it from Debian testing."
   - vulnerability: CVE-2026-112323
     package:
       location: /var/lib/dpkg/status
+      version: 1.22.1-3
     reason: "no-upstream-fix: Kali rolling ships krb5 1.22.1-3; fixed in krb5 1.22.3-1, arrives with Kali rolling importing it from Debian testing."
   - vulnerability: CVE-2026-119079
     package:
       location: /var/lib/dpkg/status
+      version: 1.22.1-3
     reason: "no-upstream-fix: Kali rolling ships krb5 1.22.1-3; fixed in krb5 1.22.3-1, arrives with Kali rolling importing it from Debian testing."
   - vulnerability: CVE-2026-129891
     package:
       name: libio-socket-ssl-perl
+      version: 2.099-1
       type: deb
     reason: "no-upstream-fix: Kali rolling ships libio-socket-ssl-perl 2.099-1; fixed in libio-socket-ssl-perl 2.099-2, arrives with Kali rolling importing it from Debian testing."
   - vulnerability: CVE-2026-129892
     package:
       name: libio-socket-ssl-perl
+      version: 2.099-1
       type: deb
     reason: "no-upstream-fix: Kali rolling ships libio-socket-ssl-perl 2.099-1; fixed in libio-socket-ssl-perl 2.099-2, arrives with Kali rolling importing it from Debian testing."
   - vulnerability: GHSA-q339-8rmv-2mhv

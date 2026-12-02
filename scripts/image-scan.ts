@@ -103,7 +103,9 @@ export interface GrypeMatch {
 
 export interface GrypeReport {
   matches: GrypeMatch[];
-  ignoredMatches?: GrypeMatch[];
+  ignoredMatches?: (GrypeMatch & {
+    appliedIgnoreRules?: { reason?: string }[];
+  })[];
   descriptor: { version: string; db?: { status?: { built?: string } } };
 }
 
@@ -112,6 +114,8 @@ export interface Verdict {
   failing: GrypeMatch[];
   counts: Record<string, { total: number; fixable: number }>;
   accepted: number;
+  /** Ignored by Grype's own default rules, such as kernel headers. */
+  ignoredByDefault: number;
   grypeVersion: string;
   dbBuilt: string | null;
 }
@@ -129,11 +133,16 @@ export function judge(report: GrypeReport): Verdict {
     count.fixable++;
     if (BLOCKING.has(severity)) failing.push(match);
   }
+  // Every .grype.yaml entry has a reason; Grype's default rules have none.
+  const accepted = (report.ignoredMatches ?? []).filter((m) =>
+    m.appliedIgnoreRules?.some((rule) => rule.reason),
+  ).length;
   return {
     passed: failing.length === 0,
     failing,
     counts,
-    accepted: report.ignoredMatches?.length ?? 0,
+    accepted,
+    ignoredByDefault: (report.ignoredMatches?.length ?? 0) - accepted,
     grypeVersion: report.descriptor.version,
     dbBuilt: report.descriptor.db?.status?.built ?? null,
   };
@@ -145,7 +154,7 @@ export function summary(image: string, verdict: Verdict): string {
   const lines = [
     `### Image scan: \`${image}\` ${verdict.passed ? "passed" : "failed"}`,
     "",
-    `Grype ${verdict.grypeVersion}, database built ${verdict.dbBuilt ?? "unknown"}. ${verdict.accepted} findings accepted in \`.grype.yaml\`.`,
+    `Grype ${verdict.grypeVersion}, database built ${verdict.dbBuilt ?? "unknown"}. ${verdict.accepted} findings accepted in \`.grype.yaml\`, ${verdict.ignoredByDefault} ignored by Grype's default rules.`,
     "",
     "| Severity | Findings | With a fix |",
     "| --- | --- | --- |",
