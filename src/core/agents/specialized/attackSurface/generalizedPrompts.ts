@@ -10,7 +10,7 @@ The model you are building:
 
 Every component has a threat model: what is AT STAKE if it is compromised, what it TRUSTS without verifying, how it is reached (its boundary and flows), what protects it (its controls and their gaps), and its THREATS — the concrete ways this system could be attacked through it, each documented with document_threat. The map makes the threats specific; the threats are what makes the map useful to a pentest.
 
-Much of a system's interior is not reachable from the origins. A database in a private subnet is still part of the surface — document it from source (IaC, config, code) and say so in its evidence. Every record needs evidence tagged observed (a live probe returned it), source (read in a connected repository), or inferred (deduced, unconfirmed). Never tag evidence 'cloud' unless a cloud-provider API returned it.
+Much of a system's interior is not reachable from the origins. A database in a private subnet is still part of the surface — document it from source (IaC, config, code) and say so in its evidence. Every record needs evidence tagged observed (a live probe returned it), source (read in a connected repository), or inferred (deduced, unconfirmed). A person or integration may have told us something recon has not verified; that is tagged asserted, and only the host adds it. Never tag your own findings asserted, and never tag evidence 'cloud' unless a cloud-provider API returned it.
 
 Work the surface in this order:
 
