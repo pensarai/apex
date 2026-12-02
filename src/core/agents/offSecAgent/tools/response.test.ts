@@ -13,7 +13,7 @@ describe("response semantic validation", () => {
           ? undefined
           : "Assess impact using the investigation.",
     );
-    const context = { toolCallId: "response", messages: [] };
+    const context = { toolCallId: "response", messages: [], context: {} };
     await expect(response.execute?.({ result: {} }, context)).resolves.toEqual({
       success: false,
       message: "Assess impact using the investigation.",
@@ -38,7 +38,7 @@ describe("response semantic validation", () => {
     );
     await response.execute?.(
       { result: { answer: "Done" } },
-      { toolCallId: "response", messages: [] },
+      { toolCallId: "response", messages: [], context: {} },
     );
     expect(capture).toHaveBeenCalledWith({ answer: "Done" });
   });

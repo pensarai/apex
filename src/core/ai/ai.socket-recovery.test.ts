@@ -184,6 +184,36 @@ describe("interrupted inference connections", () => {
     expect(parts[closed]).toMatchObject({ output: { type: "error-text" } });
   });
 
+  it("honors a provider's filtered finish after a transport error", async () => {
+    const effect = vi.fn(async () => "should never execute");
+    const doStream = vi.fn(async () =>
+      streamOf([
+        {
+          type: "tool-call",
+          toolCallId: "filtered",
+          toolName: "effect",
+          input: "{}",
+        },
+        { type: "error", error: reset() },
+        {
+          type: "finish",
+          finishReason: { unified: "content-filter", raw: "content_filter" },
+          usage,
+        },
+      ]),
+    );
+    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+    const result = streamResponse({
+      prompt: "p",
+      model: MODEL,
+      silent: true,
+      tools: { effect: { inputSchema: z.object({}), execute: effect } },
+    });
+    await expect(drain(result)).rejects.toMatchObject({ code: "ECONNRESET" });
+    expect(effect).not.toHaveBeenCalled();
+    expect(doStream).toHaveBeenCalledTimes(1);
+  });
+
   it("does not replay a tool whose outcome is unknown", async () => {
     const { retries, recorder } = recordingRetries();
     const doStream = vi.fn(async () =>
