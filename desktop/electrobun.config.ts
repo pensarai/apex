@@ -32,7 +32,15 @@ export default {
       },
     },
     bun: {
-      external: ["electron", "chromium-bidi", "camoufox-js", "sharp"],
+      external: [
+        // OpenTUI selects its native library at runtime and resolves its parser assets relative to the installed package.
+        "@opentui/core",
+        "@opentui/core/*",
+        "electron",
+        "chromium-bidi",
+        "camoufox-js",
+        "sharp",
+      ],
       plugins: [electrobunNativeCompat],
     },
     copy: {

@@ -8,7 +8,7 @@
     "prepare:app": "bun install --cwd runtime --frozen-lockfile && bun run bundle:cli && bun run themes && vite build",
     "check": "bun run themes && bun run check-types.ts",
     "themes": "bun run src/settings/build-themes.ts",
-    "bundle:cli": "bun run --cwd .. generate:ascii && bun build ../src/cli.ts ../node_modules/@opentui/core/parser.worker.js --target bun --entry-naming '[name].[ext]' --external electron --external chromium-bidi --external camoufox-js --external sharp --outdir .cache/cli"
+    "bundle:cli": "bun run --cwd .. generate:ascii && bun build ../src/cli.ts --target bun --entry-naming '[name].[ext]' --external '@opentui/core' --external '@opentui/core/*' --external electron --external chromium-bidi --external camoufox-js --external sharp --outdir .cache/cli"
   },
   "dependencies": {
     "@pensarai/design-system": "0.2.5",
