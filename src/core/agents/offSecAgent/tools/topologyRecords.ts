@@ -16,11 +16,38 @@ import { join } from "node:path";
  * each other by id (names are kept alongside for readability), so renaming
  * a component never strands the flows and controls that point at it. A
  * retired record keeps its id and gains `status: "retired"`; it leaves the
- * active topology but stays visible to the change set.
+ * active topology but stays visible to the change set. An excluded record
+ * (`status: "excluded"`) is out of the map and out of testing too, but, unlike
+ * a retired one, is carried into every seeded session so the agent knows not
+ * to document it again.
  *
  * Records written before ids existed get an id derived from their kind and
  * name (or a flow's endpoints and label), so older sessions read the same.
  */
+
+export {
+  type AssertedBy,
+  assertedBySchema,
+  BOUNDARY_KINDS,
+  boundaryFields,
+  boundaryRecordSchema,
+  COMPONENT_KINDS,
+  CONTROL_KINDS,
+  componentFields,
+  componentRecordSchema,
+  controlFields,
+  controlRecordSchema,
+  EVIDENCE_SOURCES,
+  type EvidenceSource,
+  evidenceSchema,
+  flowFields,
+  flowRecordSchema,
+  type RecordStatus,
+  recordStatusSchema,
+  THREAT_CATEGORIES,
+  threatFields,
+  threatRecordSchema,
+} from "./topologyRecordSchemas";
 
 export type RecordKind =
   | "boundary"
@@ -154,6 +181,8 @@ export interface LoadedTopology {
   threats: TopologyRecord[];
   /** Retired records, latest version, by kind. */
   retired: { kind: RecordKind; record: TopologyRecord }[];
+  /** Excluded records, latest version, by kind. */
+  excluded?: { kind: RecordKind; record: TopologyRecord }[];
 }
 
 /**
@@ -202,9 +231,19 @@ export function resolveTopology(
     return r;
   };
 
+  // What points at an excluded record is out of the map with it.
+  const out = new Set(
+    all.filter((s) => s.record.status === "excluded").map((s) => s.record.id),
+  );
+  const touchesExcluded = ({ kind, record: r }: Stored) => {
+    if (kind === "flow")
+      return out.has(String(r.fromId)) || out.has(String(r.toId));
+    if (kind === "threat") return out.has(String(r.componentId));
+    return false;
+  };
   const active = (kind: RecordKind) =>
     all
-      .filter((s) => s.kind === kind && s.record.status !== "retired")
+      .filter((s) => s.kind === kind && !s.record.status && !touchesExcluded(s))
       .map(resolve);
   return {
     boundaries: active("boundary"),
@@ -214,6 +253,9 @@ export function resolveTopology(
     threats: active("threat"),
     retired: all
       .filter((s) => s.record.status === "retired")
+      .map((s) => ({ kind: s.kind, record: resolve(s) })),
+    excluded: all
+      .filter((s) => s.record.status === "excluded")
       .map((s) => ({ kind: s.kind, record: resolve(s) })),
   };
 }
@@ -284,6 +326,8 @@ const PROVENANCE = new Set([
   "evidence",
   "status",
   "retiredReason",
+  "assertedBy",
+  "agentFields",
   "distinctFrom",
 ]);
 

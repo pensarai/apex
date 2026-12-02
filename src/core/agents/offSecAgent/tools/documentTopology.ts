@@ -1,13 +1,27 @@
 import { tool } from "ai";
 import { z } from "zod";
-import { duplicatePairs, likelyDuplicates } from "./topologyDuplicates";
+import {
+  duplicatePairs,
+  likelyDuplicates,
+  UNDISTINGUISHED_ACCOUNT,
+} from "./topologyDuplicates";
 import type { MermaidTopology } from "./topologyMermaid";
 import {
+  BOUNDARY_KINDS,
+  boundaryFields,
+  COMPONENT_KINDS,
+  CONTROL_KINDS,
+  componentFields,
+  controlFields,
+  evidenceSchema,
+  flowFields,
   flowKey,
   loadTopology,
   newRecordId,
   type RecordKind,
+  THREAT_CATEGORIES,
   type TopologyRecord,
+  threatFields,
   writeRecord,
 } from "./topologyRecords";
 import type { ToolContext } from "./types";
@@ -30,81 +44,6 @@ import type { ToolContext } from "./types";
  * name supersedes an earlier one.
  */
 
-export const EVIDENCE_SOURCES = [
-  "observed",
-  "source",
-  "cloud",
-  "inferred",
-] as const;
-
-const evidenceSchema = z
-  .array(
-    z.object({
-      source: z
-        .enum(EVIDENCE_SOURCES)
-        .describe(
-          "observed = a live probe returned it; source = read in a connected repository (IaC, config, code); cloud = a cloud-provider API returned it; inferred = deduced, not confirmed",
-        ),
-      detail: z
-        .string()
-        .describe(
-          "State the result from this reference alone. For a live probe, record the host, protocol, ports actually tested and returned state. open|filtered is inconclusive. Put facts from config or inventory in separate source or cloud entries.",
-        ),
-      ref: z
-        .string()
-        .optional()
-        .describe("File path, URL, or API call the evidence came from."),
-    }),
-  )
-  .min(1)
-  .describe(
-    "At least one piece of evidence. Never claim 'cloud' unless a cloud API returned it.",
-  );
-
-export const BOUNDARY_KINDS = [
-  "edge-network",
-  "cloud-account",
-  "region",
-  "vpc",
-  "subnet",
-  "third-party",
-  "user-device",
-] as const;
-
-export const COMPONENT_KINDS = [
-  "application",
-  "client",
-  "entrypoint",
-  "compute",
-  "database",
-  "cache",
-  "queue",
-  "object-store",
-  "message-broker",
-  "proxy",
-  "identity-provider",
-  "llm-provider",
-  "saas",
-] as const;
-
-export const CONTROL_KINDS = [
-  "waf",
-  "ip-allowlist",
-  "geo-block",
-  "security-group",
-  "network-isolation",
-  "origin-secret",
-  "authentication",
-  "authorization",
-  "tenant-isolation",
-  "rate-limit",
-  "encryption",
-  "secret-management",
-  "iam-policy",
-  "input-validation",
-  "logging",
-] as const;
-
 const COLLECTION = {
   boundary: "boundaries",
   component: "components",
@@ -124,13 +63,161 @@ function documented(
   );
 }
 
+/** A re-document keeps who asserted a record, the assertion's own evidence, and any recorded conflicts. */
+function keepAssertion(
+  previous: TopologyRecord | undefined,
+  evidence: unknown[],
+): { assertedBy?: unknown; conflicts?: unknown; evidence: unknown[] } {
+  const conflicts = previous?.conflicts
+    ? { conflicts: previous.conflicts }
+    : {};
+  if (!previous?.assertedBy) return { ...conflicts, evidence };
+  const prior = Array.isArray(previous.evidence) ? previous.evidence : [];
+  const asserted = prior.filter(
+    (e) => (e as { source?: string }).source === "asserted",
+  );
+  return {
+    ...conflicts,
+    assertedBy: previous.assertedBy,
+    evidence: [...asserted, ...evidence],
+  };
+}
+
+const excludedError = (what: string) => ({
+  success: false,
+  error: "excluded",
+  message: `The ${what} is excluded from the map and from testing. Do not document it again, under this name or another.`,
+});
+
+/** Bookkeeping and identity fields an asserted record does not protect. */
+const UNPROTECTED = new Set([
+  "id",
+  "name",
+  "evidence",
+  "assertedBy",
+  "status",
+  "retiredReason",
+  "conflicts",
+  "agentFields",
+  "recordedAt",
+  "sessionId",
+  "distinctFrom",
+]);
+
+/** A name field and the ids it resolves to move together. */
+const ID_OF: Record<string, string> = {
+  parent: "parentId",
+  boundary: "boundaryId",
+  usedBy: "usedByIds",
+  from: "fromId",
+  to: "toId",
+  appliesTo: "appliesToIds",
+  component: "componentId",
+  controls: "controlIds",
+};
+
+const show = (v: unknown) => JSON.stringify(v)?.slice(0, 120);
+
+/**
+ * A record someone asserted keeps its asserted values: where the agent's write
+ * differs, the asserted value stays and the disagreement goes to `conflicts`.
+ * Fields the agent adds, and its evidence, are unrestricted.
+ */
+function guardAsserted(
+  previous: TopologyRecord | undefined,
+  next: TopologyRecord,
+): TopologyRecord {
+  if (!previous?.assertedBy) return next;
+  const out: TopologyRecord = { ...next };
+  const found: string[] = [];
+  const list = (v: unknown) => (Array.isArray(v) ? v : []);
+  // Fields recon added earlier are its own observations, not part of the assertion.
+  const agentFields = new Set<string>(list(previous.agentFields).map(String));
+  // Endpoints are a set of complete strings: order does not matter, a different scheme or query does.
+  const canon = (key: string, v: unknown) =>
+    JSON.stringify(
+      key === "endpoints" && Array.isArray(v)
+        ? [...new Set(v.map((e) => String(e).trim()))].sort()
+        : v,
+    );
+  for (const [key, was] of Object.entries(previous)) {
+    if (UNPROTECTED.has(key)) continue;
+    const now = next[key];
+    if (agentFields.has(key)) {
+      // Recon's own observation: a new value replaces it, an omitted one leaves it.
+      if (now === undefined) out[key] = was;
+      continue;
+    }
+    if (canon(key, now) === canon(key, was)) continue;
+    // A reference that differs only in case is the same record: keep the asserted spelling and the resolved id.
+    if (
+      ID_OF[key] &&
+      canon(key, now)?.toLowerCase() === canon(key, was)?.toLowerCase()
+    ) {
+      out[key] = was;
+      continue;
+    }
+    out[key] = was;
+    const idKey = ID_OF[key];
+    if (idKey && previous[idKey] === undefined) delete out[idKey];
+    else if (idKey) out[idKey] = previous[idKey];
+    if (now !== undefined)
+      found.push(`${key}: asserted ${show(was)}; recon found ${show(now)}`);
+  }
+  for (const [key, now] of Object.entries(out))
+    if (now !== undefined && !(key in previous) && !UNPROTECTED.has(key))
+      agentFields.add(key);
+  const all = [
+    ...new Set([
+      ...list(previous.conflicts),
+      ...list(next.conflicts),
+      ...found,
+    ]),
+  ];
+  return {
+    ...out,
+    ...(all.length ? { conflicts: all } : {}),
+    ...(agentFields.size ? { agentFields: [...agentFields] } : {}),
+  };
+}
+
+/** Recon never drops an asserted record: the attempt is kept on it as a conflict instead. */
+function refuseAsserted(
+  ctx: ToolContext,
+  kind: RecordKind,
+  key: string,
+  record: TopologyRecord,
+  attempt: string,
+  evidence: unknown[] = [],
+) {
+  const prior = Array.isArray(record.conflicts) ? record.conflicts : [];
+  const prev = Array.isArray(record.evidence) ? record.evidence : [];
+  writeRecord(ctx.session.rootPath, ctx.session.id, kind, key, {
+    ...record,
+    conflicts: [...new Set([...prior, attempt])],
+    evidence: [...prev, ...evidence],
+  });
+  return {
+    success: false,
+    error: "asserted",
+    message: `This ${kind} was asserted by ${String((record.assertedBy as { name?: unknown } | undefined)?.name ?? "a person or integration")} and recon cannot drop it. The attempt is recorded as a conflict on it.`,
+  };
+}
+
 function save(
   ctx: ToolContext,
   kind: RecordKind,
   key: string,
   record: TopologyRecord,
+  previous?: TopologyRecord,
 ): string {
-  return writeRecord(ctx.session.rootPath, ctx.session.id, kind, key, record);
+  return writeRecord(
+    ctx.session.rootPath,
+    ctx.session.id,
+    kind,
+    key,
+    guardAsserted(previous, record),
+  );
 }
 
 /**
@@ -149,7 +236,28 @@ function identify(
   | { error: Record<string, unknown> } {
   const known = documented(ctx, kind);
   const current = known.get(name.toLowerCase());
+  const excluded = loadTopology(ctx.session.rootPath).excluded?.find(
+    (e) =>
+      e.kind === kind &&
+      String(e.record.name).toLowerCase() === name.toLowerCase(),
+  );
+  if (excluded) return { error: excludedError(`${kind} "${name}"`) };
   if (!renameFrom && current) return { id: current.id, previous: current };
+  if (!renameFrom && candidate && kind !== "control") {
+    const lookalike = likelyDuplicates(
+      kind,
+      { ...candidate, id: "" },
+      (loadTopology(ctx.session.rootPath).excluded ?? [])
+        .filter((e) => e.kind === kind)
+        .map((e) => e.record),
+    ).find((m) => m.reason !== UNDISTINGUISHED_ACCOUNT);
+    if (lookalike)
+      return {
+        error: excludedError(
+          `${kind} "${lookalike.record.name}" (${lookalike.reason}), which "${name}" looks like`,
+        ),
+      };
+  }
   if (!renameFrom) {
     // A new boundary or component that looks like one already documented —
     // often a parallel worker naming the same thing its own way.
@@ -246,23 +354,7 @@ Record the rules that govern it with document_control. Nest boundaries with \`pa
 
 Call again with the same name to update a boundary.`,
     inputSchema: z.object({
-      name: z
-        .string()
-        .describe(
-          "Unique boundary name, e.g. 'AWS production account', 'Console VPC', 'Private subnets'.",
-        ),
-      kind: z.enum(BOUNDARY_KINDS),
-      provider: z
-        .string()
-        .optional()
-        .describe("e.g. 'aws', 'cloudflare', 'gcp'."),
-      parent: z
-        .string()
-        .optional()
-        .describe(
-          "Name of an already-documented boundary this one sits inside.",
-        ),
-      description: z.string().optional(),
+      ...boundaryFields,
       renameFrom: renameFromSchema,
       distinctFrom: distinctFromSchema,
       evidence: evidenceSchema,
@@ -289,11 +381,18 @@ Call again with the same name to update a boundary.`,
       );
       if ("error" in identity) return identity.error;
       const { toolCallDescription: _, renameFrom: __, ...record } = input;
-      const filepath = save(ctx, "boundary", input.name, {
-        ...record,
-        id: identity.id,
-        ...(parent ? { parentId: parent.id } : {}),
-      });
+      const filepath = save(
+        ctx,
+        "boundary",
+        input.name,
+        {
+          ...record,
+          ...keepAssertion(identity.previous, input.evidence),
+          id: identity.id,
+          ...(parent ? { parentId: parent.id } : {}),
+        },
+        identity.previous,
+      );
       return {
         success: true,
         name: input.name,
@@ -318,67 +417,7 @@ Every component gets a threat model. Record what is at stake and what the compon
 
 Call again with the same name to update a component — never create a second record for the same thing.`,
     inputSchema: z.object({
-      name: z
-        .string()
-        .describe(
-          "Unique component name, e.g. 'Pensar Console (web)', 'Aurora PostgreSQL', 'api.example.com'.",
-        ),
-      kind: z.enum(COMPONENT_KINDS),
-      boundary: z
-        .string()
-        .describe(
-          "Name of the documented boundary its compute or data lives in.",
-        ),
-      tech: z
-        .string()
-        .optional()
-        .describe(
-          "Technology, e.g. 'Next.js 16 on Lambda', 'Aurora PostgreSQL 16 behind RDS Proxy'.",
-        ),
-      exposure: z
-        .enum(["public", "private", "unknown"])
-        .describe(
-          "public = reachable from the internet; private = only from inside its boundary.",
-        ),
-      endpoints: z
-        .array(z.string())
-        .optional()
-        .describe(
-          "Hostnames or URLs it answers on; for a client, the URL schemes and app links it handles (e.g. 'example://pay').",
-        ),
-      usedBy: z
-        .array(z.string())
-        .optional()
-        .describe(
-          "Names of documented application components that depend on this one. Omit for applications.",
-        ),
-      repository: z
-        .string()
-        .optional()
-        .describe(
-          "Connected repository whose source backs or defines this component, when confirmed by reading it.",
-        ),
-      description: z.string().optional(),
-      atStake: z
-        .string()
-        .describe(
-          "What this component holds or does that is worth attacking — the data, credentials, privileges, money, or trust an attacker gains by compromising it. Concrete, not generic.",
-        ),
-      trustAssumptions: z
-        .array(z.string())
-        .describe(
-          "What this component trusts without verifying: callers in a security group, a header set by a proxy, a token's claims, content it ingests, an upstream service. One assumption per entry; empty only when it truly trusts nothing.",
-        ),
-      businessLogic: z
-        .string()
-        .optional()
-        .describe(
-          "For applications: what it does, its actors, and its sensitive operations, fusing wire observations with source. Markdown.",
-        ),
-      members: z
-        .array(z.string())
-        .optional()
-        .describe("For a collapsed group (e.g. 12 queues), the member names."),
+      ...componentFields,
       renameFrom: renameFromSchema,
       distinctFrom: distinctFromSchema,
       evidence: evidenceSchema,
@@ -418,19 +457,27 @@ Call again with the same name to update a component — never create a second re
       );
       if ("error" in identity) return identity.error;
       const { toolCallDescription: _, renameFrom: __, ...record } = input;
-      const filepath = save(ctx, "component", input.name, {
-        ...record,
-        repository: input.repository ?? identity.previous?.repository,
-        id: identity.id,
-        boundaryId: boundary.id,
-        ...(input.usedBy?.length
-          ? {
-              usedByIds: input.usedBy.map(
-                (n) => (applications.get(n.toLowerCase()) as TopologyRecord).id,
-              ),
-            }
-          : {}),
-      });
+      const filepath = save(
+        ctx,
+        "component",
+        input.name,
+        {
+          ...record,
+          ...keepAssertion(identity.previous, input.evidence),
+          repository: input.repository ?? identity.previous?.repository,
+          id: identity.id,
+          boundaryId: boundary.id,
+          ...(input.usedBy
+            ? {
+                usedByIds: input.usedBy.map(
+                  (n) =>
+                    (applications.get(n.toLowerCase()) as TopologyRecord).id,
+                ),
+              }
+            : {}),
+        },
+        identity.previous,
+      );
       return {
         success: true,
         name: input.name,
@@ -449,15 +496,7 @@ export function documentFlow(ctx: ToolContext) {
 
 \`from\` and \`to\` are exact component names. Call again with the same from/to/label to update a flow.`,
     inputSchema: z.object({
-      from: z
-        .string()
-        .describe("Name of the documented component traffic originates from."),
-      to: z.string().describe("Name of the documented component it reaches."),
-      label: z
-        .string()
-        .describe(
-          "Short protocol or purpose, e.g. 'HTTPS', 'RDS Proxy', 'enqueue jobs'.",
-        ),
+      ...flowFields,
       evidence: evidenceSchema,
       toolCallDescription,
     }),
@@ -486,6 +525,19 @@ export function documentFlow(ctx: ToolContext) {
         (f) =>
           flowKey(idOf(f.from, f.fromId), idOf(f.to, f.toId), f.label) === key,
       );
+      const excludedFlow = loadTopology(ctx.session.rootPath).excluded?.some(
+        (e) =>
+          e.kind === "flow" &&
+          flowKey(
+            idOf(e.record.from, e.record.fromId),
+            idOf(e.record.to, e.record.toId),
+            e.record.label,
+          ) === key,
+      );
+      if (excludedFlow)
+        return excludedError(
+          `flow "${input.from}" to "${input.to}" (${input.label})`,
+        );
       const { toolCallDescription: _, ...record } = input;
       const filepath = save(
         ctx,
@@ -493,10 +545,12 @@ export function documentFlow(ctx: ToolContext) {
         `${input.from}__${input.to}__${input.label}`,
         {
           ...record,
+          ...keepAssertion(existing, input.evidence),
           id: existing?.id ?? newRecordId("flow"),
           fromId,
           toId,
         },
+        existing,
       );
       return {
         success: true,
@@ -517,27 +571,7 @@ Analyze every layer — edge, account, VPC, subnet, application, datastore, cred
 
 \`appliesTo\` names the documented boundaries and components the control is enforced on. Call again with the same name to update a control.`,
     inputSchema: z.object({
-      name: z
-        .string()
-        .describe(
-          "Unique control name, e.g. 'API WAF', 'Aurora security group', 'Workspace authorization in server actions'.",
-        ),
-      kind: z.enum(CONTROL_KINDS),
-      appliesTo: z
-        .array(z.string())
-        .min(1)
-        .describe(
-          "Names of the documented boundaries and components it is enforced on.",
-        ),
-      protects: z
-        .string()
-        .describe("What it is meant to stop or guarantee, concretely."),
-      gaps: z
-        .string()
-        .optional()
-        .describe(
-          "Where it does not apply, what can route around it, what it trusts, or weaknesses observed. Omit only when you found none.",
-        ),
+      ...controlFields,
       renameFrom: renameFromSchema,
       evidence: evidenceSchema,
       toolCallDescription,
@@ -558,13 +592,20 @@ Analyze every layer — edge, account, VPC, subnet, application, datastore, cred
       const identity = identify(ctx, "control", input.name, input.renameFrom);
       if ("error" in identity) return identity.error;
       const { toolCallDescription: _, renameFrom: __, ...record } = input;
-      const filepath = save(ctx, "control", input.name, {
-        ...record,
-        id: identity.id,
-        appliesToIds: input.appliesTo.map(
-          (n) => (layers.get(n.toLowerCase()) as TopologyRecord).id,
-        ),
-      });
+      const filepath = save(
+        ctx,
+        "control",
+        input.name,
+        {
+          ...record,
+          ...keepAssertion(identity.previous, input.evidence),
+          id: identity.id,
+          appliesToIds: input.appliesTo.map(
+            (n) => (layers.get(n.toLowerCase()) as TopologyRecord).id,
+          ),
+        },
+        identity.previous,
+      );
       return {
         success: true,
         name: input.name,
@@ -584,15 +625,6 @@ const UNTHREATENED_KINDS = new Set([
   "llm-provider",
 ]);
 
-export const THREAT_CATEGORIES = [
-  "spoofing",
-  "tampering",
-  "repudiation",
-  "information-disclosure",
-  "denial-of-service",
-  "elevation-of-privilege",
-] as const;
-
 export function documentThreat(ctx: ToolContext) {
   return tool({
     description: `Document one threat to a component: a concrete way this system could be attacked through it. A component's threat model is the set of its threats, together with what is at stake, what it trusts, how it is reached, and its controls.
@@ -605,62 +637,7 @@ A pentest agent takes each threat as an objective and tests it live, so make it 
 
 Document the same title on the same component again to update it.`,
     inputSchema: z.object({
-      component: z
-        .string()
-        .describe("Exact name of the documented component the threat targets."),
-      title: z
-        .string()
-        .describe(
-          "Short, specific title, unique within the component, e.g. 'Read any account through legacy v1 IDs'.",
-        ),
-      category: z.enum(THREAT_CATEGORIES),
-      entryPoint: z
-        .string()
-        .describe(
-          "Where the attack starts, concretely enough to send a request to: a host plus method and route, and the parameter, header, cookie, or field involved — e.g. 'POST https://app.example.com/api/v1/orders, body.accountId'. For a non-HTTP surface: the queue, bucket, function URL, or API call.",
-        ),
-      scenario: z
-        .string()
-        .describe(
-          "Who does what, through which entry point and flow, exploiting which trust assumption or control gap, with what result — concrete to this system.",
-        ),
-      attackSteps: z
-        .array(z.string())
-        .min(2)
-        .describe(
-          "The attack in order, one action per step, as a tester would carry it out: what to request or do, with which values, and what each step yields for the next.",
-        ),
-      preconditions: z
-        .array(z.string())
-        .describe(
-          "What the attacker needs: network position, an account, a leaked key, a victim action. Empty when anyone on the internet can do it.",
-        ),
-      impact: z
-        .string()
-        .describe(
-          "What is lost and how widely: whose data, which privileges, how much money or availability.",
-        ),
-      severity: z
-        .enum(["critical", "high", "medium", "low"])
-        .describe(
-          "How bad it is if it holds, from the impact: critical for cross-tenant data, account takeover, or code execution; high for one tenant's sensitive data or privileged actions; medium for limited data or abuse; low for minor disclosure.",
-        ),
-      likelihood: z.enum(["low", "medium", "high"]),
-      likelihoodRationale: z
-        .string()
-        .describe(
-          "Why that likelihood: exposure, ease, what stands in the way, whether it was confirmed.",
-        ),
-      controls: z
-        .array(z.string())
-        .describe(
-          "Names of documented controls that should stop it — the threat usually exploits their gaps. Empty only when no documented control stands in the way; then say so in likelihoodRationale.",
-        ),
-      verification: z
-        .string()
-        .describe(
-          "How a pentest confirms it without causing harm: the request(s) to send and the response, data, or side effect that proves the threat holds — and what result shows it does not.",
-        ),
+      ...threatFields,
       evidence: evidenceSchema,
       toolCallDescription,
     }),
@@ -690,6 +667,16 @@ Document the same title on the same component again to update it.`,
               String(component.name).toLowerCase()) &&
           String(t.title).toLowerCase() === input.title.toLowerCase(),
       );
+      const excludedThreat = loadTopology(ctx.session.rootPath).excluded?.some(
+        (e) =>
+          e.kind === "threat" &&
+          (e.record.componentId === component.id ||
+            String(e.record.component).toLowerCase() ===
+              String(component.name).toLowerCase()) &&
+          String(e.record.title).toLowerCase() === input.title.toLowerCase(),
+      );
+      if (excludedThreat)
+        return excludedError(`threat "${input.title}" on "${component.name}"`);
       const { toolCallDescription: _, ...record } = input;
       const filepath = save(
         ctx,
@@ -697,10 +684,11 @@ Document the same title on the same component again to update it.`,
         `${component.name}__${input.title}`,
         {
           ...record,
+          ...keepAssertion(existing, input.evidence),
           id: existing?.id ?? newRecordId("threat"),
           component: component.name,
           componentId: component.id,
-          ...(input.controls?.length
+          ...(input.controls
             ? {
                 controlIds: input.controls.map(
                   (n) => (controls.get(n.toLowerCase()) as TopologyRecord).id,
@@ -708,6 +696,7 @@ Document the same title on the same component again to update it.`,
               }
             : {}),
         },
+        existing,
       );
       return {
         success: true,
@@ -725,7 +714,7 @@ const UPDATABLE: Record<
   "boundary" | "component" | "control" | "threat",
   readonly string[]
 > = {
-  boundary: ["kind", "provider", "parent", "description"],
+  boundary: ["kind", "provider", "parent", "description", "conflicts"],
   component: [
     "kind",
     "boundary",
@@ -739,8 +728,9 @@ const UPDATABLE: Record<
     "trustAssumptions",
     "businessLogic",
     "members",
+    "conflicts",
   ],
-  control: ["kind", "appliesTo", "protects", "gaps"],
+  control: ["kind", "appliesTo", "protects", "gaps", "conflicts"],
   threat: [
     "category",
     "entryPoint",
@@ -753,6 +743,7 @@ const UPDATABLE: Record<
     "likelihoodRationale",
     "controls",
     "verification",
+    "conflicts",
   ],
 };
 
@@ -800,6 +791,12 @@ Do not use it to restate a record in new words, and do not touch a record whose 
           likelihoodRationale: z.string().optional(),
           controls: z.array(z.string()).optional(),
           verification: z.string().optional(),
+          conflicts: z
+            .array(z.string())
+            .optional()
+            .describe(
+              "Where evidence contradicts an asserted claim on this record: one line per conflict, naming the claim and what contradicts it. Added to the recorded conflicts.",
+            ),
         })
         .describe("Only the fields that changed, with their new values."),
       evidence: evidenceSchema,
@@ -950,12 +947,18 @@ Do not use it to restate a record in new words, and do not touch a record whose 
           ? `${record.component}__${record.title}`
           : String(record.name);
       const displayName = input.kind === "threat" ? record.title : record.name;
-      const filepath = save(ctx, input.kind, key, {
-        ...record,
-        ...changes,
-        ...resolved,
-        evidence: [...prior, ...input.evidence],
-      });
+      const filepath = save(
+        ctx,
+        input.kind,
+        key,
+        {
+          ...record,
+          ...changes,
+          ...resolved,
+          evidence: [...prior, ...input.evidence],
+        },
+        record,
+      );
       return {
         success: true,
         kind: input.kind,
@@ -1042,6 +1045,15 @@ Never retire something only because you did not look at it again, or to replace 
           : input.kind === "threat"
             ? `${record.component}__${record.title}`
             : String(record.name);
+      if (record.assertedBy)
+        return refuseAsserted(
+          ctx,
+          input.kind,
+          name,
+          record,
+          `recon would retire: ${input.reason}`,
+          input.evidence,
+        );
       const filepath = save(ctx, input.kind, name, {
         ...record,
         status: "retired",
@@ -1089,6 +1101,14 @@ Everything that pointed at the duplicate moves to the kept record: flows (a flow
           error: "same_record",
           message: "keep and duplicate are the same record.",
         };
+      if (dup.assertedBy)
+        return refuseAsserted(
+          ctx,
+          input.kind,
+          String(dup.name),
+          dup,
+          `recon would merge into "${keep.name}"`,
+        );
       const topology = loadTopology(ctx.session.rootPath);
       const isDup = (id: unknown, name: unknown) =>
         id === dup.id ||
@@ -1442,6 +1462,8 @@ export function readDocumentedTopology(sessionRoot: string): MermaidTopology {
   const latest = (kind: "boundary" | "component" | "control") =>
     topology[COLLECTION[kind]];
   const optional = (v: unknown) => (v == null ? undefined : String(v));
+  // A control keeps its excluded targets in the record; the diagram leaves them out.
+  const out = new Set((topology.excluded ?? []).map((e) => e.record.id));
   return {
     boundaries: latest("boundary").map((r) => ({
       name: String(r.name),
@@ -1461,7 +1483,16 @@ export function readDocumentedTopology(sessionRoot: string): MermaidTopology {
     })),
     controls: latest("control").map((r) => ({
       name: String(r.name),
-      appliesTo: Array.isArray(r.appliesTo) ? r.appliesTo.map(String) : [],
+      appliesTo: Array.isArray(r.appliesTo)
+        ? r.appliesTo
+            .map(String)
+            .filter(
+              (_, i) =>
+                !out.has(
+                  String((r.appliesToIds as unknown[] | undefined)?.[i]),
+                ),
+            )
+        : [],
       gaps: optional(r.gaps),
     })),
   };
@@ -1474,15 +1505,30 @@ export function readDocumentedTopology(sessionRoot: string): MermaidTopology {
  */
 export function describeMapForWorker(sessionRoot: string): string {
   const topology = loadTopology(sessionRoot);
-  if (!topology.boundaries.length && !topology.components.length) return "";
+  const excluded = topology.excluded ?? [];
+  if (
+    !topology.boundaries.length &&
+    !topology.components.length &&
+    !excluded.length
+  )
+    return "";
   const line = (r: TopologyRecord, where: unknown) =>
     `- ${r.name} (${r.kind}${where ? `, in ${where}` : ""})`;
+  const skip = excluded.filter(
+    (e) => e.kind === "boundary" || e.kind === "component",
+  );
   return `## Already documented
 These records exist. Reuse their exact names: document one again under the same name to add to it, and attach flows and controls to these names. Create a record only for something not listed — never a second record for one of these under another name.
 Boundaries:
 ${topology.boundaries.map((b) => line(b, b.parent)).join("\n") || "- none"}
 Components:
-${topology.components.map((c) => line(c, c.boundary)).join("\n") || "- none"}`;
+${topology.components.map((c) => line(c, c.boundary)).join("\n") || "- none"}${
+  skip.length
+    ? `
+Excluded (out of the map and out of testing; never document these, or anything that looks like them):
+${skip.map((e) => `- ${e.record.name} (${e.record.kind}, excluded)`).join("\n")}`
+    : ""
+}`;
 }
 
 /**
