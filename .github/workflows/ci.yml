@@ -32,6 +32,7 @@ jobs:
       - name: Audit workflows and local actions
         uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # v0.8.1
         with:
+          # renovate: datasource=github-releases depName=zizmorcore/zizmor extractVersion=^v(?<version>.+)$
           version: 1.32.0
           # Pedantic reports an image pinned to a tag instead of a digest.
           persona: pedantic
@@ -121,14 +122,15 @@ jobs:
       # osv-scanner_SHA256SUMS before it runs.
       - name: Install osv-scanner
         env:
-          OSV_SCANNER_VERSION: 2.7.1
+          # renovate: datasource=github-release-attachments depName=google/osv-scanner
+          OSV_SCANNER_VERSION: v2.7.1
           OSV_SCANNER_SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
         run: |
           set -euo pipefail
           bin="$RUNNER_TEMP/osv-bin"
           mkdir -p "$bin"
           curl -fsSL -o "$bin/osv-scanner" \
-            "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+            "https://github.com/google/osv-scanner/releases/download/${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
           echo "${OSV_SCANNER_SHA256}  $bin/osv-scanner" | sha256sum -c -
           chmod +x "$bin/osv-scanner"
           echo "$bin" >> "$GITHUB_PATH"
