@@ -219,7 +219,7 @@ it("drops retired operator settings on load and the next save", async () => {
     lanceMode: true,
     lanceBudget: { kind: "old" },
     findingPolicy: "external",
-  };
+  } as const;
   writeFileSync(file, JSON.stringify({ ...legacy, theme: "light" }));
   const loaded = await get();
   for (const key of Object.keys(legacy)) expect(loaded).not.toHaveProperty(key);
@@ -248,5 +248,8 @@ it("persists the default-v2 harness and its finding policy across a fresh load",
   await update({ defaultV2Mode: true, findingPolicy: "external" });
   vi.resetModules();
   const { get: reload } = await import("./config");
-  expect(await reload()).toMatchObject({ defaultV2Mode: true, findingPolicy: "external" });
+  expect(await reload()).toMatchObject({
+    defaultV2Mode: true,
+    findingPolicy: "external",
+  });
 });
