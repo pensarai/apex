@@ -98,6 +98,16 @@ describe("checkGrypeConfig", () => {
       ]);
   });
 
+  it("accepts a Debian fixed version with an epoch in both version-naming categories", () => {
+    for (const reason of [
+      "no-upstream-fix: fixed in ffmpeg 7:5.1.9-0+deb12u1, arrives with a Debian point release.",
+      "release-age-wait: fixed in ffmpeg 7:5.1.9-0+deb12u1; clears the wait on 2026-12-05.",
+    ])
+      expect(checkGrypeConfig(config(vulnRule(reason)), "2026-12-01")).toEqual(
+        [],
+      );
+  });
+
   it("requires every entry to be scoped to a package", () => {
     expect(
       checkGrypeConfig(

@@ -25,7 +25,7 @@ const PATH_CATEGORIES = new Set(["offensive-tool", "build-tool"]);
 const ENTRY_KEYS = new Set(["vulnerability", "reason", "package"]);
 const PACKAGE_KEYS = new Set(["name", "version", "type", "location"]);
 const REASON = new RegExp(`^(${CATEGORIES.join("|")}): \\S`);
-const FIXED_IN = /\bfixed in \S+ v?\d+(?:\.\d+)+/i;
+const FIXED_IN = /\bfixed in \S+ (?:\d+:)?v?\d+(?:\.\d+)+/i;
 const ARRIVES_WITH = /\barrives with \S/i;
 const CLEARS_ON = /\bclears the wait on (\d{4}-\d{2}-\d{2})\b/i;
 
