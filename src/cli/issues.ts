@@ -239,9 +239,9 @@ async function update(args: string[]): Promise<void> {
     options: UPDATE_OPTIONS,
     allowPositionals: true,
   });
-  const issueId = positionals[0];
-  if (!issueId) {
-    console.error("Error: issue ID is required");
+  const [issueId] = positionals;
+  if (positionals.length !== 1) {
+    console.error("Error: give exactly one issue ID");
     console.error(
       "Usage: pensar issues update <issueId> [--status <status>] ...",
     );

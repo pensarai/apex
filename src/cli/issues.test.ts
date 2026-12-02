@@ -481,6 +481,18 @@ describe("staff-only commands", () => {
     });
   });
 
+  it("refuses two issue IDs instead of updating only the first", () => {
+    const { status, stderr } = runIssues([
+      "update",
+      "VULN-000045",
+      "VULN-000046",
+      "--cwe",
+      "CWE-79",
+    ]);
+    expect(status).toBe(1);
+    expect(stderr).toContain("give exactly one issue ID");
+  });
+
   it("refuses a line number that is not a number, sending nothing", () => {
     const { status, stderr } = runIssues([
       "update",
