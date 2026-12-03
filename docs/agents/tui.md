@@ -1,6 +1,6 @@
 # Terminal UI
 
-Applies when you change anything under `src/tui/`: dialogs, views, routes, layout, colors, or rendering of streamed output. Indexed from the root [`AGENTS.md`](../../AGENTS.md), which still applies.
+**When this applies:** changing anything under `src/tui/`: dialogs, views, routes, layout, colors, or rendering of streamed output. Indexed from the root [`AGENTS.md`](../../AGENTS.md), which still applies.
 
 ## UI/UX conventions
 

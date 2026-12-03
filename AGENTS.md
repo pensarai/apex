@@ -1,6 +1,10 @@
 # AGENTS.md
 
+**This is the root instruction file for every coding agent working in this repo.** `CLAUDE.md` is a symlink to it, so Claude Code, Cursor, Codex and anything else that looks for one name or the other all load the same rules. Rules for one area or one kind of change live in `docs/agents/`, listed under [Topic files](#topic-files). Add a rule once, in the file for its topic; never copy it into a second file.
+
 ## Repo contract
+
+The facts shared skills and agents read to work in this repo.
 
 | Key        | Value                                                                                                                                                                                                                                     |
 | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -8,16 +12,48 @@
 | Bootstrap  | `bun install`, with Bun on `PATH` (see [Environment](#environment))                                                                                                                                                                       |
 | Validation | `bun run test`, `bun run tsc`, `bun run lint`, `bun run format:check`, from the repo root. Add `bun run test:tui` for `src/tui/` changes, `bun run knip` for dependency or export changes, `bun run build` for CLI or build-path changes. |
 | Format     | `bun run format` (Biome on JS/TS/JSON/CSS, Prettier on Markdown/YAML)                                                                                                                                                                     |
+| Worktrees  | `../apex-worktrees/<branch>` beside the main checkout, with each `/` in the branch name replaced by `-`. Never inside the repo.                                                                                                           |
 | Issues     | GitHub issues in `pensarai/apex` (see [CONTRIBUTING.md](./CONTRIBUTING.md)). PRs link one with `Fixes #N` only when they complete it.                                                                                                     |
 
-## Topic rules
+## Non-negotiables
 
-Rules that apply only to one area live in a topic file under [`docs/agents/`](docs/agents/), not in this file and not in nested `AGENTS.md` files. Before you change an area below, open its topic file and follow it; no agent loads these files on its own. This file still applies everywhere.
+The rules that keep getting re-decided, and where the detail lives. Each is enforced by a check or by a documented contract; read the linked section before working in that area.
 
-| Topic         | Paths and situations                                                                                   | Topic file                                                     |
-| ------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
-| Terminal UI   | `src/tui/`: dialogs, views, layout, colors, streaming display                                          | [`docs/agents/tui.md`](docs/agents/tui.md)                     |
-| Docker images | `Dockerfile`, `Dockerfile.*`, `*.Dockerfile`, the files they copy in, `.grype.yaml` and the image scan | [`docs/agents/docker-images.md`](docs/agents/docker-images.md) |
+|                                                                                                                                         |                                                                                                 |
+| --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| **Actions pinned to a SHA, images to a digest, jobs least-privilege**; `zizmor` enforces it                                             | [GitHub Actions](docs/agents/github-actions.md#github-actions--pinned-to-a-commit-sha)          |
+| **Dependencies are declared at an exact version**; `check:dependency-pins` enforces it                                                  | [Dependencies](docs/agents/dependencies.md#dependencies--exact-versions)                        |
+| **Upgrades come from Renovate**: no hand bumps in feature PRs, no bypassing the 7/14-day wait, a human merges every bot PR              | [Upgrades — Renovate](docs/agents/dependencies.md#upgrades--renovate)                           |
+| **No PR adds a critical, high or malware advisory**; exceptions need a reason                                                           | [Vulnerable dependencies](docs/agents/dependencies.md#vulnerable-dependencies--the-osv-gate)    |
+| **Dockerfiles pin every input**: images by digest, downloads only through `ADD --checksum`; `check:dockerfile-pins` enforces it         | [Docker images](docs/agents/docker-images.md#docker-images--pinned-bases-and-checked-downloads) |
+| **Every image a PR changes is scanned**: a fixable critical or high fails it; exceptions in `.grype.yaml`                               | [Image scanning](docs/agents/docker-images.md#image-scanning--grype)                            |
+| **Every release ships `checksums.txt` and attestations**; npm publishes only from the release workflows, with provenance                | [Releases](docs/agents/releases.md#releases--verifiable-assets-and-npm-provenance)              |
+| **Module barrels, not folder barrels**; cross-module imports go through the barrel, and Biome's `noRestrictedImports` enforces the list | [Barrel files](#barrel-files)                                                                   |
+| **A dependent PR stack is linked natively** with `gh stack link <bottom> … <top>`                                                       | [PR stacks](.agent-instructions/skills/pr/stacks.md#link-the-native-stack)                      |
+
+## Topic files
+
+Rules that apply to one area or one kind of change live in `docs/agents/<topic>.md`, one file per topic, and each file opens with a line saying when it applies. Not in nested `AGENTS.md` files. **Before you change an area, open its topic file and follow it.** Nothing loads these files for you: agent tools read instruction files differently and there is no standard, so this index is how you find them. The non-negotiables above stay in this file so they are always loaded; the topic file holds the detail, and this file still applies everywhere. Look a change up by topic or by the paths it touches, and open every file that matches.
+
+**By topic**
+
+| Topic                                                                   | File                                                 |
+| ----------------------------------------------------------------------- | ---------------------------------------------------- |
+| Terminal UI: dialogs, views, layout, colors, streaming display          | [`tui.md`](docs/agents/tui.md)                       |
+| GitHub Actions                                                          | [`github-actions.md`](docs/agents/github-actions.md) |
+| Releases: checksums, attestations, npm provenance, the Homebrew formula | [`releases.md`](docs/agents/releases.md)             |
+| Docker images and the image scan                                        | [`docker-images.md`](docs/agents/docker-images.md)   |
+| Dependencies, Renovate upgrades and the osv gate                        | [`dependencies.md`](docs/agents/dependencies.md)     |
+
+**By path**
+
+| Changing                                                                                                                                                  | Open                                                                                           |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `src/tui/`                                                                                                                                                | [`tui.md`](docs/agents/tui.md)                                                                 |
+| `.github/`                                                                                                                                                | [`github-actions.md`](docs/agents/github-actions.md)                                           |
+| `.github/workflows/release.yml`, `.github/workflows/prerelease.yml`                                                                                       | [`releases.md`](docs/agents/releases.md), [`github-actions.md`](docs/agents/github-actions.md) |
+| A `Dockerfile`, `Dockerfile.*` or `*.Dockerfile`, a file one copies in, `.grype.yaml`, `scripts/image-scan.ts`                                            | [`docker-images.md`](docs/agents/docker-images.md)                                             |
+| `package.json`, `bun.lock` or another lockfile, `bunfig.toml`, `osv-scanner.toml`, `.github/renovate.json5`, a `# renovate:` comment or a pinned download | [`dependencies.md`](docs/agents/dependencies.md)                                               |
 
 ## Working in this repo
 
@@ -125,90 +161,10 @@ The CI pipeline (`.github/workflows/ci.yml`) runs these jobs in parallel on ever
 - **test** — `bun run test` (vitest) and `bun run test:tui`
 - **build** — full build + smoke test
 - **Windows tool contracts** — the Windows-specific tool tests on `windows-latest`
-- **vulnerable-dependencies** — the osv gate (PRs only; see below)
+- **vulnerable-dependencies** — the osv gate (PRs only; see [`dependencies.md`](docs/agents/dependencies.md#vulnerable-dependencies--the-osv-gate))
 - **zizmor** — static analysis of the workflows themselves
 
 The **Image scan** workflow (`.github/workflows/image-scan.yml`, PRs only) builds and scans each container image a PR changes; see [`docs/agents/docker-images.md`](docs/agents/docker-images.md).
-
-### GitHub Actions — pinned to a commit SHA
-
-A tag such as `@v4` can be repointed by whoever controls the action's repository, and the next run then executes their code with this repository's release credentials. So nothing a workflow runs is referenced by a movable name. The `zizmor` job in `.github/workflows/ci.yml` enforces this on every PR (config: `.github/zizmor.yml`).
-
-- **Actions are pinned to a full commit SHA with the full version in a comment**: `uses: owner/repo@<40-character SHA> # v4.2.2`. This includes GitHub's own `actions/*`. The comment must be the release the SHA belongs to (`# v4` is rejected); upgrade tooling and the advisory check read the version from it.
-- **Container images** (`container:`, `services.*.image`, `docker://`) carry a digest: `name:tag@sha256:<digest>`.
-- **Bun is installed at one exact version**: every `oven-sh/setup-bun` step sets `bun-version` to the same exact release (`bun-version: 1.4.5`), never `latest` or a range. Change all of them together, to a release at least 7 days old.
-- **Find the SHA from the release tag**: `gh api repos/<owner>/<repo>/git/ref/tags/<tag> --jq .object`. When `.type` is `tag`, follow it with `gh api repos/<owner>/<repo>/git/tags/<sha> --jq .object.sha`. Pin a release that has been out for at least 7 days.
-- **Reach for `gh` or a few lines of shell before adding a third-party action.** Every action is code that runs with the job's token.
-- **Check locally** with `zizmor --pedantic .` (`brew install zizmor`). Set `GH_TOKEN` to include the checks that need the GitHub API.
-- **Permissions start empty.** Every workflow sets `permissions: {}`, and each job lists only what it uses. Each write, `id-token` or non-`contents` grant carries a comment saying what needs it: `contents: write # creates the release and its tag`.
-- **Expressions never go inside a script.** Pass `${{ … }}` values to `run:` steps through `env:` and quote them (`"$VERSION"`). Default variables like `$GITHUB_EVENT_NAME` and `$GITHUB_SHA` are already in the environment.
-- **Checkouts set `persist-credentials: false`** unless a later step runs git against the remote. Prefer `gh api` or `gh release` for tags and releases, which need no saved credential.
-- **In-repo actions and workflows use the self-repository form**, `uses: $/.github/workflows/build.yml`, not `./`. An action that runs files from the checkout stays `./`, with an inline ignore saying why.
-- **CI workflows set a `concurrency` group** that cancels superseded PR runs. A workflow where every event must run (a release, a publish, an event handler) uses a shared group with `queue: max`, so runs go one at a time and none is dropped. Without `queue: max` a group keeps only one pending run and cancels the older one, so `cancel-in-progress: false` alone is not a queue.
-- **Never disable an audit or add an ignore to get a check green.** Each ignore in `.github/zizmor.yml` or inline `# zizmor: ignore[...]` comment says why the finding is safe. A new one needs the same, and a review. Otherwise fix the finding, or ask.
-
-### Releases — verifiable assets and npm provenance
-
-Customers run Apex with access to their targets and credentials, so each release says what built it and lets anyone check a download. `release.yml` (pushes to `release`) and `prerelease.yml` (pushes to `canary`) do this for every release.
-
-- **Every release ships `checksums.txt`**: one `<sha256 hex>  <asset name>` line (`sha256sum` format) for every other asset of the release. The install scripts on pensar.dev check the binary they download against it, so its name and format do not change, and an asset added to a release gets a line in it.
-- **Every asset and `checksums.txt` carry a build provenance attestation** from `actions/attest-build-provenance`. Only the job that attests gets `id-token: write` and `attestations: write`.
-- **Verify a download** with `gh attestation verify <file> --repo pensarai/apex`, or download `checksums.txt` from the same release and run `sha256sum -c checksums.txt --ignore-missing` (`shasum -a 256 -c` on macOS).
-- **npm publishes only from these two workflows, with `--provenance`**: `latest` from `release.yml`, `canary` from `prerelease.yml`. Never publish `@pensar/apex` from a laptop or another workflow; a version without provenance did not come from here.
-- **The Homebrew formula is written only from verified assets.** The `homebrew` job in `release.yml` downloads the four macOS and Linux tarballs and `checksums.txt` from the release it follows, checks each tarball with `sha256sum --check` against its one line in `checksums.txt`, and runs `gh attestation verify --signer-workflow pensarai/apex/.github/workflows/release.yml --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF"` on `checksums.txt` and each tarball, so an asset attested by a release run of another commit is rejected. Only then does it check out `pensarai/homebrew-tap` and write `Formula/apex.rb` with the sums from `checksums.txt`; any failure stops the job before the tap token is used. Keep the formula in the shape the tap's `scripts/check-formula.sh` accepts: `url "<release asset URL>"` with no options, its `sha256` on the next line, and no URL but `homepage "https://github.com/pensarai/apex"`.
-- **The release workflows never run a remote script.** They check the assets they just built; the install scripts are documented in the release notes, not executed.
-
-### Dependencies — exact versions
-
-`bun.lock` pins what CI installs. `package.json` pins what we ask for: every version is exact, so a version only changes when a diff says so. A range such as `^1.2.3` lets `bun add <pkg>`, `bun update` or a regenerated lockfile pull a release nobody chose, and a compromised release arrives the same way. `bun run check:dependency-pins` enforces this in the CI lint job.
-
-- **Versions are exact**: `"left-pad": "1.3.0"`, never `^`, `~`, `*`, `latest` or a tag. This covers `dependencies`, `devDependencies`, `optionalDependencies` and `overrides`. `bun add <pkg>` writes an exact version because `bunfig.toml` sets `exact = true`; do not remove that setting.
-- **The one exception is a package in this repository's own workspace**, which is referenced with `workspace:*`. The check rejects an exact version there, because `*` and version numbers also match a same-named package on the public registry. There are no workspace packages today.
-- **`peerDependencies` stay ranges.** They describe what a consumer may bring, not what we install.
-- **This package is published.** Everyone who installs it gets its `dependencies` at exactly these versions, so keep them few, and ship a release when one of them needs a security fix.
-- **Upgrades come from Renovate** (see [Upgrades — Renovate](#upgrades--renovate)). Change a version by hand only when adding a package, for a pin Renovate cannot update, or in an upgrade-only PR that a feature needs before Renovate opens one.
-- **To change a version**, edit it (or `bun add <pkg>@<version>`), run `bun install`, and read the `bun.lock` diff: it should show that package and what it pulled in, nothing else.
-- **Do not work around the release-age gate.** `bunfig.toml` refuses packages published less than 7 days ago (`minimumReleaseAge`). If an install fails on it, pick an older version; do not lower the setting or add to `minimumReleaseAgeExcludes` without asking.
-- **Before adding a dependency**, check that a few lines of our own code would not do, that the package is maintained and widely used, and whether it runs an install script. Bun runs install scripts only for trusted packages. With no `trustedDependencies` in `package.json`, as here today, those are the packages on Bun's built-in default list (`bun pm default-trusted`). Defining `trustedDependencies` replaces that list, so the first time one is added, also list every default-trusted package we still need. A trusted package runs code on every machine that installs, so say why in the PR.
-- **Run tools from the lockfile**: after `bun install`, `bunx <tool>` runs the installed, pinned version of a package we depend on. If the package is not installed, `bunx` downloads whatever version is current, so install first or name the version (`bunx <tool>@<version>`). Do not `bunx` or `npx` a package that is not in `bun.lock`.
-
-### Upgrades — Renovate
-
-The Renovate bot opens a PR against `canary` for every pin it can update: npm packages in `package.json`, `bun.lock` and `scripts/offsec-sandbox/package-lock.json`, action SHAs, image digests and tags, `bun-version` and `node-version` in workflows, the Fern CLI version in `fern/fern.config.json`, and every version under a `# renovate:` comment. Every merged upgrade ships to users in the next release. Its config is in two places, each with the reason for every rule beside it:
-
-- **The shared preset, [`pensarai/renovate-config`](https://github.com/pensarai/renovate-config) (`default.json5`), is the policy for every Pensar repo**: the release-age wait, no auto-merge, exact pins and digests, security fixes, lockfile maintenance, the dependency dashboard, the shared groups, and the managers for `# renovate:` comments. Change policy there, in a PR to that repo: a change there changes upgrades in every repo as soon as it merges.
-- **[`.github/renovate.json5`](.github/renovate.json5) is apex's own**: it extends the preset as `github>pensarai/renovate-config:default.json5` and adds only what is specific to this repo. A rule another repo would need goes in the preset, not here.
-
-An upgrade is a reviewed change of its own, so a stale pin is fixed through the bot, not alongside unrelated work.
-
-- **Do not hand-bump a version inside a feature PR.** If a feature needs a newer release, land the upgrade first in its own PR (Renovate's, or a hand-written one held to the same release-age wait), then build on it.
-- **The release-age wait**: no branch or PR exists until a release is 7 days old, 14 for a major. Security fixes (`vulnerabilityAlerts`) skip the wait and open at once; bun's own 7-day `minimumReleaseAge` still applies to `bun.lock`, so such a PR can fail to install until the release is old enough. `@pensar/apex` in the Kali image (`container/Dockerfile`) skips Renovate's wait because it is our own release. Do not shorten or bypass either wait (`minimumReleaseAge`, `internalChecksFilter`, a package rule, or ticking a pending update on the dependency dashboard issue).
-- **Nothing auto-merges.** A human reviews and merges every bot PR, security fixes included. Do not set `automerge`, merge a bot PR yourself, or push to the bot's branch.
-- **Grouped PRs** move related packages together (bun, Node, AI SDK and model clients, and the other groups in the preset). A grouped PR is reviewed and merged whole; to hold one package back, say so on the PR or the dashboard.
-- **Reviewing a bot PR**: read the release notes it links for breaking changes, and the lockfile diff (only the named packages and what they pull in). Check that CI, including `vulnerable-dependencies`, is green.
-
-**Every pin needs a manager.** The built-in managers read `package.json`, the lockfiles, workflows and Dockerfile `FROM` / `COPY --from` images. Any other pinned version or download gets a `# renovate:` comment directly above it, in a shape a custom manager in the preset or `.github/renovate.json5` matches, or Renovate never sees it:
-
-- `ADD --checksum` of a GitHub release file in a Dockerfile: `# renovate: datasource=github-release-attachments depName=<owner>/<repo>` above each `ADD`, then `ADD --checksum=sha256:<hash> \` with the URL on the next line (a one-line `ADD` is not matched), and the exact release tag in the URL. Not `github-releases`, whose digest is a commit, not the file's SHA-256.
-- `ARG` / `ENV` `*_VERSION` in a Dockerfile: `# renovate: datasource=<datasource> depName=<name>`, with `extractVersion` if the tag has a `v`.
-- A global install in a Dockerfile: `# renovate: datasource=npm depName=<package>` above `RUN bun install -g <package>@<version>`.
-- A tool in a workflow: the comment, then `<TOOL>_VERSION:` and, for a download, `<TOOL>_SHA256:` on the next line, so the version and hash move together. With `github-release-attachments` the version is the exact release tag, `v` included. An action that installs its tool (zizmor-action) keeps `version: latest` with no comment: it installs only versions it bundles a lock for, so its SHA pin, which Renovate updates, sets the version.
-
-**Keep `# renovate:` comments correct.** When you change a commented line, keep the comment directly above it with nothing in between, and keep its `depName` and datasource naming what the line installs. A comment that no longer matches is skipped without an error, and the pin silently stops moving.
-
-**A pin no manager can read is bumped by hand.** Prefer a `# renovate:` comment or a new custom manager (in the preset if the shape could occur in any repo, in `.github/renovate.json5` if only apex has it). If neither works, list the pin in this section with where it lives and why, and bump it by changing the version or URL and its hash in one commit: take the hash from the release's published checksums and confirm it by hashing the file yourself.
-
-After changing `.github/renovate.json5`, run `renovate-config-validator --strict --no-global .github/renovate.json5` from the `renovate/renovate` image at a pinned version (without `--no-global` it checks the file as self-hosted global config), and check that a lookup dry run (`RENOVATE_PLATFORM=local`, `RENOVATE_DRY_RUN=lookup`) finds the pin. The dry run reads the preset from its `main`; to try a preset branch, add `#<branch>` to the `extends` entry in a scratch copy, never in a commit.
-
-### Vulnerable dependencies — the osv gate
-
-The `vulnerable-dependencies` CI job runs `scripts/osv-gate.ts` on every PR. It scans each gated lockfile (`GATED_LOCKFILES`: `bun.lock` and `scripts/offsec-sandbox/package-lock.json`, which the offsec sandbox images install with `npm ci`) and the merge base's copy in one offline `osv-scanner` run, so all of them match the same advisory database under the same exceptions, and fails when the PR introduces a critical or high advisory (CVSS 7.0 and up) or any malware advisory, dev dependencies included. GitHub's dependency graph reads only `package.json`, so a clean Dependabot page does not mean a clean lockfile; this gate reads every locked package. Run it locally with `bun run check:osv-gate` (needs `osv-scanner` on your `PATH`).
-
-- **Introduced means new to that package.** An advisory already on that package version at the base does not block, and neither does an affected version that replaces one the PR removed, so upgrading to a less vulnerable version passes. Adding a second affected version beside one already there blocks. Advisories already in the lockfile and the licenses of added packages appear in the job summary only. An introduced advisory with no score is a warning, unless it is malware, which always blocks.
-- **The gate checks that `osv-scanner` read every package.** It reads each lockfile itself and fails when a registry package in the PR's copy is missing from the scanner's result, because a package the scanner never read is never checked for advisories. It counts each name and version once, and does not count workspace, link, file or Git entries, or Bun tarballs. A package that osv-scanner reports a `[[PackageOverrides]]` entry with `ignore = true` left out is excepted, so the scanner's own matching decides (a `group` filter matches nothing in a `bun.lock`, which has no dependency groups). A shortfall in the merge base's copy is a warning in the job summary only. A lockfile entry the gate cannot read also fails it: regenerate the lockfile with the package manager instead of editing it by hand.
-- **A new lockfile is gated by adding it to `GATED_LOCKFILES`** in `scripts/osv-gate.ts`. A lockfile the PR adds has no base, so every advisory in it counts as introduced.
-- **Fix the dependency first**: upgrade, choose another package, or pin a patched transitive in `overrides`. A blocking advisory with no fixed version still blocks.
-- **An exception is an `[[IgnoredVulns]]` entry in `osv-scanner.toml`** with the advisory `id` and a `reason` that says why it is safe here (not reachable, dev-only path, no fix and accepted). The gate fails on an entry without a reason, and on a `[[PackageOverrides]]` entry that ignores a package or its vulnerabilities without one. `ignoreUntil` is optional. Write the file as those two tables with one-line `key = value` entries: the gate rejects top-level keys, inline tables, other tables, multi-line values and a key set twice in one entry rather than guess what `osv-scanner` makes of them. Never add one just to get the check green; it is reviewed like any other change.
 
 ### TUI startup flow
 
