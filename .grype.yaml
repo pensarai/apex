@@ -455,84 +455,84 @@ ignore:
     package:
       name: tar
       location: /usr/local/install/global/**
-    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
   - vulnerability: GHSA-4pf9-5fpx-xmr6
     package:
       name: tar
       location: /usr/local/install/global/**
-    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
   - vulnerability: GHSA-6wwr-g865-f46r
     package:
       name: tar
       location: /usr/local/install/global/**
-    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
   - vulnerability: GHSA-72fp-85cc-g945
     package:
       name: tar
       location: /usr/local/install/global/**
-    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
   - vulnerability: GHSA-98v3-7xjr-fg83
     package:
       name: tar
       location: /usr/local/install/global/**
-    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
   - vulnerability: GHSA-9hmx-4f52-v64x
     package:
       name: tar
       location: /usr/local/install/global/**
-    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
   - vulnerability: GHSA-ffhw-4r4q-5cwv
     package:
       name: tar
       location: /usr/local/install/global/**
-    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
   - vulnerability: GHSA-gvrf-jx37-rjv5
     package:
       name: tar
       location: /usr/local/install/global/**
-    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
   - vulnerability: GHSA-hqgx-p3r3-2cfg
     package:
       name: tar
       location: /usr/local/install/global/**
-    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
   - vulnerability: GHSA-jmj2-9c5q-vw73
     package:
       name: tar
       location: /usr/local/install/global/**
-    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
   - vulnerability: GHSA-mhqm-9wj8-w7r4
     package:
       name: tar
       location: /usr/local/install/global/**
-    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
   - vulnerability: GHSA-mpg7-vg3p-wc3m
     package:
       name: tar
       location: /usr/local/install/global/**
-    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
   - vulnerability: GHSA-qv2w-fc3h-pm27
     package:
       name: tar
       location: /usr/local/install/global/**
-    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
   - vulnerability: GHSA-rgjp-p5j7-w36x
     package:
       name: tar
       location: /usr/local/install/global/**
-    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
   - vulnerability: GHSA-wpwg-r92p-fjjh
     package:
       name: tar
       location: /usr/local/install/global/**
-    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
   - vulnerability: GHSA-xm6h-2993-3ch9
     package:
       name: tar
       location: /usr/local/install/global/**
-    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
   - vulnerability: GHSA-7c32-79xj-j3jp
     package:
       name: tar
       location: /usr/local/install/global/**
-    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.2, clears the wait on 2026-12-12."
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.2, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
