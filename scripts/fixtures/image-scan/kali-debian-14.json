@@ -1,8 +1,7 @@
 {
   "distro": {
     "name": "debian",
-    "version": "14",
-    "idLike": ["debian"]
+    "version": "14"
   },
   "descriptor": {
     "version": "0.122.1",
@@ -15,17 +14,17 @@
   "matches": [
     {
       "vulnerability": {
-        "id": "CVE-2026-97229",
+        "id": "CVE-2026-120667",
         "namespace": "debian:distro:debian:14",
-        "severity": "Critical",
+        "severity": "High",
         "fix": {
           "state": "not-fixed",
           "versions": []
         }
       },
       "artifact": {
-        "name": "libruby3.3",
-        "version": "3.3.8-2.2",
+        "name": "libssl3t64",
+        "version": "3.6.5-1",
         "type": "deb",
         "locations": [
           {
@@ -36,17 +35,17 @@
     },
     {
       "vulnerability": {
-        "id": "CVE-2026-97229",
+        "id": "CVE-2026-120667",
         "namespace": "debian:distro:debian:14",
-        "severity": "Critical",
+        "severity": "High",
         "fix": {
           "state": "not-fixed",
           "versions": []
         }
       },
       "artifact": {
-        "name": "ruby3.3",
-        "version": "3.3.8-2.2",
+        "name": "openssl-provider-legacy",
+        "version": "3.6.5-1",
         "type": "deb",
         "locations": [
           {
@@ -56,58 +55,5 @@
       }
     }
   ],
-  "ignoredMatches": [
-    {
-      "vulnerability": {
-        "id": "CVE-2004-0230",
-        "namespace": "debian:distro:debian:14",
-        "severity": "Negligible",
-        "fix": {
-          "state": "not-fixed",
-          "versions": []
-        }
-      },
-      "artifact": {
-        "name": "linux-libc-dev",
-        "version": "7.2.15-1kali1",
-        "type": "deb",
-        "locations": [
-          {
-            "path": "/var/lib/dpkg/status"
-          }
-        ]
-      },
-      "appliedIgnoreRules": [
-        {
-          "reason": null
-        }
-      ]
-    },
-    {
-      "vulnerability": {
-        "id": "CVE-2005-3660",
-        "namespace": "debian:distro:debian:14",
-        "severity": "Negligible",
-        "fix": {
-          "state": "not-fixed",
-          "versions": []
-        }
-      },
-      "artifact": {
-        "name": "linux-libc-dev",
-        "version": "7.2.15-1kali1",
-        "type": "deb",
-        "locations": [
-          {
-            "path": "/var/lib/dpkg/status"
-          }
-        ]
-      },
-      "appliedIgnoreRules": [
-        {
-          "reason": null
-        }
-      ]
-    }
-  ]
+  "ignoredMatches": []
 }

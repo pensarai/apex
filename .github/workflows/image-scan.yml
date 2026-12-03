@@ -7,8 +7,8 @@
 # linux/amd64, with no build cache, so floating apt and apk packages are judged
 # as they install today.
 #
-# A scan fails on a critical or high finding that has a fix, or when Grype has
-# no vulnerability data for the image's distro; accepted findings are in
+# A scan fails on a critical or high finding that has a fix, or when Grype
+# checked none of the image's OS packages; accepted findings are in
 # .grype.yaml. The `image-scan` job passes when every selected scan
 # passed or none was needed, so it can be a required check.
 # Rules: docs/agents/docker-images.md.
@@ -111,7 +111,9 @@ jobs:
           GRYPE_DB_CACHE_DIR: ${{ runner.temp }}/grype-db
         run: |
           set -euo pipefail
-          args=(-c .grype.yaml -o json --file "$RUNNER_TEMP/grype.json")
+          # The SBOM lists the OS packages the verdict checks Grype covered;
+          # it is not kept.
+          args=(-c .grype.yaml -o "json=$RUNNER_TEMP/grype.json" -o "cyclonedx-json=$RUNNER_TEMP/sbom.cdx.json")
           if [ -n "$IMAGE_DISTRO" ]; then args+=(--distro "$IMAGE_DISTRO"); fi
           # Database downloads fail for reasons a retry clears.
           for attempt in 1 2 3; do
@@ -135,7 +137,7 @@ jobs:
         env:
           GRYPE_CHECK_FOR_APP_UPDATE: "false"
           GRYPE_DB_CACHE_DIR: ${{ runner.temp }}/grype-db
-        run: bun scripts/image-scan.ts verdict "$RUNNER_TEMP/grype.json"
+        run: bun scripts/image-scan.ts verdict "$RUNNER_TEMP/grype.json" "$RUNNER_TEMP/sbom.cdx.json"
 
       # Kept for a failing scan too, as the record of what failed.
       - name: Keep the report

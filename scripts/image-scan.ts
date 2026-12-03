@@ -4,12 +4,12 @@
  * request changes, and the verdict on each one's Grype report.
  *
  *   bun scripts/image-scan.ts plan --base <sha>
- *   IMAGE_NAME=<name> bun scripts/image-scan.ts verdict <grype.json>
+ *   IMAGE_NAME=<name> bun scripts/image-scan.ts verdict <grype.json> <sbom.cdx.json>
  *
  * A finding fails the scan when it is critical or high and has a fix; Grype
  * has already moved findings accepted in .grype.yaml to `ignoredMatches`. The
- * scan also fails when Grype's database has no data for the image's distro, so
- * the verdict needs `grype` on PATH with the database the scan used.
+ * scan also fails when the image has OS packages Grype checked none of, so the
+ * verdict needs the run's SBOM, and `grype` on PATH with the scan's database.
  * Rules: docs/agents/docker-images.md.
  */
 import { spawnSync } from "node:child_process";
@@ -152,6 +152,31 @@ export function hasDistroData(query: string, run = runGrype): boolean {
   throw new Error(`grype db search --distro ${query} failed: ${res.stderr}`);
 }
 
+/** The CycloneDX SBOM Grype writes from the same run. */
+export interface CycloneDx {
+  components?: { purl?: string }[];
+}
+
+const OS_PACKAGE = /^pkg:(deb|rpm|apk|alpm)\//;
+
+export const osPackageCount = (sbom: CycloneDx) =>
+  (sbom.components ?? []).filter((c) => OS_PACKAGE.test(c.purl ?? "")).length;
+
+/** Why Grype checked none of the image's OS packages, or null if it could. */
+export function osCoverageGap(
+  report: GrypeReport,
+  sbom: CycloneDx,
+  hasData: (query: string) => boolean = hasDistroData,
+): string | null {
+  const packages = osPackageCount(sbom);
+  if (packages === 0) return null;
+  const query = distroQuery(report);
+  if (query === null)
+    return `Grype could not identify the OS of this image (${packages} OS packages)`;
+  if (hasData(query)) return null;
+  return `Grype has no vulnerability data for ${query} (${packages} OS packages)`;
+}
+
 export interface Verdict {
   passed: boolean;
   failing: GrypeMatch[];
@@ -159,15 +184,14 @@ export interface Verdict {
   accepted: number;
   /** Ignored by Grype's own default rules, such as kernel headers. */
   ignoredByDefault: number;
-  uncheckedDistro: string | null;
+  osGap: string | null;
   grypeVersion: string;
   dbBuilt: string | null;
 }
 
-/** `uncheckedDistro` is the distro query Grype has no data for, if any. */
 export function judge(
   report: GrypeReport,
-  uncheckedDistro: string | null = null,
+  osGap: string | null = null,
 ): Verdict {
   const counts = Object.fromEntries(
     SEVERITIES.map((s) => [s, { total: 0, fixable: 0 }]),
@@ -186,12 +210,12 @@ export function judge(
     m.appliedIgnoreRules?.some((rule) => rule.reason),
   ).length;
   return {
-    passed: failing.length === 0 && uncheckedDistro === null,
+    passed: failing.length === 0 && osGap === null,
     failing,
     counts,
     accepted,
     ignoredByDefault: (report.ignoredMatches?.length ?? 0) - accepted,
-    uncheckedDistro,
+    osGap,
     grypeVersion: report.descriptor.version,
     dbBuilt: report.descriptor.db?.status?.built ?? null,
   };
@@ -199,8 +223,8 @@ export function judge(
 
 const cell = (s: string) => s.replace(/[|\n]/g, " ");
 
-const noDistroData = (query: string) =>
-  `Grype has no vulnerability data for \`${query}\`, so it checked none of the image's OS packages.`;
+const uncheckedOs = (osGap: string) =>
+  `${osGap}, so it checked none of the image's OS packages.`;
 
 export function summary(image: string, verdict: Verdict): string {
   const lines = [
@@ -215,10 +239,10 @@ export function summary(image: string, verdict: Verdict): string {
         `| ${s} | ${verdict.counts[s].total} | ${verdict.counts[s].fixable} |`,
     ),
   ];
-  if (verdict.uncheckedDistro)
+  if (verdict.osGap)
     lines.push(
       "",
-      `${noDistroData(verdict.uncheckedDistro)} Point Grype at a release it has data for with \`--distro\` (the image's \`distro\` in \`IMAGES\`), or use a base image it supports (docs/agents/docker-images.md).`,
+      `${uncheckedOs(verdict.osGap)} Point Grype at a release it has data for with \`--distro\` (the image's \`distro\` in \`IMAGES\`), or use a base image it supports (docs/agents/docker-images.md).`,
     );
   if (verdict.failing.length) {
     lines.push(
@@ -269,20 +293,16 @@ function main([command, ...args]: string[]) {
     );
     return;
   }
-  if (command === "verdict" && args.length === 1) {
+  if (command === "verdict" && args.length === 2) {
     const image = process.env.IMAGE_NAME ?? "image";
-    const report = JSON.parse(
-      readFileSync(args[0] as string, "utf8"),
-    ) as GrypeReport;
-    const query = distroQuery(report);
-    const verdict = judge(
-      report,
-      query && !hasDistroData(query) ? query : null,
-    );
+    const [report, sbom] = args.map((path) =>
+      JSON.parse(readFileSync(path, "utf8")),
+    ) as [GrypeReport, CycloneDx];
+    const verdict = judge(report, osCoverageGap(report, sbom));
     writeSummary(summary(image, verdict));
-    if (verdict.uncheckedDistro)
+    if (verdict.osGap)
       console.log(
-        `::error title=Image scan failed::${image}: ${noDistroData(verdict.uncheckedDistro)} See the job summary.`,
+        `::error title=Image scan failed::${image}: ${uncheckedOs(verdict.osGap)} See the job summary.`,
       );
     if (verdict.failing.length)
       console.log(
@@ -292,7 +312,7 @@ function main([command, ...args]: string[]) {
     return;
   }
   throw new Error(
-    "usage: image-scan.ts plan --base <sha> | image-scan.ts verdict <grype.json>",
+    "usage: image-scan.ts plan --base <sha> | image-scan.ts verdict <grype.json> <sbom.cdx.json>",
   );
 }
 

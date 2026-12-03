@@ -1,8 +1,7 @@
 {
   "distro": {
     "name": "debian",
-    "version": "2026.3",
-    "idLike": ["debian"]
+    "version": "2026.3"
   },
   "descriptor": {
     "version": "0.122.1",

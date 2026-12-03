@@ -1,0 +1,375 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.7",
+  "components": [
+    {
+      "purl": "pkg:rpm/opensuse/aaa_base@84.87%2Bgit20260924.144354a1-2.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/bash@5.3.20-11.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/bash-sh@5.3.20-11.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/boost-license1_92_0@1.92.0-1.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/branding-openSUSE@84.87.20240405-5.7"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/ca-certificates@2%2Bgit20260727.241e0ff-1.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/ca-certificates-mozilla@2.92-2.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/coreutils@9.12-1.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/cracklib-dict-small@2.9.11-1.10"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/crypto-policies@20250714.cd6043a-7.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/curl@8.23.0-3.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/filesystem@84.87-21.2"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/fillup@1.42-281.7"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/glibc@2.44-5.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/glibc-locale-base@2.44-5.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/gpg-pubkey@09d9ea69-68595a8c"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/gpg-pubkey@287a0027-682477e3"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/gpg-pubkey@29b700a4-6a17fa38"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/gpg-pubkey@39db7c82-66c5d91a"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/gpg-pubkey@3fa1d6ce-67c856ee"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/gpg2@2.5.24-1.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/grep@3.12-1.5"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/gzip@1.15-1.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libacl1@2.4.0-1.2"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libassuan9@3.0.2-1.6"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libattr1@2.6.0-1.2"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libaudit1@4.0.2-3.5"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libaugeas0@1.14.1-2.6"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libblkid1@2.42.4-2.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libboost_thread1_92_0@1.92.0-1.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libbz2-1@1.0.8-7.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libcap-ng0@0.8.5-1.7"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libcap2@2.78-1.4"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libcrypt1@4.5.2-2.4"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libcurl-mini4@8.23.0-3.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libeconf0@0.8.8-1.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libfa1@1.14.1-2.6"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libfdisk1@2.42.4-2.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libffi8@3.5.2-2.5"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libgcc_s1@16.2.1%2Bgit9901-1.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libgcrypt20@1.12.4-1.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libglib-2_0-0@2.90.2-1.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libgmp10@6.3.0-5.6"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libgpg-error0@1.61-3.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libgpgme45@2.3.1-1.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libidn2-0@2.3.8-1.5"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libjitterentropy3@3.6.3-2.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libksba8@1.9.1-1.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/liblua5_4-5@5.4.8-5.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/liblzma5@5.8.4-1.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libmount1@2.42.4-2.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libncurses6@6.6.20261128-119.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libnghttp2-14@1.71.0-1.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libnghttp3-9@1.19.0-1.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libngtcp2-16@1.26.0-1.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libngtcp2_crypto_ossl0@1.26.0-1.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libnpth0@1.8-2.5"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libnss_usrfiles2@2.27.1-1.8"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libopenssl-3-fips-provider@3.5.3-11.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libopenssl3@3.5.3-11.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libp11-kit0@0.26.5-1.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libpcre2-8-0@10.49-2.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libpopt0@1.19-3.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libproc2-1@4.0.7-2.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libpsl5@0.23.3-1.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libreadline8@8.3.6-3.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libselinux1@3.11-2.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libsemanage-conf@3.11-1.2"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libsemanage2@3.11-1.2"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libsepol2@3.11-1.2"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libsigc-2_0-0@2.12.1-2.10"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libsmartcols1@2.42.4-2.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libsolv-tools-base@0.7.41-1.2"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libsqlite3-0@3.54.1-3.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libstdc%2B%2B6@16.2.1%2Bgit9901-1.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libsubid6@4.20.4-2.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libsystemd0@262.2-2.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libtasn1-6@4.21.0-2.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libudev1@262.2-2.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libunistring5@1.5-1.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libusb-1_0-0@1.0.30-1.3"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libuuid1@2.42.4-2.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libxml2-16@2.15.4-1.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libyaml-cpp0_9@0.9.0-1.4"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libz1@1.3.1-3.3"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libzck1@1.5.5-1.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libzstd1@1.5.7-6.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/libzypp@17.38.17-1.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/login_defs@4.20.4-2.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/lsb-release@3.3-1.7"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/ncurses-utils@6.6.20261128-119.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/netcfg@11.6-14.3"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/openSUSE-build-key@1.0-68.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/openSUSE-release@20261202-4433.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/openSUSE-release-appliance-docker@20261202-4433.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/openssl@3.5.3-1.3"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/openssl-3@3.5.3-11.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/p11-kit@0.26.5-1.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/p11-kit-tools@0.26.5-1.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/pam@1.7.3%2Bgit55-1.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/patterns-base-fips@20241218-37.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/patterns-base-minimal_base@20241218-37.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/permctl@1699_20260917-2.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/permissions@1699_20260917-2.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/permissions-config@1699_20260917-2.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/pinentry@1.3.3-1.2"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/procps@4.0.7-2.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/rpm@4.20.1-12.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/rpm-config-SUSE@20250904-1.3"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/sed@4.10-1.4"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/shadow@4.20.4-2.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/shadow-pw-mgmt@4.20.4-2.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/system-user-nobody@20250822-3.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/system-user-root@20190513-2.20"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/sysuser-shadow@3.3-12.3"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/tar@1.35-10.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/terminfo-base@6.6.20261128-119.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/timezone@2026e-1.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/util-linux@2.42.4-2.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/xz@5.8.4-1.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/zypp-excludedocs@4.0%2Bgit31-1.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/zypp-no-recommends@4.0%2Bgit31-1.1"
+    },
+    {
+      "purl": "pkg:rpm/opensuse/zypper@1.14.102-1.1"
+    }
+  ]
+}

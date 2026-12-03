@@ -1,8 +1,7 @@
 {
   "distro": {
     "name": "alpine",
-    "version": "3.24.4",
-    "idLike": []
+    "version": "3.24.4"
   },
   "descriptor": {
     "version": "0.122.1",
@@ -15,17 +14,17 @@
   "matches": [
     {
       "vulnerability": {
-        "id": "CVE-2026-119586",
-        "namespace": "nvd:cpe",
-        "severity": "High",
+        "id": "CVE-2026-84785",
+        "namespace": "alpine:distro:alpine:3.24",
+        "severity": "Medium",
         "fix": {
-          "state": "",
-          "versions": []
+          "state": "fixed",
+          "versions": ["3.5.10-r0"]
         }
       },
       "artifact": {
-        "name": "sqlite-libs",
-        "version": "3.53.4-r0",
+        "name": "libcrypto3",
+        "version": "3.5.9-r0",
         "type": "apk",
         "locations": [
           {
@@ -36,17 +35,17 @@
     },
     {
       "vulnerability": {
-        "id": "CVE-2026-107784",
-        "namespace": "nvd:cpe",
+        "id": "CVE-2026-84785",
+        "namespace": "alpine:distro:alpine:3.24",
         "severity": "Medium",
         "fix": {
-          "state": "unknown",
-          "versions": []
+          "state": "fixed",
+          "versions": ["3.5.10-r0"]
         }
       },
       "artifact": {
-        "name": "python3",
-        "version": "3.14.10-r2",
+        "name": "libssl3",
+        "version": "3.5.9-r0",
         "type": "apk",
         "locations": [
           {
@@ -56,58 +55,5 @@
       }
     }
   ],
-  "ignoredMatches": [
-    {
-      "vulnerability": {
-        "id": "GHSA-23hp-3jrh-7fpw",
-        "namespace": "github:language:javascript",
-        "severity": "Critical",
-        "fix": {
-          "state": "fixed",
-          "versions": ["7.5.19"]
-        }
-      },
-      "artifact": {
-        "name": "tar",
-        "version": "7.5.11",
-        "type": "npm",
-        "locations": [
-          {
-            "path": "/usr/lib/node_modules/npm/node_modules/tar/package.json"
-          }
-        ]
-      },
-      "appliedIgnoreRules": [
-        {
-          "reason": "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 7.5.19, arrives with an Alpine npm package that bundles it."
-        }
-      ]
-    },
-    {
-      "vulnerability": {
-        "id": "GHSA-3jxr-9vmj-r5cp",
-        "namespace": "github:language:javascript",
-        "severity": "High",
-        "fix": {
-          "state": "fixed",
-          "versions": ["5.0.7"]
-        }
-      },
-      "artifact": {
-        "name": "brace-expansion",
-        "version": "5.0.4",
-        "type": "npm",
-        "locations": [
-          {
-            "path": "/usr/lib/node_modules/npm/node_modules/brace-expansion/package.json"
-          }
-        ]
-      },
-      "appliedIgnoreRules": [
-        {
-          "reason": "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles brace-expansion 5.0.4; fixed in brace-expansion 5.0.7, arrives with an Alpine npm package that bundles it."
-        }
-      ]
-    }
-  ]
+  "ignoredMatches": []
 }

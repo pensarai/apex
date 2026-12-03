@@ -4,6 +4,7 @@ import { join, normalize } from "node:path";
 import { describe, expect, it } from "vitest";
 import { DOCKERFILE, parseDockerfile } from "./check-dockerfile-pins";
 import {
+  type CycloneDx,
   covers,
   distroQuery,
   type GrypeMatch,
@@ -11,6 +12,8 @@ import {
   hasDistroData,
   IMAGES,
   judge,
+  osCoverageGap,
+  osPackageCount,
   POLICY_FILES,
   selectImages,
 } from "./image-scan";
@@ -113,38 +116,51 @@ const report = (...matches: GrypeMatch[]) => ({
   descriptor: { version: "0.122.1" },
 });
 
-// Trimmed Grype 0.122.1 reports: the Kali image with and without
-// `--distro debian:14`, and the Alpine benchmark image.
-const fixture = (name: string): GrypeReport =>
+// Grype 0.122.1 report and CycloneDX SBOM pairs, each from one scan, trimmed:
+// the Kali base with and without `--distro debian:14`, the benchmark's DinD
+// base (Alpine 3.24), openSUSE Tumbleweed, busybox and hello-world.
+const readFixture = (file: string) =>
   JSON.parse(
-    readFileSync(
-      join(__dirname, "fixtures/image-scan", `${name}.json`),
-      "utf8",
-    ),
+    readFileSync(join(__dirname, "fixtures/image-scan", file), "utf8"),
   );
+const fixture = (name: string): GrypeReport => readFixture(`${name}.json`);
+const sbomOf = (name: string): CycloneDx => readFixture(`${name}.cdx.json`);
 
 // What `grype db search --distro` answers against that database.
 const NOT_PRESENT =
   "ERROR unable to get affected packages for vulnerability(publishedAfter=9999-01-01 00:00:00 +0000 UTC): OS not present";
-const grypeDb = (args: string[]) =>
-  ["debian:14", "alpine:3.24"].includes(
-    args[args.indexOf("--distro") + 1] ?? "",
-  )
+const asked: string[] = [];
+const grypeDb = (args: string[]) => {
+  const query = args[args.indexOf("--distro") + 1] ?? "";
+  asked.push(query);
+  return ["debian:14", "alpine:3.24"].includes(query)
     ? { status: 0, stderr: "" }
     : { status: 1, stderr: NOT_PRESENT };
-
-const verdictOf = (name: string) => {
-  const report = fixture(name);
-  const query = distroQuery(report);
-  return judge(report, query && !hasDistroData(query, grypeDb) ? query : null);
 };
 
-describe("the distro check", () => {
+const verdictOf = (name: string) =>
+  judge(
+    fixture(name),
+    osCoverageGap(fixture(name), sbomOf(name), (query) =>
+      hasDistroData(query, grypeDb),
+    ),
+  );
+
+describe("the OS coverage check", () => {
   it("fails Kali without the override, which Grype reads as debian 2026.3", () => {
     expect(verdictOf("kali-no-distro")).toMatchObject({
       passed: false,
       failing: [],
-      uncheckedDistro: "debian:2026.3",
+      osGap:
+        "Grype has no vulnerability data for debian:2026.3 (79 OS packages)",
+    });
+  });
+
+  it("fails openSUSE Tumbleweed, whose OS Grype cannot identify", () => {
+    expect(verdictOf("tumbleweed")).toMatchObject({
+      passed: false,
+      failing: [],
+      osGap: "Grype could not identify the OS of this image (123 OS packages)",
     });
   });
 
@@ -152,11 +168,35 @@ describe("the distro check", () => {
     expect(verdictOf("kali-debian-14").passed).toBe(true);
   });
 
-  it("passes the Alpine benchmark image, which has no OS findings today", () => {
-    expect(JSON.stringify(fixture("benchmark-alpine"))).not.toContain(
-      ":distro:",
-    );
+  it("passes the Alpine benchmark base", () => {
     expect(verdictOf("benchmark-alpine").passed).toBe(true);
+  });
+
+  it("passes images without OS packages, whatever their distro reads as", () => {
+    asked.length = 0;
+    expect(fixture("busybox").distro?.name).toBe("busybox");
+    expect(verdictOf("busybox").passed).toBe(true);
+    expect(verdictOf("hello-world").passed).toBe(true);
+    expect(asked).toEqual([]);
+  });
+});
+
+describe("osPackageCount", () => {
+  it("counts deb, rpm, apk and alpm purls only", () => {
+    expect(
+      osPackageCount({
+        components: [
+          { purl: "pkg:deb/debian/zlib1g@1.3" },
+          { purl: "pkg:rpm/opensuse/bash@5.2" },
+          { purl: "pkg:apk/alpine/musl@1.2" },
+          { purl: "pkg:alpm/arch/glibc@2.40" },
+          { purl: "pkg:npm/left-pad@1.3.0" },
+          { purl: "pkg:generic/busybox@1.38.0" },
+          {},
+        ],
+      }),
+    ).toBe(4);
+    expect(osPackageCount({})).toBe(0);
   });
 });
 
@@ -251,7 +291,12 @@ describe("judge", () => {
     });
   });
 
-  it("fails when Grype could not check the image's distro", () => {
-    expect(judge(report(), "debian:2026.3").passed).toBe(false);
+  it("fails when Grype checked none of the image's OS packages", () => {
+    expect(
+      judge(
+        report(),
+        "Grype could not identify the OS of this image (1 OS packages)",
+      ).passed,
+    ).toBe(false);
   });
 });

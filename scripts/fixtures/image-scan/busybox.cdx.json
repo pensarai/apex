@@ -1,0 +1,9 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.7",
+  "components": [
+    {
+      "purl": "pkg:generic/busybox@1.38.0"
+    }
+  ]
+}
