@@ -125,7 +125,7 @@ const fixture = (name: string): GrypeReport =>
 
 // What `grype db search --distro` answers against that database.
 const NOT_PRESENT =
-  "ERROR unable to get affected packages for vulnerability(publishedAfter=2000-01-01 00:00:00 +0000 UTC): OS not present";
+  "ERROR unable to get affected packages for vulnerability(publishedAfter=9999-01-01 00:00:00 +0000 UTC): OS not present";
 const grypeDb = (args: string[]) =>
   ["debian:14", "alpine:3.24"].includes(
     args[args.indexOf("--distro") + 1] ?? "",
@@ -185,6 +185,18 @@ describe("hasDistroData", () => {
   const run =
     (status: number, stderr = "") =>
     () => ({ status, stderr });
+
+  // A row would hit --limit, and Grype exits 1 with "query limit reached"
+  // (fedora:44 has dated advisories).
+  it("asks for no rows, so a distro with dated advisories still passes", () => {
+    let args: string[] = [];
+    hasDistroData("fedora:44", (a) => {
+      args = a;
+      return { status: 0, stderr: "" };
+    });
+    const after = args[args.indexOf("--published-after") + 1] ?? "";
+    expect(new Date(after).getTime()).toBeGreaterThan(Date.now());
+  });
 
   it("reads a successful search as data for the distro", () => {
     expect(hasDistroData("debian:14", run(0))).toBe(true);

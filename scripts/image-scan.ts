@@ -135,14 +135,15 @@ const runGrype: RunGrype = (args) => {
 
 /** Whether Grype's database has advisories for the distro `query`. */
 export function hasDistroData(query: string, run = runGrype): boolean {
-  // A search needs a criterion besides --distro; this date predates every advisory.
+  // A search needs a criterion besides --distro. A date after every advisory
+  // matches no row, so it only resolves the OS: a row reaching --limit exits 1.
   const res = run([
     "db",
     "search",
     "--distro",
     query,
     "--published-after",
-    "2000-01-01",
+    "9999-01-01",
     "--limit",
     "1",
   ]);
