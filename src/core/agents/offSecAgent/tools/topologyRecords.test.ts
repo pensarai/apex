@@ -441,6 +441,38 @@ describe("asserted and excluded records", () => {
     );
   });
 
+  it("does not let distinctFrom or a rename re-add a lookalike of an excluded record", async () => {
+    const base = makeCtx();
+    await baseline(base);
+    await run(documentComponent(base), {
+      ...db,
+      endpoints: ["db.internal:5432"],
+    });
+    mark(base, "Postgres", { status: "excluded" });
+    const lookalike = {
+      ...db,
+      name: "PostgreSQL",
+      endpoints: ["db.internal:5432"],
+    };
+    const bypass = update(base);
+    const viaDistinct = await run(documentComponent(bypass), {
+      ...lookalike,
+      distinctFrom: ["Postgres"],
+    });
+    expect(viaDistinct.error).toBe("excluded");
+    const renamed = update(base);
+    const viaRename = await run(documentComponent(renamed), {
+      ...lookalike,
+      name: "PostgreSQL",
+      renameFrom: "Shop API",
+    });
+    expect(viaRename.error).toBe("excluded");
+    for (const ctx of [bypass, renamed])
+      expect(
+        loadTopology(ctx.session.rootPath).components.map((c) => c.name),
+      ).not.toContain("PostgreSQL");
+  });
+
   it("keeps assertedBy and asserted evidence on flows and threats documented again", async () => {
     const ctx = makeCtx();
     await baseline(ctx);

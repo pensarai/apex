@@ -244,10 +244,10 @@ function identify(
   );
   if (excluded) return { error: excludedError(`${kind} "${name}"`) };
   if (!renameFrom && current) return { id: current.id, previous: current };
-  if (!renameFrom && candidate && kind !== "control") {
+  if (candidate && kind !== "control") {
     const lookalike = likelyDuplicates(
       kind,
-      { ...candidate, id: "" },
+      { ...candidate, id: "", distinctFrom: undefined },
       (loadTopology(ctx.session.rootPath).excluded ?? [])
         .filter((e) => e.kind === kind)
         .map((e) => e.record),
