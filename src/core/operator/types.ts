@@ -1,56 +1,8 @@
-import { z } from "zod";
-
 /**
  * Permission tiers for tool classification
  * Higher tier = more risk = more likely to need approval
  */
 export type PermissionTier = 1 | 2 | 3 | 4 | 5;
-
-interface TierDefinition {
-  tier: PermissionTier;
-  name: string;
-  shortName: string;
-  description: string;
-  examples: string[];
-}
-
-const PERMISSION_TIERS: Record<PermissionTier, TierDefinition> = {
-  1: {
-    tier: 1,
-    name: "Passive",
-    shortName: "T1",
-    description: "Read-only operations, no network requests to target",
-    examples: ["DNS lookups", "Certificate inspection", "Scratchpad notes"],
-  },
-  2: {
-    tier: 2,
-    name: "Low-risk Active",
-    shortName: "T2",
-    description: "Light network interaction, observational only",
-    examples: ["Crawling", "Endpoint discovery", "GET/HEAD requests"],
-  },
-  3: {
-    tier: 3,
-    name: "Probing",
-    shortName: "T3",
-    description: "Parameter testing, fuzzing with controlled payloads",
-    examples: ["Parameter fuzzing", "Template scanning", "Auth probing"],
-  },
-  4: {
-    tier: 4,
-    name: "Intrusive",
-    shortName: "T4",
-    description: "Heavy testing that may trigger alerts",
-    examples: ["Heavy fuzzing", "Shell commands", "File upload probing"],
-  },
-  5: {
-    tier: 5,
-    name: "Exploit",
-    shortName: "T5",
-    description: "State-changing actions, exploit attempts",
-    examples: ["User creation", "Data modification", "RCE attempts"],
-  },
-};
 
 /** Operator operating modes */
 export type OperatorMode = "plan" | "manual" | "auto";
@@ -181,16 +133,6 @@ const OPERATOR_STAGES: Record<OperatorStage, StageDefinition> = {
   },
 };
 
-function getStagesInOrder(): StageDefinition[] {
-  return Object.values(OPERATOR_STAGES).sort((a, b) => a.order - b.order);
-}
-
-function getNextStage(current: OperatorStage): OperatorStage | null {
-  const stages = getStagesInOrder();
-  const idx = stages.findIndex((s) => s.stage === current);
-  return idx === -1 || idx === stages.length - 1 ? null : stages[idx + 1].stage;
-}
-
 /** Pending approval request. `id` is an internal correlation key, not a label. */
 export interface PendingApproval {
   id: string;
@@ -251,14 +193,6 @@ export function createInitialOperatorState(
     stageProgress,
   };
 }
-
-/** Operator settings for session config */
-const OperatorSettingsObject = z.object({
-  initialMode: z.enum(["plan", "manual", "auto"]).default("manual"),
-  requireApproval: z.boolean().default(true),
-});
-
-type OperatorSettings = z.infer<typeof OperatorSettingsObject>;
 
 /** Endpoint discovered during attack surface mapping */
 export interface DiscoveredEndpoint {
