@@ -478,7 +478,10 @@ export async function createIssue(
 export interface BulkUpdateIssuesInput {
   /** 1 to 500 UUIDs or labels in the selected workspace. */
   issueIds: string[];
-  status: "open" | "closed" | "false-positive" | "in-review";
+  /** Required unless `application` is sent. */
+  status?: "open" | "closed" | "false-positive" | "in-review";
+  /** Application UUID in the selected workspace to link every issue to. */
+  application?: string;
   closedDisposition?: ClosedDisposition;
   /** UUID or label of the original; sent only with the `duplicate` disposition. */
   duplicateOf?: string;

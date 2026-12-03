@@ -694,3 +694,88 @@ describe("finding reads", () => {
     expect(stderr).toContain(`API error (${status}): Issue unavailable`);
   });
 });
+
+describe("linking issues to an application", () => {
+  const APP = "33333333-3333-4333-8333-333333333333";
+  const OTHER_APP = "44444444-4444-4444-8444-444444444444";
+
+  it("documents --application on update and bulk-update", () => {
+    const { stdout } = runIssues(["--help"]);
+    expect(stdout).toMatch(/Update options:[\s\S]*--application <id>/);
+    expect(stdout).toMatch(/Bulk-update options:[\s\S]*--application <id>/);
+  });
+
+  it("sends --application as application on a single update", async () => {
+    const request = await captureRequest([
+      "update",
+      "VULN-000045",
+      "--application",
+      APP,
+    ]);
+    expect(request.method).toBe("PATCH");
+    expect(request.url).toBe("/issues/VULN-000045");
+    expect(request.body).toEqual({ application: APP });
+  });
+
+  it("sends --application on bulk-update without a status", async () => {
+    const request = await captureRequest(
+      ["bulk-update", "VULN-000045", "VULN-000046", "--application", APP],
+      { dryRun: false, updated: [] },
+    );
+    expect(request.body).toEqual({
+      issueIds: ["VULN-000045", "VULN-000046"],
+      application: APP,
+    });
+  });
+
+  it("sends a status and an application together on bulk-update", async () => {
+    const request = await captureRequest(
+      [
+        "bulk-update",
+        "VULN-000045",
+        "--status",
+        "in-review",
+        "--application",
+        APP,
+      ],
+      { dryRun: false, updated: [] },
+    );
+    expect(request.body).toEqual({
+      issueIds: ["VULN-000045"],
+      status: "in-review",
+      application: APP,
+    });
+  });
+
+  it("requires a status or an application on bulk-update, sending nothing", () => {
+    const { status, stderr } = runIssues(["bulk-update", "VULN-000045"]);
+    expect(status).toBe(1);
+    expect(stderr).toContain("--status or --application");
+  });
+
+  it("refuses --application together with a different --application-id", () => {
+    const { status, stderr } = runIssues([
+      "update",
+      "VULN-000045",
+      "--application",
+      APP,
+      "--application-id",
+      OTHER_APP,
+    ]);
+    expect(status).toBe(1);
+    expect(stderr).toContain("--application or --application-id, not both");
+  });
+
+  it.each([
+    ["archived", "application is archived or not available"],
+    ["outside the workspace", "application not found in this workspace"],
+    ["not accessible", "you do not have access to this application"],
+  ])("shows the server's detail when the application is %s", async (_, detail) => {
+    const request = await captureRequest(
+      ["update", "VULN-000045", "--application", APP],
+      { error: "not_found", detail },
+      404,
+    );
+    expect(request.stderr).toContain(`API error (404): not_found: ${detail}`);
+  });
+});
