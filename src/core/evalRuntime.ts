@@ -4,7 +4,7 @@ import {
 } from "./agents/offSecAgent";
 
 /**
- * Stable runtime boundary for external evaluation hosts (such as Tartarus).
+ * Stable runtime boundary for external evaluation hosts.
  * Keep host runners off deep internal paths so Apex refactors break here in
  * Apex CI rather than downstream controller builds.
  */
