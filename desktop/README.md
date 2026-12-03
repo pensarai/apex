@@ -12,7 +12,13 @@ GITHUB_PACKAGES_TOKEN="$(gh auth token)" bun install --cwd desktop --frozen-lock
 bun run desktop
 ```
 
-The app opens directly to **Operator**. Send a message to start chatting, or change the working directory below the composer. The **Apex** menu (⌘K on macOS, Ctrl+K elsewhere) contains **Pentest**, **Sessions**, **Recorded runs**, **Terminal**, **Skills**, and **Settings**. **Settings** manages the same providers, model preferences and account as the TUI. New installations open provider settings after the responsible-use disclosure.
+The first desktop launch opens with the Crosswind animation. Once the mark assembles, select **Log in to Pensar** to connect your Console account or **Continue to Apex** to open the workspace. Both paths show the responsible-use disclosure when needed. Later launches open the workspace directly.
+
+Run `bun run --cwd desktop intro` to compare the animation fixtures in a browser. Each fixture has independent pause and replay controls. The `?intro=assembly`, `?intro=particles`, and `?intro=scan` URLs open the individual fixtures.
+
+Select **Particle variants** to compare three approaches to particle convergence. In the browser, `?intro=particle-variants` opens that comparison. The individual particle fixtures are `?intro=particles`, `?intro=particle-depth`, and `?intro=particle-crosswind`.
+
+The workspace opens to **Operator**. Send a message to start chatting, or change the working directory below the composer. The **Apex** menu (⌘K on macOS, Ctrl+K elsewhere) contains **Pentest**, **Sessions**, **Recorded runs**, **Terminal**, **Skills**, and **Settings**. **Settings** manages the same providers, model preferences and account as the TUI. New installations open provider settings after the responsible-use disclosure.
 
 Operator uses the selected working directory and saved model defaults. Enter sends a message, Shift+Enter adds a line, and Shift+Tab cycles Manual, Automatic and Plan modes. Use **New session**, ⌘N (Ctrl+N), or `/new` for a fresh tab, `/help` for commands, and **Details** to inspect the session.
 

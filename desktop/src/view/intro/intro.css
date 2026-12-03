@@ -1,0 +1,330 @@
+.apex-intro {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 100%;
+  overflow: hidden;
+  color: var(--color-fg);
+  background: var(--color-canvas);
+  color-scheme: dark;
+}
+
+.intro-toolbar {
+  display: flex;
+  min-height: 56px;
+  align-items: center;
+  padding: 0 24px 0 12px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.intro-toolbar-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.apex-intro [data-slot="button"] {
+  border-radius: 0;
+}
+
+.intro-hero {
+  position: relative;
+  display: grid;
+  grid-template-rows: minmax(310px, 1fr) auto;
+  width: 100%;
+  min-height: 0;
+  flex: 1;
+}
+
+.intro-viewer {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.intro-stage {
+  isolation: isolate;
+  position: relative;
+  min-width: 0;
+  display: grid;
+  flex: 1;
+  place-items: center;
+  overflow: hidden;
+  background: radial-gradient(
+    ellipse at 50% 51%,
+    oklch(0.244 0.012 156) 0%,
+    var(--color-canvas) 65%
+  );
+}
+
+.intro-stage::before {
+  position: absolute;
+  inset: 0;
+  content: "";
+  background-image: radial-gradient(
+    oklch(0.55 0.014 156 / 0.27) 0.7px,
+    transparent 0.8px
+  );
+  background-size: 16px 16px;
+  mask-image: radial-gradient(ellipse at 50% 50%, black 8%, transparent 70%);
+}
+
+.intro-stage[data-variant="scan"]::before {
+  background-image:
+    linear-gradient(oklch(0.51 0.015 156 / 0.18) 1px, transparent 1px),
+    linear-gradient(90deg, oklch(0.51 0.015 156 / 0.18) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.intro-stage canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: none;
+}
+
+.intro-stage[data-rendered] canvas {
+  display: block;
+}
+
+.intro-mark-fallback {
+  width: min(44%, 256px);
+  height: auto;
+  color: var(--color-fg-2);
+}
+
+.intro-stage[data-rendered] .intro-mark-fallback {
+  visibility: hidden;
+}
+
+.intro-playback {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 12px;
+  min-height: 40px;
+  border-top: 1px solid var(--color-border);
+}
+
+.intro-hero .intro-playback {
+  position: absolute;
+  z-index: 1;
+  right: 24px;
+  bottom: 16px;
+  width: min(160px, calc(100% - 48px));
+  padding: 0;
+  border: 0;
+}
+
+.apex-intro-welcome {
+  position: relative;
+  isolation: isolate;
+  background: radial-gradient(
+    ellipse 62% 64% at 50% 41%,
+    oklch(0.231 0.012 160) 0%,
+    oklch(0.199 0.008 160) 44%,
+    oklch(0.164 0.003 160) 77%,
+    var(--color-canvas) 100%
+  );
+}
+
+.apex-intro-welcome .intro-toolbar {
+  position: relative;
+  z-index: 1;
+  min-height: 48px;
+  border-bottom: 0;
+}
+
+.apex-intro-welcome .intro-hero {
+  position: static;
+}
+
+.apex-intro-welcome .intro-stage {
+  position: absolute;
+  inset: 0;
+  background: transparent;
+  mask-image:
+    linear-gradient(to right, transparent, black 10%, black 90%, transparent),
+    linear-gradient(to bottom, transparent, black 9%, black 89%, transparent);
+  mask-composite: intersect;
+}
+
+.apex-intro-welcome .intro-stage::before {
+  content: none;
+}
+
+.apex-intro-welcome .intro-playback {
+  z-index: 2;
+  width: auto;
+}
+
+.apex-intro-welcome:not([data-ready]) .intro-playback {
+  visibility: hidden;
+}
+
+.apex-intro-welcome .intro-mark-fallback {
+  visibility: hidden;
+  width: min(34%, 280px);
+  transform: translateY(-8vh);
+}
+
+.apex-intro-welcome .intro-stage[data-unavailable] .intro-mark-fallback {
+  visibility: visible;
+}
+
+.intro-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(100%, 264px);
+  min-height: 104px;
+  margin: 0 auto;
+  pointer-events: auto;
+}
+
+.intro-choices [data-slot="button"] {
+  min-height: 48px;
+  font-size: 15px;
+  animation: intro-choices-enter 240ms ease-out both;
+}
+
+@keyframes intro-choices-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .intro-choices [data-slot="button"] {
+    animation: none;
+  }
+}
+
+.intro-icon {
+  color: var(--color-fg-2);
+}
+
+.intro-progress {
+  height: 2px;
+  flex: 1;
+  margin: 0 4px;
+  overflow: hidden;
+  background: var(--color-border);
+}
+
+.intro-progress span {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform: scaleX(0);
+  transform-origin: left center;
+  background: var(--color-fg-3);
+}
+
+.intro-muted,
+.intro-gallery-heading p,
+.intro-card-caption p,
+.intro-hero-caption p {
+  color: var(--color-fg-2);
+  margin: 0;
+}
+
+.intro-muted {
+  font-size: 12px;
+}
+
+.intro-hero-caption {
+  min-height: 176px;
+  padding: 0 24px 64px;
+  text-align: center;
+}
+
+.apex-intro-welcome .intro-hero-caption {
+  position: relative;
+  grid-row: 2;
+  min-height: clamp(168px, 22vh, 242px);
+  padding-bottom: 40px;
+  pointer-events: none;
+}
+
+.intro-hero-caption h1 {
+  margin: 0;
+  font: 500 clamp(62px, 10vw, 100px) / 1 var(--font-display);
+  letter-spacing: -0.065em;
+}
+
+.intro-hero-caption p {
+  margin-top: 12px;
+  font: 12px / 1.4 var(--font-mono);
+}
+
+.apex-intro-compare {
+  min-height: 100%;
+}
+
+.intro-gallery {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  flex: 1;
+  gap: 20px;
+  padding: 40px clamp(20px, 4vw, 56px);
+  width: min(100%, 1600px);
+  margin: 0 auto;
+}
+
+.intro-gallery-heading h1 {
+  font: 600 24px / 1.2 var(--font-sans);
+  margin: 0 0 6px;
+}
+
+.intro-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.intro-card {
+  min-width: 0;
+  border: 1px solid var(--color-border);
+}
+
+.intro-card .intro-stage {
+  aspect-ratio: 1.08;
+}
+
+.intro-card-caption {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px;
+  min-height: 96px;
+  background: var(--color-surface);
+  border-top: 1px solid var(--color-border);
+}
+
+.intro-card-caption h2 {
+  margin: 0 0 4px;
+  font: 600 15px / 1.4 var(--font-sans);
+}
+
+.intro-card-caption p {
+  font-size: 13px;
+}
+
+.intro-card-caption .intro-icon {
+  margin: -4px -4px 0 0;
+}
+
+@media (max-width: 760px) {
+  .intro-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .intro-card .intro-stage {
+    aspect-ratio: 1.7;
+  }
+}

@@ -1,9 +1,15 @@
 import { Button } from "@pensarai/design-system/ui/button";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../view/bridge";
 import type { AccountState, SettingsRequests } from "./contract";
 
-export function AccountPanel({ refresh }: { refresh: () => void }) {
+export function AccountPanel({
+  refresh,
+  startSignIn = false,
+}: {
+  refresh: () => void;
+  startSignIn?: boolean;
+}) {
   const [account, setAccount] = useState<AccountState>({ stage: "loading" });
   const [credit, setCredit] = useState<{
     workspace: string;
@@ -13,27 +19,28 @@ export function AccountPanel({ refresh }: { refresh: () => void }) {
   const [error, setError] = useState("");
   const sequence = useRef(0);
   const mounted = useRef(true);
-  const action = async (
-    request: SettingsRequests["accountAction"]["params"],
-  ) => {
-    const seq = ++sequence.current;
-    setError("");
-    setBusy(true);
-    try {
-      const value = await api.accountAction(request);
-      if (mounted.current && seq === sequence.current) {
-        setAccount(value);
-        if (request.action === "disconnect") {
-          setCredit(null);
-          refresh();
+  const action = useCallback(
+    async (request: SettingsRequests["accountAction"]["params"]) => {
+      const seq = ++sequence.current;
+      setError("");
+      setBusy(true);
+      try {
+        const value = await api.accountAction(request);
+        if (mounted.current && seq === sequence.current) {
+          setAccount(value);
+          if (request.action === "disconnect") {
+            setCredit(null);
+            refresh();
+          }
         }
+      } catch (e) {
+        if (mounted.current && seq === sequence.current) setError(String(e));
+      } finally {
+        if (mounted.current && seq === sequence.current) setBusy(false);
       }
-    } catch (e) {
-      if (mounted.current && seq === sequence.current) setError(String(e));
-    } finally {
-      if (mounted.current && seq === sequence.current) setBusy(false);
-    }
-  };
+    },
+    [refresh],
+  );
   useEffect(() => {
     mounted.current = true;
     api
@@ -49,6 +56,11 @@ export function AccountPanel({ refresh }: { refresh: () => void }) {
       void api.accountAction({ action: "cancel" }).catch(console.error);
     };
   }, []);
+  useEffect(() => {
+    if (startSignIn && account.stage === "idle" && sequence.current === 0) {
+      void action({ action: "login" });
+    }
+  }, [account.stage, action, startSignIn]);
   const pending = ["loading", "authorize", "create"].includes(account.stage);
   useEffect(() => {
     if (!pending) return;

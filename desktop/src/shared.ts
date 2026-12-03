@@ -63,6 +63,8 @@ export type DesktopRPC = {
           { action: "close" | "minimize" | "toggle-maximize" },
           void
         >;
+        introCompleted: Call<void, boolean>;
+        completeIntro: Call<void, void>;
         workspace: Call<
           void,
           {

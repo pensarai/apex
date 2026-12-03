@@ -1,4 +1,4 @@
-import { access, readFile } from "node:fs/promises";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import Electrobun, {
@@ -34,6 +34,7 @@ if (process.platform === "darwin") await import("../browser/native-macos");
 
 const cli = join(PATHS.RESOURCES_FOLDER, "app", "cli", "cli.js");
 const url = "views://workspace/index.html";
+const introMarker = join(Utils.paths.userData, "intro-completed");
 let cwd = homedir();
 let accepted = false;
 let watching: { key: string; controller: AbortController } | undefined;
@@ -110,6 +111,19 @@ const rpc = BrowserView.defineRPC<DesktopRPC>({
             else mainWindow.maximize();
             break;
         }
+      },
+      introCompleted: async () => {
+        try {
+          await access(introMarker);
+          return true;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+          throw error;
+        }
+      },
+      completeIntro: async () => {
+        await mkdir(Utils.paths.userData, { recursive: true });
+        await writeFile(introMarker, "", { flag: "a" });
       },
       workspace: async () => {
         const current = await config.get();

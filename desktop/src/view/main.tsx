@@ -9,7 +9,6 @@ import {
   DropdownMenuTrigger,
 } from "@pensarai/design-system/ui/dropdown-menu";
 import { SidebarProvider } from "@pensarai/design-system/ui/sidebar";
-import { Minus, Square, X } from "lucide-react";
 import {
   lazy,
   Suspense,
@@ -18,7 +17,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { createRoot } from "react-dom/client";
 import type { PentestInput } from "../pentest/contract";
 import { useDesktopAppearance } from "../settings/appearance";
 import type { SettingsTab } from "../settings/contract";
@@ -27,7 +25,7 @@ import { api } from "./bridge";
 import { SessionSidebarFrame } from "./SessionSidebar";
 import type { SessionWorkspaceHandle } from "./SessionWorkspace";
 import type { TerminalLaunch } from "./Terminal";
-import "./style.css";
+import { WindowControls } from "./WindowControls";
 
 const Skills = lazy(() => import("./Skills"));
 const SessionWorkspace = lazy(() => import("./SessionWorkspace"));
@@ -50,14 +48,30 @@ const pages = [
 ] as const;
 type Page = (typeof pages)[number];
 
-function App() {
+export default function App({
+  signInOnLaunch = false,
+}: {
+  signInOnLaunch?: boolean;
+}) {
   const [page, navigate] = useState<Page>("Operator");
   const [menuOpen, setMenuOpen] = useState(false);
   const [skills, showSkills] = useState<{ slug?: string }>();
   const [runLocation, setRunLocation] = useState<RunLocation>({});
   const [pentestInitial, setPentestInitial] = useState<Partial<PentestInput>>();
-  const [settings, setSettings] = useState<SettingsTab>();
-  const openSettings = (tab: SettingsTab = "Providers") => setSettings(tab);
+  const [settings, setSettings] = useState<{
+    tab: SettingsTab;
+    startSignIn?: boolean;
+  }>();
+  const openSettings = (tab: SettingsTab = "Providers") => setSettings({ tab });
+  const pendingSignIn = useRef(signInOnLaunch);
+  const openLaunchSettings = useCallback((hasProvider: boolean) => {
+    if (pendingSignIn.current) {
+      pendingSignIn.current = false;
+      setSettings({ tab: "Account", startSignIn: true });
+    } else if (!hasProvider) {
+      setSettings({ tab: "Providers" });
+    }
+  }, []);
   const sessions = useRef<SessionWorkspaceHandle>(null);
   const [tabBar, setTabBar] = useState<HTMLDivElement | null>(null);
   const [sidebar, setSidebar] = useState<HTMLDivElement | null>(null);
@@ -74,10 +88,10 @@ function App() {
       .workspace()
       .then((state) => {
         setWorkspace(state);
-        if (state.accepted && !state.hasProvider) setSettings("Providers");
+        if (state.accepted) openLaunchSettings(state.hasProvider);
       })
       .catch((e) => setError(String(e)));
-  }, []);
+  }, [openLaunchSettings]);
   useEffect(load, [load]);
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
@@ -119,38 +133,13 @@ function App() {
     <SidebarProvider className="desktop-sidebar-provider">
       <div className="shell">
         <div className="app-bar electrobun-webkit-app-region-drag">
-          {navigator.platform.includes("Mac") ? (
-            <div className="app-native-controls" aria-hidden="true" />
-          ) : (
-            <div className="app-window-controls electrobun-webkit-app-region-no-drag">
-              {(
-                [
-                  { action: "close", label: "Close window", Icon: X },
-                  { action: "minimize", label: "Minimize window", Icon: Minus },
-                  {
-                    action: "toggle-maximize",
-                    label: "Maximize or restore window",
-                    Icon: Square,
-                  },
-                ] as const
-              ).map(({ action, label, Icon }) => (
-                <Button
-                  key={action}
-                  size="sm"
-                  variant="ghost"
-                  aria-label={label}
-                  title={label}
-                  onClick={() =>
-                    void api
-                      .windowAction({ action })
-                      .catch((e) => setError(String(e)))
-                  }
-                >
-                  <Icon size={14} aria-hidden="true" />
-                </Button>
-              ))}
-            </div>
-          )}
+          <WindowControls
+            onAction={(action) =>
+              void api
+                .windowAction({ action })
+                .catch((e) => setError(String(e)))
+            }
+          />
           <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
             <DropdownMenuTrigger asChild>
               <Button
@@ -260,7 +249,7 @@ function App() {
                     try {
                       await api.accept();
                       setWorkspace({ ...workspace, accepted: true });
-                      if (!workspace.hasProvider) setSettings("Providers");
+                      openLaunchSettings(workspace.hasProvider);
                     } catch (e) {
                       setError(String(e));
                     }
@@ -371,7 +360,8 @@ function App() {
                 )}
                 {settings && (
                   <Settings
-                    initialTab={settings}
+                    initialTab={settings.tab}
+                    startSignIn={settings.startSignIn}
                     onClose={() => setSettings(undefined)}
                   />
                 )}
@@ -383,5 +373,3 @@ function App() {
     </SidebarProvider>
   );
 }
-const root = document.getElementById("root");
-if (root) createRoot(root).render(<App />);

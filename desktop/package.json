@@ -7,6 +7,7 @@
     "build": "bun run prepare:app && electrobun build",
     "prepare:app": "bun install --cwd runtime --frozen-lockfile && bun run bundle:cli && bun run themes && vite build",
     "check": "bun run themes && bun run check-types.ts",
+    "intro": "vite --open '/?intro=compare'",
     "themes": "bun run src/settings/build-themes.ts",
     "bundle:cli": "bun run --cwd .. generate:ascii && bun build ../src/cli.ts --target bun --entry-naming '[name].[ext]' --external '@opentui/core' --external '@opentui/core/*' --external electron --external chromium-bidi --external camoufox-js --external sharp --outdir .cache/cli"
   },
@@ -20,13 +21,15 @@
     "lucide-react": "1.70.0",
     "react": "19.2.7",
     "react-dom": "19.2.7",
-    "thinking-orbs": "0.3.2"
+    "thinking-orbs": "0.3.2",
+    "three": "0.182.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.5",
     "@types/bun": "1.3.14",
     "@types/node": "25.0.3",
     "@types/react-dom": "19.3.0",
+    "@types/three": "0.182.0",
     "tailwindcss": "4.3.5",
     "vite": "6.4.5"
   },
