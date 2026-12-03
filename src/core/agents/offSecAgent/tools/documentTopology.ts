@@ -243,18 +243,19 @@ function identify(
       String(e.record.name).toLowerCase() === name.toLowerCase(),
   );
   if (excluded) return { error: excludedError(`${kind} "${name}"`) };
-  if (!renameFrom && current) return { id: current.id, previous: current };
   if (candidate && kind !== "control") {
     const excludedOfKind = (loadTopology(ctx.session.rootPath).excluded ?? [])
       .filter((e) => e.kind === kind)
       .map((e) => e.record);
-    // A rename only answers for lookalikes it creates, not ones the record already had.
-    const original = renameFrom
-      ? known.get(renameFrom.toLowerCase())
-      : undefined;
+    // A write only answers for lookalikes it creates, not ones the record already had.
+    const original = known.get((renameFrom ?? name).toLowerCase());
     const already = new Set(
       original
-        ? likelyDuplicates(kind, original, excludedOfKind)
+        ? likelyDuplicates(
+            kind,
+            { ...original, distinctFrom: undefined },
+            excludedOfKind,
+          )
             .filter((m) => m.reason !== UNDISTINGUISHED_ACCOUNT)
             .map((m) => m.record.id)
         : [],
@@ -273,6 +274,7 @@ function identify(
         ),
       };
   }
+  if (!renameFrom && current) return { id: current.id, previous: current };
   if (!renameFrom) {
     // A new boundary or component that looks like one already documented —
     // often a parallel worker naming the same thing its own way.

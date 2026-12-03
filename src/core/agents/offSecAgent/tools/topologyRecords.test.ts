@@ -473,9 +473,13 @@ describe("asserted and excluded records", () => {
       ).not.toContain("PostgreSQL");
   });
 
-  it("still renames a record that already shared an endpoint with an excluded one it is distinct from", async () => {
+  it("still renames or updates a record that already shared an endpoint with an excluded one it is distinct from", async () => {
     const base = makeCtx();
     await baseline(base);
+    await run(documentComponent(base), {
+      ...db,
+      endpoints: ["db.internal:5432"],
+    });
     await run(documentComponent(base), {
       ...db,
       name: "Replica",
@@ -491,6 +495,39 @@ describe("asserted and excluded records", () => {
       endpoints: ["db.internal:5432"],
     });
     expect(res.success).toBe(true);
+    const edited = await run(documentComponent(next), {
+      ...db,
+      name: "Read Replica",
+      endpoints: ["db.internal:5432"],
+      tech: "Postgres 16",
+    });
+    expect(edited.success).toBe(true);
+  });
+
+  it("refuses an update that gives an existing component an excluded record's endpoint", async () => {
+    const base = makeCtx();
+    await baseline(base);
+    await run(documentComponent(base), {
+      ...db,
+      endpoints: ["db.internal:5432"],
+    });
+    await run(documentComponent(base), {
+      ...db,
+      name: "Analytics Store",
+      endpoints: ["analytics.internal:5432"],
+    });
+    mark(base, "Postgres", { status: "excluded" });
+    const next = update(base);
+    const result = await run(documentComponent(next), {
+      ...db,
+      name: "Analytics Store",
+      endpoints: ["db.internal:5432"],
+    });
+    expect(result.error).toBe("excluded");
+    const stored = loadTopology(next.session.rootPath).components.find(
+      (c) => c.name === "Analytics Store",
+    );
+    expect(stored?.endpoints).toEqual(["analytics.internal:5432"]);
   });
 
   it("refuses a rename that gives a boundary an excluded account's id", async () => {
