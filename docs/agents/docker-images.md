@@ -1,6 +1,6 @@
 # Docker images
 
-**When this applies:** changing a `Dockerfile`, `Dockerfile.*` or `*.Dockerfile`, a file one copies in, or `.grype.yaml` and the image scan. Indexed from the root [`AGENTS.md`](../../AGENTS.md), which still applies.
+**When this applies:** changing a `Dockerfile`, `Dockerfile.*` or `*.Dockerfile`, a file one copies in, code that downloads at runtime inside a sandbox, or `.grype.yaml` and the image scan. Indexed from the root [`AGENTS.md`](../../AGENTS.md), which still applies.
 
 ## Docker images — pinned bases and checked downloads
 
@@ -13,6 +13,7 @@ A tag such as `node:22-slim` or `latest` can be repointed, and an install script
 - **No `curl | bash`**: copy a tool from its digest-pinned official image (`COPY --from=oven/bun:<version>@sha256:…`), or download its release as above.
 - **npm packages come from a committed lockfile**: install with `npm ci` from a `package-lock.json` in this repository, never `npm install <pkg>`. Add that lockfile to `GATED_LOCKFILES` in `scripts/osv-gate.ts` so the vulnerable-dependency gate scans it; the check fails on a committed `package-lock.json` that is not listed there. Run `npx` and `bunx` as `npx --no-install` / `bunx --no-install`, so they only run what the lockfile installed. A global `bun install -g` names a literal exact version (`@pensar/apex@2.7.0`), under a `# renovate:` comment (see [Upgrades — Renovate](dependencies.md#upgrades--renovate)).
 - **System packages** (`apt-get`, `apk`) are not pinned by version; the pinned base image fixes the distribution release they come from. Upgrade the installed ones in the same layer as the install (`apt-get upgrade -y`, `apk upgrade --no-cache`), so security fixes published after the base image was built are in the image. [Image scanning](#image-scanning--grype) covers them.
+- **Code that downloads at runtime** (inside a running sandbox, such as the Docker install in `src/core/agents/specialized/benchmark/remote/daytona-wrapper.ts`) is outside this check, which reads Dockerfiles only: there is no Docker build to verify it. Pin the version in the URL and check the file with `sha256sum -c` before using it, never pipe a download to a shell, and list the pin in [Pins Renovate cannot update](dependencies.md#pins-renovate-cannot-update).
 
 ## Image scanning — Grype
 
