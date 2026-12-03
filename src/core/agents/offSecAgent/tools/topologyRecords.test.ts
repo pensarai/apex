@@ -530,6 +530,31 @@ describe("asserted and excluded records", () => {
     expect(stored?.endpoints).toEqual(["analytics.internal:5432"]);
   });
 
+  it("refuses update_record giving an existing component an excluded record's endpoint", async () => {
+    const base = makeCtx();
+    await baseline(base);
+    await run(documentComponent(base), {
+      ...db,
+      endpoints: ["db.internal:5432"],
+    });
+    await run(documentComponent(base), {
+      ...db,
+      name: "Analytics Store",
+      endpoints: ["analytics.internal:5432"],
+    });
+    mark(base, "Postgres", { status: "excluded" });
+    const next = update(base);
+    const change = (endpoints: string[]) =>
+      run(updateRecord(next), {
+        kind: "component",
+        name: "Analytics Store",
+        changes: { endpoints },
+        evidence,
+      });
+    expect((await change(["db.internal:5432"])).error).toBe("excluded");
+    expect((await change(["analytics.internal:6543"])).success).toBe(true);
+  });
+
   it("refuses a rename that gives a boundary an excluded account's id", async () => {
     const base = makeCtx();
     await baseline(base);
