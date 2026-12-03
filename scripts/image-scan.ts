@@ -11,6 +11,10 @@
  * scan also fails when the image has OS packages Grype checked none of, so the
  * verdict needs the run's SBOM, and `grype` on PATH with the scan's database.
  * Rules: docs/agents/docker-images.md.
+ *
+ * pensarai/console has its own image-scan.ts, different on purpose: apex
+ * scans the images a pull request changes, console each image digest a
+ * deploy ships.
  */
 import { spawnSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";

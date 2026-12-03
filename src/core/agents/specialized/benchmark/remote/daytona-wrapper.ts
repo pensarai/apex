@@ -117,8 +117,8 @@ interface BenchmarkResults {
 
 /**
  * Run benchmark for a single branch in its own dedicated sandbox.
- * Uses `pensar pentest` CLI directly instead of the benchmark runner script,
- * avoiding the need to clone Apex source or install its dependencies.
+ * Clones Apex into the sandbox and runs `scripts/run-benchmarks.ts --mode local`,
+ * which runs the pentest in-process.
  */
 async function runSingleBranchBenchmark(
   daytona: Daytona,
@@ -684,7 +684,7 @@ async function cloneRepo(
 
 /**
  * Download pentest results from sandbox.
- * The `pensar pentest` CLI writes session data to ~/.pensar/sessions/.
+ * The in-sandbox benchmark run writes session data to ~/.pensar/sessions/.
  * We find the most recent session directory and download it.
  */
 async function downloadResults(
