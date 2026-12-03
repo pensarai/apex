@@ -33,6 +33,9 @@ export type {
   BrowserScreenshotResult,
   BrowserStorageState,
   BrowserToolMode,
+  CreateFileResult,
+  ExecuteCommandResult,
+  ReadFileResult,
   ReportedError,
   SandboxExecuteOptions,
   SandboxExecutionResult,
@@ -153,6 +156,7 @@ export { StepTraceWriter } from "./trace";
 export {
   type AgentHooks,
   type AgentMode,
+  AgentModeSchema,
   ApexFindingObject,
   type CommandCancelHandle,
   type CreateAgentInput,

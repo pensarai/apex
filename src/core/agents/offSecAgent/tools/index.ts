@@ -37,7 +37,7 @@ export { cloneRepository } from "./cloneRepository";
 export { completeAuthentication } from "./completeAuthentication";
 export { crawlAuthenticated } from "./crawlAuthenticated";
 export { createAttackSurfaceReport } from "./createAttackSurfaceReport";
-export { createFile } from "./createFile";
+export { type CreateFileResult, createFile } from "./createFile";
 // Task decomposition tools
 export { createTask } from "./createTask";
 export { delegateAuth } from "./delegateAuth";
@@ -65,7 +65,7 @@ export {
   SEND_EMAIL_TOOL_NAME,
 } from "./email";
 export { endpointAssetFileName } from "./endpointAssetFileName";
-export { executeCommand } from "./executeCommand";
+export { type ExecuteCommandResult, executeCommand } from "./executeCommand";
 export { extractJsEndpoints } from "./extractJsEndpoints";
 export { getMemory } from "./getMemory";
 export { getPage } from "./getPage";
@@ -119,7 +119,7 @@ export { profileCodebase } from "./profileCodebase";
 export { provideComparisonResults } from "./provideComparisonResults";
 // Filesystem / search tools
 export { queryWhiteboxCatalog } from "./queryWhiteboxCatalog";
-export { readFile } from "./readFile";
+export { type ReadFileResult, readFile } from "./readFile";
 // Skill tools
 export { readSkill } from "./readSkill";
 // Terminal blocking-error tool — ends the run and surfaces a failure.
