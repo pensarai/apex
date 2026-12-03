@@ -41,3 +41,6 @@ jobs:
 
       - name: Dockerfile pins
         run: bun run check:dockerfile-pins
+
+      - name: Accepted image findings
+        run: bun run check:grype-config

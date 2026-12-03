@@ -1,0 +1,538 @@
+# Accepted findings for the image scan (.github/workflows/image-scan.yml).
+#
+# Each entry is scoped to a package and says why it is safe here, starting
+# with its category. Rules and when to use each: docs/agents/docker-images.md.
+# `bun run check:grype-config` enforces the format.
+#
+#   offensive-tool:  shipped in an image on purpose and run against targets,
+#                    never as a service. May accept a whole path.
+#   build-tool:      a dependency's native build binary that never handles
+#                    untrusted input. May accept a whole path.
+#   false-positive:  Grype matched the wrong package or version. One
+#                    vulnerability per entry.
+#   no-upstream-fix: no release we can install has the fix yet. One
+#                    vulnerability per entry; the reason says "fixed in
+#                    <package> <version>" and "arrives with <release>". Remove
+#                    the entry when that upgrade lands.
+#   release-age-wait: the fix is released but younger than our release-age wait
+#                    (7 days, 14 for a major). One vulnerability per entry; the
+#                    reason says "fixed in <package> <version>" and "clears the
+#                    wait on YYYY-MM-DD". The check fails after that date, so
+#                    remove the entry when the upgrade lands.
+ignore:
+  # ── Kali offensive tools ──
+  - package:
+      location: /usr/bin/gobuster
+    reason: "offensive-tool: Kali builds gobuster with the Go of its release and does not rebuild it for Go standard library fixes."
+
+  # ── npm 10.9.9, bundled with Node 22 (the offsec images and Kali) ──
+  - vulnerability: GHSA-3jxr-9vmj-r5cp
+    package:
+      name: brace-expansion
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 bundles brace-expansion 2.0.2; fixed in brace-expansion 2.1.2, arrives with Node 24 (npm 11)."
+  - vulnerability: GHSA-mh99-v99m-4gvg
+    package:
+      name: brace-expansion
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 bundles brace-expansion 2.0.2; fixed in brace-expansion 2.1.3, arrives with Node 24 (npm 11)."
+  - vulnerability: GHSA-rgw5-rvv9-x895
+    package:
+      name: brace-expansion
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 bundles brace-expansion 2.0.2; fixed in brace-expansion 2.1.4, arrives with Node 24 (npm 11)."
+  - vulnerability: GHSA-6j4f-fj2g-mc7p
+    package:
+      name: brace-expansion
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 bundles brace-expansion 2.0.2; fixed in brace-expansion 2.1.5, arrives with Node 24 (npm 11)."
+  - vulnerability: GHSA-qhr7-859c-m2p7
+    package:
+      name: brace-expansion
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 bundles brace-expansion 2.0.2; fixed in brace-expansion 2.1.6, arrives with Node 24 (npm 11)."
+  - vulnerability: GHSA-w4pp-8pjf-rmxw
+    package:
+      name: pacote
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 bundles pacote 19 and 20; fixed in pacote 21.5.1, arrives with Node 24 (npm 11)."
+  - vulnerability: GHSA-c2c7-rcm5-vvqj
+    package:
+      name: picomatch
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 bundles picomatch 4.0.3; fixed in picomatch 4.0.4, arrives with Node 24 (npm 11)."
+  - vulnerability: GHSA-mwp4-54f8-5fhr
+    package:
+      name: ip-address
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 bundles ip-address 10.1.0; fixed in ip-address 10.3.1, arrives with Node 24 (npm 11)."
+  - vulnerability: GHSA-52v5-jr5w-gjxr
+    package:
+      name: sigstore
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 bundles sigstore 3.1.0; fixed in sigstore 4.1.1, arrives with Node 24 (npm 11)."
+  - vulnerability: GHSA-ghv9-86vm-4v8m
+    package:
+      name: cross-spawn
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle cross-spawn 7.0.6; fixed in cross-spawn 7.1.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-25mm-r35j-6hgm
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-ph3c-p786-j4rp
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 7.5.24, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-3wwj-8j6r-q339
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-4pf9-5fpx-xmr6
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-6wwr-g865-f46r
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-72fp-85cc-g945
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-98v3-7xjr-fg83
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-9hmx-4f52-v64x
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-ffhw-4r4q-5cwv
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-gvrf-jx37-rjv5
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-hqgx-p3r3-2cfg
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-jmj2-9c5q-vw73
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-mhqm-9wj8-w7r4
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-mpg7-vg3p-wc3m
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-qv2w-fc3h-pm27
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-rgjp-p5j7-w36x
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-wpwg-r92p-fjjh
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-xm6h-2993-3ch9
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-7c32-79xj-j3jp
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.2, arrives with the first npm release that bundles it."
+
+  # ── Alpine npm 11.12.1 (benchmark) ──
+  - vulnerability: GHSA-8x88-c5mf-7j5w
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 7.5.18, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-23hp-3jrh-7fpw
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 7.5.19, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-r292-9mhp-454m
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 7.5.21, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-ph3c-p786-j4rp
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 7.5.24, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-3wwj-8j6r-q339
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 8.0.0, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-4pf9-5fpx-xmr6
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 8.0.0, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-9hmx-4f52-v64x
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 8.0.0, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-ffhw-4r4q-5cwv
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 8.0.0, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-gvrf-jx37-rjv5
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 8.0.0, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-hqgx-p3r3-2cfg
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 8.0.0, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-jmj2-9c5q-vw73
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 8.0.0, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-mhqm-9wj8-w7r4
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 8.0.0, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-mpg7-vg3p-wc3m
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 8.0.0, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-qv2w-fc3h-pm27
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 8.0.0, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-rgjp-p5j7-w36x
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 8.0.0, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-wpwg-r92p-fjjh
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 8.0.0, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-xm6h-2993-3ch9
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 8.0.0, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-7c32-79xj-j3jp
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 8.0.2, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-3jxr-9vmj-r5cp
+    package:
+      name: brace-expansion
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles brace-expansion 5.0.4; fixed in brace-expansion 5.0.7, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-mh99-v99m-4gvg
+    package:
+      name: brace-expansion
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles brace-expansion 5.0.4; fixed in brace-expansion 5.0.8, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-rgw5-rvv9-x895
+    package:
+      name: brace-expansion
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles brace-expansion 5.0.4; fixed in brace-expansion 5.0.9, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-6j4f-fj2g-mc7p
+    package:
+      name: brace-expansion
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles brace-expansion 5.0.4; fixed in brace-expansion 5.0.10, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-qhr7-859c-m2p7
+    package:
+      name: brace-expansion
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles brace-expansion 5.0.4; fixed in brace-expansion 5.0.11, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-w4pp-8pjf-rmxw
+    package:
+      name: pacote
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles pacote 21.5.0; fixed in pacote 21.5.1, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-c2c7-rcm5-vvqj
+    package:
+      name: picomatch
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles picomatch 4.0.3; fixed in picomatch 4.0.4, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-mwp4-54f8-5fhr
+    package:
+      name: ip-address
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles ip-address 10.1.0; fixed in ip-address 10.3.1, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-52v5-jr5w-gjxr
+    package:
+      name: sigstore
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles sigstore 4.1.0; fixed in sigstore 4.1.1, arrives with an Alpine npm package that bundles it."
+
+  # ── Docker binaries in docker:29.10.0-dind (benchmark) ──
+  - vulnerability: GO-2026-6603
+    package:
+      name: golang.org/x/net
+      location: /usr/local/bin/ctr
+    reason: "no-upstream-fix: docker:29.10.1-dind, the newest, ships ctr built with x/net 0.58.0; fixed in golang.org/x/net 0.60.0, arrives with the first docker:dind release that bundles it."
+  - vulnerability: GO-2026-6611
+    package:
+      name: golang.org/x/net
+      location: /usr/local/bin/ctr
+    reason: "no-upstream-fix: docker:29.10.1-dind, the newest, ships ctr built with x/net 0.58.0; fixed in golang.org/x/net 0.60.0, arrives with the first docker:dind release that bundles it."
+  - vulnerability: GO-2026-6612
+    package:
+      name: golang.org/x/net
+      location: /usr/local/bin/ctr
+    reason: "no-upstream-fix: docker:29.10.1-dind, the newest, ships ctr built with x/net 0.58.0; fixed in golang.org/x/net 0.60.0, arrives with the first docker:dind release that bundles it."
+  - vulnerability: GO-2026-6617
+    package:
+      name: golang.org/x/net
+      location: /usr/local/bin/ctr
+    reason: "no-upstream-fix: docker:29.10.1-dind, the newest, ships ctr built with x/net 0.58.0; fixed in golang.org/x/net 0.60.0, arrives with the first docker:dind release that bundles it."
+  - vulnerability: GO-2026-6865
+    package:
+      name: github.com/klauspost/compress
+      location: /usr/local/bin/ctr
+    reason: "no-upstream-fix: docker:29.10.1-dind, the newest, ships ctr built with klauspost/compress 1.20.0; fixed in klauspost/compress 1.20.2, arrives with the first docker:dind release that bundles it."
+  - vulnerability: GO-2026-6865
+    package:
+      name: github.com/klauspost/compress
+      location: /usr/local/libexec/docker/cli-plugins/docker-compose
+    reason: "no-upstream-fix: docker:29.10.1-dind, the newest, ships compose built with klauspost/compress 1.20.0; fixed in klauspost/compress 1.20.2, arrives with the first docker:dind release that bundles it."
+  - vulnerability: GHSA-hfg8-hc9c-6c3h
+    package:
+      name: github.com/moby/go-archive
+      location: /usr/local/libexec/docker/cli-plugins/docker-buildx
+    reason: "no-upstream-fix: docker:29.10.1-dind, the newest, ships buildx built with moby/go-archive 0.2.0; fixed in moby/go-archive 0.3.0, arrives with the first docker:dind release that bundles it."
+
+  # ── Kali packages behind Debian testing (scanned as debian:14) ──
+  - vulnerability: CVE-2026-107778
+    package:
+      location: /var/lib/dpkg/status
+      version: 1.22.1-3
+    reason: "no-upstream-fix: Kali rolling ships krb5 1.22.1-3; fixed in krb5 1.22.3-1, arrives with Kali rolling importing it from Debian testing."
+  - vulnerability: CVE-2026-112314
+    package:
+      location: /var/lib/dpkg/status
+      version: 1.22.1-3
+    reason: "no-upstream-fix: Kali rolling ships krb5 1.22.1-3; fixed in krb5 1.22.3-1, arrives with Kali rolling importing it from Debian testing."
+  - vulnerability: CVE-2026-112320
+    package:
+      location: /var/lib/dpkg/status
+      version: 1.22.1-3
+    reason: "no-upstream-fix: Kali rolling ships krb5 1.22.1-3; fixed in krb5 1.22.3-1, arrives with Kali rolling importing it from Debian testing."
+  - vulnerability: CVE-2026-112321
+    package:
+      location: /var/lib/dpkg/status
+      version: 1.22.1-3
+    reason: "no-upstream-fix: Kali rolling ships krb5 1.22.1-3; fixed in krb5 1.22.3-1, arrives with Kali rolling importing it from Debian testing."
+  - vulnerability: CVE-2026-112322
+    package:
+      location: /var/lib/dpkg/status
+      version: 1.22.1-3
+    reason: "no-upstream-fix: Kali rolling ships krb5 1.22.1-3; fixed in krb5 1.22.3-1, arrives with Kali rolling importing it from Debian testing."
+  - vulnerability: CVE-2026-112323
+    package:
+      location: /var/lib/dpkg/status
+      version: 1.22.1-3
+    reason: "no-upstream-fix: Kali rolling ships krb5 1.22.1-3; fixed in krb5 1.22.3-1, arrives with Kali rolling importing it from Debian testing."
+  - vulnerability: CVE-2026-119079
+    package:
+      location: /var/lib/dpkg/status
+      version: 1.22.1-3
+    reason: "no-upstream-fix: Kali rolling ships krb5 1.22.1-3; fixed in krb5 1.22.3-1, arrives with Kali rolling importing it from Debian testing."
+  - vulnerability: CVE-2026-129891
+    package:
+      name: libio-socket-ssl-perl
+      version: 2.099-1
+      type: deb
+    reason: "no-upstream-fix: Kali rolling ships libio-socket-ssl-perl 2.099-1; fixed in libio-socket-ssl-perl 2.099-2, arrives with Kali rolling importing it from Debian testing."
+  - vulnerability: CVE-2026-129892
+    package:
+      name: libio-socket-ssl-perl
+      version: 2.099-1
+      type: deb
+    reason: "no-upstream-fix: Kali rolling ships libio-socket-ssl-perl 2.099-1; fixed in libio-socket-ssl-perl 2.099-2, arrives with Kali rolling importing it from Debian testing."
+  - vulnerability: GHSA-q339-8rmv-2mhv
+    package:
+      name: erb
+      type: gem
+    reason: "no-upstream-fix: Kali ruby3.3 ships the erb 4.0.3 default gem; fixed in erb 4.0.3.1, arrives with a Kali ruby3.3 update."
+  - vulnerability: GHSA-vcgp-9326-pqcp
+    package:
+      name: net-imap
+      type: gem
+    reason: "no-upstream-fix: Kali ruby3.3 ships net-imap 0.4.19; fixed in net-imap 0.4.24, arrives with a Kali ruby3.3 update."
+
+  # ── @pensar/apex 2.7.0, installed globally in Kali ──
+  - vulnerability: GHSA-2x7j-588g-ccc2
+    package:
+      name: nodemailer
+      location: /usr/local/install/global/**
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs nodemailer 8.0.11; fixed in nodemailer 9.1.0, arrives with @pensar/apex 2.8.0."
+  - vulnerability: GHSA-p6gq-j5cr-w38f
+    package:
+      name: nodemailer
+      location: /usr/local/install/global/**
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs nodemailer 8.0.11; fixed in nodemailer 9.0.1, arrives with @pensar/apex 2.8.0."
+  - vulnerability: GHSA-v53p-9fqp-m79j
+    package:
+      name: nodemailer
+      location: /usr/local/install/global/**
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs nodemailer 8.0.11; fixed in nodemailer 10.0.6, arrives with @pensar/apex 2.8.0."
+  - vulnerability: GHSA-f88m-g3jw-g9cj
+    package:
+      name: sharp
+      location: /usr/local/install/global/**
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs sharp 0.34.5; fixed in sharp 0.35.0, arrives with @pensar/apex 2.8.0."
+  - vulnerability: GHSA-rgj7-g3m4-5g8c
+    package:
+      name: sharp
+      location: /usr/local/install/global/**
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs sharp 0.34.5; fixed in sharp 0.35.4, arrives with @pensar/apex 2.8.0."
+  - vulnerability: GHSA-wq5f-xc86-pv6w
+    package:
+      name: sharp
+      location: /usr/local/install/global/**
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs sharp 0.34.5; fixed in sharp 0.35.5, arrives with @pensar/apex 2.8.0."
+  - vulnerability: GHSA-mrhx-c7xc-m3w5
+    package:
+      name: zod
+      location: /usr/local/install/global/**
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs zod 3.25.76 through jimp; fixed in zod 4.6.6, arrives with @pensar/apex 2.8.0, which no longer pulls jimp."
+  - vulnerability: GHSA-37g9-w4hg-h9qr
+    package:
+      name: ws
+      location: /usr/local/install/global/**
+    reason: "no-upstream-fix: engine.io-client 6.6.8, the newest, requires ws ~8.21.0; fixed in ws 8.23.0, arrives with the first engine.io-client release that allows it."
+  - vulnerability: GHSA-25mm-r35j-6hgm
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "no-upstream-fix: @daytona/sdk requires tar ^7.5.22; fixed in tar 8.0.0, arrives with the first @daytona/sdk release that takes tar 8."
+  - vulnerability: GHSA-3wwj-8j6r-q339
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
+  - vulnerability: GHSA-4pf9-5fpx-xmr6
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
+  - vulnerability: GHSA-6wwr-g865-f46r
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
+  - vulnerability: GHSA-72fp-85cc-g945
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
+  - vulnerability: GHSA-98v3-7xjr-fg83
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
+  - vulnerability: GHSA-9hmx-4f52-v64x
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
+  - vulnerability: GHSA-ffhw-4r4q-5cwv
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
+  - vulnerability: GHSA-gvrf-jx37-rjv5
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
+  - vulnerability: GHSA-hqgx-p3r3-2cfg
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
+  - vulnerability: GHSA-jmj2-9c5q-vw73
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
+  - vulnerability: GHSA-mhqm-9wj8-w7r4
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
+  - vulnerability: GHSA-mpg7-vg3p-wc3m
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
+  - vulnerability: GHSA-qv2w-fc3h-pm27
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
+  - vulnerability: GHSA-rgjp-p5j7-w36x
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
+  - vulnerability: GHSA-wpwg-r92p-fjjh
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
+  - vulnerability: GHSA-xm6h-2993-3ch9
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.0, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."
+  - vulnerability: GHSA-7c32-79xj-j3jp
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk 0.222.0; fixed in tar 8.0.2, arrives with the @pensar/apex release that takes @daytona/sdk 2.7.0 or later."

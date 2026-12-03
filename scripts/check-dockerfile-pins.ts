@@ -28,7 +28,7 @@ interface Instruction {
 const DIGEST = /@sha256:[0-9a-f]{64}$/;
 const CHECKSUM = /(?:^|\s)--checksum=sha256:[0-9a-f]{64}(?:\s|$)/;
 const URL = /:\/\/|\bgit@/;
-const DOCKERFILE = /(^|\/)(Dockerfile(\.[^/]+)?|[^/]+\.Dockerfile)$/;
+export const DOCKERFILE = /(^|\/)(Dockerfile(\.[^/]+)?|[^/]+\.Dockerfile)$/;
 // A command word, not part of a path such as /usr/local/bin/bunx.
 const AUTO_INSTALL = /(?<![\w/.-])(npx|bunx)\b(?!\s+--no-install\b)/g;
 const NPM_INSTALL =

@@ -1,6 +1,6 @@
 # Docker images
 
-Applies when you change a `Dockerfile`, `Dockerfile.*` or `*.Dockerfile`, or a file one copies in. Indexed from the root [`AGENTS.md`](../../AGENTS.md), which still applies.
+Applies when you change a `Dockerfile`, `Dockerfile.*` or `*.Dockerfile`, a file one copies in, or `.grype.yaml` and the image scan. Indexed from the root [`AGENTS.md`](../../AGENTS.md), which still applies.
 
 ## Docker images — pinned bases and checked downloads
 
@@ -12,4 +12,18 @@ A tag such as `node:22-slim` or `latest` can be repointed, and an install script
 - **No heredocs**: any `<<` in a `RUN`, `COPY`, `ADD` or `ONBUILD` instruction fails, quoted or not, so the check never has to work out where a heredoc ends. Put a multi-line script in a committed file and `COPY` it in, or bind-mount it with `RUN --mount=type=bind,source=<path>,target=<path>`.
 - **No `curl | bash`**: copy a tool from its digest-pinned official image (`COPY --from=oven/bun:<version>@sha256:…`), or download its release as above.
 - **npm packages come from a committed lockfile**: install with `npm ci` from a `package-lock.json` in this repository, never `npm install <pkg>`. Add that lockfile to `GATED_LOCKFILES` in `scripts/osv-gate.ts` so the vulnerable-dependency gate scans it; the check fails on a committed `package-lock.json` that is not listed there. Run `npx` and `bunx` as `npx --no-install` / `bunx --no-install`, so they only run what the lockfile installed. A global `bun install -g` names a literal exact version (`@pensar/apex@2.7.0`), under a `# renovate:` comment (see [Upgrades — Renovate](../../AGENTS.md#upgrades--renovate)).
-- **System packages** (`apt-get`, `apk`) are not pinned by version; the pinned base image fixes the distribution release they come from.
+- **System packages** (`apt-get`, `apk`) are not pinned by version; the pinned base image fixes the distribution release they come from. Upgrade the installed ones in the same layer as the install (`apt-get upgrade -y`, `apk upgrade --no-cache`), so security fixes published after the base image was built are in the image. [Image scanning](#image-scanning--grype) covers them.
+
+## Image scanning — Grype
+
+The `Image scan` workflow (`.github/workflows/image-scan.yml`) builds every image a pull request changes, for `linux/amd64` with no build cache, and scans it with Grype, pinned by version and SHA-256. `IMAGES` in `scripts/image-scan.ts` lists each image's Dockerfile, build context and inputs (the Dockerfile and every file it copies in). A pull request that changes an image's inputs scans that image; one that changes `.grype.yaml`, `scripts/image-scan.ts` or the workflow scans every image. The `image-scan` job passes when every selected scan passed or none was needed. Each report is kept as the artifact `image-scan-<image>` for 14 days. Dockerfile misconfiguration is the job of `check:dockerfile-pins` above; Grype does not read Dockerfiles.
+
+- **It fails on a critical or high finding that has a fix.** Everything else is listed in the job summary. Run it locally with `grype docker:<image> -c .grype.yaml -o json --file r.json`, adding the image's `--distro`, then `IMAGE_NAME=<image> bun scripts/image-scan.ts verdict r.json`.
+- **A new image is an `IMAGES` entry.** `scripts/image-scan.test.ts` fails when a tracked Dockerfile has no entry, or when an entry's `inputs` miss a file its Dockerfile copies in. An image whose OS Grype does not map to its own data sets `distro` to the closest one it does (Kali rolling follows Debian testing: `debian:14`); without it, Grype checks none of the OS packages and the scan looks clean.
+- **Fix first**: upgrade the base image, tool or package, held to the same 7-day wait as other pins, or remove what the image does not need.
+- **An accepted finding is an `ignore` entry in `.grype.yaml`**, scoped to a `package` (`name`, or a `location` path) with `reason: '<category>: <why it is safe here>'`. Every image is scanned against the same file, so scope an entry tightly enough that it cannot accept the same vulnerability in another image: an OS package accepted by `location: /var/lib/dpkg/status` also names its `version`. Never add one just to get the scan green; it is reviewed like any other change. `bun run check:grype-config` (in the CI lint job) enforces the format. The categories:
+  - `offensive-tool`: a tool an image ships on purpose and runs against targets, never as a service. May accept a whole path.
+  - `build-tool`: a dependency's native build binary that never handles untrusted input. May accept a whole path.
+  - `false-positive`: Grype matched the wrong package or version. One `vulnerability` per entry.
+  - `no-upstream-fix`: no release we can install has the fix yet, such as the newest release of a tool or base image that still bundles the vulnerable library. One `vulnerability` per entry, never a path; the reason says `fixed in <package> <version>` and `arrives with <release>`. Remove the entry in the pull request that lands that upgrade.
+  - `release-age-wait`: the fix is released but younger than the 7-day release-age wait (14 days for a major), so it cannot be installed yet. One `vulnerability` per entry, never a path; the reason says `fixed in <package> <version>` and `clears the wait on YYYY-MM-DD`. Remove the entry in the pull request that lands the upgrade: after that date `check:grype-config` fails, so the entry cannot outlive the wait.
