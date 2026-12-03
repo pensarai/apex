@@ -493,6 +493,30 @@ describe("asserted and excluded records", () => {
     expect(res.success).toBe(true);
   });
 
+  it("refuses a rename that gives a boundary an excluded account's id", async () => {
+    const base = makeCtx();
+    await baseline(base);
+    const account = (name: string, description?: string) => ({
+      name,
+      kind: "cloud-account",
+      provider: "aws",
+      description,
+      evidence,
+    });
+    await run(
+      documentBoundary(base),
+      account("Acme account", "Account 111122223333"),
+    );
+    await run(documentBoundary(base), account("Beta tenant"));
+    mark(base, "Acme account", { status: "excluded" });
+    const next = update(base);
+    const result = await run(documentBoundary(next), {
+      ...account("Beta prod", "Account 111122223333"),
+      renameFrom: "Beta tenant",
+    });
+    expect(result.error).toBe("excluded");
+  });
+
   it("keeps assertedBy and asserted evidence on flows and threats documented again", async () => {
     const ctx = makeCtx();
     await baseline(ctx);

@@ -254,9 +254,9 @@ function identify(
       : undefined;
     const already = new Set(
       original
-        ? likelyDuplicates(kind, original, excludedOfKind).map(
-            (m) => m.record.id,
-          )
+        ? likelyDuplicates(kind, original, excludedOfKind)
+            .filter((m) => m.reason !== UNDISTINGUISHED_ACCOUNT)
+            .map((m) => m.record.id)
         : [],
     );
     const lookalike = likelyDuplicates(
@@ -1559,12 +1559,12 @@ Boundaries:
 ${topology.boundaries.map((b) => line(b, b.parent)).join("\n") || "- none"}
 Components:
 ${topology.components.map((c) => line(c, c.boundary)).join("\n") || "- none"}${
-    skip.length
-      ? `
+  skip.length
+    ? `
 Excluded (out of the map and out of testing; never document these, or anything that looks like them):
 ${skip.map((e) => `- ${e.record.name} (${e.record.kind}, excluded)`).join("\n")}`
-      : ""
-  }`;
+    : ""
+}`;
 }
 
 /**
