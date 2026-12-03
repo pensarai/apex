@@ -248,6 +248,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      attestations: read # reads the release assets' attestations for `gh attestation verify`
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -259,26 +260,49 @@ jobs:
           VERSION=$(node -p "require('./package.json').version")
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
-      - name: Download release assets and calculate SHA256
+      # The formula takes its sums from the release's checksums.txt, and only
+      # for assets that match it and carry an attestation from this workflow.
+      # Any failure ends the job before the tap is checked out.
+      - name: Download and verify release assets
         id: sha256
         env:
+          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.get_version.outputs.version }}
         run: |
-          BASE_URL="https://github.com/pensarai/apex/releases/download/v${VERSION}"
+          set -euo pipefail
+          repo=pensarai/apex
+          signer="pensarai/apex/.github/workflows/release.yml"
+          assets=(
+            pensar-darwin-arm64.tar.gz
+            pensar-darwin-x64.tar.gz
+            pensar-linux-x64.tar.gz
+            pensar-linux-arm64.tar.gz
+          )
+          dir="$RUNNER_TEMP/release-assets"
+          mkdir "$dir"
+          patterns=(--pattern checksums.txt)
+          for asset in "${assets[@]}"; do patterns+=(--pattern "$asset"); done
+          gh release download "v${VERSION}" --repo "$repo" --dir "$dir" "${patterns[@]}"
+          cd "$dir"
 
-          # Wait a moment for release assets to be available
-          sleep 10
-
-          # Download and calculate SHA256 for each platform
-          curl -sL "${BASE_URL}/pensar-darwin-arm64.tar.gz" -o darwin-arm64.tar.gz
-          curl -sL "${BASE_URL}/pensar-darwin-x64.tar.gz" -o darwin-x64.tar.gz
-          curl -sL "${BASE_URL}/pensar-linux-x64.tar.gz" -o linux-x64.tar.gz
-          curl -sL "${BASE_URL}/pensar-linux-arm64.tar.gz" -o linux-arm64.tar.gz
-
-          echo "darwin_arm64=$(sha256sum darwin-arm64.tar.gz | cut -d ' ' -f1)" >> $GITHUB_OUTPUT
-          echo "darwin_x64=$(sha256sum darwin-x64.tar.gz | cut -d ' ' -f1)" >> $GITHUB_OUTPUT
-          echo "linux_x64=$(sha256sum linux-x64.tar.gz | cut -d ' ' -f1)" >> $GITHUB_OUTPUT
-          echo "linux_arm64=$(sha256sum linux-arm64.tar.gz | cut -d ' ' -f1)" >> $GITHUB_OUTPUT
+          gh attestation verify checksums.txt --repo "$repo" --signer-workflow "$signer"
+          for asset in "${assets[@]}"; do
+            awk -v name="$asset" '$2 == name' checksums.txt > "$asset.sha256"
+            if [ "$(wc -l < "$asset.sha256")" -ne 1 ]; then
+              echo "::error::checksums.txt must have exactly one line for $asset"
+              exit 1
+            fi
+            sum=$(cut -d ' ' -f 1 "$asset.sha256")
+            if ! [[ "$sum" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::checksums.txt has no lowercase SHA-256 for $asset"
+              exit 1
+            fi
+            sha256sum --check --strict "$asset.sha256"
+            gh attestation verify "$asset" --repo "$repo" --signer-workflow "$signer"
+            key=${asset#pensar-}
+            key=${key%.tar.gz}
+            echo "${key//-/_}=${sum}" >> "$GITHUB_OUTPUT"
+          done
 
       # Keeps the tap token: the last step pushes the formula with it. This job
       # installs and runs nothing from either checkout.
