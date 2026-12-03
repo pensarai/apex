@@ -81,6 +81,96 @@ ignore:
       name: tar
       location: /usr/local/lib/node_modules/npm/**
     reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-ph3c-p786-j4rp
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 7.5.24, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-3wwj-8j6r-q339
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-4pf9-5fpx-xmr6
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-6wwr-g865-f46r
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-72fp-85cc-g945
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-98v3-7xjr-fg83
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-9hmx-4f52-v64x
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-ffhw-4r4q-5cwv
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-gvrf-jx37-rjv5
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-hqgx-p3r3-2cfg
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-jmj2-9c5q-vw73
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-mhqm-9wj8-w7r4
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-mpg7-vg3p-wc3m
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-qv2w-fc3h-pm27
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-rgjp-p5j7-w36x
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-wpwg-r92p-fjjh
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-xm6h-2993-3ch9
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-7c32-79xj-j3jp
+    package:
+      name: tar
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.2, arrives with the first npm release that bundles it."
 
   # ── Alpine npm 11.12.1 (benchmark) ──
   - vulnerability: GHSA-8x88-c5mf-7j5w
@@ -98,6 +188,81 @@ ignore:
       name: tar
       location: /usr/lib/node_modules/npm/**
     reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 7.5.21, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-ph3c-p786-j4rp
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 7.5.24, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-3wwj-8j6r-q339
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 8.0.0, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-4pf9-5fpx-xmr6
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 8.0.0, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-9hmx-4f52-v64x
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 8.0.0, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-ffhw-4r4q-5cwv
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 8.0.0, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-gvrf-jx37-rjv5
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 8.0.0, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-hqgx-p3r3-2cfg
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 8.0.0, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-jmj2-9c5q-vw73
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 8.0.0, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-mhqm-9wj8-w7r4
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 8.0.0, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-mpg7-vg3p-wc3m
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 8.0.0, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-qv2w-fc3h-pm27
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 8.0.0, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-rgjp-p5j7-w36x
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 8.0.0, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-wpwg-r92p-fjjh
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 8.0.0, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-xm6h-2993-3ch9
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 8.0.0, arrives with an Alpine npm package that bundles it."
+  - vulnerability: GHSA-7c32-79xj-j3jp
+    package:
+      name: tar
+      location: /usr/lib/node_modules/npm/**
+    reason: "no-upstream-fix: Alpine 3.24 npm 11.12.1 bundles tar 7.5.11; fixed in tar 8.0.2, arrives with an Alpine npm package that bundles it."
   - vulnerability: GHSA-3jxr-9vmj-r5cp
     package:
       name: brace-expansion
@@ -286,3 +451,88 @@ ignore:
       name: tar
       location: /usr/local/install/global/**
     reason: "no-upstream-fix: @daytona/sdk requires tar ^7.5.22; fixed in tar 8.0.0, arrives with the first @daytona/sdk release that takes tar 8."
+  - vulnerability: GHSA-3wwj-8j6r-q339
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+  - vulnerability: GHSA-4pf9-5fpx-xmr6
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+  - vulnerability: GHSA-6wwr-g865-f46r
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+  - vulnerability: GHSA-72fp-85cc-g945
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+  - vulnerability: GHSA-98v3-7xjr-fg83
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+  - vulnerability: GHSA-9hmx-4f52-v64x
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+  - vulnerability: GHSA-ffhw-4r4q-5cwv
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+  - vulnerability: GHSA-gvrf-jx37-rjv5
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+  - vulnerability: GHSA-hqgx-p3r3-2cfg
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+  - vulnerability: GHSA-jmj2-9c5q-vw73
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+  - vulnerability: GHSA-mhqm-9wj8-w7r4
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+  - vulnerability: GHSA-mpg7-vg3p-wc3m
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+  - vulnerability: GHSA-qv2w-fc3h-pm27
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+  - vulnerability: GHSA-rgjp-p5j7-w36x
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+  - vulnerability: GHSA-wpwg-r92p-fjjh
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+  - vulnerability: GHSA-xm6h-2993-3ch9
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.0, clears the wait on 2026-12-12."
+  - vulnerability: GHSA-7c32-79xj-j3jp
+    package:
+      name: tar
+      location: /usr/local/install/global/**
+    reason: "release-age-wait: @pensar/apex 2.7.0 installs tar 7.5.24 through @daytona/sdk; fixed in tar 8.0.2, clears the wait on 2026-12-12."
