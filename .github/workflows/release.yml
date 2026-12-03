@@ -271,7 +271,14 @@ jobs:
         run: |
           set -euo pipefail
           repo=pensarai/apex
-          signer="pensarai/apex/.github/workflows/release.yml"
+          # Pinning the source commit and ref rejects assets attested by a
+          # release run of another commit and uploaded to this release.
+          verify=(
+            --repo "$repo"
+            --signer-workflow pensarai/apex/.github/workflows/release.yml
+            --source-digest "$GITHUB_SHA"
+            --source-ref "$GITHUB_REF"
+          )
           assets=(
             pensar-darwin-arm64.tar.gz
             pensar-darwin-x64.tar.gz
@@ -285,7 +292,7 @@ jobs:
           gh release download "v${VERSION}" --repo "$repo" --dir "$dir" "${patterns[@]}"
           cd "$dir"
 
-          gh attestation verify checksums.txt --repo "$repo" --signer-workflow "$signer"
+          gh attestation verify checksums.txt "${verify[@]}"
           for asset in "${assets[@]}"; do
             awk -v name="$asset" '$2 == name' checksums.txt > "$asset.sha256"
             if [ "$(wc -l < "$asset.sha256")" -ne 1 ]; then
@@ -298,7 +305,7 @@ jobs:
               exit 1
             fi
             sha256sum --check --strict "$asset.sha256"
-            gh attestation verify "$asset" --repo "$repo" --signer-workflow "$signer"
+            gh attestation verify "$asset" "${verify[@]}"
             key=${asset#pensar-}
             key=${key%.tar.gz}
             echo "${key//-/_}=${sum}" >> "$GITHUB_OUTPUT"
