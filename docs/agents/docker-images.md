@@ -1,6 +1,6 @@
 # Docker images
 
-Applies when you change a `Dockerfile`, `Dockerfile.*` or `*.Dockerfile`, a file one copies in, or `.grype.yaml` and the image scan. Indexed from the root [`AGENTS.md`](../../AGENTS.md), which still applies.
+**When this applies:** changing a `Dockerfile`, `Dockerfile.*` or `*.Dockerfile`, a file one copies in, or `.grype.yaml` and the image scan. Indexed from the root [`AGENTS.md`](../../AGENTS.md), which still applies.
 
 ## Docker images — pinned bases and checked downloads
 
@@ -11,7 +11,7 @@ A tag such as `node:22-slim` or `latest` can be repointed, and an install script
 - **A download stage is used only through `RUN --mount=type=bind,from=<name>,target=<dir>`**, never `COPY --from` or `FROM`. The legacy (non-BuildKit) builder ignores `--checksum` but cannot run `RUN --mount`, so the build fails there instead of installing an unchecked file. BuildKit is the default in Docker Engine 23+, `docker compose` and Daytona; `ADD --checksum` needs Engine 25+.
 - **No heredocs**: any `<<` in a `RUN`, `COPY`, `ADD` or `ONBUILD` instruction fails, quoted or not, so the check never has to work out where a heredoc ends. Put a multi-line script in a committed file and `COPY` it in, or bind-mount it with `RUN --mount=type=bind,source=<path>,target=<path>`.
 - **No `curl | bash`**: copy a tool from its digest-pinned official image (`COPY --from=oven/bun:<version>@sha256:…`), or download its release as above.
-- **npm packages come from a committed lockfile**: install with `npm ci` from a `package-lock.json` in this repository, never `npm install <pkg>`. Add that lockfile to `GATED_LOCKFILES` in `scripts/osv-gate.ts` so the vulnerable-dependency gate scans it; the check fails on a committed `package-lock.json` that is not listed there. Run `npx` and `bunx` as `npx --no-install` / `bunx --no-install`, so they only run what the lockfile installed. A global `bun install -g` names a literal exact version (`@pensar/apex@2.7.0`), under a `# renovate:` comment (see [Upgrades — Renovate](../../AGENTS.md#upgrades--renovate)).
+- **npm packages come from a committed lockfile**: install with `npm ci` from a `package-lock.json` in this repository, never `npm install <pkg>`. Add that lockfile to `GATED_LOCKFILES` in `scripts/osv-gate.ts` so the vulnerable-dependency gate scans it; the check fails on a committed `package-lock.json` that is not listed there. Run `npx` and `bunx` as `npx --no-install` / `bunx --no-install`, so they only run what the lockfile installed. A global `bun install -g` names a literal exact version (`@pensar/apex@2.7.0`), under a `# renovate:` comment (see [Upgrades — Renovate](dependencies.md#upgrades--renovate)).
 - **System packages** (`apt-get`, `apk`) are not pinned by version; the pinned base image fixes the distribution release they come from. Upgrade the installed ones in the same layer as the install (`apt-get upgrade -y`, `apk upgrade --no-cache`), so security fixes published after the base image was built are in the image. [Image scanning](#image-scanning--grype) covers them.
 
 ## Image scanning — Grype
