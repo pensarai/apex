@@ -154,13 +154,26 @@ export function hasDistroData(query: string, run = runGrype): boolean {
 
 /** The CycloneDX SBOM Grype writes from the same run. */
 export interface CycloneDx {
-  components?: { purl?: string }[];
+  components?: {
+    purl?: string;
+    properties?: { name: string; value: string }[];
+  }[];
 }
 
-const OS_PACKAGE = /^pkg:(deb|rpm|apk|alpm)\//;
+const OS_PACKAGE_TYPES = new Set(["deb", "rpm", "apk", "alpm"]);
+
+type Component = NonNullable<CycloneDx["components"]>[number];
+
+// Syft writes an OS package with no purl when it finds no OS release, but
+// always records its type.
+const packageType = (c: Component) =>
+  c.properties?.find((p) => p.name === "syft:package:type")?.value ??
+  /^pkg:([^/]+)\//.exec(c.purl ?? "")?.[1];
 
 export const osPackageCount = (sbom: CycloneDx) =>
-  (sbom.components ?? []).filter((c) => OS_PACKAGE.test(c.purl ?? "")).length;
+  (sbom.components ?? []).filter((c) =>
+    OS_PACKAGE_TYPES.has(packageType(c) ?? ""),
+  ).length;
 
 /** Why Grype checked none of the image's OS packages, or null if it could. */
 export function osCoverageGap(

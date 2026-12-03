@@ -118,7 +118,8 @@ const report = (...matches: GrypeMatch[]) => ({
 
 // Grype 0.122.1 report and CycloneDX SBOM pairs, each from one scan, trimmed:
 // the Kali base with and without `--distro debian:14`, the benchmark's DinD
-// base (Alpine 3.24), openSUSE Tumbleweed, busybox and hello-world.
+// base (Alpine 3.24), openSUSE Tumbleweed, busybox, hello-world, and
+// debian:12-slim with its os-release files removed.
 const readFixture = (file: string) =>
   JSON.parse(
     readFileSync(join(__dirname, "fixtures/image-scan", file), "utf8"),
@@ -164,6 +165,15 @@ describe("the OS coverage check", () => {
     });
   });
 
+  it("fails Debian without an os-release, whose packages have no purl", () => {
+    const sbom = sbomOf("debian-no-os-release");
+    expect(sbom.components?.some((c) => c.purl)).toBe(false);
+    expect(verdictOf("debian-no-os-release")).toMatchObject({
+      passed: false,
+      osGap: "Grype could not identify the OS of this image (88 OS packages)",
+    });
+  });
+
   it("passes Kali with --distro debian:14", () => {
     expect(verdictOf("kali-debian-14").passed).toBe(true);
   });
@@ -182,7 +192,25 @@ describe("the OS coverage check", () => {
 });
 
 describe("osPackageCount", () => {
-  it("counts deb, rpm, apk and alpm purls only", () => {
+  const typed = (value: string, purl?: string) => ({
+    purl,
+    properties: [{ name: "syft:package:type", value }],
+  });
+
+  it("reads Syft's package type first, then the purl", () => {
+    expect(
+      osPackageCount({
+        components: [
+          typed("deb"),
+          typed("rpm", "pkg:rpm/opensuse/bash@5.2"),
+          typed("binary", "pkg:generic/busybox@1.38.0"),
+          typed("npm", "pkg:npm/left-pad@1.3.0"),
+        ],
+      }),
+    ).toBe(2);
+  });
+
+  it("counts deb, rpm, apk and alpm purls without a type", () => {
     expect(
       osPackageCount({
         components: [

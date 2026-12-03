@@ -3,7 +3,13 @@
   "specVersion": "1.7",
   "components": [
     {
-      "purl": "pkg:generic/busybox@1.38.0"
+      "purl": "pkg:generic/busybox@1.38.0",
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "binary"
+        }
+      ]
     }
   ]
 }
