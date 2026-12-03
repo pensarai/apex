@@ -1,0 +1,59 @@
+{
+  "distro": {
+    "name": "debian",
+    "version": "14"
+  },
+  "descriptor": {
+    "version": "0.122.1",
+    "db": {
+      "status": {
+        "built": "2026-12-03T06:27:31Z"
+      }
+    }
+  },
+  "matches": [
+    {
+      "vulnerability": {
+        "id": "CVE-2026-120667",
+        "namespace": "debian:distro:debian:14",
+        "severity": "High",
+        "fix": {
+          "state": "not-fixed",
+          "versions": []
+        }
+      },
+      "artifact": {
+        "name": "libssl3t64",
+        "version": "3.6.5-1",
+        "type": "deb",
+        "locations": [
+          {
+            "path": "/var/lib/dpkg/status"
+          }
+        ]
+      }
+    },
+    {
+      "vulnerability": {
+        "id": "CVE-2026-120667",
+        "namespace": "debian:distro:debian:14",
+        "severity": "High",
+        "fix": {
+          "state": "not-fixed",
+          "versions": []
+        }
+      },
+      "artifact": {
+        "name": "openssl-provider-legacy",
+        "version": "3.6.5-1",
+        "type": "deb",
+        "locations": [
+          {
+            "path": "/var/lib/dpkg/status"
+          }
+        ]
+      }
+    }
+  ],
+  "ignoredMatches": []
+}
