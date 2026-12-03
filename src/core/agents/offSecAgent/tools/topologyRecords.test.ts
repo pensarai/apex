@@ -473,6 +473,26 @@ describe("asserted and excluded records", () => {
       ).not.toContain("PostgreSQL");
   });
 
+  it("still renames a record that already shared an endpoint with an excluded one it is distinct from", async () => {
+    const base = makeCtx();
+    await baseline(base);
+    await run(documentComponent(base), {
+      ...db,
+      name: "Replica",
+      endpoints: ["db.internal:5432"],
+      distinctFrom: ["Postgres"],
+    });
+    mark(base, "Postgres", { status: "excluded" });
+    const next = update(base);
+    const res = await run(documentComponent(next), {
+      ...db,
+      name: "Read Replica",
+      renameFrom: "Replica",
+      endpoints: ["db.internal:5432"],
+    });
+    expect(res.success).toBe(true);
+  });
+
   it("keeps assertedBy and asserted evidence on flows and threats documented again", async () => {
     const ctx = makeCtx();
     await baseline(ctx);

@@ -245,13 +245,27 @@ function identify(
   if (excluded) return { error: excludedError(`${kind} "${name}"`) };
   if (!renameFrom && current) return { id: current.id, previous: current };
   if (candidate && kind !== "control") {
+    const excludedOfKind = (loadTopology(ctx.session.rootPath).excluded ?? [])
+      .filter((e) => e.kind === kind)
+      .map((e) => e.record);
+    // A rename only answers for lookalikes it creates, not ones the record already had.
+    const original = renameFrom
+      ? known.get(renameFrom.toLowerCase())
+      : undefined;
+    const already = new Set(
+      original
+        ? likelyDuplicates(kind, original, excludedOfKind).map(
+            (m) => m.record.id,
+          )
+        : [],
+    );
     const lookalike = likelyDuplicates(
       kind,
       { ...candidate, id: "", distinctFrom: undefined },
-      (loadTopology(ctx.session.rootPath).excluded ?? [])
-        .filter((e) => e.kind === kind)
-        .map((e) => e.record),
-    ).find((m) => m.reason !== UNDISTINGUISHED_ACCOUNT);
+      excludedOfKind,
+    ).find(
+      (m) => m.reason !== UNDISTINGUISHED_ACCOUNT && !already.has(m.record.id),
+    );
     if (lookalike)
       return {
         error: excludedError(
@@ -1545,12 +1559,12 @@ Boundaries:
 ${topology.boundaries.map((b) => line(b, b.parent)).join("\n") || "- none"}
 Components:
 ${topology.components.map((c) => line(c, c.boundary)).join("\n") || "- none"}${
-  skip.length
-    ? `
+    skip.length
+      ? `
 Excluded (out of the map and out of testing; never document these, or anything that looks like them):
 ${skip.map((e) => `- ${e.record.name} (${e.record.kind}, excluded)`).join("\n")}`
-    : ""
-}`;
+      : ""
+  }`;
 }
 
 /**
