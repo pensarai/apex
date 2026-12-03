@@ -7,6 +7,9 @@
  * `ADD --checksum` inside a `FROM scratch` download stage, and that stage is
  * used only through `RUN --mount`. The legacy builder ignores `--checksum`
  * but cannot run `RUN --mount`, so it fails instead of skipping the check.
+ *
+ * pensarai/console runs a copy of this file at the same path. Keep the two in
+ * sync: a change to either copy's logic goes into the other.
  */
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
@@ -56,7 +59,7 @@ export function parseDockerfile(text: string): Instruction[] {
     const continued = /\\\s*$/.test(raw);
     buf += `${continued ? raw.replace(/\\\s*$/, "") : raw} `;
     if (continued) continue;
-    const match = /^\s*(\w+)\s*(.*)$/s.exec(buf.trim());
+    const match = /^\s*(\w+)\s*([\s\S]*)$/.exec(buf.trim());
     if (match)
       out.push({
         line: start,
@@ -70,7 +73,7 @@ export function parseDockerfile(text: string): Instruction[] {
 
 /** An exec-form `RUN ["cmd", "arg"]` as space-separated words; shell form as is. */
 function execFormAsWords(args: string): string {
-  const exec = /^((?:--\S+\s+)*)(\[.*\])\s*$/s.exec(args);
+  const exec = /^((?:--\S+\s+)*)(\[[\s\S]*\])\s*$/.exec(args);
   if (!exec) return args;
   try {
     const words: unknown = JSON.parse(exec[2] ?? "");
