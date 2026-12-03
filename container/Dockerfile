@@ -46,9 +46,10 @@ ENV BUN_INSTALL="/usr/local"
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 RUN ln -s bun /usr/local/bin/bunx && bun --version
 
-# Install @pensar/apex globally
+# Install @pensar/apex globally. The install cache only duplicates the installed
+# packages, so it goes in the same layer.
 # renovate: datasource=npm depName=@pensar/apex
-RUN bun install -g @pensar/apex@2.7.0
+RUN bun install -g @pensar/apex@2.7.0 && rm -rf /usr/local/install/cache
 
 # Create non-root user for safety
 RUN groupadd -g ${GID} ${USER} || true \
