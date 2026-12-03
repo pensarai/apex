@@ -7,7 +7,9 @@
  *   IMAGE_NAME=<name> bun scripts/image-scan.ts verdict <grype.json>
  *
  * A finding fails the scan when it is critical or high and has a fix; Grype
- * has already moved findings accepted in .grype.yaml to `ignoredMatches`.
+ * has already moved findings accepted in .grype.yaml to `ignoredMatches`. The
+ * scan also fails when Grype's database has no data for the image's distro, so
+ * the verdict needs `grype` on PATH with the database the scan used.
  * Rules: docs/agents/docker-images.md.
  */
 import { spawnSync } from "node:child_process";
@@ -107,6 +109,46 @@ export interface GrypeReport {
     appliedIgnoreRules?: { reason?: string }[];
   })[];
   descriptor: { version: string; db?: { status?: { built?: string } } };
+  /** The OS release Grype read; an empty name means the image has none. */
+  distro?: { name: string; version: string };
+}
+
+/** Grype's `--distro` for the report's OS, or null when the image has none. */
+export function distroQuery(report: GrypeReport): string | null {
+  const { name, version } = report.distro ?? {};
+  if (!name) return null;
+  // Grype rejects a patch version; the matcher resolves major.minor too.
+  const release = version?.split(".").slice(0, 2).join(".");
+  return release ? `${name}:${release}` : name;
+}
+
+type RunGrype = (args: string[]) => { status: number | null; stderr: string };
+
+// The lookup must read the database the scan used.
+const runGrype: RunGrype = (args) => {
+  const res = spawnSync("grype", args, {
+    encoding: "utf8",
+    env: { ...process.env, GRYPE_DB_AUTO_UPDATE: "false" },
+  });
+  return { status: res.status, stderr: res.stderr || String(res.error ?? "") };
+};
+
+/** Whether Grype's database has advisories for the distro `query`. */
+export function hasDistroData(query: string, run = runGrype): boolean {
+  // A search needs a criterion besides --distro; this date predates every advisory.
+  const res = run([
+    "db",
+    "search",
+    "--distro",
+    query,
+    "--published-after",
+    "2000-01-01",
+    "--limit",
+    "1",
+  ]);
+  if (res.status === 0) return true;
+  if (res.stderr.includes("OS not present")) return false;
+  throw new Error(`grype db search --distro ${query} failed: ${res.stderr}`);
 }
 
 export interface Verdict {
@@ -116,11 +158,16 @@ export interface Verdict {
   accepted: number;
   /** Ignored by Grype's own default rules, such as kernel headers. */
   ignoredByDefault: number;
+  uncheckedDistro: string | null;
   grypeVersion: string;
   dbBuilt: string | null;
 }
 
-export function judge(report: GrypeReport): Verdict {
+/** `uncheckedDistro` is the distro query Grype has no data for, if any. */
+export function judge(
+  report: GrypeReport,
+  uncheckedDistro: string | null = null,
+): Verdict {
   const counts = Object.fromEntries(
     SEVERITIES.map((s) => [s, { total: 0, fixable: 0 }]),
   ) as Verdict["counts"];
@@ -138,17 +185,21 @@ export function judge(report: GrypeReport): Verdict {
     m.appliedIgnoreRules?.some((rule) => rule.reason),
   ).length;
   return {
-    passed: failing.length === 0,
+    passed: failing.length === 0 && uncheckedDistro === null,
     failing,
     counts,
     accepted,
     ignoredByDefault: (report.ignoredMatches?.length ?? 0) - accepted,
+    uncheckedDistro,
     grypeVersion: report.descriptor.version,
     dbBuilt: report.descriptor.db?.status?.built ?? null,
   };
 }
 
 const cell = (s: string) => s.replace(/[|\n]/g, " ");
+
+const noDistroData = (query: string) =>
+  `Grype has no vulnerability data for \`${query}\`, so it checked none of the image's OS packages.`;
 
 export function summary(image: string, verdict: Verdict): string {
   const lines = [
@@ -163,6 +214,11 @@ export function summary(image: string, verdict: Verdict): string {
         `| ${s} | ${verdict.counts[s].total} | ${verdict.counts[s].fixable} |`,
     ),
   ];
+  if (verdict.uncheckedDistro)
+    lines.push(
+      "",
+      `${noDistroData(verdict.uncheckedDistro)} Point Grype at a release it has data for with \`--distro\` (the image's \`distro\` in \`IMAGES\`), or use a base image it supports (docs/agents/docker-images.md).`,
+    );
   if (verdict.failing.length) {
     lines.push(
       "",
@@ -214,16 +270,24 @@ function main([command, ...args]: string[]) {
   }
   if (command === "verdict" && args.length === 1) {
     const image = process.env.IMAGE_NAME ?? "image";
+    const report = JSON.parse(
+      readFileSync(args[0] as string, "utf8"),
+    ) as GrypeReport;
+    const query = distroQuery(report);
     const verdict = judge(
-      JSON.parse(readFileSync(args[0] as string, "utf8")) as GrypeReport,
+      report,
+      query && !hasDistroData(query) ? query : null,
     );
     writeSummary(summary(image, verdict));
-    if (!verdict.passed) {
+    if (verdict.uncheckedDistro)
+      console.log(
+        `::error title=Image scan failed::${image}: ${noDistroData(verdict.uncheckedDistro)} See the job summary.`,
+      );
+    if (verdict.failing.length)
       console.log(
         `::error title=Image scan failed::${image}: ${verdict.failing.length} critical or high findings have a fix. See the job summary.`,
       );
-      process.exit(1);
-    }
+    if (!verdict.passed) process.exit(1);
     return;
   }
   throw new Error(

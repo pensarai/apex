@@ -5,7 +5,10 @@ import { describe, expect, it } from "vitest";
 import { DOCKERFILE, parseDockerfile } from "./check-dockerfile-pins";
 import {
   covers,
+  distroQuery,
   type GrypeMatch,
+  type GrypeReport,
+  hasDistroData,
   IMAGES,
   judge,
   POLICY_FILES,
@@ -110,10 +113,102 @@ const report = (...matches: GrypeMatch[]) => ({
   descriptor: { version: "0.122.1" },
 });
 
+// Trimmed Grype 0.122.1 reports: the Kali image with and without
+// `--distro debian:14`, and the Alpine benchmark image.
+const fixture = (name: string): GrypeReport =>
+  JSON.parse(
+    readFileSync(
+      join(__dirname, "fixtures/image-scan", `${name}.json`),
+      "utf8",
+    ),
+  );
+
+// What `grype db search --distro` answers against that database.
+const NOT_PRESENT =
+  "ERROR unable to get affected packages for vulnerability(publishedAfter=2000-01-01 00:00:00 +0000 UTC): OS not present";
+const grypeDb = (args: string[]) =>
+  ["debian:14", "alpine:3.24"].includes(
+    args[args.indexOf("--distro") + 1] ?? "",
+  )
+    ? { status: 0, stderr: "" }
+    : { status: 1, stderr: NOT_PRESENT };
+
+const verdictOf = (name: string) => {
+  const report = fixture(name);
+  const query = distroQuery(report);
+  return judge(report, query && !hasDistroData(query, grypeDb) ? query : null);
+};
+
+describe("the distro check", () => {
+  it("fails Kali without the override, which Grype reads as debian 2026.3", () => {
+    expect(verdictOf("kali-no-distro")).toMatchObject({
+      passed: false,
+      failing: [],
+      uncheckedDistro: "debian:2026.3",
+    });
+  });
+
+  it("passes Kali with --distro debian:14", () => {
+    expect(verdictOf("kali-debian-14").passed).toBe(true);
+  });
+
+  it("passes the Alpine benchmark image, which has no OS findings today", () => {
+    expect(JSON.stringify(fixture("benchmark-alpine"))).not.toContain(
+      ":distro:",
+    );
+    expect(verdictOf("benchmark-alpine").passed).toBe(true);
+  });
+});
+
+describe("distroQuery", () => {
+  it("asks for major.minor, since Grype rejects a patch version", () => {
+    expect(distroQuery(fixture("benchmark-alpine"))).toBe("alpine:3.24");
+    expect(distroQuery(fixture("kali-no-distro"))).toBe("debian:2026.3");
+    expect(distroQuery(fixture("kali-debian-14"))).toBe("debian:14");
+  });
+
+  it("asks for the name alone when there is no version", () => {
+    expect(
+      distroQuery({ ...report(), distro: { name: "debian", version: "" } }),
+    ).toBe("debian");
+  });
+
+  it("skips an image with no OS release", () => {
+    expect(
+      distroQuery({ ...report(), distro: { name: "", version: "" } }),
+    ).toBeNull();
+    expect(distroQuery(report())).toBeNull();
+  });
+});
+
+describe("hasDistroData", () => {
+  const run =
+    (status: number, stderr = "") =>
+    () => ({ status, stderr });
+
+  it("reads a successful search as data for the distro", () => {
+    expect(hasDistroData("debian:14", run(0))).toBe(true);
+  });
+
+  it("reads 'OS not present' as no data", () => {
+    expect(hasDistroData("debian:2026.3", run(1, NOT_PRESENT))).toBe(false);
+  });
+
+  it("throws on any other failure rather than guess", () => {
+    expect(() =>
+      hasDistroData(
+        "debian:14",
+        run(1, "database does not exist. Try 'grype db update'"),
+      ),
+    ).toThrow(/database does not exist/);
+  });
+});
+
 describe("judge", () => {
   it("fails on a critical or high finding that has a fix", () => {
     const verdict = judge(
       report(match("Critical", "fixed"), match("High", "fixed")),
+      null,
     );
     expect(verdict.passed).toBe(false);
     expect(verdict.failing).toHaveLength(2);
@@ -126,6 +221,7 @@ describe("judge", () => {
         match("High", "wont-fix"),
         match("Medium", "fixed"),
       ),
+      null,
     );
     expect(verdict.passed).toBe(true);
     expect(verdict.counts.Critical).toEqual({ total: 1, fixable: 0 });
@@ -133,10 +229,17 @@ describe("judge", () => {
   });
 
   it("does not count ignored findings against the image", () => {
-    expect(judge(report()).passed).toBe(true);
+    expect(judge(report(), null).passed).toBe(true);
   });
 
   it("counts .grype.yaml entries apart from Grype's default rules", () => {
-    expect(judge(report())).toMatchObject({ accepted: 1, ignoredByDefault: 1 });
+    expect(judge(report(), null)).toMatchObject({
+      accepted: 1,
+      ignoredByDefault: 1,
+    });
+  });
+
+  it("fails when Grype could not check the image's distro", () => {
+    expect(judge(report(), "debian:2026.3").passed).toBe(false);
   });
 });
