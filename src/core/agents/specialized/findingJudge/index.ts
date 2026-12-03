@@ -9,6 +9,10 @@
 import type { AIModel } from "../../../ai";
 import { createLogger } from "../../../logger/structured";
 import { scopedLogger } from "../../../util/lazyLogger";
+import {
+  type InheritedRuntime,
+  inheritRuntime,
+} from "../../offSecAgent/inheritRuntime";
 import type { ToolContext } from "../../offSecAgent/tools";
 import type {
   FindingJudgeAgentOutput,
@@ -39,23 +43,19 @@ export type FindingJudgeRuntimeContext = Pick<
   | "thinkingEffort"
   | "openAIReasoningEffort"
   | "reasoning"
-  | "languageModelMiddleware"
-  | "usageRecorder"
-  | "streamIdFactory"
-  | "toolExecutionContext"
-  | "toolProtocol"
-> & {
-  model: AIModel;
-  /**
-   * Subagent id used to tag the judge's own stream events. Callers that
-   * spawn the judge as a nested subagent must pass the same id they
-   * emitted in the `subagent-spawn` lifecycle event so the live UI and
-   * persisted logs line up. Defaults to `"finding-judge"`.
-   */
-  subagentId?: string;
-  /** Human-readable label for readable OTel span names. Defaults to "Finding Judge". */
-  subagentName?: string;
-};
+> &
+  Partial<InheritedRuntime> & {
+    model: AIModel;
+    /**
+     * Subagent id used to tag the judge's own stream events. Callers that
+     * spawn the judge as a nested subagent must pass the same id they
+     * emitted in the `subagent-spawn` lifecycle event so the live UI and
+     * persisted logs line up. Defaults to `"finding-judge"`.
+     */
+    subagentId?: string;
+    /** Human-readable label for readable OTel span names. Defaults to "Finding Judge". */
+    subagentName?: string;
+  };
 
 /**
  * Validate a vulnerability finding by running a bounded verifier agent.
@@ -81,18 +81,13 @@ export async function judgeFinding(
       subagentId: ctx.subagentId,
       subagentName: ctx.subagentName,
       sandbox: ctx.sandbox,
-      backends: ctx.backends,
+      ...inheritRuntime(ctx),
       callbacks: ctx.callbacks,
       target: input.target ?? ctx.target ?? ctx.session.targets[0],
       enableThinking: ctx.enableThinking,
       thinkingEffort: ctx.thinkingEffort,
       openAIReasoningEffort: ctx.openAIReasoningEffort,
       reasoning: ctx.reasoning,
-      languageModelMiddleware: ctx.languageModelMiddleware,
-      toolProtocol: ctx.toolProtocol,
-      usageRecorder: ctx.usageRecorder,
-      toolExecutionContext: ctx.toolExecutionContext,
-      streamIdFactory: ctx.streamIdFactory,
     });
 
     const result = await agent.consume();

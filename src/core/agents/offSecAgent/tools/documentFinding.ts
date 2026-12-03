@@ -25,6 +25,7 @@ import type {
   FindingJudgeInput,
   FindingJudgeResult,
 } from "../../specialized/findingJudge";
+import { inheritRuntime } from "../inheritRuntime";
 import type { Finding } from "../types";
 import {
   assertCommandActionAllowed,
@@ -658,13 +659,8 @@ async function runDocumentVulnerability(
           ...getModelSettings(ctx),
           abortSignal: ctx.abortSignal,
           sandbox: ctx.sandbox,
-          backends: ctx.backends,
+          ...inheritRuntime(ctx),
           callbacks: ctx.callbacks,
-          languageModelMiddleware: ctx.languageModelMiddleware,
-          toolProtocol: ctx.toolProtocol,
-          usageRecorder: ctx.usageRecorder,
-          toolExecutionContext: ctx.toolExecutionContext,
-          streamIdFactory: ctx.streamIdFactory,
         },
         parentBus: ctx.eventBus,
         subagentName: "Finding Judge",
