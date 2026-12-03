@@ -179,7 +179,6 @@ async function runSingleBranchBenchmark(
 
     // Install dependencies
     await installBun(sandbox, branch);
-    await installApex(sandbox, branch);
     await installDocker(sandbox, branch);
 
     // Clone benchmark repo (vulnerable apps)
@@ -417,16 +416,40 @@ export async function runBenchmarkInDaytona(
   return results;
 }
 
-/**
- * Install Bun runtime
- */
+// Bun for the linux/amd64 sandbox image, bumped by hand with the other Bun
+// pins: see "Pins Renovate cannot update" in docs/agents/dependencies.md. The
+// baseline build runs on CPUs without AVX2.
+const BUN_VERSION = "1.4.5";
+const BUN_DIR = "bun-linux-x64-baseline";
+const BUN_ZIP_SHA256 =
+  "dcb23a18a1c2fff12d57bcef696dbbb42eb67fde29f43816ecb595459a24c463";
+
+function bunInstallCommand(): string {
+  const zip = `${BUN_DIR}.zip`;
+  return [
+    'cd "$(mktemp -d)"',
+    `curl -fsSLo '${zip}' 'https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/${zip}'`,
+    `echo '${BUN_ZIP_SHA256}  ${zip}' | sha256sum -c -`,
+    `unzip -q '${zip}'`,
+    'mkdir -p "$HOME/.bun/bin"',
+    `install -m 755 '${BUN_DIR}/bun' "$HOME/.bun/bin/bun"`,
+    'ln -sf bun "$HOME/.bun/bin/bunx"',
+  ].join(" && ");
+}
+
 async function installBun(sandbox: Sandbox, branch?: string): Promise<void> {
   const prefix = branch ? `[${branch}] ` : "";
-  console.log(`${prefix}📦 Installing Bun...`);
+  console.log(`${prefix}📦 Installing Bun ${BUN_VERSION}...`);
 
-  await sandbox.process.executeCommand(
-    "curl -fsSL https://bun.sh/install | bash",
+  const installResult = await retryWithBackoff(
+    () => sandbox.process.executeCommand(bunInstallCommand()),
+    { branch, maxRetries: 2 },
   );
+  if (installResult.exitCode !== 0) {
+    throw new Error(
+      `Bun installation failed with exit code ${installResult.exitCode}: ${installResult.result?.trim()}`,
+    );
+  }
 
   // Add bun to PATH in bashrc
   await sandbox.process.executeCommand(
@@ -438,51 +461,16 @@ async function installBun(sandbox: Sandbox, branch?: string): Promise<void> {
     'export BUN_INSTALL="$HOME/.bun" && export PATH="$BUN_INSTALL/bin:$PATH" && bun --version',
   );
 
-  if (!verifyResult.result || verifyResult.exitCode !== 0) {
-    throw new Error("Bun installation verification failed");
-  }
-
-  console.log(`${prefix}✅ Bun installed: v${verifyResult.result.trim()}`);
-}
-
-/**
- * Install Apex using bun
- */
-async function installApex(sandbox: Sandbox, branch?: string): Promise<void> {
-  const prefix = branch ? `[${branch}] ` : "";
-  console.log(`${prefix}📦 Installing Apex globally via bun...`);
-
-  try {
-    // Install using bun (ensures bun PATH is working)
-    const installResult = await sandbox.process.executeCommand(
-      'export BUN_INSTALL="$HOME/.bun" && export PATH="$BUN_INSTALL/bin:$PATH" && bun install -g @pensar/apex@canary',
-    );
-
-    if (installResult.exitCode !== 0) {
-      throw new Error(
-        `Bun install failed with exit code ${installResult.exitCode}`,
-      );
-    }
-
-    // Verify installation
-    const verifyResult = await sandbox.process.executeCommand(
-      'export BUN_INSTALL="$HOME/.bun" && export PATH="$BUN_INSTALL/bin:$PATH" && which pensar',
-    );
-    const installedPath = verifyResult.result?.trim();
-
-    if (!installedPath) {
-      throw new Error(
-        "Apex installation verification failed - pensar command not found",
-      );
-    }
-
-    console.log(`${prefix}✅ Apex installed at: ${installedPath}`);
-  } catch (error) {
+  if (
+    verifyResult.exitCode !== 0 ||
+    verifyResult.result?.trim() !== BUN_VERSION
+  ) {
     throw new Error(
-      `Failed to install Apex: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error },
+      `Bun installation verification failed: ${verifyResult.result?.trim()}`,
     );
   }
+
+  console.log(`${prefix}✅ Bun installed: v${BUN_VERSION}`);
 }
 
 // Docker Engine for the sandbox image's Debian release (node:22.23.5 is
