@@ -37,7 +37,6 @@ const listMemoriesInputSchema = z.object({
     ),
 });
 
-type ListMemoriesInput = z.infer<typeof listMemoriesInputSchema>;
 type MemoryCursor = Pick<MemorySummary, "createdAt" | "category" | "id">;
 
 export type ListMemoriesResult = {

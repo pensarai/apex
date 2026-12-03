@@ -31,8 +31,6 @@ const addMemoryInputSchema = z.object({
     ),
 });
 
-type AddMemoryInput = z.infer<typeof addMemoryInputSchema>;
-
 export type AddMemoryResult = {
   success: boolean;
   error: string;
