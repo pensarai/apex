@@ -485,6 +485,51 @@ async function installApex(sandbox: Sandbox, branch?: string): Promise<void> {
   }
 }
 
+// Docker Engine for the sandbox image's Debian release (node:22.23.5 is
+// bookworm), bumped by hand: see "Pins Renovate cannot update" in
+// docs/agents/dependencies.md.
+const DOCKER_DEB_POOL =
+  "https://download.docker.com/linux/debian/dists/bookworm/pool/stable/amd64";
+const DOCKER_DEBS = [
+  {
+    file: "containerd.io_2.4.2-4~debian.12~bookworm_amd64.deb",
+    sha256: "e19a8b712be7c8f87843938a13dc3ae2c6691e5b04240684252a22671bd394a5",
+  },
+  {
+    file: "docker-ce-cli_29.10.0-1~debian.12~bookworm_amd64.deb",
+    sha256: "f77d8aba85291cb24f9f017bd036aca26cbdb6d169e5d1f335fe948899514079",
+  },
+  {
+    file: "docker-ce_29.10.0-1~debian.12~bookworm_amd64.deb",
+    sha256: "e9d67725a4f4234f73f3f8bf89eb46c3f306cf6ac1a001d4ffd0bc9ffe10f1f3",
+  },
+  {
+    file: "docker-buildx-plugin_0.39.1-1~debian.12~bookworm_amd64.deb",
+    sha256: "b49243d2b4ee56176c298c65a6766ce472a2186bc0c10ab9a5fb80e85f39b87c",
+  },
+  {
+    file: "docker-compose-plugin_5.8.0-1~debian.12~bookworm_amd64.deb",
+    sha256: "955ae4cb4632bd0f547279c68ca1da8b45f6c3952dd12ea65c10ef7920554e48",
+  },
+] as const;
+
+function dockerInstallCommand(): string {
+  const checksums = DOCKER_DEBS.map((d) => `${d.sha256}  ${d.file}\\n`).join(
+    "",
+  );
+  return [
+    'cd "$(mktemp -d)"',
+    ...DOCKER_DEBS.map(
+      (d) => `curl -fsSLo '${d.file}' '${DOCKER_DEB_POOL}/${d.file}'`,
+    ),
+    `printf '${checksums}' | sha256sum -c -`,
+    'sudo=""',
+    '{ [ "$(id -u)" -eq 0 ] || sudo=sudo; }',
+    "$sudo apt-get update",
+    "$sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y ./*.deb",
+  ].join(" && ");
+}
+
 /**
  * Install Docker in the Daytona sandbox.
  * Required for benchmark runner's --mode local which uses docker compose.
@@ -494,16 +539,14 @@ async function installDocker(sandbox: Sandbox, branch?: string): Promise<void> {
   console.log(`${prefix}🐳 Installing Docker...`);
 
   // Fix broken yarn repository that blocks apt-get update
-  // The Docker install script runs apt-get update which fails on the yarn repo
+  // The Docker install runs apt-get update, which fails on the yarn repo
   console.log(`${prefix}Fixing apt repositories...`);
   await sandbox.process.executeCommand(
     "(sudo rm -f /etc/apt/sources.list.d/yarn.list || rm -f /etc/apt/sources.list.d/yarn.list) 2>/dev/null || true",
   );
 
-  // Install Docker using official script
   const installResult = await retryWithBackoff(
-    () =>
-      sandbox.process.executeCommand("curl -fsSL https://get.docker.com | sh"),
+    () => sandbox.process.executeCommand(dockerInstallCommand()),
     { branch, maxRetries: 2 },
   );
 
@@ -521,7 +564,7 @@ async function installDocker(sandbox: Sandbox, branch?: string): Promise<void> {
       `${prefix}Docker installation failed with exit code ${installResult.exitCode}`,
     );
     throw new Error(
-      `Docker installation script failed with exit code ${installResult.exitCode}`,
+      `Docker installation failed with exit code ${installResult.exitCode}`,
     );
   }
 
