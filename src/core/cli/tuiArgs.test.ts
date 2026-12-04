@@ -5,6 +5,7 @@ import { getSavedModelForConfig } from "../providers/utils";
 import { resolveCliLogLevel } from "./logLevelArgs";
 import { resolveExplicitCliModel } from "./model";
 import { stripObfuscateFlags } from "./obfuscateArgs";
+import { getSavedReasoning } from "./reasoning";
 import { parseTuiArgs, resolveTuiModelConfig } from "./tuiArgs";
 
 it.each([
@@ -18,12 +19,16 @@ it.each([
     localModelUrl: "http://127.0.0.1:1234/v1",
     selectedModelId: `local:${modelId}`,
     modelSelectionVersion: 1 as const,
+    modelReasoning: { "openai/gpt-oss-120b": "high" as const },
   };
   const argv = buildResumeArgv("ses_fixture", modelId, false, ["--no-mcp"]);
   const options = parseTuiArgs(argv.slice(1));
   expect(options.restoredModelId).toBe("openrouter:openai/gpt-oss-120b");
   expect(options.mcp).toEqual({ disabled: true });
   const restored = resolveTuiModelConfig(options, config);
+  expect(getSavedReasoning(restored.selectedModelId ?? "", restored)).toBe(
+    "high",
+  );
   expect(getSavedModelForConfig(restored)?.provider).toBe("openrouter");
   expect(
     getProviderModel(restored.selectedModelId ?? "", buildAuthConfig(config))

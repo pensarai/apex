@@ -65,6 +65,25 @@ describe.each([
   },
 ])("$name root reasoning", ({ run }) => {
   it.each([
+    ["openai/gpt-oss-120b", "openrouter:openai/gpt-oss-120b"],
+    ["openrouter:openai/gpt-oss-120b", "openai/gpt-oss-120b"],
+  ])("restores reasoning from %s through equivalent identity %s", async (savedModel, model) => {
+    await run({ session: session(savedModel, "high"), model, eventBus: {} });
+    expect(mocks.inputs[0]).toMatchObject({ model, reasoning: "high" });
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it("keeps a matching local alias separate from saved OpenRouter reasoning", async () => {
+    const model = "local:openai/gpt-oss-120b";
+    await run({
+      session: session("openai/gpt-oss-120b", "high"),
+      model,
+      eventBus: {},
+    });
+    expect(mocks.inputs[0]?.reasoning).toBeUndefined();
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+  it.each([
     {
       name: "matching saved selection",
       overrides: {},

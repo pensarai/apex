@@ -1,4 +1,6 @@
 import {
+  getCanonicalModelId,
+  getModelInfo,
   getReasoningCapabilities,
   getReasoningChoices,
   type ReasoningEffort,
@@ -20,7 +22,17 @@ export function getSavedReasoning(
   >,
 ): ReasoningSetting | undefined {
   const cap = getReasoningCapabilities(model, config.customProviders);
-  const saved = config.modelReasoning?.[model];
+  let saved = config.modelReasoning?.[model];
+  if (saved === undefined) {
+    const canonical = getCanonicalModelId(model);
+    const alias =
+      canonical !== model
+        ? canonical
+        : getModelInfo(model).provider === "openrouter"
+          ? `openrouter:${model}`
+          : undefined;
+    if (alias) saved = config.modelReasoning?.[alias];
+  }
   if (saved !== undefined)
     return getReasoningChoices(cap).includes(saved) ? saved : "default";
   if (cap.control === "none") return undefined;
@@ -35,6 +47,18 @@ export function getSavedReasoning(
       "model",
     ) ?? "default"
   );
+}
+
+export function updateReasoningPreference(
+  model: string,
+  setting: ReasoningSetting,
+  previous: Record<string, ReasoningSetting> = {},
+): Record<string, ReasoningSetting> {
+  const canonical = getCanonicalModelId(model);
+  const preferences = { ...previous, [canonical]: setting };
+  if (getModelInfo(model).provider === "openrouter")
+    delete preferences[`openrouter:${canonical}`];
+  return preferences;
 }
 
 export function resolveCliReasoning(
