@@ -6,10 +6,25 @@ import {
 import {
   buildOpenRouterProviderOptions,
   buildOpenRouterStructuredProviderOptions,
+  getContextWindow,
 } from "../ai";
 import { getMaxOutputTokens } from "../models";
 import { buildModelReasoningOptions } from "../reasoning";
 import { buildAuthConfig, getProviderModel } from "../utils";
+
+vi.mock("../models/openrouter-compatibility", () => ({
+  OPENROUTER_COMPATIBILITY_MODELS: [
+    {
+      id: "fixture/previously-published",
+      name: "Previously published",
+      provider: "openrouter",
+      contextLength: 262_144,
+    },
+  ],
+  OPENROUTER_COMPATIBILITY_OUTPUT_TOKENS: {
+    "fixture/previously-published": 32_768,
+  },
+}));
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -27,7 +42,7 @@ it.each([
   }
 });
 
-it("keeps local selections and legacy local IDs on the local endpoint when names collide", async () => {
+it("restores legacy local selections and keeps explicit remote selections across local renames", async () => {
   const id = "openai/gpt-oss-120b";
   const config = {
     responsibleUseAccepted: true,
@@ -48,6 +63,15 @@ it("keeps local selections and legacy local IDs on the local endpoint when names
     getSavedModelForConfig({ ...config, selectedModelId: `openrouter:${id}` })
       ?.provider,
   ).toBe("openrouter");
+  const renamed = {
+    ...config,
+    localModelName: "renamed-local-model",
+    selectedModelId: `openrouter:${id}`,
+  };
+  expect(getSavedModelForConfig(renamed)?.id).toBe(`openrouter:${id}`);
+  expect(getAvailableModels(renamed)).toContainEqual(
+    expect.objectContaining({ id: `openrouter:${id}`, provider: "openrouter" }),
+  );
   const fetchMock = vi.fn(
     async (_input: RequestInfo | URL, _init?: RequestInit) =>
       Response.json({
@@ -66,7 +90,8 @@ it("keeps local selections and legacy local IDs on the local endpoint when names
   );
   vi.stubGlobal("fetch", fetchMock);
   const auth = buildAuthConfig(config);
-  for (const selected of [id, `local:${id}`]) {
+  for (const selected of [getSavedModelForConfig(config)?.id]) {
+    if (!selected) throw new Error("Expected the legacy local selection");
     await getProviderModel(selected, auth).doGenerate({
       prompt: [
         { role: "user", content: [{ type: "text", text: "private fixture" }] },
@@ -84,6 +109,52 @@ it("keeps local selections and legacy local IDs on the local endpoint when names
     "https://openrouter.ai/api/v1/chat/completions",
   );
   expect(JSON.parse(String(fetchMock.mock.lastCall?.[1]?.body)).model).toBe(id);
+});
+
+it("round-trips native cloud and local choices that share a model name", () => {
+  const config = {
+    responsibleUseAccepted: true,
+    localModelName: "gpt-4o",
+    localModelUrl: "http://127.0.0.1:1234/v1",
+    openAiAPIKey: "fixture-openai-key",
+    selectedModelId: "gpt-4o",
+  };
+  const cloud = getSavedModelForConfig(config);
+  expect(cloud).toMatchObject({ id: "gpt-4o", provider: "openai" });
+  expect(
+    getProviderModel(cloud?.id ?? "", buildAuthConfig(config)).provider,
+  ).toBe("openai.responses");
+  const local = getSavedModelForConfig({
+    ...config,
+    selectedModelId: "local:gpt-4o",
+  });
+  expect(local).toMatchObject({ id: "local:gpt-4o", provider: "local" });
+  expect(
+    getProviderModel(local?.id ?? "", buildAuthConfig(config)).provider,
+  ).toBe("openai.chat");
+});
+
+it.each([
+  "fixture/previously-published",
+  "openrouter:fixture/previously-published",
+])("restores %s with its limits while hiding it from discovery", (id) => {
+  const config = {
+    responsibleUseAccepted: true,
+    openRouterAPIKey: "fixture-router-key",
+    selectedModelId: id,
+  };
+  expect(
+    getAvailableModels(config).some((model) =>
+      model.id.includes("previously-published"),
+    ),
+  ).toBe(false);
+  const restored = getSavedModelForConfig(config);
+  expect(restored).toMatchObject({ id, provider: "openrouter" });
+  expect(getContextWindow(id)).toBe(262_144);
+  expect(getMaxOutputTokens(id)).toBe(32_768);
+  expect(getProviderModel(id, buildAuthConfig(config)).provider).toBe(
+    "openrouter",
+  );
 });
 
 it.each([
