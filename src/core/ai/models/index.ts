@@ -28,7 +28,7 @@ import { INFERENCE_MODELS } from "./inference";
 // Bedrock Mantle (OpenAI Responses API) — curated manually.
 import { MANTLE_MODELS } from "./mantle";
 import { OPENAI_MODELS } from "./openai";
-// OpenRouter — curated manually (SDK doesn't enumerate models).
+// OpenRouter's public catalog is synced separately from the SDK catalogs.
 import { OPENROUTER_MAX_OUTPUT_TOKENS, OPENROUTER_MODELS } from "./openrouter";
 import { PENSAR_MODELS } from "./pensar";
 

@@ -85,7 +85,19 @@ and [OpenRouter reasoning metadata](https://openrouter.ai/docs/guides/best-pract
 
 ## Maintenance
 
-After updating the model catalog, refresh the public OpenRouter metadata:
+Refresh OpenRouter models, output budgets and reasoning metadata together:
+
+```sh
+bun run generate:openrouter
+bunx biome format --write src/core/ai/models/openrouter.ts src/core/ai/models/openrouter-reasoning.json
+```
+
+The sync adds interactive text models with published prices and token limits.
+Batch-only routes and routers without fixed limits stay out of the agent picker.
+Existing reviewed limits and retired IDs remain intact for saved sessions.
+Use `--catalog-file <path>` to replay a downloaded catalog offline.
+
+To refresh reasoning metadata alone:
 
 ```sh
 bun run generate:reasoning
