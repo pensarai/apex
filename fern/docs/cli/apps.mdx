@@ -48,7 +48,7 @@ Lists apps in the selected workspace. Responses are paginated and returned as JS
 | `--offset <n>`   | Page offset (default 0)                      |
 | `--include-archived` | Include archived apps (hidden by default) |
 
-Every app carries an `archivedAt` timestamp, `null` when the app is live. To page through all apps, increment `--offset` by `--limit` until `hasMore` is `false`.
+Every app carries an `archivedAt` timestamp, `null` when it isn't archived. To page through all apps, increment `--offset` by `--limit` until `hasMore` is `false`.
 
 ### Get App Details
 

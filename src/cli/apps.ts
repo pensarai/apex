@@ -183,7 +183,7 @@ Domains:
 
 Archived apps:
   --include-archived           Include archived apps ("apps", "get", "search");
-                               each app carries archivedAt, null when live
+                               each app carries archivedAt, null when it isn't archived
 
 List pagination (for "apps" and "endpoints <appId>"):
   --limit <n>                  Page size (default 100, max 200)
