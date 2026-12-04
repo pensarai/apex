@@ -24,6 +24,7 @@ import type { SubagentSpawner } from "../harness/subagentSpawner";
 import type { StepTraceWriter } from "../harness/trace";
 import type {
   AgentHooks,
+  AgentMode,
   FindingPolicy,
   StreamIdFactory,
   SystemPentestScope,

@@ -409,7 +409,7 @@ async function runPentest() {
   const target = getArgRequired("--target");
   const cwd = getArg("--cwd");
   const mode = getArg("--mode");
-  const promptRaw = getArg("--prompt");
+  const promptRaw = getArg("--prompt") ?? getArg("-p");
   const threatModelRaw = getArg("--threat-model");
   const enableThinking = hasFlag("--extended-thinking");
   const taskDriven = hasFlag("--task-driven");
