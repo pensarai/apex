@@ -20,6 +20,7 @@ describe("pensar apps CLI", () => {
 
     expect(status).toBe(0);
     expect(stdout).toContain("pensar apps domains");
+    expect(stdout).toContain("--include-archived");
     expect(stdout).toContain("pensar apps domain-create <domain>");
     expect(stdout).toContain("--transport <transport>");
     expect(stdout).toContain("http, grpc, grpc_web, connect");
