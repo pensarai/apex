@@ -1,9 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 
-// Holders release in well under this; an older lock belongs to a crashed process.
+// Holders touch the lock every HEARTBEAT_MS, so one older than STALE_LOCK_MS belongs to a dead process.
+const HEARTBEAT_MS = 5_000;
 const STALE_LOCK_MS = 30_000;
-const ACQUIRE_TIMEOUT_MS = 20_000;
+const ACQUIRE_TIMEOUT_MS = 60_000;
 
 const heldLocks = new AsyncLocalStorage<ReadonlySet<string>>();
 
@@ -15,21 +17,47 @@ function errorCode(error: unknown): string | undefined {
   return (error as NodeJS.ErrnoException | undefined)?.code;
 }
 
-async function acquire(lockPath: string): Promise<void> {
+async function createExclusive(file: string, owner: string): Promise<boolean> {
+  try {
+    const handle = await fs.open(file, "wx", 0o600);
+    await handle.writeFile(owner);
+    await handle.close();
+    return true;
+  } catch (error) {
+    if (errorCode(error) === "EEXIST") return false;
+    throw error;
+  }
+}
+
+async function isStale(file: string): Promise<boolean> {
+  const stat = await fs.stat(file).catch(() => null);
+  return stat !== null && Date.now() - stat.mtimeMs > STALE_LOCK_MS;
+}
+
+/**
+ * Removes an abandoned lock. Waiters take a second lock first and re-check
+ * staleness under it, so two waiters can't both remove "the" stale lock and
+ * delete a fresh one in between.
+ */
+async function removeStaleLock(lockPath: string): Promise<void> {
+  const takeover = `${lockPath}.takeover`;
+  if (!(await createExclusive(takeover, randomUUID()))) {
+    if (await isStale(takeover)) await fs.rm(takeover, { force: true });
+    return;
+  }
+  try {
+    if (await isStale(lockPath)) await fs.rm(lockPath, { force: true });
+  } finally {
+    await fs.rm(takeover, { force: true });
+  }
+}
+
+async function acquire(lockPath: string, owner: string): Promise<void> {
   const deadline = Date.now() + ACQUIRE_TIMEOUT_MS;
   for (;;) {
-    try {
-      const handle = await fs.open(lockPath, "wx", 0o600);
-      await handle.writeFile(`${process.pid}\n`);
-      await handle.close();
-      return;
-    } catch (error) {
-      if (errorCode(error) !== "EEXIST") throw error;
-    }
-
-    const stat = await fs.stat(lockPath).catch(() => null);
-    if (stat && Date.now() - stat.mtimeMs > STALE_LOCK_MS) {
-      await fs.rm(lockPath, { force: true });
+    if (await createExclusive(lockPath, owner)) return;
+    if (await isStale(lockPath)) {
+      await removeStaleLock(lockPath);
       continue;
     }
     if (Date.now() > deadline) {
@@ -41,9 +69,14 @@ async function acquire(lockPath: string): Promise<void> {
   }
 }
 
+async function release(lockPath: string, owner: string): Promise<void> {
+  const current = await fs.readFile(lockPath, "utf8").catch(() => null);
+  if (current === owner) await fs.rm(lockPath, { force: true });
+}
+
 /**
- * Run `fn` while holding an exclusive lock file shared by every process.
- * Re-entrant within one async call chain, so a holder can call other locked helpers.
+ * Runs `fn` while holding an exclusive lock file shared by every pensar
+ * process. Re-entrant within one async call chain.
  */
 export async function withFileLock<T>(
   lockPath: string,
@@ -52,10 +85,17 @@ export async function withFileLock<T>(
   const held = heldLocks.getStore();
   if (held?.has(lockPath)) return fn();
 
-  await acquire(lockPath);
+  const owner = `${process.pid} ${randomUUID()}\n`;
+  await acquire(lockPath, owner);
+  const heartbeat = setInterval(() => {
+    const now = new Date();
+    fs.utimes(lockPath, now, now).catch(() => {});
+  }, HEARTBEAT_MS);
+  heartbeat.unref();
   try {
     return await heldLocks.run(new Set([...(held ?? []), lockPath]), fn);
   } finally {
-    await fs.rm(lockPath, { force: true });
+    clearInterval(heartbeat);
+    await release(lockPath, owner);
   }
 }

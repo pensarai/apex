@@ -1,6 +1,7 @@
 import {
   existsSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   utimesSync,
   writeFileSync,
@@ -64,5 +65,32 @@ describe("withFileLock", () => {
     await expect(withFileLock(lockPath, async () => "acquired")).resolves.toBe(
       "acquired",
     );
+  });
+
+  it("lets only one waiter take over a stale lock", async () => {
+    writeFileSync(lockPath, "12345\n");
+    const longAgo = new Date(Date.now() - 60_000);
+    utimesSync(lockPath, longAgo, longAgo);
+
+    let active = 0;
+    let maxActive = 0;
+    await Promise.all(
+      Array.from({ length: 8 }, () =>
+        withFileLock(lockPath, async () => {
+          active += 1;
+          maxActive = Math.max(maxActive, active);
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          active -= 1;
+        }),
+      ),
+    );
+    expect(maxActive).toBe(1);
+  });
+
+  it("leaves a lock it no longer owns in place", async () => {
+    await withFileLock(lockPath, async () => {
+      writeFileSync(lockPath, "another process\n");
+    });
+    expect(readFileSync(lockPath, "utf8")).toBe("another process\n");
   });
 });
