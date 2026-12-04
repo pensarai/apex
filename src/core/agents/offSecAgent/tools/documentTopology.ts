@@ -222,6 +222,46 @@ function save(
 }
 
 /**
+ * Refuses a boundary or component write that looks like an excluded record, whoever writes it.
+ * It only answers for lookalikes the write creates, not ones `original` (the record being updated or renamed) already had,
+ * and it ignores the writer's `distinctFrom`.
+ */
+function refuseExcludedLookalike(
+  ctx: ToolContext,
+  kind: "boundary" | "component",
+  name: string,
+  candidate: Record<string, unknown>,
+  original: TopologyRecord | undefined,
+): Record<string, unknown> | undefined {
+  const excludedOfKind = (loadTopology(ctx.session.rootPath).excluded ?? [])
+    .filter((e) => e.kind === kind)
+    .map((e) => e.record);
+  const already = new Set(
+    original
+      ? likelyDuplicates(
+          kind,
+          { ...original, distinctFrom: undefined },
+          excludedOfKind,
+        )
+          .filter((m) => m.reason !== UNDISTINGUISHED_ACCOUNT)
+          .map((m) => m.record.id)
+      : [],
+  );
+  const lookalike = likelyDuplicates(
+    kind,
+    { ...candidate, id: "", distinctFrom: undefined },
+    excludedOfKind,
+  ).find(
+    (m) => m.reason !== UNDISTINGUISHED_ACCOUNT && !already.has(m.record.id),
+  );
+  return lookalike
+    ? excludedError(
+        `${kind} "${lookalike.record.name}" (${lookalike.reason}), which "${name}" looks like`,
+      )
+    : undefined;
+}
+
+/**
  * The id a boundary, component, or control write takes: the record named
  * `renameFrom` (a rename keeps identity), else the record already holding
  * `name`, else a new id. Refuses a rename onto a name another record holds.
@@ -243,22 +283,17 @@ function identify(
       String(e.record.name).toLowerCase() === name.toLowerCase(),
   );
   if (excluded) return { error: excludedError(`${kind} "${name}"`) };
-  if (!renameFrom && current) return { id: current.id, previous: current };
-  if (!renameFrom && candidate && kind !== "control") {
-    const lookalike = likelyDuplicates(
+  if (candidate && kind !== "control") {
+    const refused = refuseExcludedLookalike(
+      ctx,
       kind,
-      { ...candidate, id: "" },
-      (loadTopology(ctx.session.rootPath).excluded ?? [])
-        .filter((e) => e.kind === kind)
-        .map((e) => e.record),
-    ).find((m) => m.reason !== UNDISTINGUISHED_ACCOUNT);
-    if (lookalike)
-      return {
-        error: excludedError(
-          `${kind} "${lookalike.record.name}" (${lookalike.reason}), which "${name}" looks like`,
-        ),
-      };
+      name,
+      candidate,
+      known.get((renameFrom ?? name).toLowerCase()),
+    );
+    if (refused) return { error: refused };
   }
+  if (!renameFrom && current) return { id: current.id, previous: current };
   if (!renameFrom) {
     // A new boundary or component that looks like one already documented —
     // often a parallel worker naming the same thing its own way.
@@ -962,6 +997,16 @@ Do not use it to restate a record in new words, and do not touch a record whose 
           ids.push(r.found.id);
         }
         resolved.controlIds = ids;
+      }
+      if (input.kind === "boundary" || input.kind === "component") {
+        const refused = refuseExcludedLookalike(
+          ctx,
+          input.kind,
+          input.name,
+          { ...record, ...changes, ...resolved },
+          record,
+        );
+        if (refused) return refused;
       }
       const prior = Array.isArray(record.evidence) ? record.evidence : [];
       const key =
