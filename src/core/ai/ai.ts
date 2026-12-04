@@ -551,7 +551,7 @@ export async function recordContextRestart(
 
 function getStreamIdleTimeoutMs(model: AIModel): number {
   // Pro cannot stream progress while reasoning; wait for its completed response.
-  return /^(?:openai\/)?gpt-5\.5-pro(?:-|$)/.test(model)
+  return /^(?:openrouter:)?(?:openai\/)?gpt-5\.5-pro(?:-|$)/.test(model)
     ? OPENAI_PRO_TIMEOUT_MS
     : STREAM_IDLE_TIMEOUT_MS;
 }
@@ -1669,7 +1669,7 @@ function isZaiPinnedModel(model: AIModel): boolean {
  * left alone: Z.AI caches implicitly and the directive is Anthropic-only.
  */
 function isAnthropicOpenRouterModel(model: AIModel): boolean {
-  return model.startsWith("anthropic/");
+  return /^(?:openrouter:)?~?anthropic\//.test(model);
 }
 
 const ANTHROPIC_OPENROUTER_CACHE: OpenRouterProviderOptions = {
@@ -1679,6 +1679,7 @@ const ANTHROPIC_OPENROUTER_CACHE: OpenRouterProviderOptions = {
 export function buildOpenRouterProviderOptions(
   model: AIModel,
 ): OpenRouterProviderOptions | undefined {
+  model = model.replace(/^openrouter:/, "");
   if (isAnthropicOpenRouterModel(model)) return ANTHROPIC_OPENROUTER_CACHE;
   if (!isZaiPinnedModel(model)) return undefined;
   return {
@@ -1700,6 +1701,7 @@ export function buildOpenRouterProviderOptions(
 export function buildOpenRouterStructuredProviderOptions(
   model: AIModel,
 ): OpenRouterProviderOptions | undefined {
+  model = model.replace(/^openrouter:/, "");
   if (isAnthropicOpenRouterModel(model)) return ANTHROPIC_OPENROUTER_CACHE;
   if (!isZaiPinnedModel(model)) return undefined;
   return {

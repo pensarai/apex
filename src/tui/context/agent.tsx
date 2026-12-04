@@ -15,7 +15,10 @@ import {
   type ReasoningSetting,
   validateReasoningSetting,
 } from "../../core/ai";
-import { getSavedReasoning } from "../../core/cli/reasoning";
+import {
+  getSavedReasoning,
+  updateReasoningPreference,
+} from "../../core/cli/reasoning";
 import { writeErrorLog } from "../../core/logger";
 import {
   getDefaultModelForConfig,
@@ -88,10 +91,11 @@ export function AgentProvider({ children }: AgentProviderProps) {
       );
       appConfig
         .update({
-          modelReasoning: {
-            ...appConfig.data.modelReasoning,
-            [modelId]: setting,
-          },
+          modelReasoning: updateReasoningPreference(
+            modelId,
+            setting,
+            appConfig.data.modelReasoning,
+          ),
         })
         .catch((err) => writeErrorLog(err, "AGENT_CONTEXT"));
     },
@@ -124,9 +128,11 @@ export function AgentProvider({ children }: AgentProviderProps) {
 
         const configUpdate: {
           selectedModelId: string;
+          modelSelectionVersion: 1;
           recentModelIds: string[];
         } = {
           selectedModelId: newModel.id,
+          modelSelectionVersion: 1,
           recentModelIds: nextRecentModelIds,
         };
         updateConfig(configUpdate).catch((err) => {

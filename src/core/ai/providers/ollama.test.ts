@@ -64,7 +64,7 @@ describe("auto-discovered Ollama inference", () => {
         localModelName: upstreamId,
         localModelUrl: "http://localhost:1234/v1",
       }).map((model) => model.id),
-    ).toEqual([upstreamId, id]);
+    ).toEqual([`local:${upstreamId}`, id]);
     expect(getModelInfo(id).provider).toBe("ollama");
     expect(getContextWindow(id, undefined, undefined, ollama)).toBe(32_768);
     expect(getMaxOutputTokens(id, undefined, undefined, ollama)).toBe(4_096);

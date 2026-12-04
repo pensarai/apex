@@ -218,6 +218,7 @@ async function resolveCliModel(): Promise<AIModel> {
   const pensarConfig = await appConfig.get();
   const explicit = resolveExplicitCliModel({
     model: getArg("--model"),
+    localModelName: pensarConfig.localModelName,
     provider: getArg("--model-provider"),
     customProviders: pensarConfig.customProviders,
     hoonifyModels: pensarConfig.hoonifyModels,
@@ -345,7 +346,7 @@ Global options:
   --effort <level>       Reasoning effort or default (headless commands)
   --extended-thinking   Enable thinking (headless commands)
   --no-extended-thinking Disable thinking where supported (headless commands)
-  --model-provider <id>  Hoonify or custom provider for --model (headless commands)
+  --model-provider <id>  OpenRouter, Hoonify, Ollama or custom provider (headless)
   -h, --help         Show this help message
   -v, --version      Show version number
   --log-level <lvl>  Diagnostic log level: debug|info|warn|error|silent

@@ -259,11 +259,12 @@ export function getProviderModel(
     }
 
     case "openrouter": {
+      const modelId = model.replace(/^openrouter:/, "");
       const openrouter = createOpenRouter({
         apiKey: openRouterAPIKey,
-        fetch: model === "openai/gpt-5.5-pro" ? fetchOpenAIPro : undefined,
+        fetch: modelId === "openai/gpt-5.5-pro" ? fetchOpenAIPro : undefined,
       });
-      providerModel = openrouter(model);
+      providerModel = openrouter(modelId);
       break;
     }
 
@@ -469,12 +470,14 @@ export function getProviderModel(
       break;
     }
 
-    case "local":
+    case "local": {
+      const localModelId = model.replace(/^local:/, "");
       providerModel = createOpenAI({
         baseURL: localBaseURL,
         apiKey: "",
-      }).chat(model);
+      }).chat(localModelId);
       break;
+    }
 
     default: {
       const anthropic = createAnthropic({
