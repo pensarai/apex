@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -151,6 +152,28 @@ describe("credential storage", () => {
       ),
     ).toBe(true);
   });
+
+  it.skipIf(process.getuid?.() === 0)(
+    "reads settings and keyring secrets from a read-only config directory",
+    async () => {
+      const config = await loadConfig("auto");
+      await config.init();
+      await config.update({
+        accessToken: "access_1",
+        defaultHeaders: { "X-Team": "red" },
+      });
+      chmodSync(path.join(homeDirectory, ".pensar"), 0o500);
+
+      try {
+        const loaded = await config.get();
+
+        expect(loaded.defaultHeaders).toMatchObject({ "X-Team": "red" });
+        expect(loaded.accessToken).toBe("access_1");
+      } finally {
+        chmodSync(path.join(homeDirectory, ".pensar"), 0o700);
+      }
+    },
+  );
 
   it("removes keyring entries on logout", async () => {
     const config = await loadConfig("auto");

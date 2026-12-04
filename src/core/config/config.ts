@@ -132,6 +132,8 @@ async function readConfigFile(file: string): Promise<Partial<Config> | null> {
     });
 }
 
+const READ_ONLY_ERRORS = new Set(["EROFS", "EACCES", "EPERM"]);
+
 function hasFileSecrets(stored: Partial<Config>): boolean {
   return SECRET_FIELDS.some((field) => field in stored);
 }
@@ -160,22 +162,33 @@ async function readWithKeyringSecrets(
 ): Promise<Partial<Config>> {
   const keyring = await credentialKeyring();
   if (!keyring) return read();
-  return withConfigLock(async () => {
-    const stored = await read();
-    if (hasFileSecrets(stored)) {
-      const { file } = configPaths();
-      const current = await readConfigFile(file);
-      if (current && hasFileSecrets(current)) {
-        moveSecretsToKeyring(current, keyring);
-        await writeConfigFile(file, current);
-      }
-    }
+  const overlay = (stored: Partial<Config>) => {
     const merged = { ...stored };
     for (const field of SECRET_FIELDS) {
       merged[field] = keyring.get(field);
     }
     return merged;
-  });
+  };
+  try {
+    return await withConfigLock(async () => {
+      const stored = await read();
+      if (hasFileSecrets(stored)) {
+        const { file } = configPaths();
+        const current = await readConfigFile(file);
+        if (current && hasFileSecrets(current)) {
+          moveSecretsToKeyring(current, keyring);
+          await writeConfigFile(file, current);
+        }
+      }
+      return overlay(stored);
+    });
+  } catch (error) {
+    // A read-only config directory can't hold the lock, and nothing can write to it either.
+    if (!READ_ONLY_ERRORS.has((error as NodeJS.ErrnoException).code ?? "")) {
+      throw error;
+    }
+    return overlay(await read());
+  }
 }
 
 /** Where Pensar Console credentials are stored, for status output. */
