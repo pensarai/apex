@@ -663,6 +663,7 @@ export function splitResumeTail(
   const isUserRequest = (message: ModelMessage) =>
     message.role === "user" &&
     message.providerOptions?.apex?.backgroundNotification !== true &&
+    message.providerOptions?.apex?.toolDiagnostic !== true &&
     message.providerOptions?.apex?.goalContinuation !== true;
   if (split.pinned.some(isUserRequest)) return split;
   const latestUserIndex = split.head.findLastIndex(isUserRequest);
