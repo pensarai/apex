@@ -88,11 +88,14 @@ Update options:
                             out-of-scope, risk-accepted
   --duplicate-of <issueId>  The issue this one duplicates (UUID or label);
                             required with --disposition duplicate
+  --application <id>        Link the issue to an application (UUID); it must be
+                            live in the workspace and accessible to you
   --false-positive          Flag as false positive
   --fp-reason <reason>      Reason for false positive flag
 
 Bulk-update options:
-  --status <status>         Status for every issue (required)
+  --status <status>         Status for every issue (required unless --application)
+  --application <id>        Link every issue to an application (UUID)
   --closed-reason <reason>  Reason for closing, shared by every issue
   --closed-comments <text>  Comments, shared by every issue
   --disposition <value>     Close verdict for every issue (as for update)
@@ -143,7 +146,7 @@ Create and update:
   --start-line <n>
   --end-line <n>
   --branch <branch>
-  --application-id <uuid>
+  --application-id <uuid>     Same as --application
   --poc-file <file.json>      {"fileName": "...", "contents": "..."}
   --evidence-file <file.json> The evidence steps envelope
   --pr-title <title>
@@ -230,6 +233,7 @@ const UPDATE_OPTIONS = {
   "duplicate-of": { type: "string" },
   "false-positive": { type: "boolean" },
   "fp-reason": { type: "string" },
+  application: { type: "string" },
   ...STAFF_OPTIONS,
 } as const;
 
@@ -264,6 +268,15 @@ async function update(args: string[]): Promise<void> {
     );
     return markCommandFailed();
   }
+  const application = values.application ?? values["application-id"];
+  if (
+    values.application !== undefined &&
+    values["application-id"] !== undefined &&
+    values.application !== values["application-id"]
+  ) {
+    console.error("Error: give --application or --application-id, not both");
+    return markCommandFailed();
+  }
   const result = await updateIssue(issueId, {
     status: values.status as IssueStatus | undefined,
     closedReason: values["closed-reason"],
@@ -275,6 +288,7 @@ async function update(args: string[]): Promise<void> {
     name: values.name,
     description: values.description,
     ...(await staffFields(values)),
+    application,
   });
   console.log(JSON.stringify(result, null, 2));
 }
@@ -303,6 +317,7 @@ async function bulkUpdate(args: string[]): Promise<void> {
     args,
     options: {
       status: { type: "string" },
+      application: { type: "string" },
       "closed-reason": { type: "string" },
       "closed-comments": { type: "string" },
       disposition: { type: "string" },
@@ -320,9 +335,14 @@ async function bulkUpdate(args: string[]): Promise<void> {
       file === "-" ? await text(process.stdin) : await readFile(file, "utf8");
     ids.push(...lines.split(/\r?\n/));
   }
+  if (values.status === undefined && values.application === undefined) {
+    console.error("Error: give --status or --application");
+    return markCommandFailed();
+  }
   const result = await bulkUpdateIssues({
     issueIds: [...new Set(ids.map((id) => id.trim()).filter(Boolean))],
-    status: values.status as IssueStatus,
+    status: values.status as IssueStatus | undefined,
+    application: values.application,
     closedDisposition: values.disposition as ClosedDisposition | undefined,
     duplicateOf: values["duplicate-of"],
     closedReason: values["closed-reason"],

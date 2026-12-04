@@ -112,6 +112,7 @@ pensar issues update <issueId> [options]
 | `--closed-comments <text>` | Additional comments when closing                                                                                  |
 | `--false-positive`         | Flag the issue as a false positive                                                                                |
 | `--fp-reason <reason>`     | Reason for the false positive flag                                                                                |
+| `--application <id>`       | Link the issue to an application, by UUID                                                                         |
 
 `--disposition` records _why_ an issue is closed as a structured value, so it can
 be filtered and counted. Without it a close reads as a plain resolution whatever
@@ -121,6 +122,12 @@ A `duplicate` close links to the original issue, which must be in the same
 workspace, must not be the issue itself, and must not itself be closed as a
 duplicate. Issue responses carry the link as `duplicateOf`, the original's UUID
 (`null` otherwise).
+
+`--application` links the issue to an application without an endpoint, which is how
+issues are linked in workspaces that use the topology view. The application must be
+live in the workspace and accessible to you; if it is archived, outside the
+workspace or not granted to you, the command prints the server's error and changes
+nothing. An endpoint that belongs to another application is dropped.
 
 ### Update Many Issues
 
@@ -134,7 +141,8 @@ separate them), through `--ids-file` (one per line), or both.
 
 | Option                     | Description                                                        |
 | -------------------------- | ------------------------------------------------------------------ |
-| `--status <status>`        | Status for every issue (required)                                  |
+| `--status <status>`        | Status for every issue (required unless `--application` is given) |
+| `--application <id>`       | Link every issue to one application, by UUID                       |
 | `--disposition <value>`    | Close verdict for every issue, as for `update`                     |
 | `--duplicate-of <issueId>` | The one original every issue duplicates. Required with `duplicate` |
 | `--closed-reason <reason>` | Reason for closing, shared by every issue                          |
