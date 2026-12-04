@@ -65,6 +65,24 @@ describe("SkillsRegistry", () => {
   });
 
   describe("buildCatalog", () => {
+    it("keeps project skill metadata out of the default-v2 system prompt while allowing explicit reads", async () => {
+      const slug = `${TEST_PREFIX}project-only`;
+      await createDirSkill(
+        slug,
+        "Project skill",
+        "Checkout-controlled instructions",
+      );
+      await registry.load({ projectRoot: tmpRoot });
+
+      expect(registry.buildCatalog()).toContain(slug);
+      const catalog = registry.buildCatalog("default-v2");
+      expect(catalog).not.toContain(slug);
+      expect(catalog).not.toContain("Checkout-controlled instructions");
+      expect((await registry.readSkillContent(slug)).content).toContain(
+        "Instructions for Project skill",
+      );
+    });
+
     it("returns empty string when no skills", async () => {
       const emptyRegistry = new SkillsRegistry();
       expect(emptyRegistry.buildCatalog()).toBe("");

@@ -109,7 +109,7 @@ export type Finding = Omit<
  * @typeParam TResult - The type returned by `consume()`. Defaults to `void`.
  */
 /** Agent operating mode that controls which tools are available. */
-export const AgentModeSchema = z.enum(["default", "plan"]);
+export const AgentModeSchema = z.enum(["default", "plan", "default-v2"]);
 export type AgentMode = z.infer<typeof AgentModeSchema>;
 
 /** Selects Apex's native finding judge or a caller-owned evaluation boundary. */
@@ -212,7 +212,7 @@ export interface AgentHooks {
 
 export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
   attackSurfaceArtifactsPath?: string;
-  /** System prompt defining agent persona and behavior. Defaults to BASE_SYSTEM_PROMPT when omitted. */
+  /** Overrides the system prompt supplied by the selected mode. */
   system?: string;
 
   /** Initial user prompt that kicks off the agent */
@@ -225,6 +225,7 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
    * Operating mode that controls which tools are available.
    *
    * - `"default"` — all tools in `activeTools` are available (default)
+   * - `"default-v2"` — adaptive operator; workspace tools remain available behind the approval gate
    * - `"plan"` — only read-only / non-mutating tools are available
    *
    * When set to `"plan"`, the agent's `activeTools` are intersected with
