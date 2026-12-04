@@ -743,7 +743,7 @@ function main() {
   );
   console.log(`✓ bedrock.ts — ${bedrockModels.length} models`);
 
-  console.log("\nOpenRouter models are curated manually in openrouter.ts.");
+  console.log("\nOpenRouter models: bun run generate:openrouter.");
   console.log("Local models are user-defined at runtime.\n");
 }
 
