@@ -37,6 +37,9 @@ export function isTokenExpired(
 // Refresh ahead of expiry so a long command does not start with a token about to lapse.
 const REFRESH_WINDOW_SECONDS = 5 * 60;
 const REQUEST_TIMEOUT_MS = 10_000;
+// Generous, since aborting after WorkOS rotates the token loses the new one,
+// but shorter than config lock waiters' 60s so logout and settings saves still land.
+const REFRESH_EXCHANGE_TIMEOUT_MS = 45_000;
 
 /**
  * Fetch the WorkOS client ID from the CLI config endpoint.
@@ -93,6 +96,7 @@ async function refreshAccessToken(
           grant_type: "refresh_token",
           refresh_token: refreshToken,
         }),
+        signal: AbortSignal.timeout(REFRESH_EXCHANGE_TIMEOUT_MS),
       },
     );
 
