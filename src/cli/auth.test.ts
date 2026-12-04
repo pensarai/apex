@@ -90,6 +90,7 @@ describe("pensar login --with-api-key", () => {
         refreshToken: "old_refresh",
         workspaceId: "ws_old",
         gatewaySigningKey: "signing_ws_old",
+        gatewayUrl: "https://gateway.old-deployment.example",
       }),
     );
 
@@ -110,6 +111,7 @@ describe("pensar login --with-api-key", () => {
       workspaceSlug: "windmill",
       gatewaySigningKey: "signing_ws_1",
     });
+    expect(storedConfig().gatewayUrl).toBeUndefined();
   });
 
   it("accepts the flag after the login subcommand", async () => {
@@ -129,6 +131,18 @@ describe("pensar login --with-api-key", () => {
     expect(stderr).toContain("rejected this API key");
     expect(receivedAuthorization).toEqual(["Bearer pensar_revoked"]);
     expect(() => storedConfig()).toThrow();
+  });
+
+  it("rejects multi-line input without echoing it or calling Console", async () => {
+    const { status, stderr } = await runLogin(
+      ["--with-api-key"],
+      `${VALID_KEY}\nextra`,
+    );
+
+    expect(status).toBe(1);
+    expect(stderr).toContain("single line of printable characters");
+    expect(stderr).not.toContain(VALID_KEY);
+    expect(receivedAuthorization).toEqual([]);
   });
 
   it("explains how to pipe the key when stdin is empty", async () => {
