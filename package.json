@@ -354,7 +354,9 @@
     "body-parser": "2.4.0",
     "browserslist": "4.28.7",
     "follow-redirects": "1.16.2",
-    "form-data": "4.0.6"
+    "form-data": "4.0.6",
+    "tar": "7.5.24",
+    "ws": "8.23.0"
   },
   "packageManager": "yarn@1.22.22+sha512.a6b2f7906b721bba3d67d4aff083df04dad64c399707841b7acf00f6b133b7ac24255f2652fa22ae3534329dc6180534e98d17432037ff6fd140556e2bb3137e",
   "peerDependencies": {
@@ -378,6 +380,7 @@
     "check:dependency-pins": "bun scripts/check-dependency-pins.ts",
     "check:dockerfile-pins": "bun scripts/check-dockerfile-pins.ts",
     "check:grype-config": "bun scripts/check-grype-config.ts",
+    "check:osv-config": "bun --bun scripts/osv-gate.ts --check-config",
     "check:osv-gate": "bun scripts/osv-gate.ts",
     "daytona-benchmark": "bun run scripts/daytona-benchmark.ts",
     "dev": "bun run scripts/watch.ts",
@@ -388,7 +391,7 @@
     "generate:models": "bun run scripts/generate-models.ts",
     "generate:reasoning": "bun run scripts/sync-reasoning-capabilities.ts",
     "knip": "knip",
-    "lint": "biome lint src/",
+    "lint": "biome lint src/ && bun run check:osv-config",
     "lint:fix": "biome lint --write src/",
     "local-benchmark": "bun run scripts/local-benchmark.ts",
     "pensar": "node bin/pensar.js",

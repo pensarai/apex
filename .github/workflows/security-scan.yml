@@ -1,0 +1,168 @@
+# Security scan
+# =============
+# The full scans: every advisory in what is already merged that no exception
+# accepts, not only what a PR adds. Called every morning by
+# security-daily.yml.
+#
+#   osv     scripts/osv-gate.ts --full: every lockfile in GATED_LOCKFILES, with
+#           the PR gate's pinned osv-scanner, offline mode, fresh database and
+#           osv-scanner.toml exceptions. Fails on a critical, high or malware
+#           advisory, or a locked package the scanner did not read.
+#   zizmor  zizmor with its online audits, which PRs skip: a pinned action with
+#           a known advisory, an impostor commit, a version comment that does
+#           not match its SHA. Fails on any finding.
+#
+# Each job keeps its findings as an artifact named for its attempt
+# (`security-scan-osv-attempt-<n>`, `security-scan-zizmor-attempt-<n>`) for
+# security-report.yml, which writes them into the run's summary and its
+# `security-findings` artifact. Only the job's latest attempt counts: a job
+# that leaves no artifact in it did not complete, and is reported as such.
+#
+# `redact: true` is for a public repo, whose Actions logs, summaries and
+# artifacts anyone can read: each job prints only pass or fail and counts, and
+# keeps no artifact. The detail comes from running the scan locally
+# (`bun scripts/security-findings.ts --local`). Posts nothing anywhere and uses
+# no secrets: zizmor reads advisories with the run's GITHUB_TOKEN. Rules:
+# docs/agents/dependencies.md.
+
+name: Security scan
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: "The commit to scan: its lockfiles, workflows and exceptions"
+        required: true
+        type: string
+      redact:
+        description: "Public repo: print only pass or fail and counts, and keep no findings"
+        required: false
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  osv:
+    name: osv
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref }}
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      # The PR gate's pinned release (ci.yml), checked against the SHA-256 in
+      # its published osv-scanner_SHA256SUMS before it runs.
+      - name: Install osv-scanner
+        env:
+          # renovate: datasource=github-release-attachments depName=google/osv-scanner
+          OSV_SCANNER_VERSION: v2.7.1
+          OSV_SCANNER_SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/osv-bin"
+          mkdir -p "$bin"
+          curl -fsSL -o "$bin/osv-scanner" \
+            "https://github.com/google/osv-scanner/releases/download/${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SCANNER_SHA256}  $bin/osv-scanner" | sha256sum -c -
+          chmod +x "$bin/osv-scanner"
+          echo "$bin" >> "$GITHUB_PATH"
+      - name: Scan every gated lockfile
+        env:
+          OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY: ${{ runner.temp }}/osv-db
+          REDACT: ${{ inputs.redact }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          if [ "$REDACT" = true ]; then
+            bun --bun scripts/osv-gate.ts --full --redact
+          else
+            bun --bun scripts/osv-gate.ts --full --out "$RUNNER_TEMP/out/osv.json"
+          fi
+      # Written only when the scan completed, findings or not.
+      - name: Keep the findings
+        if: always() && !inputs.redact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: security-scan-osv-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/out/osv.json
+          retention-days: 30
+          if-no-files-found: ignore
+
+  zizmor:
+    name: zizmor
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref }}
+      # The release binary, not zizmor-action: the action prints no JSON
+      # outside SARIF upload. Checked against the SHA-256 GitHub records for
+      # the release asset before it runs. ci.yml's offline audit runs the
+      # release zizmor-action bundles; Renovate moves both.
+      - name: Install zizmor
+        env:
+          # renovate: datasource=github-release-attachments depName=zizmorcore/zizmor
+          ZIZMOR_VERSION: v1.32.0
+          ZIZMOR_SHA256: bb110cc765eca9cd7efb2e284a956be5974c60027b0970f16397d86208a9957b
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/zizmor-bin"
+          mkdir -p "$bin"
+          curl -fsSL -o "$RUNNER_TEMP/zizmor.tar.gz" \
+            "https://github.com/zizmorcore/zizmor/releases/download/${ZIZMOR_VERSION}/zizmor-x86_64-unknown-linux-gnu.tar.gz"
+          echo "${ZIZMOR_SHA256}  $RUNNER_TEMP/zizmor.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/zizmor.tar.gz" -C "$bin" zizmor
+          echo "$bin" >> "$GITHUB_PATH"
+      - name: Audit workflows and local actions, online
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REDACT: ${{ inputs.redact }}
+        run: |
+          set -uo pipefail
+          mkdir -p "$RUNNER_TEMP/out"
+          status=0
+          # zizmor's log names the files it audits; a public run keeps it
+          # unless zizmor fails without a verdict.
+          zizmor --pedantic --format json . > "$RUNNER_TEMP/zizmor.json" 2> "$RUNNER_TEMP/zizmor.log" || status=$?
+          [ "$REDACT" = true ] || cat "$RUNNER_TEMP/zizmor.log" >&2
+          # 0 is clean and 10-14 are findings by severity; anything else is a
+          # failed run, which keeps no artifact so it reads as incomplete.
+          if [ "$status" -ne 0 ] && { [ "$status" -lt 10 ] || [ "$status" -gt 14 ]; }; then
+            [ "$REDACT" != true ] || cat "$RUNNER_TEMP/zizmor.log" >&2
+            echo "::error title=zizmor failed::zizmor exited $status without a verdict."
+            exit 1
+          fi
+          count=$(jq length "$RUNNER_TEMP/zizmor.json")
+          if [ "$REDACT" = true ]; then
+            echo "### zizmor online audit: $([ "$count" -eq 0 ] && echo pass || echo fail), $count findings" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$count" -ne 0 ]; then
+              echo "::error title=zizmor online audit failed::$count findings. This repository's Actions output is public, so the details are left out. Run \`bun scripts/security-findings.ts --local\` (docs/agents/dependencies.md) to see them."
+            fi
+          else
+            mv "$RUNNER_TEMP/zizmor.json" "$RUNNER_TEMP/out/zizmor.json"
+            echo "### zizmor online audit: $count findings" >> "$GITHUB_STEP_SUMMARY"
+            jq -r '.[] | "::error title=zizmor \(.ident)::\(.desc) (\(.locations[0].symbolic.key.Local.verbatim_path // "?"))"' \
+              "$RUNNER_TEMP/out/zizmor.json"
+          fi
+          [ "$count" -eq 0 ]
+      - name: Keep the findings
+        if: always() && !inputs.redact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: security-scan-zizmor-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/out/zizmor.json
+          retention-days: 30
+          if-no-files-found: ignore

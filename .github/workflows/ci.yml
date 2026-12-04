@@ -38,6 +38,9 @@ jobs:
           persona: pedantic
           advanced-security: false
           annotations: true
+          # A new advisory on a pinned action must not turn every PR red; the
+          # daily scan (security-daily.yml) runs the online audits.
+          online-audits: false
 
   lint:
     uses: $/.github/workflows/lint.yml
@@ -99,7 +102,8 @@ jobs:
   # lockfile, or whose lockfile holds a package osv-scanner did not read.
   # osv-scanner runs offline: the advisory database is downloaded fresh, and the
   # dependency list never leaves the runner. See scripts/osv-gate.ts; its unit
-  # tests run in the test job.
+  # tests run in the test job. Apex is public, so `--redact` names only what the
+  # PR introduces and counts the advisories already on the trunk.
   vulnerable-dependencies:
     name: vulnerable-dependencies
     if: github.event_name == 'pull_request'
@@ -138,4 +142,4 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY: ${{ runner.temp }}/osv-db
-        run: bun scripts/osv-gate.ts --base "$BASE_SHA"
+        run: bun scripts/osv-gate.ts --base "$BASE_SHA" --redact

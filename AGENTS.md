@@ -19,17 +19,18 @@ The facts shared skills and agents read to work in this repo.
 
 The rules that keep getting re-decided, and where the detail lives. Each is enforced by a check or by a documented contract; read the linked section before working in that area.
 
-|                                                                                                                                         |                                                                                                 |
-| --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| **Actions pinned to a SHA, images to a digest, jobs least-privilege**; `zizmor` enforces it                                             | [GitHub Actions](docs/agents/github-actions.md#github-actions--pinned-to-a-commit-sha)          |
-| **Dependencies are declared at an exact version**; `check:dependency-pins` enforces it                                                  | [Dependencies](docs/agents/dependencies.md#dependencies--exact-versions)                        |
-| **Upgrades come from Renovate**: no hand bumps in feature PRs, no bypassing the 7/14-day wait, a human merges every bot PR              | [Upgrades — Renovate](docs/agents/dependencies.md#upgrades--renovate)                           |
-| **No PR adds a critical, high or malware advisory**; exceptions need a reason                                                           | [Vulnerable dependencies](docs/agents/dependencies.md#vulnerable-dependencies--the-osv-gate)    |
-| **Dockerfiles pin every input**: images by digest, downloads only through `ADD --checksum`; `check:dockerfile-pins` enforces it         | [Docker images](docs/agents/docker-images.md#docker-images--pinned-bases-and-checked-downloads) |
-| **Every image a PR changes is scanned**: a fixable critical or high fails it; exceptions in `.grype.yaml`                               | [Image scanning](docs/agents/docker-images.md#image-scanning--grype)                            |
-| **Every release ships `checksums.txt` and attestations**; npm publishes only from the release workflows, with provenance                | [Releases](docs/agents/releases.md#releases--verifiable-assets-and-npm-provenance)              |
-| **Module barrels, not folder barrels**; cross-module imports go through the barrel, and Biome's `noRestrictedImports` enforces the list | [Barrel files](#barrel-files)                                                                   |
-| **A dependent PR stack is linked natively** with `gh stack link <bottom> … <top>`                                                       | [PR stacks](.agent-instructions/skills/pr/stacks.md#link-the-native-stack)                      |
+|                                                                                                                                               |                                                                                                 |
+| --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| **Actions pinned to a SHA, images to a digest, jobs least-privilege**; `zizmor` enforces it                                                   | [GitHub Actions](docs/agents/github-actions.md#github-actions--pinned-to-a-commit-sha)          |
+| **Dependencies are declared at an exact version**; `check:dependency-pins` enforces it                                                        | [Dependencies](docs/agents/dependencies.md#dependencies--exact-versions)                        |
+| **Upgrades come from Renovate**: no hand bumps in feature PRs, no bypassing the 7/14-day wait, a human merges every bot PR                    | [Upgrades — Renovate](docs/agents/dependencies.md#upgrades--renovate)                           |
+| **No PR adds a critical, high or malware advisory**; exceptions need a reason                                                                 | [Vulnerable dependencies](docs/agents/dependencies.md#vulnerable-dependencies--the-osv-gate)    |
+| **An advisory in merged code fails the daily scan's run**; it is public, so it shows only counts: fix or accept the finding without naming it | [Daily scan](docs/agents/dependencies.md#advisories-in-what-is-already-merged--the-daily-scan)  |
+| **Dockerfiles pin every input**: images by digest, downloads only through `ADD --checksum`; `check:dockerfile-pins` enforces it               | [Docker images](docs/agents/docker-images.md#docker-images--pinned-bases-and-checked-downloads) |
+| **Every image a PR changes is scanned**: a fixable critical or high fails it; exceptions in `.grype.yaml`                                     | [Image scanning](docs/agents/docker-images.md#image-scanning--grype)                            |
+| **Every release ships `checksums.txt` and attestations**; npm publishes only from the release workflows, with provenance                      | [Releases](docs/agents/releases.md#releases--verifiable-assets-and-npm-provenance)              |
+| **Module barrels, not folder barrels**; cross-module imports go through the barrel, and Biome's `noRestrictedImports` enforces the list       | [Barrel files](#barrel-files)                                                                   |
+| **A dependent PR stack is linked natively** with `gh stack link <bottom> … <top>`                                                             | [PR stacks](.agent-instructions/skills/pr/stacks.md#link-the-native-stack)                      |
 
 ## Topic files
 
