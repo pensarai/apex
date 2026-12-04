@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import type { AgentMode } from "../agents/offSecAgent/types";
 import { BUILTIN_SKILLS } from "./builtins";
 import { parseSkillMd } from "./parser";
 import { scanSkillRoots } from "./scanner";
@@ -87,8 +88,10 @@ export class SkillsRegistry {
    * Build a compact catalog string suitable for inclusion in the system prompt.
    * Shows name, tags, and description for progressive disclosure.
    */
-  buildCatalog(): string {
-    const all = this.list();
+  buildCatalog(mode?: AgentMode): string {
+    const all = this.list().filter(
+      (entry) => mode !== "default-v2" || entry.source !== "project",
+    );
     if (all.length === 0) return "";
 
     const lines = ["<available_skills>", ""];

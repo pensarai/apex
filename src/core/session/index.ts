@@ -1014,6 +1014,7 @@ async function adoptOperatorWorkflow(id: string): Promise<SessionInfo> {
     session.config.operatorSettings = OperatorSettingsObject.parse({
       ...session.config.operatorSettings,
       workflow: "standard",
+      findingPolicy: "native",
     });
   });
 }
