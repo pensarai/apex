@@ -102,6 +102,8 @@ them; a colliding OpenRouter choice uses `openrouter:<model>`.
 Older saved local aliases retain local routing. If a CLI name is both a local
 alias and a qualified OpenRouter ID, choose `--model local:<literal-name>` for
 local or `--model-provider openrouter --model <route-id>` for OpenRouter.
+Terminal session resumes record a provider identity with `--model-id`, preserving
+the selected provider even when a local alias matches or Ollama is offline.
 Saved OpenRouter IDs remain valid after a local rename. Future syncs retain
 previously published routes in `openrouter-compatibility.ts` for restoration,
 while excluding ineligible routes from discovery. Keep that file formatted

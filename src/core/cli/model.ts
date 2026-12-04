@@ -17,6 +17,7 @@ export function resolveExplicitCliModel(options: {
   ollama?: OllamaCatalog;
   hoonifyCatalogError?: string;
   basetenCatalogError?: string;
+  validateAvailability?: boolean;
 }): string | undefined {
   const { model, provider, customProviders } = options;
   if (provider && !model) throw new Error("--model-provider requires --model.");
@@ -46,6 +47,7 @@ export function resolveExplicitCliModel(options: {
       : provider
         ? `custom:${provider}:${model}`
         : model;
+  if (options.validateAvailability === false) return id;
   if (id.startsWith("ollama:")) resolveOllamaModel(id, options.ollama);
   if (id.startsWith("hoonify:")) {
     if (options.hoonifyCatalogError)
