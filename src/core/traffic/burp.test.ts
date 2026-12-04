@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -17,6 +18,18 @@ const request =
 const response = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nresult";
 
 describe("Burp ingestion fidelity", () => {
+  it("releases the MCP transport under the Bun CLI runtime", () => {
+    expect(() =>
+      execFileSync(
+        "bun",
+        [
+          "-e",
+          `import { BurpConnection } from ${JSON.stringify(join(import.meta.dirname, "burp.ts"))}; await new BurpConnection("http://127.0.0.1:1/mcp").close();`,
+        ],
+        { timeout: 10000, stdio: "pipe" },
+      ),
+    ).not.toThrow();
+  });
   it("pages private MCP history, detects a reset and prepares Repeater without dispatching HTTP", async () => {
     const root = await mkdtemp(join(tmpdir(), "apex-burp-mcp-"));
     roots.push(root);

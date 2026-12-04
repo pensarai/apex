@@ -4,7 +4,8 @@ import { open } from "node:fs/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { SaxesParser } from "saxes";
-import { Agent, fetch as directFetch } from "undici";
+// Bun's bare undici shim lacks Agent cleanup; use the package entry point.
+import { Agent, fetch as directFetch } from "undici/index.js";
 import { digest } from "./redaction";
 import type { TrafficStore } from "./store";
 import type { TrafficHeaders, TrafficInput } from "./types";
