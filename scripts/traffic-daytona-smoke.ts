@@ -11,7 +11,8 @@ import type { ToolContext } from "../src/core/agents/offSecAgent/tools/types";
 import { LocalBackends } from "../src/core/tools/backends/local";
 import { localTraffic } from "../src/core/tools/backends/traffic";
 
-if (!process.env.DAYTONA_API_KEY) {
+const docker = process.argv.includes("--docker");
+if (!docker && !process.env.DAYTONA_API_KEY) {
   console.error(
     JSON.stringify({
       status: "not-run",
@@ -26,34 +27,130 @@ const revision = execFileSync("git", ["rev-parse", "HEAD"], {
 assert.equal(
   execFileSync("git", ["status", "--porcelain"], { encoding: "utf8" }).trim(),
   "",
-  "Commit the tested source before running Daytona",
+  "Commit the tested source before running the sandbox test",
 );
 const root = await mkdtemp(join(tmpdir(), "apex-traffic-daytona-"));
-const client = new Daytona({
-  apiKey: process.env.DAYTONA_API_KEY,
-  ...(process.env.DAYTONA_ORG_ID
-    ? { organizationId: process.env.DAYTONA_ORG_ID }
-    : {}),
-});
-let sandbox: Awaited<ReturnType<typeof client.create>> | undefined;
+interface TestSandbox {
+  id: string;
+  fs: {
+    uploadFile(content: Buffer, path: string): Promise<unknown>;
+    downloadFile(path: string): Promise<Buffer>;
+  };
+  process: {
+    executeCommand(
+      command: string,
+      cwd?: string,
+      env?: Record<string, string>,
+      timeout?: number,
+    ): Promise<{ result?: string; exitCode?: number }>;
+  };
+  delete(): Promise<unknown>;
+}
+async function dockerCommand(args: string[], input?: Buffer, timeout = 60) {
+  const process = Bun.spawn(["docker", ...args], {
+    stdin: input ? input : "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: timeout * 1000,
+  });
+  try {
+    const [output, error, exitCode] = await Promise.all([
+      new Response(process.stdout).arrayBuffer(),
+      new Response(process.stderr).text(),
+      process.exited,
+    ]);
+    return { output: Buffer.from(output), error, exitCode };
+  } finally {
+    if (process.exitCode === null) process.kill();
+  }
+}
+let sandbox: TestSandbox | undefined;
 try {
   console.log("Creating disposable traffic-test sandbox");
-  sandbox = await client.create(
-    {
-      image: Image.fromDockerfile(
-        resolve("scripts/offsec-mcp-camoufox.Dockerfile"),
-      ),
-      language: "typescript",
-      resources: { cpu: 4, memory: 8, disk: 10 },
-      public: false,
-      networkBlockAll: false,
-      autoStopInterval: 15,
-    },
-    {
-      timeout: 900,
-      onSnapshotCreateLogs: (text) => process.stdout.write(text),
-    },
-  );
+  if (docker) {
+    const created = await dockerCommand([
+      "run",
+      "--rm",
+      "-d",
+      "--cpus",
+      "4",
+      "--memory",
+      "8g",
+      "apex-traffic-test:local",
+      "sleep",
+      "infinity",
+    ]);
+    assert.equal(created.exitCode, 0, created.error);
+    const id = created.output.toString().trim();
+    sandbox = {
+      id,
+      fs: {
+        async uploadFile(content, path) {
+          const result = await dockerCommand(
+            ["exec", "-i", id, "sh", "-c", 'cat > "$1"', "sh", path],
+            content,
+          );
+          assert.equal(result.exitCode, 0, result.error);
+        },
+        async downloadFile(path) {
+          const result = await dockerCommand(["exec", id, "cat", path]);
+          assert.equal(result.exitCode, 0, result.error);
+          return result.output;
+        },
+      },
+      process: {
+        async executeCommand(command, cwd, env, timeout) {
+          const result = await dockerCommand(
+            [
+              "exec",
+              ...(cwd ? ["-w", cwd] : []),
+              ...Object.entries(env ?? {}).flatMap(([key, value]) => [
+                "-e",
+                `${key}=${value}`,
+              ]),
+              id,
+              "sh",
+              "-c",
+              command,
+            ],
+            undefined,
+            timeout,
+          );
+          return {
+            result: result.output.toString() + result.error,
+            exitCode: result.exitCode,
+          };
+        },
+      },
+      async delete() {
+        const result = await dockerCommand(["rm", "-f", id]);
+        assert.equal(result.exitCode, 0, result.error);
+      },
+    };
+  } else {
+    const client = new Daytona({
+      apiKey: process.env.DAYTONA_API_KEY,
+      ...(process.env.DAYTONA_ORG_ID
+        ? { organizationId: process.env.DAYTONA_ORG_ID }
+        : {}),
+    });
+    sandbox = await client.create(
+      {
+        image: Image.fromDockerfile(
+          resolve("scripts/offsec-mcp-camoufox.Dockerfile"),
+        ),
+        language: "typescript",
+        resources: { cpu: 4, memory: 8, disk: 10 },
+        public: false,
+        networkBlockAll: false,
+        autoStopInterval: 15,
+      },
+      {
+        timeout: 900,
+        onSnapshotCreateLogs: (text) => process.stdout.write(text),
+      },
+    );
+  }
   const active = sandbox;
   const unified: UnifiedSandbox = {
     type: "linux",
@@ -153,14 +250,15 @@ try {
     "Transfer overflow was not reported",
   );
   const rows = await store.search({ url: "/api" });
-  assert(rows.rows.length > 0, "Sandbox XHR missing");
+  const first = rows.rows[0];
+  assert(first, "Sandbox XHR missing");
   const body = await store.read({
-    id: rows.rows[0]!.id,
+    id: first.id,
     section: "responseBody",
   });
   assert(body.content.includes("[REDACTED]"));
   const http = await LocalBackends(ctx).http.request({
-    url: target + "/api",
+    url: `${target}/api`,
     method: "POST",
     body: "sandbox-post",
   });
@@ -196,6 +294,7 @@ try {
   assert.equal(mcp.status, "passed");
   const report = {
     status: "passed",
+    provider: docker ? "docker" : "daytona",
     revision,
     sourceArchiveSha256: sha256,
     sandbox: active.id,
@@ -215,6 +314,19 @@ try {
     await writeFile(process.argv[i + 1]!, JSON.stringify(report, null, 2));
   console.log(mcpOutput.slice(-1500));
   console.log(JSON.stringify(report));
+} catch (error) {
+  const report = {
+    status: sandbox ? "failed" : "not-run",
+    provider: docker ? "docker" : "daytona",
+    revision,
+    reason: error instanceof Error ? error.message : "Sandbox test failed",
+    phase: sandbox ? "sandbox-checks" : "provisioning",
+  };
+  const i = process.argv.indexOf("--report");
+  if (i >= 0)
+    await writeFile(process.argv[i + 1]!, JSON.stringify(report, null, 2));
+  console.error(JSON.stringify(report));
+  process.exitCode = sandbox ? 1 : 2;
 } finally {
   try {
     await sandbox?.delete();

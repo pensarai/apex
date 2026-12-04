@@ -103,9 +103,12 @@ const visible: unknown[] = [];
 const options = { toolCallId: "traffic-navigation", messages: [] };
 async function drain() {
   const output = await session.callTool("browser_run_code", {
-    code: "async page => { await Promise.allSettled([...page.context().__apexTraffic.pending]); return 'drained'; }",
+    code: "async page => { await Promise.allSettled([...page.context().__apexTraffic.pending]); return 'traffic-dropped=' + page.context().__apexTraffic.dropped; }",
   });
   assert(!JSON.stringify(output).includes("### Error"), "Browser drain failed");
+  const dropped = /traffic-dropped=(\d+)/.exec(JSON.stringify(output));
+  assert(dropped, "Browser capture health missing");
+  return Number(dropped[1]);
 }
 try {
   const navigation = await browser.browser_navigate.execute?.(
@@ -117,14 +120,34 @@ try {
     JSON.stringify(navigation),
   );
   visible.push(navigation);
-  const script = `async () => { for (let i = 0; i < ${count}; i++) { await fetch('/api?sample=' + i).then(r => r.text()); await new Promise(r => setTimeout(r, 10)); } await fetch('/post', {method:'POST', body:'fixture-post'}).then(r => r.text()); return {completed:${count}}; }`;
-  visible.push(
-    await browser.browser_evaluate.execute?.(
+  for (let start = 0; start < count; start += 100) {
+    const end = Math.min(start + 100, count);
+    const script = `async () => { for (let i = ${start}; i < ${end}; i++) { await fetch('/api?sample=' + i).then(r => r.text()); await new Promise(r => setTimeout(r, 10)); } return 'completed-${end}'; }`;
+    const evaluated = await browser.browser_evaluate.execute?.(
       { script, toolCallDescription: "Generate background fixture traffic" },
       { ...options, toolCallId: "traffic-direct" },
-    ),
-  );
+    );
+    assert(
+      evaluated &&
+        "success" in evaluated &&
+        evaluated.success &&
+        "result" in evaluated &&
+        JSON.stringify(evaluated.result).includes(`completed-${end}`) &&
+        !JSON.stringify(evaluated.result).includes("### Error"),
+      JSON.stringify(evaluated),
+    );
+    visible.push(evaluated);
+    await drain();
+  }
+  const posted = await session.callTool("browser_run_code", {
+    code: "async page => { await page.evaluate(async () => fetch('/post', {method:'POST', body:'fixture-post'}).then(r => r.text())); return 'posted'; }",
+  });
+  assert(!JSON.stringify(posted).includes("### Error"), "POST failed");
   await drain();
+  assert(
+    (await store.search({ method: "POST" })).rows.length > 0,
+    "POST missing",
+  );
   assert.equal(
     events.length,
     0,
@@ -171,10 +194,23 @@ try {
   const files = (await readdir(store.directory)).filter((name) =>
     /^[a-f0-9-]+\.json$/.test(name),
   );
+  const dropped = await drain();
   assert(
-    files.length >= count,
-    `Expected ${count} retained exchanges, got ${files.length}`,
+    files.length + dropped >= (fixture?.requests() ?? count),
+    `Unreported capture loss: ${files.length} retained, ${dropped} omitted, ${fixture?.requests() ?? count} requested`,
   );
+  if (dropped > 0) {
+    for (
+      let i = 0;
+      i < 50 && !(await store.search({})).health.includes("degraded");
+      i++
+    )
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    assert(
+      (await store.search({})).health.includes("degraded"),
+      "Capture loss was not reported to the agent",
+    );
+  }
   for (const file of files)
     assert(
       !(await readFile(join(store.directory, file), "utf8")).includes(
@@ -215,6 +251,8 @@ try {
     bun: Bun.version,
     generatedRequests: count,
     retainedExchanges: files.length,
+    droppedExchanges: dropped,
+    captureHealth: (await store.search({})).health,
     checks: [
       "navigation",
       "xhr-body",
@@ -222,6 +260,7 @@ try {
       "popup",
       "effective-headers",
       "background-context-isolation",
+      "reported-capture-loss",
       "ordinary-tools",
       "code-mode",
       "serialized-budgets",
@@ -232,6 +271,16 @@ try {
   if (flag("--report"))
     await writeFile(flag("--report")!, JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report));
+} catch (error) {
+  const report = {
+    status: "failed",
+    engine,
+    bun: Bun.version,
+    reason: error instanceof Error ? error.message : String(error),
+  };
+  if (flag("--report"))
+    await writeFile(flag("--report")!, JSON.stringify(report, null, 2));
+  throw error;
 } finally {
   await runtime.dispose();
   await session.disconnect();

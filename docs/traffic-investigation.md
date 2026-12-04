@@ -76,7 +76,7 @@ bun scripts/traffic-browser-smoke.ts chrome
 bun scripts/traffic-browser-smoke.ts camoufox
 ```
 
-The regular CI traffic jobs run the bundled browser harness for Chrome and Camoufox with 1,000 requests through ordinary and code-mode tools. They check output budgets, secret redaction, background-event isolation, popup/POST capture, and restart. JSON assertion reports are retained as CI artifacts. TLS checks verify trusted/untrusted native HTTP and curl, untrusted browser TLS, explicit browser bypass, and stopped-proxy behavior. Browser CA trust is a separate integration requirement.
+The regular CI traffic jobs run the bundled browser harness for Chrome and Camoufox with 1,000 requests through ordinary and code-mode tools. They check output budgets, secret redaction, background-event isolation, popup/POST capture, and restart. The bounded observer may omit exchanges under load; the test requires those omissions to be counted and exposed as degraded capture. JSON assertion reports are retained as CI artifacts. TLS checks verify trusted/untrusted native HTTP and curl, untrusted browser TLS, explicit browser bypass, and stopped-proxy behavior. Browser CA trust is a separate integration requirement.
 
 ```sh
 bun scripts/traffic-tls-smoke.ts --report /tmp/traffic-tls.json
@@ -88,6 +88,13 @@ bun scripts/traffic-burp-smoke.ts --dedicated-project \
 ```
 
 The Daytona runner requires `DAYTONA_API_KEY` and a clean committed checkout. It uploads a verified archive of that exact commit, exercises the classic browser/curl transfer and both record/byte overflow limits, then runs the MCP browser harness inside the sandbox. The disposable sandbox is deleted in `finally`; no GitHub credential is uploaded.
+
+The same assertions can run in a disposable local Linux container without cloud credentials. This verifies the sandbox execution boundary but does not verify Daytona provisioning:
+
+```sh
+docker build -f scripts/offsec-mcp-camoufox.Dockerfile -t apex-traffic-test:local scripts
+bun scripts/traffic-daytona-smoke.ts --docker --report /tmp/traffic-docker.json
+```
 
 The Burp runner requires a dedicated project, the official extension, and permission to read that project's HTTP history. It sends only fixture requests, imports real history, verifies duplicate identities/redaction, and prepares a Repeater tab while checking the origin request count did not change. `--origin` can point to a separately running local `traffic-fixture.ts --tls` process; `--xml` supplies an actual selected-items export. The fixture's origin certificate must be accepted by Burp, and the exported Burp CA must be trusted by the native client. A partial report still lists browser CA trust, live history reset, and any missing XML roundtrip; it never treats those as passed.
 
