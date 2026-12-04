@@ -1,10 +1,90 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { getAvailableModels } from "../../providers/utils";
+import {
+  getAvailableModels,
+  getSavedModelForConfig,
+} from "../../providers/utils";
+import {
+  buildOpenRouterProviderOptions,
+  buildOpenRouterStructuredProviderOptions,
+} from "../ai";
 import { getMaxOutputTokens } from "../models";
 import { buildModelReasoningOptions } from "../reasoning";
-import { getProviderModel } from "../utils";
+import { buildAuthConfig, getProviderModel } from "../utils";
 
 afterEach(() => vi.unstubAllGlobals());
+
+it.each([
+  "~anthropic/claude-opus-latest",
+  "openrouter:~anthropic/claude-opus-latest",
+])("preserves Anthropic caching for %s", (id) => {
+  for (const options of [
+    buildOpenRouterProviderOptions(id),
+    buildOpenRouterStructuredProviderOptions(id),
+  ]) {
+    expect(options).toEqual({
+      openrouter: { cache_control: { type: "ephemeral" } },
+    });
+  }
+});
+
+it("keeps local selections and legacy local IDs on the local endpoint when names collide", async () => {
+  const id = "openai/gpt-oss-120b";
+  const config = {
+    responsibleUseAccepted: true,
+    localModelUrl: "http://127.0.0.1:1234/v1",
+    localModelName: id,
+    selectedModelId: id,
+    openRouterAPIKey: "fixture-router-key",
+  };
+  const available = getAvailableModels(config);
+  expect(available).toContainEqual(
+    expect.objectContaining({ id: `local:${id}`, provider: "local" }),
+  );
+  expect(available).toContainEqual(
+    expect.objectContaining({ id: `openrouter:${id}`, provider: "openrouter" }),
+  );
+  expect(getSavedModelForConfig(config)?.id).toBe(`local:${id}`);
+  expect(
+    getSavedModelForConfig({ ...config, selectedModelId: `openrouter:${id}` })
+      ?.provider,
+  ).toBe("openrouter");
+  const fetchMock = vi.fn(
+    async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      Response.json({
+        id: "fixture",
+        created: 1,
+        model: id,
+        choices: [
+          {
+            index: 0,
+            finish_reason: "stop",
+            message: { role: "assistant", content: "ok" },
+          },
+        ],
+        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+      }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  const auth = buildAuthConfig(config);
+  for (const selected of [id, `local:${id}`]) {
+    await getProviderModel(selected, auth).doGenerate({
+      prompt: [
+        { role: "user", content: [{ type: "text", text: "private fixture" }] },
+      ],
+    });
+    const call = fetchMock.mock.lastCall;
+    expect(String(call?.[0])).toBe("http://127.0.0.1:1234/v1/chat/completions");
+    expect(new Headers(call?.[1]?.headers).get("authorization")).not.toBe(
+      "Bearer fixture-router-key",
+    );
+    expect(JSON.parse(String(call?.[1]?.body)).model).toBe(id);
+  }
+  await getProviderModel(`openrouter:${id}`, auth).doGenerate({ prompt: [] });
+  expect(String(fetchMock.mock.lastCall?.[0])).toBe(
+    "https://openrouter.ai/api/v1/chat/completions",
+  );
+  expect(JSON.parse(String(fetchMock.mock.lastCall?.[1]?.body)).model).toBe(id);
+});
 
 it.each([
   { id: "openai/gpt-6.2-sol", context: 1_050_000, output: 128_000 },

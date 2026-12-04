@@ -148,6 +148,7 @@ export function getReasoningCapabilities(
   modelId: string,
   customProviders?: CustomProviders,
 ): ReasoningCapabilities {
+  modelId = modelId.replace(/^openrouter:/, "");
   if (parseCustomModelId(modelId)) {
     let resolved: ReturnType<typeof resolveCustomModel>;
     try {
