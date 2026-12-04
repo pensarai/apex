@@ -76,6 +76,11 @@ ignore:
       name: cross-spawn
       location: /usr/local/lib/node_modules/npm/**
     reason: "no-upstream-fix: npm 10.9.9 and 11 bundle cross-spawn 7.0.6; fixed in cross-spawn 7.1.0, arrives with the first npm release that bundles it."
+  - vulnerability: GHSA-m6qr-m48x-3xhh
+    package:
+      name: cross-spawn
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 bundles cross-spawn 7.0.6, as does npm 10.9.11, the newest 10.x; fixed in cross-spawn 7.1.0, arrives with the first npm release that bundles it."
   - vulnerability: GHSA-25mm-r35j-6hgm
     package:
       name: tar
