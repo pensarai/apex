@@ -130,6 +130,10 @@
                 "message": "Import from the core/skills/builtins barrel (index), not its internals."
               },
               {
+                "group": ["**/core/connectors/*", "!**/core/connectors/index"],
+                "message": "Import from the core/connectors barrel (index), not its internals."
+              },
+              {
                 "group": ["**/core/report/*", "!**/core/report/index"],
                 "message": "Import from the core/report barrel (index), not its internals."
               },

@@ -286,4 +286,7 @@ export type ToolContext = {
 
   /** Streamed-id factory inherited by spawned children. Unset → random ULIDs. */
   streamIdFactory?: StreamIdFactory;
+
+  /** Connector tools inherited by spawned children. Unset → none. */
+  connectorTools?: AgentHooks["connectorTools"];
 };
