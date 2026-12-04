@@ -6,6 +6,7 @@ import {
   resolvePathWithinCodebaseRoot,
   resolveWhiteboxCodebaseRoot,
 } from "../../../whitebox";
+import { inheritRuntime } from "../inheritRuntime";
 import { type SpawnOptions, spawnBatch } from "../subagentSpawner";
 import type { ToolContext } from "./types";
 
@@ -188,14 +189,9 @@ function codingSpawnOptions(
       ...getModelSettings(ctx),
       abortSignal: ctx.abortSignal,
       sandbox: ctx.sandbox,
-      backends: ctx.backends,
+      ...inheritRuntime(ctx),
       environmentVariables: ctx.environmentVariables,
       secretValues: ctx.secretValues,
-      languageModelMiddleware: ctx.languageModelMiddleware,
-      toolProtocol: ctx.toolProtocol,
-      usageRecorder: ctx.usageRecorder,
-      toolExecutionContext: ctx.toolExecutionContext,
-      streamIdFactory: ctx.streamIdFactory,
     },
     parentBus: ctx.eventBus,
     subagentName: name,

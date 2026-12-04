@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { inheritRuntime } from "../../offSecAgent/inheritRuntime";
 import type { FindingJudgeInput } from "./types";
 
 const mocks = vi.hoisted(() => ({
@@ -122,6 +123,25 @@ describe("judgeFinding", () => {
         subagentId: "pentest-agent-worker-1-finding-judge-1",
       }),
     );
+  });
+
+  it("forwards every inherited runtime field to the judge agent", async () => {
+    mocks.consume.mockResolvedValue({
+      valid: false,
+      findingType: "not_a_vulnerability",
+      confidence: 0.9,
+      reasoning: "no",
+      concerns: [],
+    });
+    const inherited = Object.fromEntries(
+      Object.keys(inheritRuntime({})).map((key) => [key, { sentinel: key }]),
+    );
+
+    await judgeFinding(makeInput(), { ...makeContext(), ...inherited });
+
+    const args = mocks.constructorArgs.mock.calls[0]?.[0];
+    for (const [key, value] of Object.entries(inherited))
+      expect(args?.[key], key).toBe(value);
   });
 
   it("rejects the finding as unverified when the judge agent fails", async () => {
