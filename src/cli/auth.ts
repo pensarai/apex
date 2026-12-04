@@ -282,6 +282,12 @@ async function loginWithApiKey(): Promise<void> {
       `No API key received on stdin.\n  ${API_KEY_STDIN_EXAMPLE}`,
     );
   }
+  // Never echo the input: a malformed key would otherwise surface in CI logs.
+  if (!/^[\x21-\x7e]+$/.test(apiKey)) {
+    throw new Error(
+      "The API key on stdin must be a single line of printable characters.",
+    );
+  }
 
   const response = await fetch(`${getPensarApiUrl()}/auth/validate`, {
     headers: { Authorization: `Bearer ${apiKey}` },
@@ -298,12 +304,13 @@ async function loginWithApiKey(): Promise<void> {
     workspace?: { id: string; name: string; slug: string };
   };
 
-  // An API key replaces any browser session, and the gateway signing key is per workspace.
+  // An API key replaces any browser session; the gateway signing key and URL are re-issued for it.
   await config.update({
     pensarAPIKey: apiKey,
     accessToken: null,
     refreshToken: null,
     gatewaySigningKey: null,
+    gatewayUrl: null,
     workspaceId: workspace?.id ?? null,
     workspaceSlug: workspace?.slug ?? null,
   });
