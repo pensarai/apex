@@ -121,9 +121,12 @@ export function getAvailableModels(config: Config): ModelInfo[] {
   }
 
   if (isProviderConfigured("local", config) && config.localModelName) {
+    const localId = config.localModelName.startsWith("local:")
+      ? config.localModelName
+      : `local:${config.localModelName}`;
     models.push({
-      id: config.localModelName,
-      name: config.localModelName,
+      id: localId,
+      name: localId.slice("local:".length),
       provider: "local",
     });
   }
@@ -154,10 +157,14 @@ export function getAvailableModels(config: Config): ModelInfo[] {
 export function getSavedModelForConfig(config: Config): ModelInfo | null {
   const id = config.selectedModelId;
   if (!id) return null;
-  const available = getAvailableModels(config).find((model) => model.id === id);
+  const available = getAvailableModels(config);
+  const direct = available.find((model) => model.id === id);
   // Catalog outages must not silently switch an explicit provider selection.
   return (
-    available ??
+    direct ??
+    (isProviderConfigured("local", config) && config.localModelName === id
+      ? (available.find((model) => model.id === `local:${id}`) ?? null)
+      : null) ??
     (id.startsWith("ollama:") ? getModelInfo(id) : null) ??
     (id.startsWith("hoonify:") &&
     isProviderConfigured("hoonify", config) &&

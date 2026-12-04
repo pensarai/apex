@@ -46,6 +46,12 @@ export const AVAILABLE_MODELS: ModelInfo[] = [
 ];
 
 export function getModelInfo(model: AIModel): ModelInfo {
+  if (model.startsWith("local:"))
+    return {
+      id: model,
+      name: model.slice("local:".length),
+      provider: "local",
+    };
   if (model.startsWith("ollama:"))
     return {
       id: model,

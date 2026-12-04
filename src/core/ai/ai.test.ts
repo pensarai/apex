@@ -342,11 +342,15 @@ describe("buildOpenRouterProviderOptions", () => {
     }
   });
 
-  it("asks for prompt caching on Anthropic models", () => {
+  it("asks for prompt caching on Anthropic models and ~anthropic aliases", () => {
     for (const model of [
       "anthropic/claude-haiku-5.5",
       "anthropic/claude-opus-5.5",
       "anthropic/claude-opus-4-6",
+      "~anthropic/claude-opus-latest",
+      "~anthropic/claude-sonnet-latest",
+      "~anthropic/claude-haiku-latest",
+      "~anthropic/claude-fable-latest",
     ]) {
       expect(buildOpenRouterProviderOptions(model)).toEqual({
         openrouter: { cache_control: { type: "ephemeral" } },
@@ -386,10 +390,15 @@ describe("buildOpenRouterStructuredProviderOptions", () => {
     }
   });
 
-  it("asks for prompt caching on Anthropic models", () => {
-    expect(
-      buildOpenRouterStructuredProviderOptions("anthropic/claude-opus-4-6"),
-    ).toEqual({ openrouter: { cache_control: { type: "ephemeral" } } });
+  it("asks for prompt caching on Anthropic models and ~anthropic aliases", () => {
+    for (const model of [
+      "anthropic/claude-opus-4-6",
+      "~anthropic/claude-opus-latest",
+    ]) {
+      expect(buildOpenRouterStructuredProviderOptions(model)).toEqual({
+        openrouter: { cache_control: { type: "ephemeral" } },
+      });
+    }
   });
 
   it("leaves non-Anthropic, non-pinned OpenRouter models unchanged", () => {

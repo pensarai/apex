@@ -8,7 +8,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 it.each([
   { id: "openai/gpt-6.2-sol", context: 1_050_000, output: 128_000 },
-  { id: "qwen/qwen4-35b-a3b", context: 1_000_000, output: 131_072 },
+  { id: "qwen/qwen4-max", context: 1_000_000, output: 131_072 },
 ])("routes $id through OpenRouter with its credential, limits, tools and reasoning", async ({
   id,
   context,
@@ -87,4 +87,50 @@ it.each([
       input: "{}",
     }),
   );
+});
+
+it("keeps local models isolated from OpenRouter when IDs collide", async () => {
+  const models = getAvailableModels({
+    responsibleUseAccepted: true,
+    openRouterAPIKey: "fixture-key",
+    localModelUrl: "http://127.0.0.1:1234/v1",
+    localModelName: "openai/gpt-oss-120b",
+  });
+  const localEntry = models.find((m) => m.provider === "local");
+  expect(localEntry).toEqual({
+    id: "local:openai/gpt-oss-120b",
+    name: "openai/gpt-oss-120b",
+    provider: "local",
+  });
+  if (!localEntry) throw new Error("Expected a local model entry");
+
+  const fetchMock = vi.fn(
+    async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      Response.json({
+        id: "local-completion",
+        created: 1,
+        model: "openai/gpt-oss-120b",
+        choices: [
+          {
+            index: 0,
+            finish_reason: "stop",
+            message: { role: "assistant", content: "ok" },
+          },
+        ],
+        usage: { prompt_tokens: 4, completion_tokens: 2, total_tokens: 6 },
+      }),
+  );
+  vi.stubGlobal("fetch", fetchMock);
+  await getProviderModel(localEntry.id, {
+    openRouterAPIKey: "fixture-key",
+    local: { baseURL: "http://127.0.0.1:1234/v1" },
+  }).doGenerate({
+    prompt: [{ role: "user", content: [{ type: "text", text: "Ping" }] }],
+  });
+  const call = fetchMock.mock.lastCall;
+  if (!call) throw new Error("Expected a local request");
+  expect(String(call[0])).toBe("http://127.0.0.1:1234/v1/chat/completions");
+  expect(JSON.parse(String(call[1]?.body))).toMatchObject({
+    model: "openai/gpt-oss-120b",
+  });
 });

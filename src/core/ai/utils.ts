@@ -469,12 +469,16 @@ export function getProviderModel(
       break;
     }
 
-    case "local":
+    case "local": {
+      const localModelId = model.startsWith("local:")
+        ? model.slice("local:".length)
+        : model;
       providerModel = createOpenAI({
         baseURL: localBaseURL,
         apiKey: "",
-      }).chat(model);
+      }).chat(localModelId);
       break;
+    }
 
     default: {
       const anthropic = createAnthropic({

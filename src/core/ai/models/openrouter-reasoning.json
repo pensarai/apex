@@ -287,12 +287,6 @@
       "supported_efforts": ["max", "high", "low"],
       "default_effort": "max"
     },
-    "qwen/qwen4-35b-a3b": {
-      "mandatory": false,
-      "default_enabled": true,
-      "supported_efforts": ["xhigh", "high", "low", "none"],
-      "default_effort": "high"
-    },
     "minimax/minimax-m4": {
       "mandatory": true,
       "supported_efforts": ["max", "xhigh", "high", "medium", "low"],
@@ -392,7 +386,6 @@
       "supported_efforts": ["xhigh", "medium", "low", "none"],
       "default_effort": "xhigh"
     },
-    "mistralai/pixtral-large-2502": null,
     "google/gemini-4-neon": {
       "mandatory": true,
       "supported_efforts": ["xhigh", "high", "medium", "low"],
@@ -476,22 +469,8 @@
     "liquid/lfm-3-1.7b:free": {
       "mandatory": true
     },
-    "google/gemini-omni-1.2-flash": {
-      "mandatory": true,
-      "supported_efforts": ["high", "low"],
-      "default_effort": "low"
-    },
     "kt/midm-k-3.0-pro": {
       "mandatory": false
-    },
-    "google/gemini-omni-1.1-flash": {
-      "mandatory": true,
-      "supported_efforts": ["high", "low"],
-      "default_effort": "low"
-    },
-    "ricursiveai/ripple-65b-preview": {
-      "mandatory": false,
-      "default_enabled": false
     },
     "tencent/hy4": {
       "mandatory": false,
@@ -590,18 +569,10 @@
       "supported_efforts": ["high", "medium", "low"],
       "default_effort": "medium"
     },
-    "scaledown/summarize": null,
-    "scaledown/extract": null,
     "meta/muse-wonder": {
       "mandatory": true,
       "supported_efforts": ["max", "xhigh", "high", "medium", "low", "minimal"],
       "default_effort": "medium"
-    },
-    "google/gemini-nano-banana-2.1": {
-      "mandatory": false,
-      "default_enabled": true,
-      "supported_efforts": ["high", "minimal", "none"],
-      "default_effort": "minimal"
     },
     "mistralai/mistral-large-4-0": {
       "mandatory": false,
@@ -618,11 +589,6 @@
       "default_enabled": true,
       "supported_efforts": ["max", "xhigh", "high", "medium", "low"],
       "default_effort": "medium"
-    },
-    "perceptron/perceptron-mk1.5": {
-      "mandatory": false,
-      "supported_efforts": ["high", "medium", "low", "minimal", "none"],
-      "default_effort": "high"
     },
     "fireworks/ember-1": {
       "mandatory": false,
@@ -702,8 +668,6 @@
       "supported_efforts": ["max", "high", "low", "none"],
       "default_effort": "high"
     },
-    "inference-net/schematron-v2-turbo": null,
-    "inference-net/schematron-v2-small": null,
     "~openai/gpt-astra-latest": {
       "mandatory": true,
       "default_enabled": true,
@@ -813,15 +777,12 @@
       "supported_efforts": ["max", "high", "low", "none"],
       "default_effort": "high"
     },
-    "tencent/hy-mt2-1.8b": null,
-    "tencent/hy-mt2-30b-a3b": null,
     "~z-ai/glm-latest": {
       "mandatory": true,
       "default_enabled": true,
       "supported_efforts": ["max", "high", "low"],
       "default_effort": "max"
     },
-    "tencent/hy-mt2-7b": null,
     "google/gemini-3.7-flash": {
       "mandatory": true,
       "default_enabled": true,
@@ -978,26 +939,11 @@
       "supported_efforts": ["high", "low", "none"],
       "default_effort": "high"
     },
-    "google/gemini-3.1-flash-lite-image": {
-      "mandatory": false,
-      "default_enabled": true,
-      "supported_efforts": ["high", "minimal", "none"],
-      "default_effort": "minimal"
-    },
     "sakana/fugu-ultra": {
       "mandatory": true,
       "default_enabled": true,
       "supported_efforts": ["max", "xhigh", "high"],
       "default_effort": "xhigh"
-    },
-    "google/gemini-3.1-flash-image": {
-      "mandatory": false,
-      "default_enabled": true,
-      "supported_efforts": ["high", "minimal", "none"],
-      "default_effort": "minimal"
-    },
-    "google/gemini-3-pro-image": {
-      "mandatory": true
     },
     "~anthropic/claude-fable-latest": {
       "mandatory": true,
@@ -1027,9 +973,6 @@
       "default_enabled": true,
       "supported_efforts": ["high", "medium", "low", "minimal"],
       "default_effort": "medium"
-    },
-    "perceptron/perceptron-mk1": {
-      "mandatory": false
     },
     "google/gemini-3.1-flash-lite": {
       "mandatory": false,
@@ -1102,12 +1045,6 @@
       "supported_efforts": ["xhigh", "high", "none"],
       "default_effort": "high"
     },
-    "openai/gpt-5.4-image-2": {
-      "mandatory": false,
-      "default_enabled": false,
-      "supported_efforts": ["xhigh", "high", "medium", "low", "none"],
-      "default_effort": "medium"
-    },
     "~anthropic/claude-opus-latest": {
       "mandatory": true,
       "supported_efforts": ["max", "xhigh", "high", "medium", "low"],
@@ -1147,20 +1084,9 @@
       "mandatory": false,
       "default_enabled": true
     },
-    "x-ai/grok-4.20-multi-agent": {
-      "mandatory": true,
-      "default_enabled": true,
-      "supported_efforts": ["xhigh", "high", "medium", "low"],
-      "default_effort": "medium"
-    },
     "x-ai/grok-4.20": {
       "mandatory": false,
       "default_enabled": false
-    },
-    "google/lyria-3-pro-preview": null,
-    "google/lyria-3-clip-preview": null,
-    "rekaai/reka-edge": {
-      "mandatory": false
     },
     "minimax/minimax-m2.7": {
       "mandatory": true
@@ -1209,12 +1135,6 @@
       "supported_efforts": ["high", "medium", "low", "minimal", "none"],
       "default_effort": "medium"
     },
-    "google/gemini-3.1-flash-image-preview": {
-      "mandatory": false,
-      "default_enabled": true,
-      "supported_efforts": ["high", "minimal", "none"],
-      "default_effort": "minimal"
-    },
     "google/gemini-3.1-pro-preview-customtools": {
       "mandatory": true,
       "supported_efforts": ["high", "medium", "low"],
@@ -1241,9 +1161,6 @@
     "qwen/qwen3.5-plus-02-15": {
       "mandatory": false
     },
-    "minimax/minimax-m2.5": {
-      "mandatory": true
-    },
     "z-ai/glm-5": {
       "mandatory": false,
       "default_enabled": true
@@ -1252,7 +1169,6 @@
       "mandatory": false,
       "default_enabled": true
     },
-    "writer/palmyra-x5": null,
     "openai/gpt-audio": null,
     "openai/gpt-audio-mini": null,
     "openai/gpt-5.2-codex": {
@@ -1300,9 +1216,6 @@
       "mandatory": false,
       "default_enabled": false
     },
-    "google/gemini-3-pro-image-preview": {
-      "mandatory": true
-    },
     "openai/gpt-5.1": {
       "mandatory": false,
       "default_enabled": false,
@@ -1320,18 +1233,10 @@
       "default_effort": "medium"
     },
     "amazon/nova-premier-v1": null,
-    "perplexity/sonar-pro-search": {
-      "mandatory": true
-    },
-    "mistralai/voxtral-small-24b-2507": null,
     "openai/gpt-oss-safeguard-20b": {
       "mandatory": true
     },
     "qwen/qwen3-vl-8b-instruct": null,
-    "openai/gpt-5-image": {
-      "mandatory": true
-    },
-    "google/gemini-2.5-flash-image": null,
     "qwen/qwen3-vl-30b-a3b-instruct": null,
     "openai/gpt-5-pro": {
       "mandatory": true,
@@ -1344,21 +1249,13 @@
     "deepseek/deepseek-v3.2-exp": {
       "mandatory": false
     },
-    "thedrummer/cydonia-24b-v4.1": null,
-    "relace/relace-apply-3": null,
     "qwen/qwen3-vl-235b-a22b-instruct": null,
     "deepseek/deepseek-v3.1-terminus": {
       "mandatory": false
     },
     "qwen/qwen3-coder-flash": null,
     "qwen/qwen3-next-80b-a3b-instruct": null,
-    "nousresearch/hermes-4-405b": {
-      "mandatory": false
-    },
     "deepseek/deepseek-chat-v3.1": {
-      "mandatory": false
-    },
-    "z-ai/glm-4.5v": {
       "mandatory": false
     },
     "openai/gpt-5": {
@@ -1399,17 +1296,10 @@
       "mandatory": false
     },
     "qwen/qwen3-coder": null,
-    "bytedance/ui-tars-1.5-7b": null,
     "google/gemini-2.5-flash-lite": {
       "mandatory": false
     },
     "qwen/qwen3-235b-a22b-2507": null,
-    "cognitivecomputations/dolphin-mistral-24b-venice-edition": null,
-    "tngtech/deepseek-r1t2-chimera": {
-      "mandatory": true
-    },
-    "morph/morph-v3-large": null,
-    "morph/morph-v3-fast": null,
     "mistralai/mistral-small-3.2-24b-instruct": null,
     "openai/o3-pro": {
       "mandatory": true
@@ -1419,11 +1309,6 @@
     },
     "deepseek/deepseek-r1-0528": {
       "mandatory": true
-    },
-    "meta-llama/llama-guard-4-12b": null,
-    "qwen/qwen3-30b-a3b": {
-      "mandatory": false,
-      "default_enabled": true
     },
     "openai/o3": {
       "mandatory": true
@@ -1435,56 +1320,24 @@
     "meta-llama/llama-4-scout": null,
     "deepseek/deepseek-chat-v3-0324": null,
     "mistralai/mistral-small-3.1-24b-instruct": null,
-    "google/gemma-3-4b-it": null,
     "google/gemma-3-12b-it": null,
     "cohere/command-a": null,
-    "rekaai/reka-flash-3": {
-      "mandatory": true
-    },
     "google/gemma-3-27b-it": null,
-    "thedrummer/skyfall-36b-v2": null,
-    "perplexity/sonar-reasoning-pro": {
-      "mandatory": true
-    },
-    "perplexity/sonar-pro": null,
-    "perplexity/sonar-deep-research": {
-      "mandatory": true
-    },
-    "mistralai/mistral-saba": null,
-    "aion-labs/aion-rp-llama-3.1-8b": null,
-    "qwen/qwen2.5-vl-72b-instruct": null,
     "qwen/qwen-plus": null,
-    "mistralai/mistral-small-24b-instruct-2501": null,
-    "perplexity/sonar": null,
-    "microsoft/phi-4": null,
     "cohere/command-r7b-12-2024": null,
     "amazon/nova-lite-v1": null,
     "amazon/nova-micro-v1": null,
     "amazon/nova-pro-v1": null,
     "openai/gpt-4o-2024-11-20": null,
     "mistralai/mistral-large-2407": null,
-    "qwen/qwen-2.5-coder-32b-instruct": null,
-    "thedrummer/unslopnemo-12b": null,
-    "anthracite-org/magnum-v4-72b": null,
-    "meta-llama/llama-3.2-3b-instruct": null,
-    "qwen/qwen-2.5-72b-instruct": null,
     "cohere/command-r-08-2024": null,
     "cohere/command-r-plus-08-2024": null,
-    "sao10k/l3-lunaris-8b": null,
     "openai/gpt-4o-2024-08-06": null,
     "meta-llama/llama-3.1-70b-instruct": null,
     "meta-llama/llama-3.1-8b-instruct": null,
     "mistralai/mistral-nemo": null,
     "openai/gpt-4o-mini-2024-07-18": null,
-    "google/gemma-2-27b-it": null,
     "openai/gpt-4o-2024-05-13": null,
-    "mistralai/mixtral-8x22b-instruct": null,
-    "mistralai/mistral-large": null,
-    "openai/gpt-3.5-turbo-0613": null,
-    "openai/gpt-3.5-turbo-16k": null,
-    "mancer/weaver": null,
-    "undi95/remm-slerp-l2-13b": null,
-    "gryphe/mythomax-l2-13b": null,
-    "openai/gpt-4": null
+    "mistralai/mistral-large": null
   }
 }
