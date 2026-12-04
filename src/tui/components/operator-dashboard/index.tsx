@@ -1058,7 +1058,7 @@ export default function OperatorDashboard({
           ? goalRef.current
           : null;
 
-      const skillsCatalog = skillsRegistry.buildCatalog() || undefined;
+      const skillsCatalog = skillsRegistry.buildCatalog(agentMode) || undefined;
 
       const commonInput = {
         prompt: prompt ?? "",

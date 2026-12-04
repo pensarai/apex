@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import type { AgentMode } from "../agents/offSecAgent/types";
 import { BUILTIN_SKILLS } from "./builtins";
 import { parseSkillMd } from "./parser";
 import { scanSkillRoots } from "./scanner";
