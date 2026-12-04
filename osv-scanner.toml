@@ -1,17 +1,34 @@
 # Accepted advisories for scripts/osv-gate.ts and osv-scanner.
 #
-# Each entry names one advisory and says why it is accepted. The gate fails
-# on an entry without a reason. `ignoreUntil` is optional.
-# A [[PackageOverrides]] entry that sets `ignore` or `vulnerability.ignore`
-# hides findings too, and needs a `reason` the same way. The gate reads this
-# file strictly: only these two tables, with one-line `key = value` entries.
-# Top-level keys, other tables, inline tables, multi-line values and a key
-# set twice in one entry (in any case) fail it.
+# Each entry names one advisory and says why it is accepted, starting with its
+# category: the categories and date rules of .grype.yaml, so one exception
+# format serves both scans. Rules and when to use each:
+# docs/agents/dependencies.md. `bun run check:osv-config` (part of
+# `bun run lint`) enforces the format.
+#
+#   offensive-tool:  shipped on purpose and run against targets, never as a
+#                    service. May hide a whole package.
+#   build-tool:      runs only at build time and never handles untrusted input.
+#                    May hide a whole package.
+#   false-positive:  OSV matched the wrong package or version.
+#   no-upstream-fix: no release we can install has the fix yet. The reason
+#                    says "fixed in <package> <version>" and "arrives with
+#                    <release>". Remove the entry when that upgrade lands.
+#   release-age-wait: the fix is released but younger than our release-age wait
+#                    (7 days, 14 for a major). The reason says "fixed in
+#                    <package> <version>" and "clears the wait on YYYY-MM-DD".
+#                    Lint fails after that date, so remove the entry when the
+#                    upgrade lands.
+#
+# `ignoreUntil` is optional. A [[PackageOverrides]] entry that sets `ignore` or
+# `vulnerability.ignore` hides findings too, and needs a categorized `reason`
+# the same way. The gate reads this file strictly: only these two tables, with
+# one-line `key = value` entries. Top-level keys, other tables, inline tables,
+# multi-line values and a key set twice in one entry (in any case) fail it.
 #
 # [[IgnoredVulns]]
 # id = "GHSA-xxxx-xxxx-xxxx"
-# ignoreUntil = 2027-01-01
-# reason = "Only reachable through the dev server, which never runs in production."
+# reason = "release-age-wait: fixed in example 1.2.3, published 2027-01-01; clears the wait on 2027-01-08."
 
 # ── Fixes still inside the release-age wait (bun.lock) ──
 # @daytona/sdk pulls tar, whose remaining fixes are in the 8.x major (7.5.24,
