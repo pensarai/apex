@@ -59,12 +59,18 @@ const ctx = {
 } as unknown as ToolContext;
 const store = localTraffic(ctx);
 assert(store);
+let persistenceOmissions = 0;
 const proxy = flag("--proxy");
 const session = new PlaywrightMcpSession({
   headless: true,
   engine,
   traffic: {
-    capture: (input) => captureTraffic(ctx, input),
+    capture: async (input) => {
+      const result = await captureTraffic(ctx, input);
+      if (result && !result.id && result.state !== "out-of-scope")
+        persistenceOmissions++;
+      return result;
+    },
     onGap: () => store.markGap(),
     ...(proxy
       ? {
@@ -108,7 +114,7 @@ async function drain() {
   assert(!JSON.stringify(output).includes("### Error"), "Browser drain failed");
   const dropped = /traffic-dropped=(\d+)/.exec(JSON.stringify(output));
   assert(dropped, "Browser capture health missing");
-  return Number(dropped[1]);
+  return Number(dropped[1]) + persistenceOmissions;
 }
 try {
   const navigation = await browser.browser_navigate.execute?.(
@@ -191,10 +197,10 @@ try {
     (await store.search({ url: "/popup" })).rows.length > 0,
     "Popup missing",
   );
+  const dropped = await drain();
   const files = (await readdir(store.directory)).filter((name) =>
     /^[a-f0-9-]+\.json$/.test(name),
   );
-  const dropped = await drain();
   assert(
     files.length + dropped >= (fixture?.requests() ?? count),
     `Unreported capture loss: ${files.length} retained, ${dropped} omitted, ${fixture?.requests() ?? count} requested`,

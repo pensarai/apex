@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -78,6 +78,21 @@ describe("traffic writer ownership", () => {
     await withTrafficLock(lock, async () => {
       expect((await store.capture(exchange)).id).toBeUndefined();
       expect((await store.search({})).rows).toHaveLength(0);
+      const external = execFileSync(
+        "bun",
+        [
+          "--no-env-file",
+          "-e",
+          `
+        import { withTrafficLock } from ${JSON.stringify(join(import.meta.dirname, "lock.ts"))};
+        try {
+          await withTrafficLock(${JSON.stringify(lock)}, async () => console.log("acquired"));
+        } catch { console.log("blocked"); }
+      `,
+        ],
+        { encoding: "utf8", timeout: 10_000 },
+      );
+      expect(external.trim()).toBe("blocked");
     });
     expect((await store.capture(exchange)).id).toBeTruthy();
   });

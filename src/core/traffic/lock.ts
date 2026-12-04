@@ -1,5 +1,5 @@
-import { constants } from "node:fs";
-import { mkdir, open, realpath } from "node:fs/promises";
+import { closeSync, constants, openSync } from "node:fs";
+import { lstat, mkdir, realpath } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -16,12 +16,22 @@ export async function withTrafficLock<T>(
   operation: () => Promise<T>,
 ): Promise<T> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  const file = await open(
-    path,
-    constants.O_CREAT | constants.O_WRONLY | constants.O_NOFOLLOW,
-    0o600,
-  );
-  await file.close();
+  // Closing an existing descriptor would release this process's active SQLite locks.
+  try {
+    const file = openSync(
+      path,
+      constants.O_CREAT |
+        constants.O_EXCL |
+        constants.O_WRONLY |
+        constants.O_NOFOLLOW,
+      0o600,
+    );
+    closeSync(file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+  if (!(await lstat(path)).isFile())
+    throw new Error("Invalid traffic lock file");
   const mod = requireModule(
     typeof Bun !== "undefined" ? "bun:sqlite" : "node:sqlite",
   ) as {
@@ -36,6 +46,8 @@ export async function withTrafficLock<T>(
     db.exec("PRAGMA busy_timeout = 0");
     for (let attempt = 0; attempt < 40; attempt++) {
       try {
+        // Materialize the header before locking; Linux Node can bypass Bun's empty-database lock.
+        db.exec("PRAGMA user_version = 1");
         db.exec("BEGIN EXCLUSIVE");
         acquired = true;
         break;
