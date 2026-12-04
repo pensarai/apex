@@ -441,6 +441,144 @@ describe("asserted and excluded records", () => {
     );
   });
 
+  it("does not let distinctFrom or a rename re-add a lookalike of an excluded record", async () => {
+    const base = makeCtx();
+    await baseline(base);
+    await run(documentComponent(base), {
+      ...db,
+      endpoints: ["db.internal:5432"],
+    });
+    mark(base, "Postgres", { status: "excluded" });
+    const lookalike = {
+      ...db,
+      name: "PostgreSQL",
+      endpoints: ["db.internal:5432"],
+    };
+    const bypass = update(base);
+    const viaDistinct = await run(documentComponent(bypass), {
+      ...lookalike,
+      distinctFrom: ["Postgres"],
+    });
+    expect(viaDistinct.error).toBe("excluded");
+    const renamed = update(base);
+    const viaRename = await run(documentComponent(renamed), {
+      ...lookalike,
+      name: "PostgreSQL",
+      renameFrom: "Shop API",
+    });
+    expect(viaRename.error).toBe("excluded");
+    for (const ctx of [bypass, renamed])
+      expect(
+        loadTopology(ctx.session.rootPath).components.map((c) => c.name),
+      ).not.toContain("PostgreSQL");
+  });
+
+  it("still renames or updates a record that already shared an endpoint with an excluded one it is distinct from", async () => {
+    const base = makeCtx();
+    await baseline(base);
+    await run(documentComponent(base), {
+      ...db,
+      endpoints: ["db.internal:5432"],
+    });
+    await run(documentComponent(base), {
+      ...db,
+      name: "Replica",
+      endpoints: ["db.internal:5432"],
+      distinctFrom: ["Postgres"],
+    });
+    mark(base, "Postgres", { status: "excluded" });
+    const next = update(base);
+    const res = await run(documentComponent(next), {
+      ...db,
+      name: "Read Replica",
+      renameFrom: "Replica",
+      endpoints: ["db.internal:5432"],
+    });
+    expect(res.success).toBe(true);
+    const edited = await run(documentComponent(next), {
+      ...db,
+      name: "Read Replica",
+      endpoints: ["db.internal:5432"],
+      tech: "Postgres 16",
+    });
+    expect(edited.success).toBe(true);
+  });
+
+  it("refuses an update that gives an existing component an excluded record's endpoint", async () => {
+    const base = makeCtx();
+    await baseline(base);
+    await run(documentComponent(base), {
+      ...db,
+      endpoints: ["db.internal:5432"],
+    });
+    await run(documentComponent(base), {
+      ...db,
+      name: "Analytics Store",
+      endpoints: ["analytics.internal:5432"],
+    });
+    mark(base, "Postgres", { status: "excluded" });
+    const next = update(base);
+    const result = await run(documentComponent(next), {
+      ...db,
+      name: "Analytics Store",
+      endpoints: ["db.internal:5432"],
+    });
+    expect(result.error).toBe("excluded");
+    const stored = loadTopology(next.session.rootPath).components.find(
+      (c) => c.name === "Analytics Store",
+    );
+    expect(stored?.endpoints).toEqual(["analytics.internal:5432"]);
+  });
+
+  it("refuses update_record giving an existing component an excluded record's endpoint", async () => {
+    const base = makeCtx();
+    await baseline(base);
+    await run(documentComponent(base), {
+      ...db,
+      endpoints: ["db.internal:5432"],
+    });
+    await run(documentComponent(base), {
+      ...db,
+      name: "Analytics Store",
+      endpoints: ["analytics.internal:5432"],
+    });
+    mark(base, "Postgres", { status: "excluded" });
+    const next = update(base);
+    const change = (endpoints: string[]) =>
+      run(updateRecord(next), {
+        kind: "component",
+        name: "Analytics Store",
+        changes: { endpoints },
+        evidence,
+      });
+    expect((await change(["db.internal:5432"])).error).toBe("excluded");
+    expect((await change(["analytics.internal:6543"])).success).toBe(true);
+  });
+
+  it("refuses a rename that gives a boundary an excluded account's id", async () => {
+    const base = makeCtx();
+    await baseline(base);
+    const account = (name: string, description?: string) => ({
+      name,
+      kind: "cloud-account",
+      provider: "aws",
+      description,
+      evidence,
+    });
+    await run(
+      documentBoundary(base),
+      account("Acme account", "Account 111122223333"),
+    );
+    await run(documentBoundary(base), account("Beta tenant"));
+    mark(base, "Acme account", { status: "excluded" });
+    const next = update(base);
+    const result = await run(documentBoundary(next), {
+      ...account("Beta prod", "Account 111122223333"),
+      renameFrom: "Beta tenant",
+    });
+    expect(result.error).toBe("excluded");
+  });
+
   it("keeps assertedBy and asserted evidence on flows and threats documented again", async () => {
     const ctx = makeCtx();
     await baseline(ctx);
