@@ -436,6 +436,8 @@ export interface FitContextResult {
 }
 
 export interface FitContextOpts {
+  /** Preserve consumed items; overflow must take an explicit compaction boundary. */
+  preserveHistory?: boolean;
   contextWindow: number;
   /** Tokens reserved for the model's response (`max_tokens`). */
   maxOutputTokens: number;
@@ -516,7 +518,7 @@ export function fitMessagesToContext(
     };
   };
 
-  if (messagesBudget <= 0) return finish(false);
+  if (messagesBudget <= 0 || opts.preserveHistory) return finish(false);
 
   // Shared across cascading Layer 1 thresholds so the same full tool result
   // is persisted to disk at most once, not 4× at progressively smaller
@@ -658,8 +660,24 @@ export function splitResumeTail(
   messages: ModelMessage[],
 ): ReturnType<typeof splitPendingApprovals> & { latestUser?: ModelMessage } {
   const split = splitPendingApprovals(messages);
-  if (split.pinned.some((message) => message.role === "user")) return split;
-  const latestUser = split.head.findLast((message) => message.role === "user");
+  const isUserRequest = (message: ModelMessage) =>
+    message.role === "user" &&
+    message.providerOptions?.apex?.backgroundNotification !== true &&
+    message.providerOptions?.apex?.toolDiagnostic !== true &&
+    message.providerOptions?.apex?.goalContinuation !== true;
+  if (split.pinned.some(isUserRequest)) return split;
+  const latestUserIndex = split.head.findLastIndex(isUserRequest);
+  const latestUser = split.head[latestUserIndex];
+  // Only the active scheduled instruction survives alongside the operator's request.
+  const goalIndex = messages.findLastIndex(
+    (message) =>
+      message.role === "user" &&
+      message.providerOptions?.apex?.goalContinuation === true,
+  );
+  if (goalIndex > latestUserIndex && goalIndex < split.head.length) {
+    split.pinned = [split.head[goalIndex], ...split.pinned];
+    split.head = split.head.filter((_, index) => index !== goalIndex);
+  }
   return latestUser ? { ...split, latestUser } : split;
 }
 
