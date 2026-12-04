@@ -29,6 +29,35 @@ vi.mock("../models/openrouter-compatibility", () => ({
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("keeps qualified OpenRouter selections explicit when a local alias has the same name", () => {
+  const id = "openrouter:openai/gpt-oss-120b";
+  const config = {
+    responsibleUseAccepted: true,
+    openRouterAPIKey: "fixture-router-key",
+    localModelName: id,
+    localModelUrl: "http://127.0.0.1:1234/v1",
+    selectedModelId: id,
+  };
+  const remote = resolveExplicitCliModel({ model: id, localModelName: id });
+  expect(remote).toBe(id);
+  expect(getSavedModelForConfig(config)).toMatchObject({
+    id,
+    provider: "openrouter",
+  });
+  expect(getProviderModel(remote ?? "", buildAuthConfig(config)).provider).toBe(
+    "openrouter",
+  );
+  const localId = `local:${id}`;
+  const local = resolveExplicitCliModel({ model: localId, localModelName: id });
+  expect(local).toBe(localId);
+  expect(
+    getSavedModelForConfig({ ...config, selectedModelId: localId }),
+  ).toMatchObject({ id: localId, provider: "local" });
+  expect(getProviderModel(local ?? "", buildAuthConfig(config)).provider).toBe(
+    "openai.chat",
+  );
+});
+
 it.each([
   "~anthropic/claude-opus-latest",
   "openrouter:~anthropic/claude-opus-latest",

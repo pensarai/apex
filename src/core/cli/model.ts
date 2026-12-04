@@ -20,6 +20,10 @@ export function resolveExplicitCliModel(options: {
   const { model, provider, customProviders } = options;
   if (provider && !model) throw new Error("--model-provider requires --model.");
   if (!model) return undefined;
+  if (!provider && model.startsWith("openrouter:")) {
+    getModelInfo(model);
+    return model;
+  }
   if (!provider && model === options.localModelName) {
     const modelProvider = getModelInfo(model).provider;
     if (modelProvider === "local" || modelProvider === "openrouter")

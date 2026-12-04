@@ -168,6 +168,7 @@ export function getSavedModelForConfig(config: Config): ModelInfo | null {
   }
   if (
     id === config.localModelName &&
+    !id.startsWith("openrouter:") &&
     isProviderConfigured("local", config) &&
     (info.provider === "local" || info.provider === "openrouter")
   )
