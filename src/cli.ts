@@ -390,7 +390,7 @@ async function runPentest() {
   const target = getArgRequired("--target");
   const cwd = getArg("--cwd");
   const mode = getArg("--mode");
-  const promptRaw = getArg("--prompt");
+  const promptRaw = getArg("--prompt") ?? getArg("-p");
   const threatModelRaw = getArg("--threat-model");
   const enableThinking = hasFlag("--extended-thinking");
   const taskDriven = hasFlag("--task-driven");
@@ -834,9 +834,10 @@ async function runUpgrade() {
 
 const tuiRequested = args.length === 0 || command === "--resume";
 const operatorRequested =
-  hasFlag("-p") ||
-  command === "--prompt" ||
-  (command === "--default-v2" && hasFlag("--prompt"));
+  command !== "pentest" &&
+  (hasFlag("-p") ||
+    command === "--prompt" ||
+    (command === "--default-v2" && hasFlag("--prompt")));
 const headlessHerdr =
   !tuiRequested &&
   process.stdin.isTTY &&
