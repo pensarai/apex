@@ -49,6 +49,10 @@ export const AVAILABLE_MODELS: ModelInfo[] = [
   ...INCEPTION_MODELS,
 ];
 
+export function getCanonicalModelId(model: string): string {
+  return model.replace(/^openrouter:/, "");
+}
+
 export function getModelInfo(model: AIModel): ModelInfo {
   if (model.startsWith("local:"))
     return { id: model, name: model.slice("local:".length), provider: "local" };

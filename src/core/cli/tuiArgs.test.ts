@@ -3,6 +3,7 @@ import { buildResumeArgv } from "../../tui/components/operator-dashboard/herdr-s
 import { buildAuthConfig, getProviderModel } from "../ai/utils";
 import { getSavedModelForConfig } from "../providers/utils";
 import { resolveExplicitCliModel } from "./model";
+import { getSavedReasoning } from "./reasoning";
 import { parseTuiArgs, resolveTuiModelConfig } from "./tuiArgs";
 
 it.each([
@@ -16,11 +17,15 @@ it.each([
     localModelUrl: "http://127.0.0.1:1234/v1",
     selectedModelId: `local:${modelId}`,
     modelSelectionVersion: 1 as const,
+    modelReasoning: { "openai/gpt-oss-120b": "high" as const },
   };
   const argv = buildResumeArgv("ses_fixture", modelId, false);
   const options = parseTuiArgs(argv.slice(1));
   expect(options.restoredModelId).toBe("openrouter:openai/gpt-oss-120b");
   const restored = resolveTuiModelConfig(options, config);
+  expect(getSavedReasoning(restored.selectedModelId ?? "", restored)).toBe(
+    "high",
+  );
   expect(getSavedModelForConfig(restored)?.provider).toBe("openrouter");
   expect(
     getProviderModel(restored.selectedModelId ?? "", buildAuthConfig(config))

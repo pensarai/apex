@@ -1,4 +1,4 @@
-import { getModelSettings } from "../ai";
+import { getCanonicalModelId, getModelSettings } from "../ai";
 import type { ReasoningInput } from "../ai/reasoning";
 import type { AIAuthConfig } from "../ai/utils";
 import { type SessionInfo, sessions } from "../session";
@@ -18,7 +18,9 @@ export function resolveRootReasoning<T extends AgentReasoningInput>(
     ...input,
     reasoning:
       input.reasoning ??
-      (!input.subagentId && saved?.model === input.model
+      (!input.subagentId &&
+      saved &&
+      getCanonicalModelId(saved.model) === getCanonicalModelId(input.model)
         ? saved.setting
         : undefined),
   }).reasoning;
@@ -33,7 +35,9 @@ export function persistRootReasoningOverride(
     input.session &&
     !input.subagentId &&
     input.reasoning !== undefined &&
-    (saved?.model !== input.model || saved.setting !== input.reasoning)
+    (!saved ||
+      getCanonicalModelId(saved.model) !== getCanonicalModelId(input.model) ||
+      saved.setting !== input.reasoning)
   ) {
     return sessions.updateModelReasoning(
       input.session.id,

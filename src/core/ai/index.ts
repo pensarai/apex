@@ -60,6 +60,7 @@ export { resolveModelRuntimeProfile } from "./modelRuntime";
 export { ModelStreamDrainError } from "./modelStreamDrain";
 export {
   AVAILABLE_MODELS,
+  getCanonicalModelId,
   getClaudeCapabilities,
   getMaxOutputTokens,
   getModelInfo,
