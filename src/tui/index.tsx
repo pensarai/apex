@@ -1,8 +1,11 @@
 import { createCliRenderer, FrameBufferRenderable, RGBA } from "@opentui/core";
 import { createRoot, extend } from "@opentui/react";
 import { useEffect, useState } from "react";
-import { resolveExplicitCliModel } from "../core/cli/model";
-import { parseTuiArgs, type TuiOptions } from "../core/cli/tuiArgs";
+import {
+  parseTuiArgs,
+  resolveTuiModelConfig,
+  type TuiOptions,
+} from "../core/cli/tuiArgs";
 import { config } from "../core/config";
 import type { Config } from "../core/config/config";
 import { checkForUpdate } from "../core/installation";
@@ -36,6 +39,7 @@ import { ErrorBoundary } from "./components/error-boundary";
 import Footer from "./components/footer";
 import { ModelPickerDialog } from "./components/model-picker";
 import OperatorDashboard from "./components/operator-dashboard";
+import { buildResumeArgv } from "./components/operator-dashboard/herdr-state";
 import { ResponsibleUseDisclosure } from "./components/responsible-use-disclosure";
 import { createSwitch } from "./components/switch";
 import { TerminalFocusHandler } from "./components/terminal-focus-handler";
@@ -710,25 +714,7 @@ export async function startTui(options: TuiOptions = {}) {
     }
     await sessions.get(options.sessionId);
   }
-  if (options.modelId) {
-    const modelId = resolveExplicitCliModel({
-      model: options.modelId,
-      localModelName: appConfig.localModelName,
-      customProviders: appConfig.customProviders,
-      hoonifyModels: appConfig.hoonifyModels,
-      ollama: appConfig.ollama,
-      hoonifyCatalogError: appConfig.hoonifyCatalogError,
-      basetenCatalogError: appConfig.basetenCatalogError,
-    });
-    appConfig = {
-      ...appConfig,
-      selectedModelId: modelId,
-      modelSelectionVersion: 1,
-    };
-    if (!getSavedModelForConfig(appConfig)) {
-      throw new Error(`The saved model is unavailable: ${options.modelId}`);
-    }
-  }
+  appConfig = resolveTuiModelConfig(options, appConfig);
 
   registerBuiltinThemes();
 
@@ -792,14 +778,13 @@ export async function startTui(options: TuiOptions = {}) {
 
   const obfuscateEnabled = process.env.PENSAR_OBFUSCATE === "1";
   // Herdr must be able to restore the session before dashboard effects run.
-  const resumeArgv = ["pensar"];
-  if (options.sessionId) {
-    resumeArgv.push("--resume", options.sessionId);
-    const model =
-      getSavedModelForConfig(appConfig) ?? getDefaultModelForConfig(appConfig);
-    if (model) resumeArgv.push("--model", model.id);
-  }
-  if (obfuscateEnabled) resumeArgv.push("--obfuscate");
+  const resumeModel =
+    getSavedModelForConfig(appConfig) ?? getDefaultModelForConfig(appConfig);
+  const resumeArgv = buildResumeArgv(
+    options.sessionId ?? null,
+    resumeModel?.id ?? null,
+    obfuscateEnabled,
+  );
   herdr.report({
     state: options.sessionId ? "working" : "idle",
     session: { id: options.sessionId, resumeArgv },

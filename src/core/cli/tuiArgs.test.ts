@@ -1,5 +1,50 @@
 import { describe, expect, it } from "vitest";
-import { parseTuiArgs } from "./tuiArgs";
+import { buildResumeArgv } from "../../tui/components/operator-dashboard/herdr-state";
+import { buildAuthConfig, getProviderModel } from "../ai/utils";
+import { getSavedModelForConfig } from "../providers/utils";
+import { resolveExplicitCliModel } from "./model";
+import { parseTuiArgs, resolveTuiModelConfig } from "./tuiArgs";
+
+it.each([
+  "openai/gpt-oss-120b",
+  "openrouter:openai/gpt-oss-120b",
+])("round-trips saved OpenRouter identity %s despite a matching local alias", (modelId) => {
+  const config = {
+    responsibleUseAccepted: true,
+    openRouterAPIKey: "fixture-router-key",
+    localModelName: modelId,
+    localModelUrl: "http://127.0.0.1:1234/v1",
+    selectedModelId: `local:${modelId}`,
+    modelSelectionVersion: 1 as const,
+  };
+  const argv = buildResumeArgv("ses_fixture", modelId, false);
+  const options = parseTuiArgs(argv.slice(1));
+  expect(options.restoredModelId).toBe("openrouter:openai/gpt-oss-120b");
+  const restored = resolveTuiModelConfig(options, config);
+  expect(getSavedModelForConfig(restored)?.provider).toBe("openrouter");
+  expect(
+    getProviderModel(restored.selectedModelId ?? "", buildAuthConfig(config))
+      .provider,
+  ).toBe("openrouter");
+});
+
+it.each([
+  "--model",
+  "--model-id",
+])("opens an offline Ollama session through %s without inference readiness checks", (flag) => {
+  const modelId = "ollama:llama3:8b";
+  const config = resolveTuiModelConfig(
+    parseTuiArgs(["--resume", "ses_fixture", flag, modelId]),
+    { responsibleUseAccepted: true },
+  );
+  expect(getSavedModelForConfig(config)).toMatchObject({
+    id: modelId,
+    provider: "ollama",
+  });
+  expect(() => resolveExplicitCliModel({ model: modelId })).toThrow(
+    "Start Ollama",
+  );
+});
 
 describe("parseTuiArgs", () => {
   it("opens the home screen without a resume request", () => {
@@ -48,6 +93,9 @@ describe("parseTuiArgs", () => {
     ["--resume", "ses_abc", "--model"],
     ["--resume", "ses_abc", "--model", ""],
     ["--resume", "ses_abc", "--model", "--help"],
+    ["--resume", "ses_abc", "--model-id"],
+    ["--resume", "ses_abc", "--model-id", ""],
+    ["--resume", "ses_abc", "--model-id", "x", "--model", "y"],
     ["--resume", "ses_abc", "--model", "m", "--model", "n"],
     ["--resume", "ses_abc", "-p", "new task"],
     ["--resume", "ses_abc", "--auto"],

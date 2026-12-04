@@ -1,10 +1,11 @@
+import { getModelInfo } from "../../../core/ai";
 import type { HerdrReport, HerdrState } from "../../../core/integrations/herdr";
 import type { DashboardStatus } from "./logic";
 
 // Herdr reruns this argv after a server restart, so it must reproduce the
 // session exactly — model and redaction included — and start with a bare
 // command name on PATH.
-function buildResumeArgv(
+export function buildResumeArgv(
   sessionId: string | null,
   modelId: string | null,
   obfuscateEnabled: boolean,
@@ -12,11 +13,19 @@ function buildResumeArgv(
   if (!sessionId) {
     return ["pensar", ...(obfuscateEnabled ? ["--obfuscate"] : [])];
   }
+  let identity = modelId;
+  if (modelId) {
+    const { provider } = getModelInfo(modelId);
+    if (provider === "openrouter")
+      identity = `openrouter:${modelId.replace(/^openrouter:/, "")}`;
+    if (provider === "local" && !modelId.startsWith("local:"))
+      identity = `local:${modelId}`;
+  }
   return [
     "pensar",
     "--resume",
     sessionId,
-    ...(modelId ? ["--model", modelId] : []),
+    ...(identity ? ["--model-id", identity] : []),
     ...(obfuscateEnabled ? ["--obfuscate"] : []),
   ];
 }
