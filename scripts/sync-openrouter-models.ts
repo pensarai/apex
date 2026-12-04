@@ -9,6 +9,8 @@ import {
 import previousReasoning from "../src/core/ai/models/openrouter-reasoning.json";
 
 const source = "https://openrouter.ai/api/v1/models";
+const MIN_CONTEXT_LENGTH = 128_000;
+const smallQwen4Pattern = /^qwen\/qwen4-\d+b(?:$|[-:])/i;
 const positiveInteger = z.number().int().positive();
 const modelSchema = z.object({
   id: z.string().min(1),
@@ -16,6 +18,7 @@ const modelSchema = z.object({
   context_length: positiveInteger.min(2),
   architecture: z.object({ output_modalities: z.array(z.string()) }),
   endpoints: z.array(z.string()),
+  supported_parameters: z.array(z.string()).default([]),
   top_provider: z.object({
     context_length: positiveInteger.min(2).nullable(),
     max_completion_tokens: positiveInteger.nullable(),
@@ -61,6 +64,10 @@ export function buildOpenRouterCatalog(
       excluded.push({ id: model.id, reason: "not an interactive text route" });
       continue;
     }
+    if (!model.supported_parameters.includes("tools")) {
+      excluded.push({ id: model.id, reason: "no tool support" });
+      continue;
+    }
     if (
       [model.pricing.prompt, model.pricing.completion].some(
         (price) =>
@@ -78,6 +85,17 @@ export function buildOpenRouterCatalog(
       model.context_length,
       model.top_provider.context_length,
     );
+    if (contextLength < MIN_CONTEXT_LENGTH) {
+      excluded.push({
+        id: model.id,
+        reason: `context window below ${MIN_CONTEXT_LENGTH}`,
+      });
+      continue;
+    }
+    if (smallQwen4Pattern.test(model.id)) {
+      excluded.push({ id: model.id, reason: "small qwen4 route" });
+      continue;
+    }
     models.push({
       id: model.id,
       name: model.name,

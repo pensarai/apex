@@ -92,8 +92,8 @@ bun run generate:openrouter
 bunx biome format --write src/core/ai/models/openrouter.ts src/core/ai/models/openrouter-reasoning.json
 ```
 
-The sync adds interactive text models with published prices and token limits.
-Batch-only routes and routers without fixed limits stay out of the agent picker.
+The sync adds interactive tool-capable text models with published prices, token limits, and at least a 128K context window.
+Batch-only routes, non-tool models, small-context models, small Qwen4 variants, and routers without fixed limits stay out of the agent picker.
 Existing reviewed limits and retired IDs remain intact for saved sessions.
 Use `--catalog-file <path>` to replay a downloaded catalog offline.
 

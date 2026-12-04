@@ -7,6 +7,7 @@ const entry = (id: string) => ({
   context_length: 1_048_576,
   architecture: { output_modalities: ["text"] },
   endpoints: ["/api/v1/chat/completions"],
+  supported_parameters: ["tools", "tool_choice"],
   top_provider: { context_length: 1_000_000, max_completion_tokens: 262_144 },
   pricing: { prompt: "0.000001", completion: "0.000005" },
   reasoning: {
@@ -64,7 +65,7 @@ describe("OpenRouter catalog sync", () => {
     expect(retired.reasoning["vendor/reviewed"]).toEqual({ mandatory: true });
   });
 
-  it("excludes batch, image-only and variable-price routes", () => {
+  it("excludes batch, image-only, variable-price, no-tools, small-context and small Qwen4 routes", () => {
     const batch = {
       ...entry("vendor/model:batch"),
       endpoints: ["/api/v1/batches"],
@@ -77,28 +78,53 @@ describe("OpenRouter catalog sync", () => {
       ...entry("openrouter/auto"),
       pricing: { prompt: "-1", completion: "-1" },
     };
+    const noTools = {
+      ...entry("meta-llama/llama-guard-4-12b"),
+      supported_parameters: ["temperature"],
+    };
+    const smallContext = {
+      ...entry("openai/gpt-3.5-turbo-0613"),
+      context_length: 4095,
+      top_provider: { context_length: 4095, max_completion_tokens: 3685 },
+    };
+    const sub128k = {
+      ...entry("mistralai/mixtral-8x22b-instruct"),
+      context_length: 65_536,
+      top_provider: { context_length: 65_536, max_completion_tokens: 32_768 },
+    };
+    const smallQwen4 = entry("qwen/qwen4-35b-a3b");
     const result = buildOpenRouterCatalog(
-      { data: [batch, image, router] },
+      {
+        data: [
+          batch,
+          image,
+          router,
+          noTools,
+          smallContext,
+          sub128k,
+          smallQwen4,
+        ],
+      },
       [],
       {},
     );
     expect(result.models).toEqual([]);
-    expect(result.excluded).toHaveLength(3);
+    expect(result.excluded).toHaveLength(7);
   });
 
-  it("leaves input headroom on small models and honors lower output caps", () => {
-    const small = {
-      ...entry("vendor/small"),
-      context_length: 8192,
-      top_provider: { context_length: 8192, max_completion_tokens: 8000 },
+  it("leaves input headroom on 128K models and honors lower output caps", () => {
+    const floor = {
+      ...entry("vendor/floor-128k"),
+      context_length: 128_000,
+      top_provider: { context_length: 128_000, max_completion_tokens: 100_000 },
     };
     const limited = {
       ...entry("vendor/limited"),
       top_provider: { context_length: 1_000_000, max_completion_tokens: 2048 },
     };
-    const result = buildOpenRouterCatalog({ data: [small, limited] }, [], {});
+    const result = buildOpenRouterCatalog({ data: [floor, limited] }, [], {});
     expect(result.budgets).toMatchObject({
-      "vendor/small": 4096,
+      "vendor/floor-128k": 64_000,
       "vendor/limited": 2048,
     });
   });

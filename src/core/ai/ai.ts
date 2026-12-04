@@ -1731,7 +1731,7 @@ function isZaiPinnedModel(model: AIModel): boolean {
  * left alone: Z.AI caches implicitly and the directive is Anthropic-only.
  */
 function isAnthropicOpenRouterModel(model: AIModel): boolean {
-  return model.startsWith("anthropic/");
+  return model.startsWith("anthropic/") || model.startsWith("~anthropic/");
 }
 
 const ANTHROPIC_OPENROUTER_CACHE: OpenRouterProviderOptions = {
