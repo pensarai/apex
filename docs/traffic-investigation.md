@@ -46,6 +46,8 @@ pensar traffic repeater --session SESSION_ID --id EXCHANGE_ID \
   --mcp-url http://127.0.0.1:9876/mcp
 ```
 
+Each `burp-sync` call imports at most 20 items. Its cursor, reset anchor and generation are saved per session, owner, MCP endpoint and origin, so repeated CLI calls resume where the previous call stopped. Use the same origin when continuing an import. Oversized, malformed or unsupported individual items increment `omitted` and do not block later items; connection and MCP access errors stop the sync without advancing past the failed fetch.
+
 Repeater handoff prepares one tab and does not send it. It requires a request that can be reconstructed without missing/redacted fields. Apex neither launches scans nor changes Burp's interception settings or closes the user's Burp application.
 
 The inspected official MCP implementation caps serialized history items at 5,000 characters and supplies no stable exchange ID, timestamp, listener identity or HTTP service tuple. Live records are snapshots with an Apex identity, import time and explicit fidelity limitations. A matching configured origin can supply an inferred URL, but replay then requires an explicit URL. History reset detection is best-effort with an offset anchor; it cannot prove continuity after every possible edit. Selected XML is the richer import path. Binary messages that cannot be decoded as UTF-8 are counted as omitted. Imports perform no target requests.

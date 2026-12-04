@@ -60,10 +60,33 @@ export function redactUrl(
   url.username = "";
   url.password = "";
   url.hash = "";
-  for (const name of [...url.searchParams.keys()]) {
-    if (sensitive.test(name)) url.searchParams.set(name, REDACTED);
+  try {
+    const decoded = decodeURIComponent(url.pathname);
+    const sanitized = scrub(decoded);
+    if (sanitized !== decoded)
+      url.pathname = sanitized.split("/").map(encodeURIComponent).join("/");
+  } catch {
+    // An undecodable path cannot be checked for encoded credentials.
+    url.pathname = `/${encodeURIComponent(REDACTED)}`;
   }
+  const query = redactParameters(url.searchParams, scrub);
+  if (query !== undefined) url.search = query;
   return utf8Prefix(scrub(url.toString()), 2048);
+}
+
+function redactParameters(
+  params: URLSearchParams,
+  scrub: (text: string) => string,
+): string | undefined {
+  let changed = false;
+  const sanitized = new URLSearchParams();
+  for (const [name, value] of params) {
+    const cleanName = scrub(name);
+    const cleanValue = sensitive.test(name) ? REDACTED : scrub(value);
+    changed ||= cleanName !== name || cleanValue !== value;
+    sanitized.append(cleanName, cleanValue);
+  }
+  return changed ? sanitized.toString() : undefined;
 }
 
 export function redactBody(
@@ -102,13 +125,11 @@ export function redactBody(
       outcome = "omitted";
     }
   } else if (/application\/x-www-form-urlencoded/i.test(contentType)) {
-    const form = new URLSearchParams(value);
-    for (const name of [...form.keys()])
-      if (sensitive.test(name)) {
-        form.set(name, REDACTED);
-        outcome = "redacted";
-      }
-    if (outcome === "redacted") value = form.toString();
+    const form = redactParameters(new URLSearchParams(value), scrub);
+    if (form !== undefined) {
+      value = form;
+      outcome = "redacted";
+    }
   } else if (/multipart|octet-stream/i.test(contentType)) {
     value = "";
     outcome = "omitted";

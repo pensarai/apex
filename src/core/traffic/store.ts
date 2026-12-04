@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { mkdir, open, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, open, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
+import { withTrafficLock } from "./lock";
 import {
   digest,
   REDACTED,
@@ -135,71 +135,58 @@ export class TrafficStore implements TrafficBackend {
       };
       const line = `${JSON.stringify(entry)}\n`;
       await mkdir(this.directory, { recursive: true, mode: 0o700 });
-      const lock = join(this.directory, ".lock");
-      let acquired = false;
-      for (let i = 0; i < 40; i++) {
-        try {
-          await mkdir(lock);
-          acquired = true;
-          break;
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-          await delay(25);
-        }
-      }
-      if (!acquired)
-        throw new Error("Traffic store is busy; capture was omitted");
-      try {
-        const quotaPath = join(this.directory, "quota.json");
-        let quota = { bytes: 0, records: 0 };
-        try {
-          quota = JSON.parse(await boundedFile(quotaPath, 1024));
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-        }
-        if (
-          !Number.isSafeInteger(quota.records) ||
-          !Number.isSafeInteger(quota.bytes) ||
-          quota.records < 0 ||
-          quota.bytes < 0
-        )
-          throw new Error("Invalid traffic quota manifest");
-        const bytes = Buffer.byteLength(content + line);
-        if (
-          quota.records >= TRAFFIC_LIMITS.records ||
-          quota.bytes + bytes > TRAFFIC_LIMITS.retainedBytes
-        )
-          throw new Error("Traffic retention quota exhausted");
-        // Reserve before writing: a crash may waste capacity but cannot exceed the run quota.
-        await writeFile(
-          `${quotaPath}.next`,
-          JSON.stringify({
-            bytes: quota.bytes + bytes,
-            records: quota.records + 1,
-          }),
-          { mode: 0o600 },
-        );
-        await rename(`${quotaPath}.next`, quotaPath);
-        await writeFile(join(this.directory, `${record.id}.json`), content, {
-          mode: 0o600,
-          flag: "wx",
-        });
-        const index = await open(
-          join(this.directory, "index.jsonl"),
-          constants.O_APPEND |
-            constants.O_CREAT |
-            constants.O_WRONLY |
-            constants.O_NOFOLLOW,
-          0o600,
-        );
-        try {
-          await index.writeFile(line);
-        } finally {
-          await index.close();
-        }
-      } finally {
-        await rm(lock, { recursive: true });
-      }
+      await withTrafficLock(
+        join(this.directory, ".write-lock.sqlite"),
+        async () => {
+          const quotaPath = join(this.directory, "quota.json");
+          let quota = { bytes: 0, records: 0 };
+          try {
+            quota = JSON.parse(await boundedFile(quotaPath, 1024));
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+          }
+          if (
+            !Number.isSafeInteger(quota.records) ||
+            !Number.isSafeInteger(quota.bytes) ||
+            quota.records < 0 ||
+            quota.bytes < 0
+          )
+            throw new Error("Invalid traffic quota manifest");
+          const bytes = Buffer.byteLength(content + line);
+          if (
+            quota.records >= TRAFFIC_LIMITS.records ||
+            quota.bytes + bytes > TRAFFIC_LIMITS.retainedBytes
+          )
+            throw new Error("Traffic retention quota exhausted");
+          // Reserve before writing: a crash may waste capacity but cannot exceed the run quota.
+          await writeFile(
+            `${quotaPath}.next`,
+            JSON.stringify({
+              bytes: quota.bytes + bytes,
+              records: quota.records + 1,
+            }),
+            { mode: 0o600 },
+          );
+          await rename(`${quotaPath}.next`, quotaPath);
+          await writeFile(join(this.directory, `${record.id}.json`), content, {
+            mode: 0o600,
+            flag: "wx",
+          });
+          const index = await open(
+            join(this.directory, "index.jsonl"),
+            constants.O_APPEND |
+              constants.O_CREAT |
+              constants.O_WRONLY |
+              constants.O_NOFOLLOW,
+            0o600,
+          );
+          try {
+            await index.writeFile(line);
+          } finally {
+            await index.close();
+          }
+        },
+      );
       return { id: record.id, state: "retained" };
     } catch {
       this.health = "degraded: traffic could not be retained";

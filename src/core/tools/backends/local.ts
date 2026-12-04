@@ -308,17 +308,7 @@ export function LocalBackends(
     async request(req: HttpRequest, o?: HttpOpts): Promise<HttpResponse> {
       await authorizeHttp(req);
       if (req.extract === "readability") {
-        const response = await fetchReadable(
-          ctx,
-          req.url,
-          req.fetchToken,
-          o,
-          authorizeHttp,
-        );
-        const traffic = req.fetchToken
-          ? undefined
-          : await captureHttp(ctx, req, response, false);
-        return { ...response, ...(traffic ? { traffic } : {}) };
+        return fetchReadable(ctx, req.url, req.fetchToken, o, authorizeHttp);
       }
       return fetchStandard(ctx, req, o, authorizeHttp);
     },
@@ -1034,7 +1024,11 @@ async function fetchReadable(
     : controller.signal;
   try {
     const fetched = fetchToken
-      ? await fetchBrokeredResearch(url, fetchToken, combinedSignal)
+      ? {
+          ...(await fetchBrokeredResearch(url, fetchToken, combinedSignal)),
+          request: undefined,
+          redirectOf: undefined,
+        }
       : await fetchTargetWithRedirects(
           ctx,
           {
@@ -1050,11 +1044,34 @@ async function fetchReadable(
           authorize,
         );
     const { response, redirectChain } = fetched;
+    const read = await readHttpBodyCapped(
+      response,
+      5 * 1024 * 1024,
+      combinedSignal,
+    );
+    const responseHeaders: Record<string, string> = {};
+    response.headers.forEach((value, name) => {
+      responseHeaders[name] = value;
+    });
+    const traffic = fetched.request
+      ? await captureHttp(
+          ctx,
+          fetched.request,
+          {
+            status: response.status,
+            headers: responseHeaders,
+            body: read.text,
+          },
+          read.stopReason === "end",
+          fetched.redirectOf,
+        )
+      : undefined;
 
     if (!response.ok) {
       response.body?.cancel().catch(() => {});
       return {
         success: false,
+        ...(traffic ? { traffic } : {}),
         url: fetched.url,
         status: response.status,
         statusText: response.statusText,
@@ -1075,6 +1092,7 @@ async function fetchReadable(
       response.body?.cancel().catch(() => {});
       return {
         success: false,
+        ...(traffic ? { traffic } : {}),
         url: fetched.url,
         status: response.status,
         statusText: response.statusText,
@@ -1086,11 +1104,6 @@ async function fetchReadable(
       };
     }
 
-    const read = await readHttpBodyCapped(
-      response,
-      5 * 1024 * 1024,
-      combinedSignal,
-    );
     const producerStop =
       read.stopReason === "end"
         ? undefined
@@ -1117,6 +1130,7 @@ async function fetchReadable(
               : errMessage(read.cause);
       return {
         success: false,
+        ...(traffic ? { traffic } : {}),
         url: fetched.url,
         title,
         status: response.status,
@@ -1135,6 +1149,7 @@ async function fetchReadable(
       ...(previewTruncated
         ? { contentTruncated: true, stopReason: "content-limit" as const }
         : {}),
+      ...(traffic ? { traffic } : {}),
       url: fetched.url,
       title,
       status: response.status,

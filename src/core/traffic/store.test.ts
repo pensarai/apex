@@ -93,6 +93,40 @@ describe("retained traffic", () => {
     expect(replay.headers.Authorization).toBe("Bearer current");
   });
 
+  it("preserves unredacted URL and form bytes, including duplicate values and escape spelling", async () => {
+    const { store } = await fixture();
+    const input = {
+      ...exchange,
+      url: "https://example.test/a%2fb?note=a%20b&note=c%2fd",
+      requestHeaders: [
+        { name: "Content-Type", value: "application/x-www-form-urlencoded" },
+      ],
+      requestBody: "note=a%20b&note=c%2fd",
+    };
+    const result = await store.capture(input);
+    const replay = await store.resolveRequest(result.id!);
+    expect(replay.url).toBe(input.url);
+    expect(replay.body).toBe(input.requestBody);
+  });
+
+  it.each([
+    "fixture%2Bsecret/value",
+    "fixture%2Bsecret%2Fvalue%zz",
+  ])("does not retain encoded credentials in a partly encoded or malformed path: %s", async (path) => {
+    const { root } = await fixture();
+    const store = new TrafficStore(root, "root", (text) =>
+      text.replaceAll("fixture+secret/value", "[REDACTED]"),
+    );
+    const result = await store.capture({
+      ...exchange,
+      url: `https://example.test/${path}`,
+    });
+    const snapshot = JSON.parse((await store.snapshot(result.id!)).content);
+    expect(snapshot.url).not.toContain("fixture");
+    expect(snapshot.urlRedacted).toBe(true);
+    await expect(store.resolveRequest(result.id!)).rejects.toThrow();
+  });
+
   it("never replays a retained prefix or collapsed duplicate header", async () => {
     const { store } = await fixture();
     const partial = await store.capture({

@@ -544,19 +544,21 @@ ${objectivesList}
 `);
 
   const headers = await resolveCliHeaders();
+  const traffic = parseTrafficFlags(args);
   const session = await sessions.create({
     name: "Targeted Pentest",
     targets: [target],
-    ...(headers !== undefined || evidenceOutput || reasoning !== undefined
+    ...(headers !== undefined ||
+    evidenceOutput ||
+    reasoning !== undefined ||
+    traffic
       ? {
           config: {
             ...(reasoning !== undefined
               ? { modelReasoning: { model, setting: reasoning } }
               : {}),
             ...(headers !== undefined ? { headers } : {}),
-            ...(parseTrafficFlags(args)
-              ? { traffic: parseTrafficFlags(args) }
-              : {}),
+            ...(traffic ? { traffic } : {}),
             ...(evidenceOutput
               ? { nativeRolloutEvidence: { outputDirectory: evidenceOutput } }
               : {}),

@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { open } from "node:fs/promises";
+import { open, rename, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { SaxesParser } from "saxes";
 // Bun's bare undici shim lacks Agent cleanup; use the package entry point.
 import { Agent, fetch as directFetch } from "undici/index.js";
+import { withTrafficLock } from "./lock";
 import { digest } from "./redaction";
 import type { TrafficStore } from "./store";
 import type { TrafficHeaders, TrafficInput } from "./types";
@@ -216,9 +218,6 @@ export class BurpConnection {
   });
   private connected = false;
   private readonly dispatcher = new Agent();
-  private offset = 0;
-  private anchor?: string;
-  private generation = randomUUID();
 
   constructor(private readonly endpoint: string) {}
 
@@ -292,7 +291,9 @@ export class BurpConnection {
     }
   }
 
-  private async history(offset: number): Promise<string | undefined> {
+  private async history(
+    offset: number,
+  ): Promise<{ fingerprint: string; text?: string } | undefined> {
     await this.connect();
     const result = await this.client.callTool(
       { name: "get_proxy_http_history", arguments: { count: 1, offset } },
@@ -305,9 +306,10 @@ export class BurpConnection {
       .map((item) => item.text ?? "")
       .join("");
     if (text === "Reached end of items") return undefined;
-    if (Buffer.byteLength(text) > 32768)
-      throw new Error("Unsupported Burp history item size");
-    return text;
+    return {
+      fingerprint: digest(text),
+      text: Buffer.byteLength(text) <= 32768 ? text : undefined,
+    };
   }
 
   async sync(
@@ -318,54 +320,112 @@ export class BurpConnection {
       throw new Error(
         "Live Burp import requires a dedicated project; use selected XML for a shared project",
       );
-    let gap = false;
-    if (
-      this.offset > 0 &&
-      digest((await this.history(this.offset - 1)) ?? "") !== this.anchor
-    ) {
-      this.offset = 0;
-      this.anchor = undefined;
-      this.generation = randomUUID();
-      gap = true;
-    }
-    let retained = 0;
-    let omitted = 0;
-    for (let i = 0; i < Math.min(options.limit ?? 20, 20); i++) {
-      const text = await this.history(this.offset);
-      if (text === undefined) break;
-      const value: unknown = JSON.parse(text);
-      if (
-        !value ||
-        typeof value !== "object" ||
-        !("request" in value) ||
-        typeof value.request !== "string"
-      )
-        throw new Error("Unsupported Burp history schema or access denied");
-      const response =
-        "response" in value && typeof value.response === "string"
-          ? value.response
-          : undefined;
+    const key = digest(
+      JSON.stringify([store.owner, this.endpoint, options.origin]),
+    );
+    const checkpointPath = join(store.directory, `burp-${key}.json`);
+    return withTrafficLock(`${checkpointPath}.lock`, async () => {
+      let checkpoint: {
+        version: 1;
+        offset: number;
+        anchor?: string;
+        generation: string;
+      } = {
+        version: 1,
+        offset: 0,
+        generation: randomUUID(),
+      };
       try {
-        const input = normalizeBurpExchange({
-          request: value.request,
-          response,
-          origin: options.origin,
-          source: "burp-live",
-          sourceRef: `${this.generation}:${this.offset}`,
-        });
-        const result = await store.capture({
-          ...input,
-          generation: this.generation,
-        });
-        if (result.id) retained++;
-        else omitted++;
-      } catch {
-        omitted++;
+        const file = await open(
+          checkpointPath,
+          constants.O_RDONLY | constants.O_NOFOLLOW,
+        );
+        try {
+          const info = await file.stat();
+          if (!info.isFile() || info.size > 1024)
+            throw new Error("Invalid Burp history checkpoint");
+          const buffer = Buffer.alloc(1025);
+          const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
+          if (bytesRead !== info.size)
+            throw new Error("Burp history checkpoint changed during read");
+          const value = JSON.parse(
+            buffer.subarray(0, bytesRead).toString("utf8"),
+          );
+          if (
+            value?.version !== 1 ||
+            !Number.isSafeInteger(value.offset) ||
+            value.offset < 0 ||
+            typeof value.generation !== "string" ||
+            !/^[a-f0-9-]{36}$/.test(value.generation) ||
+            (value.offset > 0 &&
+              (typeof value.anchor !== "string" ||
+                !/^[a-f0-9]{64}$/.test(value.anchor)))
+          )
+            throw new Error("Invalid Burp history checkpoint");
+          checkpoint = value;
+        } finally {
+          await file.close();
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       }
-      this.anchor = digest(text);
-      this.offset++;
-    }
-    return { retained, omitted, gap, nextOffset: this.offset };
+      const save = async () => {
+        await writeFile(`${checkpointPath}.next`, JSON.stringify(checkpoint), {
+          mode: 0o600,
+        });
+        await rename(`${checkpointPath}.next`, checkpointPath);
+      };
+      let gap = false;
+      if (
+        checkpoint.offset > 0 &&
+        (await this.history(checkpoint.offset - 1))?.fingerprint !==
+          checkpoint.anchor
+      ) {
+        checkpoint = { version: 1, offset: 0, generation: randomUUID() };
+        gap = true;
+        await save();
+      }
+      let retained = 0;
+      let omitted = 0;
+      for (let i = 0; i < Math.min(options.limit ?? 20, 20); i++) {
+        const item = await this.history(checkpoint.offset);
+        if (item === undefined) break;
+        try {
+          if (item.text === undefined)
+            throw new Error("Oversized Burp history item");
+          const value: unknown = JSON.parse(item.text);
+          if (
+            !value ||
+            typeof value !== "object" ||
+            !("request" in value) ||
+            typeof value.request !== "string"
+          )
+            throw new Error("Unsupported Burp history schema");
+          const input = normalizeBurpExchange({
+            request: value.request,
+            response:
+              "response" in value && typeof value.response === "string"
+                ? value.response
+                : undefined,
+            origin: options.origin,
+            source: "burp-live",
+            sourceRef: `${checkpoint.generation}:${checkpoint.offset}`,
+          });
+          const result = await store.capture({
+            ...input,
+            generation: checkpoint.generation,
+          });
+          if (result.id) retained++;
+          else omitted++;
+        } catch {
+          omitted++;
+        }
+        checkpoint.anchor = item.fingerprint;
+        checkpoint.offset++;
+        await save();
+      }
+      return { retained, omitted, gap, nextOffset: checkpoint.offset };
+    });
   }
 
   async sendToRepeater(store: TrafficStore, id: string) {

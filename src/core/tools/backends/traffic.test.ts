@@ -1,7 +1,9 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { httpRequest } from "../../agents/offSecAgent/tools/httpRequest";
 import {
@@ -35,6 +37,7 @@ async function fixture() {
       targets: [],
       config: { traffic: { enabled: true }, allowDestructiveActions: true },
     },
+    activeToolNames: ["http_request", "read_traffic"],
     agentCwd: root,
     eventBus: { emit: vi.fn() },
   } as unknown as ToolContext;
@@ -102,6 +105,187 @@ describe("traffic tool boundaries", () => {
     });
     expect(failedCapture.traffic?.state).toBe("degraded");
     expect(methods).toEqual(["POST", "POST", "POST"]);
+  });
+
+  it.each([
+    "specialist",
+    "capture-failure",
+  ])("preserves HTTP evidence for %s without a usable reader", async (mode) => {
+    const { ctx } = await fixture();
+    if (mode === "specialist") {
+      ctx.subagentId = "finding-judge";
+      ctx.activeToolNames = ["http_request", "read_file", "response"];
+    } else {
+      vi.spyOn(localTraffic(ctx)!, "capture").mockResolvedValue({
+        state: "degraded",
+      });
+    }
+    const server = createServer((_req, res) => {
+      res.writeHead(200, {
+        "Content-Type": "text/plain",
+        "X-Proof": "available",
+      });
+      res.end("evidence required by judge");
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw new Error("Missing fixture address");
+    const result = await httpRequest(ctx).execute!(
+      {
+        url: `http://127.0.0.1:${address.port}/proof`,
+        method: "GET",
+        followRedirects: false,
+        toolCallDescription: "Validate evidence",
+      },
+      { toolCallId: "judge", messages: [] },
+    );
+    expect(result).toMatchObject({
+      success: true,
+      body: "evidence required by judge",
+      headers: { "x-proof": "available" },
+    });
+    if (mode === "specialist")
+      expect((await localTraffic(ctx)!.search({})).rows).toHaveLength(1);
+  });
+
+  it("retains the actual redirect destination and raw response before readability extraction", async () => {
+    const { ctx } = await fixture();
+    const html =
+      "<html><head><title>Proof</title></head><body>raw evidence</body></html>";
+    const server = createServer((req, res) => {
+      if (req.url === "/old") res.writeHead(302, { Location: "/new" }).end();
+      else
+        res
+          .writeHead(200, {
+            "Content-Type": "text/html",
+            "X-Proof": "retained",
+          })
+          .end(html);
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw new Error("Missing fixture address");
+    const origin = `http://127.0.0.1:${address.port}`;
+    const result = await LocalBackends(ctx).http.request({
+      url: `${origin}/old`,
+      extract: "readability",
+    });
+    expect(result).toMatchObject({ success: true, url: `${origin}/new` });
+    const store = localTraffic(ctx)!;
+    const rows = (await store.search({})).rows;
+    expect(rows.map(({ url, status }) => ({ url, status }))).toEqual([
+      { url: `${origin}/old`, status: 302 },
+      { url: `${origin}/new`, status: 200 },
+    ]);
+    const final = JSON.parse((await store.snapshot(rows[1]!.id)).content);
+    expect(final.redirectOf).toBe(rows[0]!.id);
+    expect(final.requestBody).toMatchObject({ text: "", state: "complete" });
+    expect(final.responseBody).toMatchObject({ text: html, state: "complete" });
+    expect(final.responseHeaders).toContainEqual({
+      name: "x-proof",
+      value: "retained",
+    });
+  });
+
+  it("redacts decoded credentials in URL paths, query values and form fields before storage", async () => {
+    const { ctx, root } = await fixture();
+    const secret = "fixture+secret/value with space";
+    ctx.secretValues = [secret];
+    const encoded = encodeURIComponent(secret);
+    const store = localTraffic(ctx)!;
+    const result = await store.capture({
+      source: "http",
+      method: "POST",
+      url: `https://example.test/${encoded}?note=${encoded}&note=safe`,
+      requestHeaders: [
+        { name: "content-type", value: "application/x-www-form-urlencoded" },
+      ],
+      requestBody: new URLSearchParams([
+        ["note", secret],
+        ["note", "safe"],
+      ]).toString(),
+    });
+    const snapshot = await store.snapshot(result.id!);
+    const saved = JSON.parse(snapshot.content);
+    expect(decodeURIComponent(saved.url)).not.toContain(secret);
+    expect(new URL(saved.url).searchParams.getAll("note")).toEqual([
+      "[REDACTED]",
+      "safe",
+    ]);
+    expect(new URLSearchParams(saved.requestBody.text).getAll("note")).toEqual([
+      "[REDACTED]",
+      "safe",
+    ]);
+    expect(saved).toMatchObject({
+      urlRedacted: true,
+      requestBody: { state: "redacted" },
+    });
+    expect(snapshot.content).not.toContain(encoded);
+    expect(
+      await readFile(join(root, "traffic", "index.jsonl"), "utf8"),
+    ).not.toContain(encoded);
+    await expect(store.resolveRequest(result.id!)).rejects.toThrow();
+    expect(
+      await store.resolveRequest(result.id!, {
+        url: "https://example.test/safe",
+        body: "note=replacement",
+      }),
+    ).toMatchObject({ body: "note=replacement" });
+  });
+
+  it("preserves shell-sensitive request bytes in sandbox dispatch and retained replay", async () => {
+    const { ctx } = await fixture();
+    const execute = promisify(execFile);
+    ctx.sandbox = {
+      type: "linux",
+      async execute(command: string) {
+        const { stdout, stderr } = await execute("sh", ["-c", command]);
+        return { stdout, stderr, exitCode: 0, success: true };
+      },
+    } as ToolContext["sandbox"];
+    let received = "";
+    const server = createServer(async (req, res) => {
+      for await (const part of req) received += part.toString();
+      res.writeHead(200, { "Content-Type": "text/plain" }).end(received);
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw new Error("Missing fixture address");
+    const body = [
+      "100% \\path",
+      "'literal' $value `printf injected` $(printf injected)",
+      "multiline π",
+    ].join("\n");
+    const result = await LocalBackends(ctx).http.request({
+      url: `http://127.0.0.1:${address.port}/echo`,
+      method: "POST",
+      body,
+    });
+    expect(result.success).toBe(true);
+    expect(received).toBe(body);
+    const store = localTraffic(ctx)!;
+    const snapshot = JSON.parse(
+      (await store.snapshot(result.traffic!.id!)).content,
+    );
+    expect(snapshot.requestBody).toMatchObject({
+      state: "complete",
+      text: received,
+    });
+    expect((await store.resolveRequest(result.traffic!.id!)).body).toBe(
+      received,
+    );
   });
 
   it("does not create a local fallback for injected backends", async () => {

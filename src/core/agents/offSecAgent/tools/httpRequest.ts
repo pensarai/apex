@@ -510,7 +510,7 @@ function formatHttpResponse<T extends HttpResponse>(
   ctx: ToolContext,
   library: PromptInjectionLibrary,
 ): T {
-  if (response.traffic) {
+  if (response.traffic?.id && ctx.activeToolNames?.includes("read_traffic")) {
     return {
       ...response,
       url: "",

@@ -356,11 +356,7 @@ async function requestSandboxHttpSingleHop(
       if (body && ["POST", "PUT", "PATCH"].includes(method)) {
         bodyTempFile = `/tmp/apex_http_body_${Date.now()}_${Math.random().toString(36).slice(2, 11)}.txt`;
 
-        // Use printf to safely write the body to the temp file
-        const escapedForPrintf = body
-          .replace(/\\/g, "\\\\")
-          .replace(/%/g, "%%");
-        const writeCommand = `printf '%s' '${escapedForPrintf.replace(/'/g, "'\\''")}' > ${bodyTempFile}`;
+        const writeCommand = `printf '%s' '${body.replace(/'/g, "'\\''")}' > ${bodyTempFile}`;
 
         const writeResult = await sandbox.execute(writeCommand, {
           timeout: 30,

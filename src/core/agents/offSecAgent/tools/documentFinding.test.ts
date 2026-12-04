@@ -25,6 +25,7 @@ import {
   type FindingJudgeResult,
   judgeFinding,
 } from "../../specialized/findingJudge";
+import { targetedPentestWorker } from "../../specialized/pentest/agent";
 import { inProcessSubagentSpawner } from "../subagentSpawner";
 import { BackgroundJobs } from "./backgroundJobs";
 import {
@@ -193,8 +194,14 @@ describe("documentVulnerability judge handling", () => {
     );
   });
 
-  it("retains selected traffic with a digest without forwarding bodies to the judge", async () => {
-    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+  it.each([
+    true,
+    false,
+  ])("keeps selected traffic out of finding results when judge acceptance is %s", async (accepted) => {
+    mockedJudgeFinding.mockResolvedValue({
+      ...makeAcceptedJudgeResult(),
+      valid: accepted,
+    });
     const ctx = makeToolContext(rootPath);
     ctx.session.config = { traffic: { enabled: true } };
     const store = localTraffic(ctx);
@@ -218,7 +225,36 @@ describe("documentVulnerability judge handling", () => {
     )) as DocumentToolResult & {
       finding: { evidenceFiles: Array<{ path: string; type: string }> };
     };
-    expect(result.success).toBe(true);
+    expect(result.success).toBe(accepted);
+    const resolve = targetedPentestWorker.resolveResult!;
+    const loaded = await resolve(
+      { session: ctx.session } as Parameters<typeof resolve>[0],
+      { effectiveRole: "orchestrator", reportedError: null },
+      { response: Promise.resolve({ messages: [] }) } as unknown as Parameters<
+        typeof resolve
+      >[2],
+      undefined,
+    );
+    expect(loaded.findings).toHaveLength(accepted ? 1 : 0);
+    expect(
+      readdirSync(ctx.session.findingsPath).filter((name) =>
+        name.endsWith(".json"),
+      ),
+    ).toHaveLength(accepted ? 1 : 0);
+    expect(
+      readFileSync(
+        join(
+          ctx.session.findingsPath,
+          "traffic",
+          `traffic-${captured.id}-${snapshot.sha256}.json`,
+        ),
+        "utf8",
+      ),
+    ).toBe(snapshot.content);
+    const judgeInput = JSON.stringify(mockedJudgeFinding.mock.calls[0][0]);
+    expect(judgeInput).toContain(captured.id);
+    expect(judgeInput).not.toContain("retained-only-response");
+    if (!accepted) return;
     const evidence = result.finding.evidenceFiles.find(
       (file) => file.type === "traffic",
     );
@@ -227,9 +263,6 @@ describe("documentVulnerability judge handling", () => {
     expect(readFileSync(join(rootPath, evidence.path), "utf8")).toBe(
       snapshot.content,
     );
-    const judgeInput = JSON.stringify(mockedJudgeFinding.mock.calls[0][0]);
-    expect(judgeInput).toContain(captured.id);
-    expect(judgeInput).not.toContain("retained-only-response");
   });
 
   it("rejects oversized injected traffic metadata before invoking the judge", async () => {

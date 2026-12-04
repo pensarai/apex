@@ -557,7 +557,7 @@ async function runDocumentVulnerability(
       )
         throw new Error("Selected traffic snapshot failed validation");
       const name = `traffic-${ref.id}-${snapshot.sha256}.json`;
-      const destination = artifactPath(ctx, findingsRoot(ctx), name);
+      const destination = artifactPath(ctx, findingsRoot(ctx), "traffic", name);
       const existing = await resolveArtifactFs(ctx).readRaw(destination);
       if (existing.success && existing.content !== snapshot.content)
         throw new Error("Selected traffic snapshot changed");
@@ -572,7 +572,7 @@ async function runDocumentVulnerability(
           throw new Error("Selected traffic evidence could not be retained");
       }
       trafficEvidence.push({
-        path: `findings/${name}`,
+        path: `findings/traffic/${name}`,
         type: "traffic",
         description: `${ref.role} exchange ${ref.id}; SHA-256 ${snapshot.sha256}`,
       });
@@ -584,7 +584,9 @@ async function runDocumentVulnerability(
       const serializedMetadata = JSON.stringify(metadata);
       if (Buffer.byteLength(serializedMetadata) > 12288)
         throw new Error("Selected traffic metadata exceeded its budget");
-      trafficNotes.push(`${ref.role}: findings/${name}\n${serializedMetadata}`);
+      trafficNotes.push(
+        `${ref.role}: findings/traffic/${name}\n${serializedMetadata}`,
+      );
     }
     const materializedEvidence =
       formatMateriality(input) +
