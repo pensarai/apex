@@ -431,14 +431,14 @@ const fs = require('fs');
       // Layer memory prefs over Camoufox's fingerprint prefs (ours win); see
       // MEMORY_FIREFOX_PREFS in ./camoufox — collapses Fission/content-process
       // fan-out that otherwise costs ~3 GB across the run.
-      firefoxUserPrefs: { ...__camou.firefoxUserPrefs, ...${JSON.stringify(MEMORY_FIREFOX_PREFS)} },
+      firefoxUserPrefs: { ...__camou.firefoxUserPrefs, ...${JSON.stringify(MEMORY_FIREFOX_PREFS)}, ...${JSON.stringify(traffic?.proxy ? { "network.proxy.allow_hijacking_localhost": true } : {})} },
       serviceWorkers: 'block',
       ...${JSON.stringify(proxy)},
     });
     ${
       traffic
         ? `await (${browserObserverSource(randomUUID())})(context, async record => {
-      if (record.source === "health") { __trafficDropped = Math.max(__trafficDropped, record.dropped); return; }
+      if (record.source === "health") return;
       const size = Buffer.byteLength(JSON.stringify(record));
       if (__trafficRecords.length >= 128 || __trafficBytes + size > 524288) { __trafficDropped++; return; }
       __trafficBytes += size; __trafficRecords.push(record);
@@ -552,7 +552,17 @@ const fs = require('fs');
           Buffer.from(payload, "base64").toString("utf8"),
         ) as { records: TrafficInput[]; dropped: number };
         if (captured.records.length > 128) throw new Error("Capture limit");
-        for (const record of captured.records) await traffic.capture(record);
+        for (const record of captured.records) {
+          const retained = await traffic.capture(record);
+          if (
+            retained &&
+            typeof retained === "object" &&
+            "state" in retained &&
+            retained.state !== "retained" &&
+            retained.state !== "out-of-scope"
+          )
+            captured.dropped++;
+        }
         if (captured.dropped) traffic.onGap?.();
         trafficHealth = {
           state: captured.dropped ? "partial" : "active",
@@ -562,6 +572,7 @@ const fs = require('fs');
         trafficHealth = { state: "degraded", omitted: 0 };
       }
     }
+    if (trafficHealth.state === "degraded") traffic.onGap?.();
   }
   const match = stdout.match(
     new RegExp(

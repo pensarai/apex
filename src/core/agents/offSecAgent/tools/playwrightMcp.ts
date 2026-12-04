@@ -757,6 +757,15 @@ export class PlaywrightMcpSession {
             browser.launchOptions.proxy = {
               server: validateTrafficProxy(this.traffic.proxy),
             };
+            if (this.engine === "camoufox") {
+              browser.launchOptions.firefoxUserPrefs = {
+                ...(browser.launchOptions.firefoxUserPrefs as Record<
+                  string,
+                  unknown
+                >),
+                "network.proxy.allow_hijacking_localhost": true,
+              };
+            }
             browser.contextOptions = {
               ...browser.contextOptions,
               ignoreHTTPSErrors: this.traffic.proxy.browserIgnoreHTTPSErrors,

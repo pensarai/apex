@@ -76,4 +76,21 @@ bun scripts/traffic-browser-smoke.ts chrome
 bun scripts/traffic-browser-smoke.ts camoufox
 ```
 
-Before promoting the draft, exercise a dedicated Burp project with the official extension, HTTPS CA trust for both browser engines, and a real classic sandbox. Protocol fixtures do not replace those environment checks.
+The regular CI traffic jobs run the bundled browser harness for Chrome and Camoufox with 1,000 requests through ordinary and code-mode tools. They check output budgets, secret redaction, background-event isolation, popup/POST capture, and restart. JSON assertion reports are retained as CI artifacts. TLS checks verify trusted/untrusted native HTTP and curl, untrusted browser TLS, explicit browser bypass, and stopped-proxy behavior. Browser CA trust is a separate integration requirement.
+
+```sh
+bun scripts/traffic-tls-smoke.ts --report /tmp/traffic-tls.json
+bun scripts/traffic-scanner-smoke.ts --report /tmp/traffic-scanners.json
+bun scripts/traffic-daytona-smoke.ts --report /tmp/traffic-daytona.json
+bun scripts/traffic-burp-smoke.ts --dedicated-project \
+  --proxy http://127.0.0.1:8080 --mcp http://127.0.0.1:9876/mcp \
+  --ca /absolute/path/burp-ca.pem --report /tmp/traffic-burp.json
+```
+
+The Daytona runner requires `DAYTONA_API_KEY` and a clean committed checkout. It uploads a verified archive of that exact commit, exercises the classic browser/curl transfer and both record/byte overflow limits, then runs the MCP browser harness inside the sandbox. The disposable sandbox is deleted in `finally`; no GitHub credential is uploaded.
+
+The Burp runner requires a dedicated project, the official extension, and permission to read that project's HTTP history. It sends only fixture requests, imports real history, verifies duplicate identities/redaction, and prepares a Repeater tab while checking the origin request count did not change. `--origin` can point to a separately running local `traffic-fixture.ts --tls` process; `--xml` supplies an actual selected-items export. The fixture's origin certificate must be accepted by Burp, and the exported Burp CA must be trusted by the native client. A partial report still lists browser CA trust, live history reset, and any missing XML roundtrip; it never treats those as passed.
+
+Missing integration prerequisites exit with status 2 and `not-run`; partial coverage also exits 2. Scanner reports distinguish environment-variable routing from explicit flags and do not claim TLS coverage. On the tested local binaries, curl 8.7.1 and ffuf 2.1.0-dev honored the proxy environment; Nuclei 3.5.1 required `-proxy`. All three passed explicit proxy routing. Other binaries and versions remain unverified.
+
+Before promoting the draft, complete the real Burp/browser CA trust and history-reset checks in a disposable browser trust environment. Do not count `--traffic-browser-insecure` as evidence that CA trust works.

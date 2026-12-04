@@ -102,8 +102,10 @@ export async function createBrowserCapture(options: BrowserTrafficOptions) {
         "state" in result &&
         result.state !== "retained" &&
         result.state !== "out-of-scope"
-      )
+      ) {
         dropped++;
+        options.onGap?.();
+      }
       response
         .writeHead(200, { "content-type": "application/json" })
         .end(JSON.stringify(result ?? {}));

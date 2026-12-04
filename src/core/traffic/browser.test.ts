@@ -6,7 +6,8 @@ import { createBrowserCapture } from "./browser";
 describe("pinned MCP observer contract", () => {
   it("exports the default hook and captures through its private channel without page instrumentation", async () => {
     const capture = vi.fn(async () => ({ state: "retained", id: "fixture" }));
-    const runtime = await createBrowserCapture({ capture });
+    const onGap = vi.fn();
+    const runtime = await createBrowserCapture({ capture, onGap });
     const context = new EventEmitter() as EventEmitter & {
       __apexTraffic?: { pending: Set<Promise<unknown>> };
     };
@@ -20,7 +21,7 @@ describe("pinned MCP observer contract", () => {
       await hook.default({ page: { context: () => context } });
       await hook.default({ page: { context: () => context } });
       expect(context.listenerCount("requestfinished")).toBe(1);
-      context.emit("requestfinished", {
+      const request = {
         headersArray: async () => [],
         response: async () => ({
           headersArray: async () => [
@@ -34,7 +35,8 @@ describe("pinned MCP observer contract", () => {
         url: () => "https://example.test/api",
         method: () => "GET",
         resourceType: () => "fetch",
-      });
+      };
+      context.emit("requestfinished", request);
       await Promise.allSettled([...(context.__apexTraffic?.pending ?? [])]);
       expect(capture).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
@@ -44,6 +46,15 @@ describe("pinned MCP observer contract", () => {
           responseBodyState: "complete",
         }),
       );
+      capture.mockResolvedValueOnce({ state: "degraded", id: "fixture" });
+      context.emit("requestfinished", request);
+      await Promise.allSettled([...(context.__apexTraffic?.pending ?? [])]);
+      expect(onGap).toHaveBeenCalledOnce();
+      onGap.mockClear();
+      for (let i = 0; i < 10; i++) context.emit("requestfinished", request);
+      await Promise.allSettled([...(context.__apexTraffic?.pending ?? [])]);
+      await vi.waitFor(() => expect(onGap).toHaveBeenCalled());
+      expect(capture).toHaveBeenCalledTimes(6);
     } finally {
       await runtime.close();
     }
