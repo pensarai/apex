@@ -662,9 +662,21 @@ export function splitResumeTail(
   const split = splitPendingApprovals(messages);
   const isUserRequest = (message: ModelMessage) =>
     message.role === "user" &&
-    message.providerOptions?.apex?.backgroundNotification !== true;
+    message.providerOptions?.apex?.backgroundNotification !== true &&
+    message.providerOptions?.apex?.goalContinuation !== true;
   if (split.pinned.some(isUserRequest)) return split;
-  const latestUser = split.head.findLast(isUserRequest);
+  const latestUserIndex = split.head.findLastIndex(isUserRequest);
+  const latestUser = split.head[latestUserIndex];
+  // Only the active scheduled instruction survives alongside the operator's request.
+  const goalIndex = messages.findLastIndex(
+    (message) =>
+      message.role === "user" &&
+      message.providerOptions?.apex?.goalContinuation === true,
+  );
+  if (goalIndex > latestUserIndex && goalIndex < split.head.length) {
+    split.pinned = [split.head[goalIndex], ...split.pinned];
+    split.head = split.head.filter((_, index) => index !== goalIndex);
+  }
   return latestUser ? { ...split, latestUser } : split;
 }
 

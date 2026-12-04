@@ -303,6 +303,53 @@ describe("preserved model history", () => {
     expect(t.prepared.at(-1)?.at(-1)).toEqual(user);
   });
 
+  it("replays the operator correction and the current goal instruction after compaction", async () => {
+    const t = setup();
+    const goal: ModelMessage = {
+      role: "user",
+      content: "Wrap up the goal now.",
+      providerOptions: { apex: { goalContinuation: true } },
+    };
+    await t.drive(t.model({ main: ["context-error", "ok"] }), [user, goal], {
+      extra,
+    });
+    expect(t.prepared.at(-1)?.slice(-2)).toEqual([user, goal]);
+  });
+
+  it("checkpoints background results before a failing summary can lose them", async () => {
+    const t = setup();
+    const notice: ModelMessage = {
+      role: "user",
+      content: "job-result ".repeat(9000),
+      providerOptions: { apex: { backgroundNotification: true } },
+    };
+    let calls = 0;
+    const snapshots: ModelMessage[][] = [];
+    await expect(
+      t.drive(
+        t.model({
+          main: [readStep("before-notice")],
+          summary: "context-error",
+        }),
+        [user],
+        {
+          contextLength: SMALL,
+          extra: {
+            ...extra,
+            getPendingMessages: async () => (++calls === 2 ? [notice] : []),
+            onBackgroundMessages: async (messages: ModelMessage[]) => {
+              snapshots.push([...messages]);
+            },
+          },
+        },
+      ),
+    ).rejects.toThrow();
+    expect(t.summaryRequests.length).toBeGreaterThan(0);
+    expect(snapshots).toHaveLength(1);
+    expect(snapshots[0].at(-1)).toEqual(notice);
+    expect(JSON.stringify(snapshots[0])).toContain("before-notice");
+  });
+
   it("replays the same reasoning and tool-result prefix through ordinary tool rounds", async () => {
     const t = setup();
     await t.drive(
