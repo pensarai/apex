@@ -50,8 +50,13 @@ function session() {
   };
 }
 
+// The session root and the checkout (bundled wordlist paths) differ by host.
 const sha = (text: string) =>
-  createHash("sha256").update(text.replaceAll(root, "<root>")).digest("hex");
+  createHash("sha256")
+    .update(
+      text.replaceAll(root, "<root>").replaceAll(process.cwd(), "<checkout>"),
+    )
+    .digest("hex");
 
 /** Awaits async init, then returns what the model would receive. */
 async function capture(agent: { streamReady(): Promise<void> }) {
