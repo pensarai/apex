@@ -37,7 +37,9 @@ function requestedMode(): CredentialStoreMode {
 
 async function openKeyring(): Promise<CredentialKeyring> {
   const { Entry } = await import("@napi-rs/keyring");
-  const entry = (field: SecretField) => new Entry(KEYRING_SERVICE, field);
+  // Pinned to Secret Service: the kernel keyring fallback loses credentials on reboot.
+  const entry = (field: SecretField) =>
+    new Entry(KEYRING_SERVICE, field, { linux: { store: "secret-service" } });
   // Linux without a Secret Service daemon fails here rather than on the first write.
   entry("accessToken").getPassword();
   return {
