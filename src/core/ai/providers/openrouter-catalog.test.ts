@@ -89,17 +89,20 @@ it.each([
   );
 });
 
-it("keeps local models isolated from OpenRouter when IDs collide", async () => {
+it.each([
+  "openai/gpt-oss-120b",
+  "local:7b",
+])("keeps local model %s isolated from OpenRouter and preserves wire ID", async (localModelName) => {
   const models = getAvailableModels({
     responsibleUseAccepted: true,
     openRouterAPIKey: "fixture-key",
     localModelUrl: "http://127.0.0.1:1234/v1",
-    localModelName: "openai/gpt-oss-120b",
+    localModelName,
   });
   const localEntry = models.find((m) => m.provider === "local");
   expect(localEntry).toEqual({
-    id: "local:openai/gpt-oss-120b",
-    name: "openai/gpt-oss-120b",
+    id: `local:${localModelName}`,
+    name: localModelName,
     provider: "local",
   });
   if (!localEntry) throw new Error("Expected a local model entry");
@@ -109,7 +112,7 @@ it("keeps local models isolated from OpenRouter when IDs collide", async () => {
       Response.json({
         id: "local-completion",
         created: 1,
-        model: "openai/gpt-oss-120b",
+        model: localModelName,
         choices: [
           {
             index: 0,
@@ -131,6 +134,6 @@ it("keeps local models isolated from OpenRouter when IDs collide", async () => {
   if (!call) throw new Error("Expected a local request");
   expect(String(call[0])).toBe("http://127.0.0.1:1234/v1/chat/completions");
   expect(JSON.parse(String(call[1]?.body))).toMatchObject({
-    model: "openai/gpt-oss-120b",
+    model: localModelName,
   });
 });
