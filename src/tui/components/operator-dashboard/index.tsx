@@ -889,7 +889,16 @@ export default function OperatorDashboard({
           ]);
 
         nextMessages = prepareConversationMessages(
-          [...conversationRef.current, { role: "user", content: prompt }],
+          [
+            ...conversationRef.current,
+            {
+              role: "user",
+              content: prompt,
+              ...(opts.hidden && defaultV2Mode
+                ? { providerOptions: { apex: { goalContinuation: true } } }
+                : {}),
+            },
+          ],
           { preserveHistory: defaultV2Mode },
         );
         conversationRef.current = nextMessages;

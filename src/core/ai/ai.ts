@@ -981,6 +981,12 @@ function wrapStreamWithErrorHandler(
                   !stopped && finish.finishReason === "stop"
                     ? ((await opts.getPendingMessages?.(true)) ?? [])
                     : [];
+                if (notifications.length)
+                  await opts.onBackgroundMessages?.([
+                    ...(messagesContainer.completed ??
+                      messagesContainer.current),
+                    ...notifications,
+                  ]);
                 if (
                   !stopped &&
                   notifications.length === 0 &&
@@ -1772,6 +1778,8 @@ export interface StreamResponseOpts {
   model: AIModel;
   /** Drain asynchronous tool notifications; wait only when the model has no immediate work. */
   getPendingMessages?: (wait: boolean) => Promise<ModelMessage[]>;
+  /** Persist newly delivered background output before compaction or cancellation can interrupt the turn. */
+  onBackgroundMessages?: (messages: ModelMessage[]) => Promise<void>;
   /** Bounded structured-output correction after a natural or truncated ending. */
   getFinalResponseMessages?: (
     finishReason: "stop" | "length",
@@ -2484,6 +2492,8 @@ function streamResponseWithinOperation(
               ...stepMessages.slice(injection.offset),
             ];
           }
+          if (notifications.length)
+            await opts.onBackgroundMessages?.(stepMessages);
         }
         if (step.stepNumber > 0) {
           if (
