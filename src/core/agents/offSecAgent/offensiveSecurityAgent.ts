@@ -632,6 +632,7 @@ export class OffensiveSecurityAgent<TResult = void> {
     }
     const toolCtx: ToolContext = {
       backgroundJobs: this.backgroundJobs,
+      mode: input.mode,
       findingPolicy: input.findingPolicy,
       ...(input.attackSurfaceArtifactsPath
         ? { attackSurfaceArtifactsPath: input.attackSurfaceArtifactsPath }

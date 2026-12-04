@@ -29,6 +29,7 @@ import type { SubagentSpawner } from "../subagentSpawner";
 import type { StepTraceWriter } from "../trace";
 import type {
   AgentHooks,
+  AgentMode,
   FindingPolicy,
   StreamIdFactory,
   SystemPentestScope,
@@ -50,6 +51,7 @@ import type { SmsInbox } from "./smsInbox";
  */
 export type ToolContext = {
   backgroundJobs?: BackgroundJobs;
+  mode?: AgentMode;
   findingPolicy?: FindingPolicy;
   attackSurfaceArtifactsPath?: string;
 
