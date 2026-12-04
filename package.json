@@ -260,6 +260,11 @@
       "import": "./build/lib/core/session/persistence.js",
       "types": "./build/lib/core/session/persistence.d.ts"
     },
+    "./eval-runtime": {
+      "default": "./build/lib/core/evalRuntime.js",
+      "import": "./build/lib/core/evalRuntime.js",
+      "types": "./build/lib/core/evalRuntime.d.ts"
+    },
     "./findings/attackSurfaceRegistry": {
       "default": "./build/lib/core/findings/attackSurfaceRegistry.js",
       "import": "./build/lib/core/findings/attackSurfaceRegistry.js",
