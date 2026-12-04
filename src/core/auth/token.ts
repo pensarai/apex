@@ -93,7 +93,6 @@ async function refreshAccessToken(
           grant_type: "refresh_token",
           refresh_token: refreshToken,
         }),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       },
     );
 
