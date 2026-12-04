@@ -690,7 +690,7 @@ async function runOperator() {
     await skillsRegistry.load({ projectRoot: process.cwd() });
     systemPrompt = [
       systemPrompt ?? buildDefaultV2SystemPrompt({ findingPolicy }),
-      skillsRegistry.buildCatalog(),
+      skillsRegistry.buildCatalog("default-v2"),
     ]
       .filter(Boolean)
       .join("\n\n");

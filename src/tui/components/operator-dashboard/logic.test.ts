@@ -97,7 +97,14 @@ describe("getOperatorResumeAction", () => {
   it.each([
     [
       "Strike",
-      { mode: "operator", operatorSettings: { ...settings, strikeMode: true } },
+      {
+        mode: "operator",
+        operatorSettings: {
+          ...settings,
+          strikeMode: true,
+          findingPolicy: "external",
+        },
+      },
       false,
     ],
     [
@@ -131,6 +138,7 @@ describe("getOperatorResumeAction", () => {
       const reopened = await sessions.get(id);
       expect(reopened.config?.mode).toBe("operator");
       expect(reopened.config?.operatorSettings?.workflow).toBe("standard");
+      expect(reopened.config?.operatorSettings?.findingPolicy).toBe("native");
       expect(reopened.config?.operatorSettings).not.toHaveProperty(
         "strikeMode",
       );
