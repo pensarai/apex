@@ -1,6 +1,7 @@
 // Guards standalone Apex: what each agent hands the model (tool roster, tool
 // descriptions, system prompt bytes). The snapshot was recorded before the
-// connector hook existed; a change here is a prompt or roster change.
+// connector hook existed; a change here is a prompt or roster change. Also
+// covers how the harness adds connector tools when a host passes a provider.
 
 import { createHash } from "node:crypto";
 import { mkdtempSync } from "node:fs";
@@ -29,6 +30,7 @@ vi.mock("./runtimeContext", async (importOriginal) => {
 });
 
 import type { ToolSet } from "ai";
+import type { ConnectorToolProvider } from "../../connectors";
 import { SiemTriageAgent } from "../specialized/siemTriage/agent";
 import { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
 
@@ -137,5 +139,214 @@ describe("standalone tool roster and prompt bytes", () => {
 
   it("siem triage is unchanged", async () => {
     expect(await capture(makeSiemAgent({}))).toMatchSnapshot();
+  });
+});
+
+function connectorProvider(): ConnectorToolProvider & {
+  list: ReturnType<typeof vi.fn>;
+  invoke: ReturnType<typeof vi.fn>;
+} {
+  const schema = { type: "object", properties: { query: { type: "string" } } };
+  return {
+    list: vi.fn(async () => [
+      {
+        connector: "tickets",
+        connectionId: "conn_1",
+        name: "search",
+        description: "Search tickets.",
+        inputSchema: schema,
+        readOnly: true,
+      },
+      {
+        connector: "tickets",
+        connectionId: "conn_1",
+        name: "comment",
+        description: "Comment on a ticket.",
+        inputSchema: schema,
+        readOnly: false,
+      },
+    ]),
+    invoke: vi.fn(async () => ({ output: { hits: 2 } })),
+  };
+}
+
+const emptyProvider = (): ConnectorToolProvider => ({
+  list: async () => [],
+  invoke: async () => ({ output: null }),
+});
+
+function gate() {
+  return { check: vi.fn(async () => {}), getPendingApprovals: () => [] };
+}
+
+/** Awaits async init and returns the raw streamResponse arguments. */
+async function streamCall(agent: { streamReady(): Promise<void> }) {
+  const before = calls.length;
+  await agent.streamReady();
+  return calls[before] as {
+    system: string;
+    activeTools: string[];
+    tools: ToolSet;
+  };
+}
+
+async function execute(tools: ToolSet, name: string, input: unknown) {
+  const output = await (
+    tools[name]?.execute as (i: unknown, o: unknown) => unknown
+  )(input, { toolCallId: "call_1", messages: [] });
+  if (output && typeof output === "object" && Symbol.asyncIterator in output) {
+    let last: unknown;
+    for await (const chunk of output as AsyncIterable<unknown>) last = chunk;
+    return last;
+  }
+  return output;
+}
+
+describe("connector tools in the harness", () => {
+  for (const [name, overrides] of Object.entries(ROSTER_CASES)) {
+    it(`${name}: a provider with no tools changes nothing`, async () => {
+      expect(
+        await capture(
+          makeAgent({ ...overrides(), connectorTools: emptyProvider() }),
+        ),
+      ).toEqual(await capture(makeAgent(overrides())));
+    });
+  }
+
+  it("siem triage: a provider with no tools changes nothing", async () => {
+    expect(
+      await capture(makeSiemAgent({ connectorTools: emptyProvider() })),
+    ).toEqual(await capture(makeSiemAgent({})));
+  });
+
+  it("lists once, activates the read-only tools and describes them in the prompt", async () => {
+    const provider = connectorProvider();
+    const call = await streamCall(
+      makeAgent({ toolProtocol: "direct", connectorTools: provider }),
+    );
+    expect(provider.list).toHaveBeenCalledOnce();
+    expect(call.activeTools).toEqual([...ACTIVE, "tickets__search"]);
+    expect(Object.keys(call.tools)).toContain("tickets__search");
+    expect(Object.keys(call.tools)).not.toContain("tickets__comment");
+    expect(call.system).toContain(
+      "- tickets (connection conn_1): tickets__search",
+    );
+  });
+
+  it("keeps tools that change the external system only behind an approval gate, outside plan mode", async () => {
+    const gated = await streamCall(
+      makeAgent({
+        toolProtocol: "direct",
+        approvalGate: gate(),
+        connectorTools: connectorProvider(),
+      }),
+    );
+    expect(gated.activeTools.slice(-2)).toEqual([
+      "tickets__search",
+      "tickets__comment",
+    ]);
+
+    const plan = await streamCall(
+      makeAgent({
+        toolProtocol: "direct",
+        mode: "plan",
+        approvalGate: gate(),
+        connectorTools: connectorProvider(),
+      }),
+    );
+    expect(plan.activeTools).toContain("tickets__search");
+    expect(plan.activeTools).not.toContain("tickets__comment");
+  });
+
+  it("runs connector calls through the approval gate, journal and execution context", async () => {
+    const provider = connectorProvider();
+    const approvalGate = gate();
+    const recorder = {
+      beforeExecute: vi.fn(async () => ({ kind: "execute" as const })),
+      settle: vi.fn(async () => {}),
+      unknown: vi.fn(async () => {}),
+      flush: vi.fn(async () => {}),
+    };
+    const context = {
+      run: vi.fn(
+        async (_call: unknown, run: () => Promise<unknown>) => await run(),
+      ),
+    };
+    const call = await streamCall(
+      makeAgent({
+        toolProtocol: "direct",
+        approvalGate,
+        toolExecutionRecorder: recorder,
+        toolExecutionContext: context,
+        connectorTools: provider,
+      }),
+    );
+    const result = await execute(call.tools, "tickets__comment", {
+      query: "x",
+    });
+    expect(approvalGate.check).toHaveBeenCalledWith(
+      "tickets__comment",
+      "call_1",
+      { query: "x" },
+    );
+    expect(recorder.beforeExecute).toHaveBeenCalledOnce();
+    expect(context.run).toHaveBeenCalledWith(
+      { toolName: "tickets__comment", toolCallId: "call_1" },
+      expect.any(Function),
+    );
+    expect(provider.invoke).toHaveBeenCalledOnce();
+    expect(result).toMatchObject({ untrusted: true, output: { hits: 2 } });
+  });
+
+  it("presents connector tools directly in code mode, never inside exec", async () => {
+    const call = await streamCall(
+      makeAgent({
+        toolProtocol: "schema-code",
+        nestedTools: [],
+        connectorTools: connectorProvider(),
+      }),
+    );
+    expect(call.activeTools).toContain("exec");
+    expect(call.activeTools).toContain("tickets__search");
+    expect(call.tools.tickets__search?.description).toContain(
+      "Search tickets.",
+    );
+  });
+
+  it("drops a connector tool whose name a caller tool already uses, and keeps the caller's", async () => {
+    const callerTool = {
+      description: "Caller tool",
+      inputSchema: { type: "object" },
+      execute: async () => "caller",
+    };
+    const call = await streamCall(
+      makeAgent({
+        toolProtocol: "direct",
+        extraTools: { tickets__search: callerTool },
+        connectorTools: connectorProvider(),
+      }),
+    );
+    expect(call.tools.tickets__search).toBe(callerTool);
+    expect(call.activeTools).not.toContain("tickets__search");
+  });
+
+  it("requires streamReady before synchronous stream access", () => {
+    const agent = makeAgent({
+      toolProtocol: "direct",
+      connectorTools: connectorProvider(),
+    });
+    expect(() => agent.streamResult).toThrow("Await streamReady()");
+  });
+
+  it("reaches specialized agents, which list only their own tools", async () => {
+    const call = await streamCall(
+      makeSiemAgent({ connectorTools: connectorProvider() }),
+    );
+    expect(call.activeTools).toEqual([
+      "web_search",
+      "response",
+      "search_siem_logs",
+      "tickets__search",
+    ]);
   });
 });

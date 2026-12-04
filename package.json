@@ -190,6 +190,11 @@
       "import": "./build/lib/core/api/targetedPentest.js",
       "types": "./build/lib/core/api/targetedPentest.d.ts"
     },
+    "./connectors": {
+      "default": "./build/lib/core/connectors/index.js",
+      "import": "./build/lib/core/connectors/index.js",
+      "types": "./build/lib/core/connectors/index.d.ts"
+    },
     "./core/ai": {
       "default": "./build/lib/core/ai/index.js",
       "import": "./build/lib/core/ai/index.js",

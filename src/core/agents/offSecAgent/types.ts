@@ -28,6 +28,7 @@ import type {
   UsageRecorder,
 } from "../../ai";
 import type { CodeCellResult } from "../../code-mode";
+import type { ConnectorToolProvider } from "../../connectors";
 import type { CredentialManager } from "../../credentials";
 import type { AgentEventBus } from "../../eventBus";
 import type { AttackSurfaceRegistry } from "../../findings/attackSurfaceRegistry";
@@ -205,6 +206,9 @@ export interface AgentHooks {
 
   /** Additional tools merged on top of the built-in toolset. */
   extraTools?: ToolSet;
+
+  /** Tools from external systems, inherited by spawned agents. Unset → no connector tools. */
+  connectorTools?: ConnectorToolProvider;
 
   /** When set, tools route execution through this sandbox instead of running locally. */
   sandbox?: UnifiedSandbox;
