@@ -1187,6 +1187,12 @@ function wrapStreamWithErrorHandler(
                     finish.finishReason === "length")
                     ? ((await opts.getPendingMessages?.(true)) ?? [])
                     : [];
+                if (notifications.length)
+                  await opts.onBackgroundMessages?.([
+                    ...(messagesContainer.completed ??
+                      messagesContainer.current),
+                    ...notifications,
+                  ]);
                 if (
                   !stopped &&
                   notifications.length === 0 &&
@@ -2835,6 +2841,8 @@ function streamResponseWithinOperation(
               ...stepMessages.slice(injection.offset),
             ];
           }
+          if (notifications.length)
+            await opts.onBackgroundMessages?.(stepMessages);
         }
         if (step.stepNumber > 0) {
           const preparedStep = prepareToolResults(stepMessages, {
