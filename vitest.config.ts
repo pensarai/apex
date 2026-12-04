@@ -9,6 +9,8 @@ export default defineConfig({
     globals: true,
     exclude: [...configDefaults.exclude, "**/*.bun.test.tsx"],
     environment: "node",
+    // Tests must never read or write the developer's real OS keyring.
+    env: { PENSAR_CREDENTIAL_STORE: "file" },
     testTimeout: 120000, // 2 minutes for API calls
     hookTimeout: 120000,
     pool: "forks",

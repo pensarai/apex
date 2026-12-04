@@ -8,6 +8,11 @@ import { getCurrentVersion } from "../installation";
 import { discoverOllama, type OllamaCatalog } from "../ollama";
 import { discoverBaseten } from "./baseten";
 import {
+  type CredentialKeyring,
+  credentialKeyring,
+  SECRET_FIELDS,
+} from "./credential-store";
+import {
   type CustomProviders,
   loadCustomProviders,
   parseCustomProviders,
@@ -144,6 +149,53 @@ export async function withAuthRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
   return withFileLock(refreshLock, fn);
 }
 
+async function readConfigFile(file: string): Promise<Partial<Config> | null> {
+  return fs
+    .readFile(file, "utf8")
+    .then((contents) => JSON.parse(contents))
+    .catch((error) => {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    });
+}
+
+function hasFileSecrets(stored: Partial<Config>): boolean {
+  return SECRET_FIELDS.some((field) => stored[field] != null);
+}
+
+function moveSecretsToKeyring(
+  stored: Partial<Config>,
+  keyring: CredentialKeyring,
+) {
+  for (const field of SECRET_FIELDS) {
+    const value = stored[field];
+    if (value != null) keyring.set(field, value);
+    delete stored[field];
+  }
+}
+
+/** Overlay keyring secrets on the file, first moving any plaintext ones into the keyring. */
+async function withKeyringSecrets(
+  stored: Partial<Config>,
+): Promise<Partial<Config>> {
+  const keyring = await credentialKeyring();
+  if (!keyring) return stored;
+  if (hasFileSecrets(stored)) {
+    const { file } = configPaths();
+    await withConfigLock(async () => {
+      const current = await readConfigFile(file);
+      if (!current || !hasFileSecrets(current)) return;
+      moveSecretsToKeyring(current, keyring);
+      await writeConfigFile(file, current);
+    });
+  }
+  const merged = { ...stored };
+  for (const field of SECRET_FIELDS) {
+    merged[field] = keyring.get(field);
+  }
+  return merged;
+}
+
 /**
  * Persist rotated WorkOS tokens only if the stored refresh token still matches
  * the one that was exchanged. Prevents an in-flight refresh from undoing a
@@ -159,13 +211,25 @@ export async function commitRefreshedTokens(
 }> {
   const { file } = configPaths();
   return withConfigLock(async () => {
-    const exists = await fs
-      .access(file)
-      .then(() => true)
-      .catch(() => false);
-    const currentConfig: Partial<Config> = exists
-      ? JSON.parse(await fs.readFile(file, "utf8"))
-      : DEFAULT_CONFIG;
+    const currentConfig: Partial<Config> =
+      (await readConfigFile(file)) ?? DEFAULT_CONFIG;
+    const keyring = await credentialKeyring();
+    if (keyring) {
+      if (hasFileSecrets(currentConfig)) {
+        moveSecretsToKeyring(currentConfig, keyring);
+        await writeConfigFile(file, currentConfig);
+      }
+      const storedRefreshToken = keyring.get("refreshToken");
+      if (storedRefreshToken !== expectedRefreshToken) {
+        return {
+          saved: false,
+          accessToken: keyring.get("accessToken") ?? null,
+        };
+      }
+      keyring.set("accessToken", next.accessToken);
+      keyring.set("refreshToken", next.refreshToken);
+      return { saved: true, accessToken: next.accessToken };
+    }
     if (currentConfig.refreshToken !== expectedRefreshToken) {
       return {
         saved: false,
@@ -191,17 +255,27 @@ export async function commitRefreshedTokens(
   });
 }
 
-/** The stored WorkOS tokens and workspace, read straight from disk without provider discovery. */
+/** Where Pensar Console credentials are stored, for status output. */
+export async function credentialStoreName(): Promise<string> {
+  return (await credentialKeyring())
+    ? "OS keyring"
+    : configPaths().file.replace(os.homedir(), "~");
+}
+
+/** Remove every credential from the OS keyring, if one is in use. */
+export async function clearKeyringCredentials(): Promise<void> {
+  const keyring = await credentialKeyring();
+  if (!keyring) return;
+  for (const field of SECRET_FIELDS) keyring.delete(field);
+}
+
+/** The stored WorkOS tokens and workspace, read without provider discovery. */
 export async function readStoredTokens(): Promise<
   Pick<Config, "accessToken" | "refreshToken" | "workspaceId">
 > {
-  const stored: Partial<Config> = await fs
-    .readFile(configPaths().file, "utf8")
-    .then((contents) => JSON.parse(contents))
-    .catch((error) => {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
-      throw error;
-    });
+  const stored = await withKeyringSecrets(
+    (await readConfigFile(configPaths().file)) ?? {},
+  );
   return {
     accessToken: stored.accessToken,
     refreshToken: stored.refreshToken,
@@ -310,9 +384,11 @@ export async function get(): Promise<Config> {
     .then(() => true)
     .catch(() => false);
   if (!exists) await init();
-  const parsedConfig = exists
-    ? stripRetiredSettings(JSON.parse(await fs.readFile(file, "utf8")))
-    : DEFAULT_CONFIG;
+  const parsedConfig = await withKeyringSecrets(
+    exists
+      ? stripRetiredSettings(JSON.parse(await fs.readFile(file, "utf8")))
+      : DEFAULT_CONFIG,
+  );
   const loaded = applyEnvFallbacks(parsedConfig);
   if (loaded.hoonifyAPIKey?.trim()) {
     try {
@@ -360,6 +436,17 @@ export async function update(config: Partial<Config>) {
     delete newConfig.hoonifyModels;
     delete newConfig.hoonifyCatalogError;
     delete newConfig.basetenCatalogError;
+    const keyring = await credentialKeyring();
+    if (keyring) {
+      for (const field of SECRET_FIELDS) {
+        if (!(field in config)) continue;
+        const value = config[field];
+        if (value == null) keyring.delete(field);
+        else keyring.set(field, value);
+        delete newConfig[field];
+      }
+      moveSecretsToKeyring(newConfig, keyring);
+    }
     await writeConfigFile(file, newConfig);
   });
 }
