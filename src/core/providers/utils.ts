@@ -121,12 +121,9 @@ export function getAvailableModels(config: Config): ModelInfo[] {
   }
 
   if (isProviderConfigured("local", config) && config.localModelName) {
-    const localId = config.localModelName.startsWith("local:")
-      ? config.localModelName
-      : `local:${config.localModelName}`;
     models.push({
-      id: localId,
-      name: localId.slice("local:".length),
+      id: `local:${config.localModelName}`,
+      name: config.localModelName,
       provider: "local",
     });
   }
