@@ -1079,6 +1079,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       const researchInput = researchContext?.prepare(
         baseWithFacts + workspaceSection,
       );
+      if (researchContext) input.steering?.attach(researchContext);
       return streamResponse({
         prompt: input.prompt,
         system: researchInput?.system ?? baseWithFacts + workspaceSection,
@@ -1134,6 +1135,7 @@ export class OffensiveSecurityAgent<TResult = void> {
           : middleware,
         usageRecorder: input.usageRecorder,
         contextRecorder: input.contextRecorder,
+        steering: researchContext ? input.steering : undefined,
         inferenceRecorder: input.inferenceRecorder,
         onContextPrepared: (context) => {
           preparedContextRef.current = {
