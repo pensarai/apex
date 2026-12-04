@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { resolveExplicitCliModel } from "../../cli/model";
 import {
   getAvailableModels,
   getSavedModelForConfig,
@@ -90,7 +91,10 @@ it("restores legacy local selections and keeps explicit remote selections across
   );
   vi.stubGlobal("fetch", fetchMock);
   const auth = buildAuthConfig(config);
-  for (const selected of [getSavedModelForConfig(config)?.id]) {
+  for (const selected of [
+    getSavedModelForConfig(config)?.id,
+    resolveExplicitCliModel({ model: id, localModelName: id }),
+  ]) {
     if (!selected) throw new Error("Expected the legacy local selection");
     await getProviderModel(selected, auth).doGenerate({
       prompt: [
@@ -104,7 +108,11 @@ it("restores legacy local selections and keeps explicit remote selections across
     );
     expect(JSON.parse(String(call?.[1]?.body)).model).toBe(id);
   }
-  await getProviderModel(`openrouter:${id}`, auth).doGenerate({ prompt: [] });
+  const explicitRemote = resolveExplicitCliModel({
+    model: `openrouter:${id}`,
+    localModelName: id,
+  });
+  await getProviderModel(explicitRemote ?? "", auth).doGenerate({ prompt: [] });
   expect(String(fetchMock.mock.lastCall?.[0])).toBe(
     "https://openrouter.ai/api/v1/chat/completions",
   );
@@ -120,6 +128,9 @@ it("round-trips native cloud and local choices that share a model name", () => {
     selectedModelId: "gpt-4o",
   };
   const cloud = getSavedModelForConfig(config);
+  expect(
+    resolveExplicitCliModel({ model: "gpt-4o", localModelName: "gpt-4o" }),
+  ).toBe("gpt-4o");
   expect(cloud).toMatchObject({ id: "gpt-4o", provider: "openai" });
   expect(
     getProviderModel(cloud?.id ?? "", buildAuthConfig(config)).provider,
@@ -257,6 +268,11 @@ it.each([
     provider: "local",
   });
   if (!localEntry) throw new Error("Expected a local model entry");
+  const cliModel = resolveExplicitCliModel({
+    model: localModelName,
+    localModelName,
+  });
+  expect(cliModel).toBe(localEntry.id);
 
   const fetchMock = vi.fn(
     async (_input: RequestInfo | URL, _init?: RequestInit) =>
@@ -275,7 +291,7 @@ it.each([
       }),
   );
   vi.stubGlobal("fetch", fetchMock);
-  await getProviderModel(localEntry.id, {
+  await getProviderModel(cliModel ?? "", {
     openRouterAPIKey: "fixture-key",
     local: { baseURL: "http://127.0.0.1:1234/v1" },
   }).doGenerate({
