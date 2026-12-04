@@ -23,6 +23,7 @@ import {
   resolveCodeModeToolPresentation,
 } from "../../code-mode";
 import { usesBasetenEndpoint } from "../../config/baseten";
+import { buildConnectorTools, type ConnectorTools } from "../../connectors";
 import { AgentEventBus, type StreamIdContext } from "../../eventBus";
 import { newMessageId, newPartId } from "../../id/id";
 import { createLogger } from "../../logger/structured";
@@ -297,6 +298,7 @@ export class OffensiveSecurityAgent<TResult = void> {
   /** Composes the final system prompt, writes the trace init record, and calls `streamResponse`. Invoked at most once; both creation paths guard on `_streamResult`. */
   private readonly createStream: (
     facts: RuntimeExecutionFacts | null,
+    connectors?: ConnectorTools,
   ) => StreamTextResult<ToolSet, never>;
 
   /** Lazy runtime probe, then `createStream`; memoized by {@link streamInit}. */
@@ -306,6 +308,8 @@ export class OffensiveSecurityAgent<TResult = void> {
   private streamInit: Promise<void> | null = null;
 
   private readonly usesOllama: boolean;
+
+  private readonly hasConnectorTools: boolean;
 
   /** True when this agent's tool selection can use backend-probed execution facts. */
   private readonly probesRuntime: boolean;
@@ -484,6 +488,7 @@ export class OffensiveSecurityAgent<TResult = void> {
   constructor(input: OffensiveSecurityAgentInput<TResult>) {
     this.agentMode = AgentModeSchema.parse(input.mode ?? "default");
     this.usesOllama = input.model.startsWith("ollama:");
+    this.hasConnectorTools = input.connectorTools !== undefined;
     if (this.usesOllama && input.authConfig?.ollama) {
       // Loading updates this run's metadata, never the picker or another run.
       input = {
@@ -681,6 +686,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       usageRecorder: input.usageRecorder,
       toolExecutionContext: input.toolExecutionContext,
       streamIdFactory: input.streamIdFactory,
+      connectorTools: input.connectorTools,
     };
 
     // -- Effective tool selection (names only — factories run below) ---------
@@ -833,6 +839,7 @@ export class OffensiveSecurityAgent<TResult = void> {
     }
 
     const canonicalActiveTools = activeTools;
+    const canonicalToolNames = Object.keys(tools);
     const runtimeProfile = resolveModelRuntimeProfile(
       input.model,
       input.toolProtocol,
@@ -884,6 +891,34 @@ export class OffensiveSecurityAgent<TResult = void> {
       activeTools = Object.keys(tools);
       codeModeInstructions = buildCodeModeInstructions(runtimeProfile.protocol);
     }
+
+    // -- Connector tools ------------------------------------------------------
+    // Listed during async init and added after code mode, so they are always
+    // direct tools. Wrapped in the same order as the built-in tools above.
+    const reservedToolNames = new Set([
+      ...canonicalToolNames,
+      ...Object.keys(tools),
+    ]);
+    const listConnectorTools = async (): Promise<
+      ConnectorTools | undefined
+    > => {
+      if (!input.connectorTools) return undefined;
+      const connectors = await buildConnectorTools(input.connectorTools, {
+        reservedNames: reservedToolNames,
+        readOnlyOnly: this.agentMode === "plan" || !input.approvalGate,
+      });
+      let wrapped = connectors.tools;
+      if (input.toolExecutionRecorder) {
+        wrapped = wrapRecordedTools(wrapped, input.toolExecutionRecorder);
+      }
+      if (input.approvalGate) {
+        wrapped = wrapToolsWithApprovalGate(wrapped, input.approvalGate);
+      }
+      if (input.toolExecutionContext) {
+        wrapped = wrapToolExecutionContext(wrapped, input.toolExecutionContext);
+      }
+      return { ...connectors, tools: wrapped };
+    };
 
     // -- Messages persistence -------------------------------------------------
     if (!existsSync(messagesDir)) {
@@ -964,6 +999,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       input.backends || input.sandbox ? null : buildBundledAssetsSection();
     const assembleBaseSystemPrompt = (
       facts: RuntimeExecutionFacts | null,
+      connectorSection: string,
     ): string => {
       const sections: string[] = [
         baseSystemPrompt,
@@ -978,6 +1014,7 @@ export class OffensiveSecurityAgent<TResult = void> {
         );
       }
       if (bundledAssets) sections.push(bundledAssets);
+      if (connectorSection) sections.push(connectorSection);
       return sections.join("\n\n");
     };
     this.toolCtx = toolCtx;
@@ -996,18 +1033,27 @@ export class OffensiveSecurityAgent<TResult = void> {
     // factory with settled-or-unknown facts — never host facts — guarded so
     // exactly one model stream exists either way.
     let responseCorrections = 0;
-    this.createStream = (facts) => {
+    this.createStream = (facts, connectors) => {
       // The detached resolver belongs to the stream owner, not its closing response tool.
       resolveInStreamContext = AsyncLocalStorage.snapshot();
       // Hash only the base system prompt (excluding session workspace paths)
       // so the hash is stable across runs with identical prompt versions. No
       // step record can precede this init line: steps only originate from the
       // stream created below.
-      const baseWithFacts = assembleBaseSystemPrompt(facts);
+      const baseWithFacts = assembleBaseSystemPrompt(
+        facts,
+        connectors?.promptSection ?? "",
+      );
+      const streamTools = connectors
+        ? { ...tools, ...connectors.tools }
+        : tools;
+      const streamActiveTools = connectors
+        ? [...activeTools, ...connectors.names]
+        : activeTools;
       traceWriter.writeInit({
         model: input.model,
         systemPrompt: baseWithFacts,
-        activeTools,
+        activeTools: streamActiveTools,
         sessionId: input.session.id,
         target: input.target,
       });
@@ -1030,8 +1076,8 @@ export class OffensiveSecurityAgent<TResult = void> {
         harness: input.harness,
         model: input.model,
         messages: input.messages,
-        tools,
-        activeTools,
+        tools: streamTools,
+        activeTools: streamActiveTools,
         stopWhen,
         toolChoice: "auto",
         getFinalResponseMessages:
@@ -1168,9 +1214,12 @@ export class OffensiveSecurityAgent<TResult = void> {
               (): RuntimeExecutionFacts => UNKNOWN_FACTS,
             )
           : null;
+      const connectors = this.abortSignal?.aborted
+        ? undefined
+        : await listConnectorTools();
       // Re-check after the await: the escape hatch may have raced the probe.
       if (this._streamResult !== null) return;
-      this._streamResult = this.createStream(facts);
+      this._streamResult = this.createStream(facts, connectors);
     };
   }
 
@@ -1205,6 +1254,11 @@ export class OffensiveSecurityAgent<TResult = void> {
       if (this.usesOllama) {
         throw new Error(
           "Await streamReady() before accessing an Ollama streamResult",
+        );
+      }
+      if (this.hasConnectorTools) {
+        throw new Error(
+          "Await streamReady() before accessing streamResult when connectorTools is set",
         );
       }
       const facts = this.probesRuntime

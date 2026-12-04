@@ -7,7 +7,8 @@ export type InheritedRuntimeKey =
   | "toolProtocol"
   | "usageRecorder"
   | "toolExecutionContext"
-  | "streamIdFactory";
+  | "streamIdFactory"
+  | "connectorTools";
 
 /** Every key present (values may be `undefined`), so a key added above without a line below fails `tsc`. */
 export type InheritedRuntime = {
@@ -29,5 +30,6 @@ export function inheritRuntime(
     usageRecorder: source.usageRecorder,
     toolExecutionContext: source.toolExecutionContext,
     streamIdFactory: source.streamIdFactory,
+    connectorTools: source.connectorTools,
   };
 }

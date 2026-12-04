@@ -15,12 +15,19 @@ import type {
   UsageRecorder,
 } from "../../ai";
 import { getModelSettings, runWithNativeRolloutSession } from "../../ai";
+import {
+  type ConnectorToolProvider,
+  type ConnectorToolSelection,
+  selectConnectorTools,
+} from "../../connectors";
 import type { CredentialManager } from "../../credentials";
 import { AgentEventBus } from "../../eventBus";
 import type { AttackSurfaceRegistry } from "../../findings/attackSurfaceRegistry";
 import type { FindingsRegistry } from "../../findings/registry";
+import { createLogger } from "../../logger/structured";
 import type { SessionInfo } from "../../session";
 import type { CallbackBackend, ToolBackends } from "../../tools/backends/types";
+import { scopedLogger } from "../../util/lazyLogger";
 import { runWithBoundedConcurrency } from "../../utils/concurrency";
 import {
   type BrowserSessionProvider,
@@ -46,6 +53,8 @@ import type {
   StreamIdFactory,
   SystemPentestScope,
 } from "./types";
+
+const log = scopedLogger(() => createLogger("subagent-spawner"));
 
 /** Registry key selecting which child agent {@link SubagentSpawner.spawn} builds. */
 export type SubagentType =
@@ -139,6 +148,8 @@ export interface SpawnRuntime {
   usageRecorder?: UsageRecorder;
   toolExecutionContext?: AgentHooks["toolExecutionContext"];
   streamIdFactory?: StreamIdFactory;
+  /** The parent's connector tools; each spawn narrows them with {@link SpawnOptions.connectorTools}. */
+  connectorTools?: ConnectorToolProvider;
   /**
    * Step-usage + cache-metric callbacks forwarded to spawned workers. The inline
    * spawner path uses these for usage accounting; the durable runtime attributes
@@ -155,6 +166,12 @@ export interface SpawnOptions<TResult = unknown> {
 
   /** Harness inherited from the parent runtime. */
   runtime: SpawnRuntime;
+
+  /**
+   * Which of the parent's connector tools the child gets. Unset → inherit all.
+   * A durable spawner that rebuilds the provider applies it to the rebuilt one.
+   */
+  connectorTools?: ConnectorToolSelection;
 
   /** Parent bus the child's events bubble to via {@link AgentEventBus.attachChild}. */
   parentBus?: AgentEventBus;
@@ -652,7 +669,12 @@ class InProcessSubagentSpawner implements SubagentSpawner {
     });
 
     let handle: AgentHandle<unknown> | undefined;
+    let connectorTools = opts.runtime.connectorTools;
     try {
+      connectorTools = selectConnectorTools(
+        opts.runtime.connectorTools,
+        opts.connectorTools,
+      );
       const childBus = new AgentEventBus();
       AgentEventBus.attachChild(childBus, opts.parentBus, childId);
 
@@ -672,6 +694,7 @@ class InProcessSubagentSpawner implements SubagentSpawner {
       const runner = RUNNERS[spec.type] as unknown as AnyRunner;
       handle = await runner(spec, {
         ...opts.runtime,
+        connectorTools,
         eventBus: childBus,
         subagentId: childId,
         subagentName: opts.subagentName,
@@ -711,6 +734,15 @@ class InProcessSubagentSpawner implements SubagentSpawner {
         });
       }
       throw error;
+    } finally {
+      if (connectorTools && connectorTools !== opts.runtime.connectorTools) {
+        await connectorTools.close?.().catch((error: unknown) => {
+          log.warn("Closing a child's connector tools failed", {
+            subagentId: childId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        });
+      }
     }
   }
 

@@ -1,5 +1,6 @@
 import type { LanguageModelMiddleware, ToolSet } from "ai";
 import type { InferenceRecorder, UsageRecorder } from "../ai";
+import type { ConnectorToolProvider } from "../connectors";
 import type { RunContextRecorder } from "../runtime/runContext";
 import type { ToolExecutionRecorder } from "../runtime/runToolStore";
 import type { CallbackBackend, ToolBackends } from "../tools/backends/types";
@@ -45,6 +46,7 @@ export interface RequiredAgentHooks {
   callbacks: CallbackBackend | undefined;
   abortSignal: AbortSignal | undefined;
   extraTools: ToolSet | undefined;
+  connectorTools: ConnectorToolProvider | undefined;
   sandbox: UnifiedSandbox | undefined;
 }
 
@@ -77,6 +79,7 @@ export function assembleAgentHooks(opts: AgentHooks): RequiredAgentHooks {
     callbacks: opts.callbacks,
     abortSignal: opts.abortSignal,
     extraTools: opts.extraTools,
+    connectorTools: opts.connectorTools,
     sandbox: opts.sandbox,
   };
 }
