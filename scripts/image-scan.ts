@@ -4,11 +4,17 @@
  * request changes, and the verdict on each one's Grype report.
  *
  *   bun scripts/image-scan.ts plan --base <sha>
- *   IMAGE_NAME=<name> bun scripts/image-scan.ts verdict <grype.json>
+ *   IMAGE_NAME=<name> bun scripts/image-scan.ts verdict <grype.json> <sbom.cdx.json>
  *
  * A finding fails the scan when it is critical or high and has a fix; Grype
- * has already moved findings accepted in .grype.yaml to `ignoredMatches`.
+ * has already moved findings accepted in .grype.yaml to `ignoredMatches`. The
+ * scan also fails when the image has OS packages Grype checked none of, so the
+ * verdict needs the run's SBOM, and `grype` on PATH with the scan's database.
  * Rules: docs/agents/docker-images.md.
+ *
+ * pensarai/console has its own image-scan.ts, different on purpose: apex
+ * scans the images a pull request changes, console each image digest a
+ * deploy ships.
  */
 import { spawnSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
@@ -107,6 +113,85 @@ export interface GrypeReport {
     appliedIgnoreRules?: { reason?: string }[];
   })[];
   descriptor: { version: string; db?: { status?: { built?: string } } };
+  /** The OS release Grype read; an empty name means the image has none. */
+  distro?: { name: string; version: string };
+}
+
+/** Grype's `--distro` for the report's OS, or null when the image has none. */
+export function distroQuery(report: GrypeReport): string | null {
+  const { name, version } = report.distro ?? {};
+  if (!name) return null;
+  // Grype rejects a patch version; the matcher resolves major.minor too.
+  const release = version?.split(".").slice(0, 2).join(".");
+  return release ? `${name}:${release}` : name;
+}
+
+type RunGrype = (args: string[]) => { status: number | null; stderr: string };
+
+// The lookup must read the database the scan used.
+const runGrype: RunGrype = (args) => {
+  const res = spawnSync("grype", args, {
+    encoding: "utf8",
+    env: { ...process.env, GRYPE_DB_AUTO_UPDATE: "false" },
+  });
+  return { status: res.status, stderr: res.stderr || String(res.error ?? "") };
+};
+
+/** Whether Grype's database has advisories for the distro `query`. */
+export function hasDistroData(query: string, run = runGrype): boolean {
+  // A search needs a criterion besides --distro. A date after every advisory
+  // matches no row, so it only resolves the OS: a row reaching --limit exits 1.
+  const res = run([
+    "db",
+    "search",
+    "--distro",
+    query,
+    "--published-after",
+    "9999-01-01",
+    "--limit",
+    "1",
+  ]);
+  if (res.status === 0) return true;
+  if (res.stderr.includes("OS not present")) return false;
+  throw new Error(`grype db search --distro ${query} failed: ${res.stderr}`);
+}
+
+/** The CycloneDX SBOM Grype writes from the same run. */
+export interface CycloneDx {
+  components?: {
+    purl?: string;
+    properties?: { name: string; value: string }[];
+  }[];
+}
+
+const OS_PACKAGE_TYPES = new Set(["deb", "rpm", "apk", "alpm"]);
+
+type Component = NonNullable<CycloneDx["components"]>[number];
+
+// Syft writes an OS package with no purl when it finds no OS release, but
+// always records its type.
+const packageType = (c: Component) =>
+  c.properties?.find((p) => p.name === "syft:package:type")?.value ??
+  /^pkg:([^/]+)\//.exec(c.purl ?? "")?.[1];
+
+export const osPackageCount = (sbom: CycloneDx) =>
+  (sbom.components ?? []).filter((c) =>
+    OS_PACKAGE_TYPES.has(packageType(c) ?? ""),
+  ).length;
+
+/** Why Grype checked none of the image's OS packages, or null if it could. */
+export function osCoverageGap(
+  report: GrypeReport,
+  sbom: CycloneDx,
+  hasData: (query: string) => boolean = hasDistroData,
+): string | null {
+  const packages = osPackageCount(sbom);
+  if (packages === 0) return null;
+  const query = distroQuery(report);
+  if (query === null)
+    return `Grype could not identify the OS of this image (${packages} OS packages)`;
+  if (hasData(query)) return null;
+  return `Grype has no vulnerability data for ${query} (${packages} OS packages)`;
 }
 
 export interface Verdict {
@@ -116,11 +201,15 @@ export interface Verdict {
   accepted: number;
   /** Ignored by Grype's own default rules, such as kernel headers. */
   ignoredByDefault: number;
+  osGap: string | null;
   grypeVersion: string;
   dbBuilt: string | null;
 }
 
-export function judge(report: GrypeReport): Verdict {
+export function judge(
+  report: GrypeReport,
+  osGap: string | null = null,
+): Verdict {
   const counts = Object.fromEntries(
     SEVERITIES.map((s) => [s, { total: 0, fixable: 0 }]),
   ) as Verdict["counts"];
@@ -138,17 +227,21 @@ export function judge(report: GrypeReport): Verdict {
     m.appliedIgnoreRules?.some((rule) => rule.reason),
   ).length;
   return {
-    passed: failing.length === 0,
+    passed: failing.length === 0 && osGap === null,
     failing,
     counts,
     accepted,
     ignoredByDefault: (report.ignoredMatches?.length ?? 0) - accepted,
+    osGap,
     grypeVersion: report.descriptor.version,
     dbBuilt: report.descriptor.db?.status?.built ?? null,
   };
 }
 
 const cell = (s: string) => s.replace(/[|\n]/g, " ");
+
+const uncheckedOs = (osGap: string) =>
+  `${osGap}, so it checked none of the image's OS packages.`;
 
 export function summary(image: string, verdict: Verdict): string {
   const lines = [
@@ -163,6 +256,11 @@ export function summary(image: string, verdict: Verdict): string {
         `| ${s} | ${verdict.counts[s].total} | ${verdict.counts[s].fixable} |`,
     ),
   ];
+  if (verdict.osGap)
+    lines.push(
+      "",
+      `${uncheckedOs(verdict.osGap)} Point Grype at a release it has data for with \`--distro\` (the image's \`distro\` in \`IMAGES\`), or use a base image it supports (docs/agents/docker-images.md).`,
+    );
   if (verdict.failing.length) {
     lines.push(
       "",
@@ -212,22 +310,26 @@ function main([command, ...args]: string[]) {
     );
     return;
   }
-  if (command === "verdict" && args.length === 1) {
+  if (command === "verdict" && args.length === 2) {
     const image = process.env.IMAGE_NAME ?? "image";
-    const verdict = judge(
-      JSON.parse(readFileSync(args[0] as string, "utf8")) as GrypeReport,
-    );
+    const [report, sbom] = args.map((path) =>
+      JSON.parse(readFileSync(path, "utf8")),
+    ) as [GrypeReport, CycloneDx];
+    const verdict = judge(report, osCoverageGap(report, sbom));
     writeSummary(summary(image, verdict));
-    if (!verdict.passed) {
+    if (verdict.osGap)
+      console.log(
+        `::error title=Image scan failed::${image}: ${uncheckedOs(verdict.osGap)} See the job summary.`,
+      );
+    if (verdict.failing.length)
       console.log(
         `::error title=Image scan failed::${image}: ${verdict.failing.length} critical or high findings have a fix. See the job summary.`,
       );
-      process.exit(1);
-    }
+    if (!verdict.passed) process.exit(1);
     return;
   }
   throw new Error(
-    "usage: image-scan.ts plan --base <sha> | image-scan.ts verdict <grype.json>",
+    "usage: image-scan.ts plan --base <sha> | image-scan.ts verdict <grype.json> <sbom.cdx.json>",
   );
 }
 

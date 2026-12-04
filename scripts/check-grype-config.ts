@@ -6,9 +6,12 @@
  * `reason: "<category>: <why>"`. Only `offensive-tool` and `build-tool` may
  * accept a whole path (no `vulnerability`); `no-upstream-fix` must name the
  * fixed upstream version and the release that will bring it, and
- * `release-age-wait` the fixed version and the date it clears the release-age
+ * `release-age-wait` the fixed version and the date it clears our release-age
  * wait, after which the entry fails so it cannot outlive the upgrade. Rules:
  * docs/agents/docker-images.md.
+ *
+ * pensarai/console runs a copy of this file at the same path. Keep the two in
+ * sync: a change to either copy's logic goes into the other.
  */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

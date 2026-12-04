@@ -3,7 +3,7 @@
 // repo shares are in the preset this extends (github.com/pensarai/renovate-config);
 // this file holds only apex's own managers.
 // Agent rules for bot PRs, hand-bumped pins and `# renovate:` comments:
-// AGENTS.md, "Upgrades — Renovate".
+// docs/agents/dependencies.md, "Upgrades — Renovate".
 {
   $schema: 'https://docs.renovatebot.com/renovate-schema.json',
   extends: ['github>pensarai/renovate-config:default.json5'],
