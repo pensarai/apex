@@ -1,17 +1,23 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import type { ModelInfo } from "../src/core/ai/ai";
-import {
-  OPENROUTER_MAX_OUTPUT_TOKENS,
-  OPENROUTER_MODELS,
-} from "../src/core/ai/models/openrouter";
 import previousReasoning from "../src/core/ai/models/openrouter-reasoning.json";
+import {
+  OPENROUTER_REVIEWED_MODELS,
+  OPENROUTER_REVIEWED_OUTPUT_TOKENS,
+} from "../src/core/ai/models/openrouter-reviewed";
 
 const source = "https://openrouter.ai/api/v1/models";
 const MIN_CONTEXT_LENGTH = 128_000;
 const smallQwen4Pattern = /^qwen\/qwen4-\d+b(?:$|[-:])/i;
 const positiveInteger = z.number().int().positive();
+const providerEndpoint = z.object({
+  status: z.number(),
+  context_length: positiveInteger.nullable(),
+  max_completion_tokens: positiveInteger.nullable(),
+  supported_parameters: z.array(z.string()),
+});
 const modelSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -19,6 +25,7 @@ const modelSchema = z.object({
   architecture: z.object({ output_modalities: z.array(z.string()) }),
   endpoints: z.array(z.string()),
   supported_parameters: z.array(z.string()).default([]),
+  provider_endpoints: z.array(providerEndpoint).optional(),
   top_provider: z.object({
     context_length: positiveInteger.min(2).nullable(),
     max_completion_tokens: positiveInteger.nullable(),
@@ -59,13 +66,10 @@ export function buildOpenRouterCatalog(
     if (known.has(model.id)) continue;
     if (
       !model.endpoints.includes("/api/v1/chat/completions") ||
-      !model.architecture.output_modalities.includes("text")
+      !model.architecture.output_modalities.includes("text") ||
+      !model.supported_parameters.includes("tools")
     ) {
       excluded.push({ id: model.id, reason: "not an interactive text route" });
-      continue;
-    }
-    if (!model.supported_parameters.includes("tools")) {
-      excluded.push({ id: model.id, reason: "no tool support" });
       continue;
     }
     if (
@@ -81,14 +85,39 @@ export function buildOpenRouterCatalog(
       excluded.push({ id: model.id, reason: "no fixed price or output limit" });
       continue;
     }
+    if (!model.provider_endpoints)
+      throw new Error(
+        `Missing provider endpoints for ${model.id}; download them with the live sync first`,
+      );
+    const endpoints = model.provider_endpoints.filter(
+      (endpoint) =>
+        endpoint.status === 0 &&
+        endpoint.supported_parameters.includes("tools"),
+    );
+    if (
+      !endpoints.length ||
+      endpoints.some(
+        (endpoint) =>
+          endpoint.context_length == null ||
+          endpoint.max_completion_tokens == null,
+      )
+    ) {
+      excluded.push({
+        id: model.id,
+        reason: "no known limits for all active tool providers",
+      });
+      continue;
+    }
     const contextLength = Math.min(
       model.context_length,
       model.top_provider.context_length,
+      ...endpoints.map((endpoint) => endpoint.context_length!),
     );
+    // The fitter reserves 10K tokens before system instructions and tool schemas.
     if (contextLength < MIN_CONTEXT_LENGTH) {
       excluded.push({
         id: model.id,
-        reason: `context window below ${MIN_CONTEXT_LENGTH}`,
+        reason: "context too small for the agent harness",
       });
       continue;
     }
@@ -105,6 +134,7 @@ export function buildOpenRouterCatalog(
     // Reserve input headroom and keep the agent's output ceiling at 128 Ki tokens.
     budgets[model.id] = Math.min(
       model.top_provider.max_completion_tokens,
+      ...endpoints.map((endpoint) => endpoint.max_completion_tokens!),
       131_072,
       Math.floor(contextLength / 2),
     );
@@ -140,11 +170,52 @@ async function main() {
     if (!response.ok)
       throw new Error(`OpenRouter catalog returned HTTP ${response.status}`);
     payload = await response.json();
+    const parsed = z
+      .object({ data: z.array(modelSchema).min(1) })
+      .parse(payload);
+    const known = new Set(OPENROUTER_REVIEWED_MODELS.map(({ id }) => id));
+    const candidates = parsed.data.filter(
+      (model) =>
+        !known.has(model.id) &&
+        model.endpoints.includes("/api/v1/chat/completions") &&
+        model.architecture.output_modalities.includes("text") &&
+        model.supported_parameters.includes("tools"),
+    );
+    let next = 0;
+    await Promise.all(
+      Array.from({ length: 6 }, async () => {
+        while (next < candidates.length) {
+          const model = candidates[next++];
+          const response = await fetch(`${source}/${model.id}/endpoints`, {
+            signal: AbortSignal.timeout(30_000),
+          });
+          if (response.status === 404) {
+            model.provider_endpoints = [];
+            continue;
+          }
+          if (!response.ok)
+            throw new Error(
+              `OpenRouter endpoints for ${model.id} returned HTTP ${response.status}`,
+            );
+          model.provider_endpoints = z
+            .object({
+              data: z.object({ endpoints: z.array(providerEndpoint) }),
+            })
+            .parse(await response.json()).data.endpoints;
+        }
+      }),
+    );
+    payload = parsed;
+    await mkdir(new URL("../.cache/", import.meta.url), { recursive: true });
+    await writeFile(
+      new URL("../.cache/openrouter-catalog.json", import.meta.url),
+      JSON.stringify(payload),
+    );
   }
   const result = buildOpenRouterCatalog(
     payload,
-    OPENROUTER_MODELS,
-    OPENROUTER_MAX_OUTPUT_TOKENS,
+    OPENROUTER_REVIEWED_MODELS,
+    OPENROUTER_REVIEWED_OUTPUT_TOKENS,
     previousReasoning.models,
   );
   const registry = `// Generated by scripts/sync-openrouter-models.ts. Existing reviewed limits are preserved.

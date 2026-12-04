@@ -92,10 +92,13 @@ bun run generate:openrouter
 bunx biome format --write src/core/ai/models/openrouter.ts src/core/ai/models/openrouter-reasoning.json
 ```
 
-The sync adds interactive tool-capable text models with published prices, token limits, and at least a 128K context window.
-Batch-only routes, non-tool models, small-context models, small Qwen4 variants, and routers without fixed limits stay out of the agent picker.
-Existing reviewed limits and retired IDs remain intact for saved sessions.
-Use `--catalog-file <path>` to replay a downloaded catalog offline.
+The sync adds tool-capable text models with published prices and at least 128K
+context across their active tool providers. Completion budgets use the lowest
+provider cap. Batch-only, prompt-only, small Qwen4 and unknown-limit routes stay
+out of the agent picker. Reviewed legacy limits and IDs live in `openrouter-reviewed.ts`.
+Use `--catalog-file .cache/openrouter-catalog.json` to replay the enriched catalog
+offline. Local selections use `local:<model>` so a new remote ID cannot capture
+them; a colliding OpenRouter choice uses `openrouter:<model>`.
 
 To refresh reasoning metadata alone:
 

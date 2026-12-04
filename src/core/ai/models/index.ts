@@ -47,11 +47,16 @@ export const AVAILABLE_MODELS: ModelInfo[] = [
 
 export function getModelInfo(model: AIModel): ModelInfo {
   if (model.startsWith("local:"))
-    return {
-      id: model,
-      name: model.slice("local:".length),
-      provider: "local",
-    };
+    return { id: model, name: model.slice("local:".length), provider: "local" };
+  if (model.startsWith("openrouter:")) {
+    const canonical = AVAILABLE_MODELS.find(
+      (entry) =>
+        entry.id === model.slice("openrouter:".length) &&
+        entry.provider === "openrouter",
+    );
+    if (!canonical) throw new Error(`Unknown OpenRouter model ${model}`);
+    return { ...canonical, id: model };
+  }
   if (model.startsWith("ollama:"))
     return {
       id: model,
@@ -106,6 +111,7 @@ export function getMaxOutputTokens(
   hoonifyModels?: HoonifyModel[],
   ollama?: OllamaCatalog,
 ): number {
+  modelId = modelId.replace(/^openrouter:/, "");
   if (modelId.startsWith("ollama:"))
     return resolveOllamaModel(modelId, ollama).model.maxOutputTokens;
   if (modelId.startsWith("hoonify:"))
