@@ -37,8 +37,16 @@ it("keeps qualified OpenRouter selections explicit when a local alias has the sa
     localModelName: id,
     localModelUrl: "http://127.0.0.1:1234/v1",
     selectedModelId: id,
+    modelSelectionVersion: 1 as const,
   };
-  const remote = resolveExplicitCliModel({ model: id, localModelName: id });
+  expect(() =>
+    resolveExplicitCliModel({ model: id, localModelName: id }),
+  ).toThrow("Ambiguous model");
+  const remote = resolveExplicitCliModel({
+    model: id,
+    localModelName: id,
+    provider: "openrouter",
+  });
   expect(remote).toBe(id);
   expect(getSavedModelForConfig(config)).toMatchObject({
     id,
@@ -46,6 +54,9 @@ it("keeps qualified OpenRouter selections explicit when a local alias has the sa
   });
   expect(getProviderModel(remote ?? "", buildAuthConfig(config)).provider).toBe(
     "openrouter",
+  );
+  expect(getProviderModel(remote ?? "", buildAuthConfig(config)).modelId).toBe(
+    "openai/gpt-oss-120b",
   );
   const localId = `local:${id}`;
   const local = resolveExplicitCliModel({ model: localId, localModelName: id });
@@ -56,6 +67,35 @@ it("keeps qualified OpenRouter selections explicit when a local alias has the sa
   expect(getProviderModel(local ?? "", buildAuthConfig(config)).provider).toBe(
     "openai.chat",
   );
+  expect(getProviderModel(local ?? "", buildAuthConfig(config)).modelId).toBe(
+    id,
+  );
+});
+
+it.each([
+  undefined,
+  "fixture-router-key",
+])("restores pre-qualification local aliases with OpenRouter configured: %s", (openRouterAPIKey) => {
+  const id = "openrouter:openai/gpt-oss-120b";
+  const config = {
+    responsibleUseAccepted: true,
+    openAiAPIKey: "fixture-openai-key",
+    openRouterAPIKey,
+    localModelName: id,
+    localModelUrl: "http://127.0.0.1:1234/v1",
+    selectedModelId: id,
+  };
+  expect(getSavedModelForConfig(config)).toMatchObject({
+    id: `local:${id}`,
+    provider: "local",
+  });
+  expect(
+    getSavedModelForConfig({
+      ...config,
+      selectedModelId: `local:${id}`,
+      modelSelectionVersion: 1,
+    }),
+  ).toMatchObject({ id: `local:${id}`, provider: "local" });
 });
 
 it.each([
@@ -86,9 +126,12 @@ it("restores legacy local selections and keeps explicit remote selections across
     expect.objectContaining({ id: `local:${id}`, provider: "local" }),
   );
   expect(available).toContainEqual(
-    expect.objectContaining({ id: `openrouter:${id}`, provider: "openrouter" }),
+    expect.objectContaining({ id, provider: "openrouter" }),
   );
   expect(getSavedModelForConfig(config)?.id).toBe(`local:${id}`);
+  expect(
+    getSavedModelForConfig({ ...config, modelSelectionVersion: 1 }),
+  ).toMatchObject({ id, provider: "openrouter" });
   expect(
     getSavedModelForConfig({ ...config, selectedModelId: `openrouter:${id}` })
       ?.provider,

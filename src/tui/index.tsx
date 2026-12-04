@@ -1,6 +1,7 @@
 import { createCliRenderer, FrameBufferRenderable, RGBA } from "@opentui/core";
 import { createRoot, extend } from "@opentui/react";
 import { useEffect, useState } from "react";
+import { resolveExplicitCliModel } from "../core/cli/model";
 import { parseTuiArgs, type TuiOptions } from "../core/cli/tuiArgs";
 import { config } from "../core/config";
 import type { Config } from "../core/config/config";
@@ -710,7 +711,20 @@ export async function startTui(options: TuiOptions = {}) {
     await sessions.get(options.sessionId);
   }
   if (options.modelId) {
-    appConfig = { ...appConfig, selectedModelId: options.modelId };
+    const modelId = resolveExplicitCliModel({
+      model: options.modelId,
+      localModelName: appConfig.localModelName,
+      customProviders: appConfig.customProviders,
+      hoonifyModels: appConfig.hoonifyModels,
+      ollama: appConfig.ollama,
+      hoonifyCatalogError: appConfig.hoonifyCatalogError,
+      basetenCatalogError: appConfig.basetenCatalogError,
+    });
+    appConfig = {
+      ...appConfig,
+      selectedModelId: modelId,
+      modelSelectionVersion: 1,
+    };
     if (!getSavedModelForConfig(appConfig)) {
       throw new Error(`The saved model is unavailable: ${options.modelId}`);
     }
