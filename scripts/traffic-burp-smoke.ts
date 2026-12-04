@@ -122,6 +122,16 @@ try {
   if (flag("--xml")) {
     const importedXml = await importBurpXml(flag("--xml")!, store);
     assert(importedXml.retained > 0);
+    const exported = await store.search({
+      source: "burp-xml",
+      url: `${origin}/api`,
+    });
+    assert(exported.rows.length > 0, "XML export has no fixture exchanges");
+    for (const row of exported.rows) {
+      const snapshot = (await store.snapshot(row.id)).content;
+      assert(snapshot.includes("retained-response"));
+      assert(!snapshot.includes(TRAFFIC_CANARY));
+    }
     checks.push("real-xml-import");
   }
   if (process.argv.includes("--browsers")) {
@@ -210,9 +220,11 @@ try {
   ];
   const report = {
     status: notRun.length ? "partial" : "passed",
-    revision: execFileSync("git", ["rev-parse", "HEAD"], {
-      encoding: "utf8",
-    }).trim(),
+    revision:
+      process.env.APEX_TEST_REVISION ??
+      execFileSync("git", ["rev-parse", "HEAD"], {
+        encoding: "utf8",
+      }).trim(),
     bun: Bun.version,
     checks,
     notRun,
