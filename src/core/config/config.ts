@@ -133,40 +133,49 @@ async function readConfigFile(file: string): Promise<Partial<Config> | null> {
 }
 
 function hasFileSecrets(stored: Partial<Config>): boolean {
-  return SECRET_FIELDS.some((field) => stored[field] != null);
+  return SECRET_FIELDS.some((field) => field in stored);
 }
 
+/** Moves secrets into the keyring; an explicit null in the file clears the keyring entry. */
 function moveSecretsToKeyring(
   stored: Partial<Config>,
   keyring: CredentialKeyring,
 ) {
   for (const field of SECRET_FIELDS) {
+    if (!(field in stored)) continue;
     const value = stored[field];
-    if (value != null) keyring.set(field, value);
+    if (value == null) keyring.delete(field);
+    else keyring.set(field, value);
     delete stored[field];
   }
 }
 
-/** Overlay keyring secrets on the file, first moving any plaintext ones into the keyring. */
-async function withKeyringSecrets(
-  stored: Partial<Config>,
+/**
+ * Reads the config with keyring secrets overlaid, first moving any secrets
+ * left in the file into the keyring. Holds the config lock so the file and
+ * keyring halves of one update are never mixed.
+ */
+async function readWithKeyringSecrets(
+  read: () => Promise<Partial<Config>>,
 ): Promise<Partial<Config>> {
   const keyring = await credentialKeyring();
-  if (!keyring) return stored;
-  if (hasFileSecrets(stored)) {
-    const { file } = configPaths();
-    await withConfigLock(async () => {
+  if (!keyring) return read();
+  return withConfigLock(async () => {
+    const stored = await read();
+    if (hasFileSecrets(stored)) {
+      const { file } = configPaths();
       const current = await readConfigFile(file);
-      if (!current || !hasFileSecrets(current)) return;
-      moveSecretsToKeyring(current, keyring);
-      await writeConfigFile(file, current);
-    });
-  }
-  const merged = { ...stored };
-  for (const field of SECRET_FIELDS) {
-    merged[field] = keyring.get(field);
-  }
-  return merged;
+      if (current && hasFileSecrets(current)) {
+        moveSecretsToKeyring(current, keyring);
+        await writeConfigFile(file, current);
+      }
+    }
+    const merged = { ...stored };
+    for (const field of SECRET_FIELDS) {
+      merged[field] = keyring.get(field);
+    }
+    return merged;
+  });
 }
 
 /** Where Pensar Console credentials are stored, for status output. */
@@ -187,8 +196,8 @@ export async function clearKeyringCredentials(): Promise<void> {
 export async function readStoredTokens(): Promise<
   Pick<Config, "accessToken" | "refreshToken">
 > {
-  const stored = await withKeyringSecrets(
-    (await readConfigFile(configPaths().file)) ?? {},
+  const stored = await readWithKeyringSecrets(
+    async () => (await readConfigFile(configPaths().file)) ?? {},
   );
   return { accessToken: stored.accessToken, refreshToken: stored.refreshToken };
 }
@@ -294,7 +303,7 @@ export async function get(): Promise<Config> {
     .then(() => true)
     .catch(() => false);
   if (!exists) await init();
-  const parsedConfig = await withKeyringSecrets(
+  const parsedConfig = await readWithKeyringSecrets(async () =>
     exists
       ? stripRetiredSettings(JSON.parse(await fs.readFile(file, "utf8")))
       : DEFAULT_CONFIG,

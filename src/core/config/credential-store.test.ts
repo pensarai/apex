@@ -10,13 +10,19 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const keychain = new Map<string, string>();
+const entryOptions: ({ linux?: { store?: string } } | undefined)[] = [];
 let keyringAvailable = true;
 
 vi.mock("@napi-rs/keyring", () => ({
   Entry: class {
     private readonly key: string;
-    constructor(service: string, account: string) {
+    constructor(
+      service: string,
+      account: string,
+      options?: { linux?: { store?: string } },
+    ) {
       this.key = `${service}/${account}`;
+      entryOptions.push(options);
     }
     getPassword() {
       if (!keyringAvailable) throw new Error("Platform secure storage failure");
@@ -56,6 +62,7 @@ beforeEach(() => {
   homeDirectory = mkdtempSync(path.join(os.tmpdir(), "apex-keyring-test-"));
   vi.spyOn(os, "homedir").mockReturnValue(homeDirectory);
   keychain.clear();
+  entryOptions.length = 0;
   keyringAvailable = true;
 });
 
@@ -107,6 +114,42 @@ describe("credential storage", () => {
     expect(fileContents()).toEqual({ responsibleUseAccepted: true });
     expect(keychain.get("pensar-apex/pensarAPIKey")).toBe("pensar_key");
     expect(keychain.get("pensar-apex/gatewaySigningKey")).toBe("signing");
+  });
+
+  it("applies a logout made in file mode once the keyring is used again", async () => {
+    const keyringConfig = await loadConfig("auto");
+    await keyringConfig.init();
+    await keyringConfig.update({
+      accessToken: "old_access",
+      refreshToken: "old_refresh",
+    });
+    const fileConfig = await loadConfig("file");
+    await fileConfig.update({
+      pensarAPIKey: "pensar_key",
+      accessToken: null,
+      refreshToken: null,
+    });
+
+    const loaded = await (await loadConfig("auto")).get();
+
+    expect(loaded.accessToken).toBeNull();
+    expect(loaded.refreshToken).toBeNull();
+    expect(loaded.pensarAPIKey).toBe("pensar_key");
+    expect(keychain.has("pensar-apex/accessToken")).toBe(false);
+    expect(fileContents()).not.toHaveProperty("accessToken");
+  });
+
+  it("pins Linux to Secret Service instead of the volatile kernel keyring", async () => {
+    const config = await loadConfig("auto");
+    await config.init();
+    await config.update({ refreshToken: "refresh_1" });
+
+    expect(entryOptions).toContainEqual({ linux: { store: "secret-service" } });
+    expect(
+      entryOptions.every(
+        (options) => options?.linux?.store === "secret-service",
+      ),
+    ).toBe(true);
   });
 
   it("removes keyring entries on logout", async () => {
