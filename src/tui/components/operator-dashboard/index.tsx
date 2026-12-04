@@ -241,14 +241,16 @@ export default function OperatorDashboard({
   // biome-ignore lint/correctness/useExhaustiveDependencies: `skillsVersion` is an intentional cache-buster — forces recomputation when skills are refreshed even though `skillsRegistry` (stable ref) hasn't changed.
   const autocompleteOptions = useMemo(() => {
     const commandOptions = filterOperatorAutocomplete(allAutocompleteOptions);
-    const skillOptions = skillsRegistry.list().map((skill) => {
-      const slug = `/${skill.slug}`;
-      return {
-        value: slug,
-        label: slug,
-        description: skill.manifest.description || "Skill",
-      };
-    });
+    const skillOptions = skillsRegistry
+      .list(defaultV2Mode ? "default-v2" : undefined)
+      .map((skill) => {
+        const slug = `/${skill.slug}`;
+        return {
+          value: slug,
+          label: slug,
+          description: skill.manifest.description || "Skill",
+        };
+      });
     const operatorOnlyOptions = [
       {
         value: "/open-session",
@@ -257,7 +259,7 @@ export default function OperatorDashboard({
       },
     ];
     return [...commandOptions, ...operatorOnlyOptions, ...skillOptions];
-  }, [allAutocompleteOptions, skillsRegistry, skillsVersion]);
+  }, [allAutocompleteOptions, skillsRegistry, skillsVersion, defaultV2Mode]);
 
   // Session state
   const [session, setSession] = useState<SessionInfo | null>(null);
@@ -1355,10 +1357,13 @@ export default function OperatorDashboard({
 
     (async () => {
       try {
-        const { content } = await skillsRegistry.readSkillContent(slug);
+        const { content } = await skillsRegistry.readSkillContent(
+          slug,
+          agentMode,
+        );
 
         let fullContent: string;
-        if (slug === "threat-model") {
+        if (slug === "threat-model" && agentMode !== "default-v2") {
           const outputPath = args?.output || "threat-model.md";
           const resolvedPath = isAbsolute(outputPath)
             ? outputPath
@@ -1437,7 +1442,7 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
         );
       }
     })();
-  }, [loading, route.data, skillsRegistry]);
+  }, [loading, route.data, skillsRegistry, agentMode]);
 
   // Re-arm a goal that was still active when the session was last closed.
   useEffect(() => {
@@ -1655,9 +1660,10 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
           try {
             const { content } = await skillsRegistry.readSkillContent(
               action.slug,
+              agentMode,
             );
             let fullContent: string;
-            if (action.slug === "threat-model") {
+            if (action.slug === "threat-model" && agentMode !== "default-v2") {
               const resolvedPath = resolve(process.cwd(), "threat-model.md");
               fullContent = buildThreatModelPrompt({
                 outputPath: resolvedPath,
@@ -1707,6 +1713,7 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
       }
     },
     [
+      agentMode,
       resolveSkillContent,
       skillsRegistry,
       handleSubmit,
