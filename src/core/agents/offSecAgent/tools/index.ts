@@ -297,6 +297,7 @@ import { spawnPentestSwarm } from "./spawnPentestSwarm";
 import { spawnReconAgent } from "./spawnReconAgent";
 import { submitPlan } from "./submitPlan";
 import { testEndpointVariations } from "./testEndpointVariations";
+import { readTraffic, searchTraffic, trafficAvailable } from "./traffic";
 import type { ToolContext } from "./types";
 import { updateFile } from "./updateFile";
 import { updateTask } from "./updateTask";
@@ -374,6 +375,12 @@ const TOOL_REGISTRY = [
     available: (ctx: ToolContext) => !!ctx.backgroundJobs,
   },
   { name: "http_request", factory: httpRequest },
+  {
+    name: "search_traffic",
+    factory: searchTraffic,
+    available: trafficAvailable,
+  },
+  { name: "read_traffic", factory: readTraffic, available: trafficAvailable },
   { name: "document_vulnerability", factory: documentVulnerability },
 
   // Filesystem / search tools
@@ -678,6 +685,8 @@ export const ALL_TOOL_NAMES: ToolName[] = [
   "execute_command",
   "command_job",
   "http_request",
+  "search_traffic",
+  "read_traffic",
   "document_vulnerability",
   // Filesystem / search
   "read_file",
@@ -783,6 +792,8 @@ export const PLAN_MODE_TOOL_NAMES: ToolName[] = [
   "execute_command",
   "command_job",
   "http_request",
+  "search_traffic",
+  "read_traffic",
   // Filesystem / search (read-only)
   "read_file",
   "list_files",

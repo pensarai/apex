@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 
 import { resolveCliReasoning } from "./core/cli/reasoning";
+import { parseTrafficFlags } from "./core/traffic";
 
 /**
  * Pensar - AI-Powered Penetration Testing CLI
@@ -282,6 +283,7 @@ Usage:
   pensar topology                     Read and edit the system topology
   pensar agent-runs                   Record and inspect local agent runs
   pensar targets                      List pentest targets and view their agent logs
+  pensar traffic [options]           Inspect retained traffic and import Burp exchanges
   pensar incidents                    Read incidents and record decisions
   pensar issues                       List and manage security issues
   pensar fixes                        View security fixes
@@ -316,6 +318,11 @@ pentest options:
   --task-driven             Enable task-driven architecture (experimental)
   --external-findings      Return findings without Apex's in-run finding judge
   --prompt <text|@file>    Guidance for the pentest agent (inline text or @filepath)
+  --capture-traffic                  Retain bounded browser and HTTP exchanges
+  --traffic-proxy <url>               Optional target HTTP(S) proxy
+  --traffic-ca <path>                 Proxy CA for HTTP/command clients
+  --traffic-browser-insecure         Explicit browser-context TLS override
+  --traffic-proxy-commands           Configure proxy-aware command processes
   --threat-model <text|@file>  Threat model to guide the pentest (inline or @filepath)
   --header "Name: Value"   Custom HTTP header (repeatable)
   --headers-from <file>    Load headers from a JSON object or Name:Value file
@@ -430,6 +437,7 @@ Model:   ${model}${reasoning ? `\nReasoning: ${reasoning}` : ""}${taskDriven ? "
         ? { nativeRolloutEvidence: { outputDirectory: evidenceOutput } }
         : {}),
       ...(headers !== undefined ? { headers } : {}),
+      ...(parseTrafficFlags(args) ? { traffic: parseTrafficFlags(args) } : {}),
     },
   });
   console.log(`PENSAR_SESSION_PATH:${session.rootPath}`);
@@ -546,6 +554,9 @@ ${objectivesList}
               ? { modelReasoning: { model, setting: reasoning } }
               : {}),
             ...(headers !== undefined ? { headers } : {}),
+            ...(parseTrafficFlags(args)
+              ? { traffic: parseTrafficFlags(args) }
+              : {}),
             ...(evidenceOutput
               ? { nativeRolloutEvidence: { outputDirectory: evidenceOutput } }
               : {}),
@@ -690,6 +701,7 @@ ${sep}\n`);
         enableSuggestions: false,
       },
       ...(headers !== undefined ? { headers } : {}),
+      ...(parseTrafficFlags(args) ? { traffic: parseTrafficFlags(args) } : {}),
       ...(evidenceOutput
         ? { nativeRolloutEvidence: { outputDirectory: evidenceOutput } }
         : {}),
@@ -864,6 +876,9 @@ try {
     await import("./cli/export-trajectory");
   } else if (command === "upgrade" || command === "update") {
     await runUpgrade();
+  } else if (command === "traffic") {
+    const { runTrafficCli } = await import("./cli/traffic");
+    await runTrafficCli(args.slice(1));
   } else if (command === "pentest") {
     await runPentest();
   } else if (command === "targeted-pentest") {

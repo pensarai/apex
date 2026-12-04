@@ -40,6 +40,7 @@ import {
 import { verifyLocalResearchFetchToken } from "../../http/researchFetchToken";
 import { resolveEffectiveHeaders, targetFetch } from "../../http/targetHeaders";
 import type { HeaderRecord } from "../../http/types";
+import { trafficCommandEnv } from "../../traffic";
 import { collectCommand } from "./collectCommand";
 import {
   CAPS,
@@ -53,6 +54,7 @@ import {
   type ToolPolicy,
   ToolPolicyDeniedError,
 } from "./policy";
+import { captureTraffic, localTraffic, localTrafficBackend } from "./traffic";
 import type {
   ApplyPatchResult,
   CommandEvent,
@@ -306,7 +308,17 @@ export function LocalBackends(
     async request(req: HttpRequest, o?: HttpOpts): Promise<HttpResponse> {
       await authorizeHttp(req);
       if (req.extract === "readability") {
-        return fetchReadable(ctx, req.url, req.fetchToken, o, authorizeHttp);
+        const response = await fetchReadable(
+          ctx,
+          req.url,
+          req.fetchToken,
+          o,
+          authorizeHttp,
+        );
+        const traffic = req.fetchToken
+          ? undefined
+          : await captureHttp(ctx, req, response, false);
+        return { ...response, ...(traffic ? { traffic } : {}) };
       }
       return fetchStandard(ctx, req, o, authorizeHttp);
     },
@@ -327,6 +339,13 @@ export function LocalBackends(
           undefined,
           ctx.browserSession,
           resolveBrowserHeaderPolicy(resolverSessionFromCtx(ctx), ctx.target),
+          localTraffic(ctx)
+            ? {
+                capture: (input) => captureTraffic(ctx, input),
+                onGap: () => localTraffic(ctx)?.markGap(),
+                proxy: ctx.session.config?.traffic?.proxy,
+              }
+            : undefined,
         );
     return localBrowser;
   }
@@ -400,6 +419,9 @@ export function LocalBackends(
   };
 
   return {
+    get traffic() {
+      return localTrafficBackend(ctx);
+    },
     fs,
     command,
     repoClone,
@@ -445,6 +467,7 @@ async function* runCommand(
     throw new ToolPolicyDeniedError("command", "run", decision.reason);
   }
 
+  const proxyEnv = trafficCommandEnv(ctx.session.config?.traffic);
   const abortSignal = o?.abortSignal ?? ctx.abortSignal;
   if (abortSignal?.aborted) {
     yield { type: "start" };
@@ -460,6 +483,7 @@ async function* runCommand(
       cwd: ctx.agentCwd,
       envVars: {
         ...readSandboxAgentEnv(),
+        ...proxyEnv,
         ...ctx.environmentVariables,
         ...o?.envVars,
       },
@@ -523,7 +547,7 @@ async function* runCommand(
   const execPromise = execute({
     cwd: ctx.agentCwd,
     timeoutSeconds: normalized,
-    env: o?.envVars,
+    env: { ...proxyEnv, ...o?.envVars },
     onData: (chunk: string) => {
       rawStreamedLen += chunk.length;
       queue.push({
@@ -628,6 +652,40 @@ function responseHeader(
   )?.[1];
 }
 
+async function captureHttp(
+  ctx: ToolContext,
+  request: HttpRequest,
+  response: { status: number; headers: Record<string, string>; body: string },
+  complete: boolean,
+  redirectOf?: string,
+) {
+  return captureTraffic(ctx, {
+    source: "http",
+    url: request.url,
+    method: request.method ?? "GET",
+    observedAt: new Date().toISOString(),
+    replayOf: request.replayOf,
+    redirectOf,
+    requestHeaders: Object.entries(
+      resolveEffectiveHeaders(
+        resolverSessionFromCtx(ctx),
+        request.url,
+        request.headers,
+      ),
+    ).map(([name, value]) => ({ name, value })),
+    requestBody: request.body ?? "",
+    requestBodyState: "complete",
+    responseHeaders: Object.entries(response.headers).map(([name, value]) => ({
+      name,
+      value,
+    })),
+    responseBody: response.body,
+    responseBodyState: complete ? "complete" : "truncated",
+    status: response.status,
+    fidelity: "Decoded text; transport headers may be combined",
+  });
+}
+
 async function fetchTargetWithRedirects(
   ctx: ToolContext,
   initialRequest: HttpRequest,
@@ -638,10 +696,13 @@ async function fetchTargetWithRedirects(
   url: string;
   redirected: boolean;
   redirectChain: string[];
+  request: HttpRequest;
+  redirectOf?: string;
 }> {
   let request = initialRequest;
   let redirected = false;
   const redirectChain = [initialRequest.url];
+  let redirectOf: string | undefined;
 
   for (let redirectCount = 0; ; redirectCount++) {
     const { response } = await targetFetch(
@@ -656,7 +717,14 @@ async function fetchTargetWithRedirects(
       },
     );
     if (!request.followRedirects || !REDIRECT_STATUSES.has(response.status)) {
-      return { response, url: request.url, redirected, redirectChain };
+      return {
+        response,
+        url: request.url,
+        redirected,
+        redirectChain,
+        request,
+        redirectOf,
+      };
     }
     if (redirectCount >= 9) {
       response.body?.cancel().catch(() => {});
@@ -664,10 +732,29 @@ async function fetchTargetWithRedirects(
     }
     const location = response.headers.get("location");
     if (!location) {
-      return { response, url: request.url, redirected, redirectChain };
+      return {
+        response,
+        url: request.url,
+        redirected,
+        redirectChain,
+        request,
+        redirectOf,
+      };
     }
 
-    response.body?.cancel().catch(() => {});
+    await response.body?.cancel().catch(() => {});
+    const hopHeaders: Record<string, string> = {};
+    response.headers.forEach((value, name) => {
+      hopHeaders[name] = value;
+    });
+    const captured = await captureHttp(
+      ctx,
+      request,
+      { status: response.status, headers: hopHeaders, body: "" },
+      false,
+      redirectOf,
+    );
+    redirectOf = captured?.id;
     const next = redirectedHttpRequest(
       request,
       response.status,
@@ -689,6 +776,7 @@ async function fetchSandboxWithRedirects(
   const startedAt = Date.now();
   let request = initialRequest;
   let redirected = false;
+  let redirectOf: string | undefined;
 
   for (let redirectCount = 0; ; redirectCount++) {
     const elapsed = Date.now() - startedAt;
@@ -710,18 +798,37 @@ async function fetchSandboxWithRedirects(
         timeout,
       },
     );
+    const traffic = await captureHttp(
+      ctx,
+      request,
+      response,
+      response.capture.complete,
+      redirectOf,
+    );
+    redirectOf = traffic?.id;
     if (
       !request.followRedirects ||
       !response.capture.complete ||
       !REDIRECT_STATUSES.has(response.status)
     ) {
-      return { ...response, url: request.url, redirected };
+      return {
+        ...response,
+        url: request.url,
+        redirected,
+        ...(traffic ? { traffic } : {}),
+      };
     }
     if (redirectCount >= 9) {
       throw new Error("Too many redirects (maximum 10)");
     }
     const location = responseHeader(response.headers, "location");
-    if (!location) return { ...response, url: request.url, redirected };
+    if (!location)
+      return {
+        ...response,
+        url: request.url,
+        redirected,
+        ...(traffic ? { traffic } : {}),
+      };
 
     const next = redirectedHttpRequest(
       request,
@@ -796,7 +903,15 @@ async function fetchStandard(
           : stopReason === "byte-cap"
             ? "download capped at 5242880 bytes — partial body captured"
             : errMessage(read.cause);
+    const traffic = await captureHttp(
+      ctx,
+      fetched.request,
+      { status: response.status, headers: responseHeaders, body: read.text },
+      complete,
+      fetched.redirectOf,
+    );
     return {
+      ...(traffic ? { traffic } : {}),
       success: complete,
       status: response.status,
       statusText: response.statusText,

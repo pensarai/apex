@@ -38,6 +38,11 @@ import type { ApprovalGate } from "../../operator";
 import { ApprovalDeniedError } from "../../operator";
 import type { RunContextRecorder } from "../../runtime/runContext";
 import { create as createSession, type SessionInfo } from "../../session";
+import {
+  captureTraffic,
+  closeLocalTraffic,
+  localTraffic,
+} from "../../tools/backends/traffic";
 import { scopedLogger } from "../../util/lazyLogger";
 import { basetenStartup } from "./basetenStartup";
 import {
@@ -682,6 +687,17 @@ export class OffensiveSecurityAgent<TResult = void> {
       toolExecutionContext: input.toolExecutionContext,
       streamIdFactory: input.streamIdFactory,
     };
+    if (
+      !input.backends &&
+      this.ownsBrowserSession &&
+      input.session.config?.traffic?.enabled
+    ) {
+      this.browserSession?.configureTraffic({
+        capture: (record) => captureTraffic(toolCtx, record),
+        onGap: () => localTraffic(toolCtx)?.markGap(),
+        proxy: input.session.config.traffic.proxy,
+      });
+    }
 
     // -- Effective tool selection (names only — factories run below) ---------
     const hasEmail =
@@ -1668,6 +1684,11 @@ export class OffensiveSecurityAgent<TResult = void> {
     };
 
     try {
+      try {
+        await closeLocalTraffic(this.toolCtx);
+      } catch (error) {
+        recordFinalizationError(error);
+      }
       try {
         await this.codeModeRuntime?.dispose();
       } catch (error) {

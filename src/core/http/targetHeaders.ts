@@ -5,6 +5,7 @@
 // The Biome `noRestrictedGlobals` rule forbids raw `fetch` under
 // `src/core/agents/offSecAgent/tools/**` so callers must route here.
 
+import { type TrafficConfig, trafficFetchOptions } from "../traffic";
 import {
   fetchWithScopedRedirects,
   type RedirectFetchResult,
@@ -23,6 +24,7 @@ import type { EffectiveHeader, HeaderRecord, Layer } from "./types";
 export interface ResolverSession {
   readonly targets?: ReadonlyArray<string>;
   readonly config?: {
+    readonly traffic?: TrafficConfig;
     readonly headers?: HeaderRecord;
     readonly scopeConstraints?: {
       readonly allowedHosts?: ReadonlyArray<string>;
@@ -166,22 +168,26 @@ export function targetFetch(
   const strict = session.config?.scopeConstraints?.strictScope === true;
   const callerHeaders = normalizeHeadersInit(init?.headers);
   const { headers: _headers, ...requestInit } = init ?? {};
-  return fetchWithScopedRedirects(url, requestInit, (hopUrl, context) => {
-    if (strict && !isUrlReachable(hopUrl, session)) {
-      throw new Error(
-        context.redirectCount > 0
-          ? `Scope violation: redirect destination ${hopUrl} is not in the immutable run policy`
-          : `Scope violation: ${hopUrl} is not in the immutable run policy`,
+  return fetchWithScopedRedirects(
+    url,
+    { ...requestInit, ...trafficFetchOptions(session.config?.traffic) },
+    (hopUrl, context) => {
+      if (strict && !isUrlReachable(hopUrl, session)) {
+        throw new Error(
+          context.redirectCount > 0
+            ? `Scope violation: redirect destination ${hopUrl} is not in the immutable run policy`
+            : `Scope violation: ${hopUrl} is not in the immutable run policy`,
+        );
+      }
+      return resolveEffectiveHeaders(
+        session,
+        hopUrl,
+        context.redirectCount === 0 || isUrlInSessionScope(hopUrl, session)
+          ? callerHeaders
+          : undefined,
       );
-    }
-    return resolveEffectiveHeaders(
-      session,
-      hopUrl,
-      context.redirectCount === 0 || isUrlInSessionScope(hopUrl, session)
-        ? callerHeaders
-        : undefined,
-    );
-  });
+    },
+  );
 }
 
 // ---------------------------------------------------------------------------

@@ -16,6 +16,7 @@ import {
   ToolsetStateSchema,
   toggleTool as toolsetToggle,
 } from "../toolset";
+import { TrafficConfigSchema } from "../traffic";
 
 /**
  * Default outcome guidance (safe, non-destructive)
@@ -216,6 +217,7 @@ function resolveSmtpConfig(explicit?: SmtpConfig): SmtpConfig | undefined {
 }
 
 const SessionConfigObject = z.object({
+  traffic: TrafficConfigSchema.optional(),
   modelReasoning: z
     .object({
       model: z.string(),

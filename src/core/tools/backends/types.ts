@@ -183,6 +183,7 @@ export type HttpMethod =
   | "HEAD";
 
 export interface HttpRequest {
+  replayOf?: string;
   url: string;
   method?: HttpMethod;
   headers?: Record<string, string>;
@@ -202,6 +203,7 @@ export interface HttpOpts {
 
 /** Matches `http_request`'s result, plus the readability page title. */
 export interface HttpResponse {
+  traffic?: { id?: string; state: string };
   success: boolean;
   status: number;
   statusText: string;
@@ -331,6 +333,7 @@ export interface RepoCloneBackend {
 }
 
 export interface ToolBackends {
+  traffic?: import("../../traffic").TrafficBackend;
   fs: FsBackend;
   command: CommandBackend;
   /**

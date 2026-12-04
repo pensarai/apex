@@ -47,6 +47,20 @@ interface ToolDefinition {
  * All available tools organized by category
  */
 const ALL_TOOLS: ToolDefinition[] = [
+  {
+    id: "search_traffic",
+    name: "Search Traffic",
+    description: "Find retained exchanges",
+    category: "reconnaissance",
+    defaultEnabled: true,
+  },
+  {
+    id: "read_traffic",
+    name: "Read Traffic",
+    description: "Inspect a retained exchange",
+    category: "reconnaissance",
+    defaultEnabled: true,
+  },
   // Reconnaissance tools
   {
     id: "http_request",

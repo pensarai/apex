@@ -15,6 +15,7 @@ import {
 } from "../../http/redirects";
 import { resolveEffectiveHeaders, shellQuote } from "../../http/targetHeaders";
 import { isUrlInSessionScope } from "../../http/targetScope";
+import { trafficCommandEnv } from "../../traffic";
 
 const MAX_DOWNLOAD_BYTES = 5 * 1024 * 1024;
 
@@ -318,6 +319,15 @@ async function requestSandboxHttpSingleHop(
             : Math.max(timeoutSeconds, 30),
     };
 
+    const traffic = ctx.session.config?.traffic;
+    const proxyEnv =
+      traffic?.enabled && traffic.proxy
+        ? trafficCommandEnv({
+            ...traffic,
+            proxy: { ...traffic.proxy, commands: true },
+          })
+        : {};
+    executeOpts.envVars = proxyEnv;
     let command: string;
     if (sandbox.type === "windows") {
       // Windows helper: fixed encoded script; request data (CRT-quoted argv,
@@ -334,7 +344,7 @@ async function requestSandboxHttpSingleHop(
         exitMarker,
       });
       command = win.command;
-      executeOpts.envVars = win.envVars;
+      executeOpts.envVars = { ...proxyEnv, ...win.envVars };
     } else {
       let curlCommand = `curl -sS -i -X ${method}`;
       for (const [key, value] of Object.entries(headers)) {

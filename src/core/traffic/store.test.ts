@@ -1,0 +1,159 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { TrafficStore } from "./store";
+import { TRAFFIC_LIMITS, type TrafficInput } from "./types";
+
+const roots: string[] = [];
+async function fixture(owner = "root") {
+  const root = await mkdtemp(join(tmpdir(), "apex-traffic-test-"));
+  roots.push(root);
+  return {
+    root,
+    store: new TrafficStore(root, owner, (text) =>
+      text.replaceAll("known-secret", "[REDACTED]"),
+    ),
+  };
+}
+const exchange: TrafficInput = {
+  source: "http",
+  url: "https://example.test/api",
+  method: "POST",
+  requestBody: "hello",
+  responseBody: "world",
+  status: 200,
+};
+afterEach(async () => {
+  await Promise.all(
+    roots.splice(0).map((root) => rm(root, { recursive: true, force: true })),
+  );
+});
+
+describe("retained traffic", () => {
+  it("keeps 1,000 exchanges outside read results and retains bounded pagination after reopen", async () => {
+    const { root, store } = await fixture();
+    for (let i = 0; i < 1000; i++)
+      expect(
+        (
+          await store.capture({
+            ...exchange,
+            url: `https://example.test/api/${i}`,
+          })
+        ).id,
+      ).toBeTruthy();
+    const reopened = new TrafficStore(root, "root");
+    const first = await reopened.search({});
+    expect(first.rows).toHaveLength(20);
+    expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThanOrEqual(
+      TRAFFIC_LIMITS.searchBytes,
+    );
+    const next = await reopened.search({ cursor: first.nextCursor! });
+    expect(next.rows[0]?.id).not.toBe(first.rows[0]?.id);
+    expect(JSON.stringify(first)).not.toContain("world");
+  });
+
+  it("rejects sibling reads, replay, snapshots, traversal and modified artifacts", async () => {
+    const { root, store } = await fixture("worker-a");
+    const { id } = await store.capture(exchange);
+    const sibling = new TrafficStore(root, "worker-b");
+    expect((await sibling.search({})).rows).toEqual([]);
+    await expect(sibling.read({ id: id! })).rejects.toThrow("owner");
+    await expect(sibling.resolveRequest(id!)).rejects.toThrow("owner");
+    await expect(sibling.snapshot(id!)).rejects.toThrow("owner");
+    await expect(store.read({ id: "../../etc/passwd" })).rejects.toThrow(
+      "Invalid",
+    );
+    await writeFile(join(root, "traffic", `${id}.json`), "{}");
+    await expect(store.read({ id: id! })).rejects.toThrow("digest");
+  });
+
+  it("sanitizes before retention and refuses replay of redacted bodies", async () => {
+    const { root, store } = await fixture();
+    const { id } = await store.capture({
+      ...exchange,
+      url: "https://example.test/api?token=secret-value",
+      requestHeaders: [
+        { name: "Authorization", value: "Bearer secret-value" },
+        { name: "Content-Type", value: "application/json" },
+      ],
+      requestBody: '{"password":"secret-value","value":"known-secret"}',
+    });
+    const saved = await readFile(join(root, "traffic", `${id}.json`), "utf8");
+    expect(saved).not.toContain("secret-value");
+    expect(saved).not.toContain("known-secret");
+    await expect(store.resolveRequest(id!)).rejects.toThrow();
+    const replay = await store.resolveRequest(id!, {
+      url: exchange.url,
+      body: "new body",
+      headers: { Authorization: "Bearer current" },
+    });
+    expect(replay.method).toBe("POST");
+    expect(replay.body).toBe("new body");
+    expect(replay.headers.Authorization).toBe("Bearer current");
+  });
+
+  it("never replays a retained prefix or collapsed duplicate header", async () => {
+    const { store } = await fixture();
+    const partial = await store.capture({
+      ...exchange,
+      requestBody: "a".repeat(300000),
+    });
+    await expect(store.resolveRequest(partial.id!)).rejects.toThrow(
+      "incomplete",
+    );
+    const duplicate = await store.capture({
+      ...exchange,
+      requestHeaders: [
+        { name: "X-Test", value: "one" },
+        { name: "x-test", value: "two" },
+      ],
+    });
+    await expect(store.resolveRequest(duplicate.id!)).rejects.toThrow(
+      "faithfully",
+    );
+    const truncatedName = await store.capture({
+      ...exchange,
+      requestHeaders: [{ name: "X-" + "a".repeat(130), value: "one" }],
+    });
+    await expect(store.resolveRequest(truncatedName.id!)).rejects.toThrow(
+      "faithfully",
+    );
+  });
+
+  it("bounds escaped and multibyte reads with advancing byte offsets", async () => {
+    const { store } = await fixture();
+    const body = "🙂\u0001".repeat(10000);
+    const { id } = await store.capture({ ...exchange, responseBody: body });
+    let offset: number | null = 0;
+    let restored = "";
+    while (offset !== null) {
+      const result = await store.read({
+        id: id!,
+        section: "responseBody",
+        offset,
+      });
+      expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(
+        TRAFFIC_LIMITS.readBytes,
+      );
+      expect(result.content).not.toContain("�");
+      if (result.nextOffset !== null)
+        expect(result.nextOffset).toBeGreaterThan(offset);
+      restored += result.content;
+      offset = result.nextOffset;
+    }
+    expect(restored).toBe(body);
+  });
+
+  it("reports quota failure and keeps earlier referenced evidence readable", async () => {
+    const { root, store } = await fixture();
+    const first = await store.capture(exchange);
+    await writeFile(
+      join(root, "traffic", "quota.json"),
+      JSON.stringify({ records: 10000, bytes: 1000 }),
+    );
+    expect((await store.capture(exchange)).id).toBeUndefined();
+    expect((await store.search({})).health).toContain("degraded");
+    expect((await store.snapshot(first.id!)).id).toBe(first.id);
+  });
+});

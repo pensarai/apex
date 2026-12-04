@@ -18,6 +18,7 @@ import { AgentEventBus, type AgentEventMap } from "../../../eventBus";
 import { setLogSink } from "../../../logger/structured";
 import { LocalBackends } from "../../../tools/backends/local";
 import * as artifactBackends from "../../../tools/backends/resolve";
+import { localTraffic } from "../../../tools/backends/traffic";
 import type { ToolBackends } from "../../../tools/backends/types";
 import { scoreFindingWithCVSS } from "../../specialized/cvssScorer";
 import {
@@ -190,6 +191,73 @@ describe("documentVulnerability judge handling", () => {
     expect(tool.description).toContain(
       "do not leave the chain only in the description or evidence",
     );
+  });
+
+  it("retains selected traffic with a digest without forwarding bodies to the judge", async () => {
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+    const ctx = makeToolContext(rootPath);
+    ctx.session.config = { traffic: { enabled: true } };
+    const store = localTraffic(ctx);
+    if (!store) throw new Error("Missing traffic store");
+    const captured = await store.capture({
+      source: "http",
+      url: "https://example.com/admin",
+      method: "GET",
+      requestBody: "",
+      responseBody: "retained-only-response",
+      status: 200,
+    });
+    if (!captured.id) throw new Error("Missing traffic reference");
+    const snapshot = await store.snapshot(captured.id);
+    const result = (await documentVulnerability(ctx).execute?.(
+      {
+        ...makeDocumentInput(),
+        trafficRefs: [{ id: captured.id, role: "proof" }],
+      },
+      { toolCallId: "traffic-proof", messages: [] },
+    )) as DocumentToolResult & {
+      finding: { evidenceFiles: Array<{ path: string; type: string }> };
+    };
+    expect(result.success).toBe(true);
+    const evidence = result.finding.evidenceFiles.find(
+      (file) => file.type === "traffic",
+    );
+    if (!evidence) throw new Error("Missing traffic evidence");
+    expect(evidence.path).toContain(snapshot.sha256);
+    expect(readFileSync(join(rootPath, evidence.path), "utf8")).toBe(
+      snapshot.content,
+    );
+    const judgeInput = JSON.stringify(mockedJudgeFinding.mock.calls[0][0]);
+    expect(judgeInput).toContain(captured.id);
+    expect(judgeInput).not.toContain("retained-only-response");
+  });
+
+  it("rejects oversized injected traffic metadata before invoking the judge", async () => {
+    const ctx = makeToolContext(rootPath);
+    const id = "00000000-0000-4000-8000-000000000000";
+    const content = "{}";
+    ctx.backends = {
+      ...LocalBackends(ctx),
+      traffic: {
+        search: async () => ({}),
+        read: async () => ({ content: "x".repeat(100000) }),
+        resolveRequest: async () => {
+          throw new Error("Unused");
+        },
+        snapshot: async () => ({
+          id,
+          content,
+          sha256: createHash("sha256").update(content).digest("hex"),
+        }),
+      },
+    };
+    const result = (await documentVulnerability(ctx).execute?.(
+      { ...makeDocumentInput(), trafficRefs: [{ id, role: "proof" }] },
+      { toolCallId: "traffic-budget", messages: [] },
+    )) as DocumentToolResult;
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("metadata exceeded its budget");
+    expect(mockedJudgeFinding).not.toHaveBeenCalled();
   });
 
   it("blocks a financial-mutation PoC before executing it", async () => {

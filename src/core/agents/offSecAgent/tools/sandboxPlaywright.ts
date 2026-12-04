@@ -1,3 +1,11 @@
+import { randomUUID } from "node:crypto";
+import { captureTraffic, localTraffic } from "../../../tools/backends/traffic";
+import {
+  type BrowserTrafficOptions,
+  browserObserverSource,
+  type TrafficInput,
+  validateTrafficProxy,
+} from "../../../traffic";
 /**
  * Sandbox Playwright Browser Tools
  *
@@ -354,6 +362,7 @@ async function runPlaywrightScript(
   timeout = 60,
   headerPolicy?: BrowserHeaderPolicy,
   installDirOverride?: string,
+  traffic?: BrowserTrafficOptions,
 ): Promise<unknown> {
   const headerRoute = browserHeaderRouteBody(
     headerPolicy ?? {
@@ -362,6 +371,13 @@ async function runPlaywrightScript(
       headers: {},
     },
   );
+  const trafficMarker = `__APEX_TRAFFIC_${randomUUID()}__`;
+  const proxy = traffic?.proxy
+    ? {
+        proxy: { server: validateTrafficProxy(traffic.proxy) },
+        ignoreHTTPSErrors: traffic.proxy.browserIgnoreHTTPSErrors,
+      }
+    : {};
   const script = `
 const { firefox } = require('playwright-core');
 const fs = require('fs');
@@ -405,6 +421,9 @@ const fs = require('fs');
   }
 
   let context;
+  const __trafficRecords = [];
+  let __trafficBytes = 0;
+  let __trafficDropped = 0;
   const __consoleMessages = [];
   try {
     context = await firefox.launchPersistentContext('/tmp/pw-user-data', {
@@ -414,7 +433,18 @@ const fs = require('fs');
       // fan-out that otherwise costs ~3 GB across the run.
       firefoxUserPrefs: { ...__camou.firefoxUserPrefs, ...${JSON.stringify(MEMORY_FIREFOX_PREFS)} },
       serviceWorkers: 'block',
+      ...${JSON.stringify(proxy)},
     });
+    ${
+      traffic
+        ? `await (${browserObserverSource(randomUUID())})(context, async record => {
+      if (record.source === "health") { __trafficDropped = Math.max(__trafficDropped, record.dropped); return; }
+      const size = Buffer.byteLength(JSON.stringify(record));
+      if (__trafficRecords.length >= 128 || __trafficBytes + size > 524288) { __trafficDropped++; return; }
+      __trafficBytes += size; __trafficRecords.push(record);
+    });`
+        : ""
+    }
     ${headerRoute}
     const pages = context.pages();
     const page = pages.length > 0 ? pages[pages.length - 1] : await context.newPage();
@@ -436,6 +466,17 @@ const fs = require('fs');
   } catch (error) {
     resolve({ success: false, error: error.message || String(error) });
   } finally {
+    ${
+      traffic
+        ? `if (context?.__apexTraffic) {
+      let timer;
+      await Promise.race([Promise.allSettled([...context.__apexTraffic.pending]), new Promise(resolve => { timer = setTimeout(resolve, 1000); })]);
+      clearTimeout(timer);
+      __trafficDropped += context.__apexTraffic.dropped + context.__apexTraffic.pending.size;
+    }
+    process.stdout.write('${trafficMarker}' + Buffer.from(JSON.stringify({records:__trafficRecords,dropped:__trafficDropped})).toString('base64') + '${trafficMarker}');`
+        : ""
+    }
     if (__consoleMessages.length > 0) {
       try {
         const fs = require('fs');
@@ -501,6 +542,27 @@ const fs = require('fs');
   );
 
   const stdout = result.stdout || "";
+  let trafficHealth: { state: string; omitted: number } | undefined;
+  if (traffic) {
+    const payload = stdout.split(trafficMarker)[1];
+    trafficHealth = { state: "degraded", omitted: 0 };
+    if (payload && payload.length < 1024 * 1024) {
+      try {
+        const captured = JSON.parse(
+          Buffer.from(payload, "base64").toString("utf8"),
+        ) as { records: TrafficInput[]; dropped: number };
+        if (captured.records.length > 128) throw new Error("Capture limit");
+        for (const record of captured.records) await traffic.capture(record);
+        if (captured.dropped) traffic.onGap?.();
+        trafficHealth = {
+          state: captured.dropped ? "partial" : "active",
+          omitted: captured.dropped,
+        };
+      } catch {
+        trafficHealth = { state: "degraded", omitted: 0 };
+      }
+    }
+  }
   const match = stdout.match(
     new RegExp(
       `${RESULT_START.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([\\s\\S]*?)${RESULT_END.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`,
@@ -519,7 +581,10 @@ const fs = require('fs');
   }
 
   try {
-    return JSON.parse(match[1]);
+    const value = JSON.parse(match[1]);
+    return trafficHealth && value && typeof value === "object"
+      ? { ...value, traffic: trafficHealth }
+      : value;
   } catch {
     return match[1];
   }
@@ -593,6 +658,13 @@ export function SandboxBrowserBackend(
         timeout,
         headerPolicy,
         installDirOverride,
+        localTraffic(ctx)
+          ? {
+              capture: (record) => captureTraffic(ctx, record),
+              onGap: () => localTraffic(ctx)?.markGap(),
+              proxy: ctx.session.config?.traffic?.proxy,
+            }
+          : undefined,
       ),
     );
     scriptQueue = next.then(

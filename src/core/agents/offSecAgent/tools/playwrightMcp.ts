@@ -1,3 +1,8 @@
+import {
+  type BrowserTrafficOptions,
+  createBrowserCapture,
+  validateTrafficProxy,
+} from "../../../traffic";
 /**
  * Playwright MCP Browser Tools
  *
@@ -393,6 +398,7 @@ export function setViewportSize(viewportSize: string | undefined): void {
 export type BrowserEngine = "camoufox" | "chrome";
 
 export interface PlaywrightMcpSessionOptions {
+  readonly traffic?: BrowserTrafficOptions;
   readonly headless?: boolean;
   readonly userAgent?: string | null;
   readonly viewportSize?: string | null;
@@ -424,6 +430,8 @@ export interface PlaywrightMcpSessionOptions {
  * signal + timeout support.
  */
 export class PlaywrightMcpSession {
+  private traffic?: BrowserTrafficOptions;
+  private trafficCapture?: Awaited<ReturnType<typeof createBrowserCapture>>;
   private mcpClient: Client | null = null;
   private mcpTransport: StdioClientTransport | null = null;
   private mcpProcess: import("child_process").ChildProcess | null = null;
@@ -454,6 +462,7 @@ export class PlaywrightMcpSession {
   constructor(options: PlaywrightMcpSessionOptions = {}) {
     const { headless, userAgent, viewportSize, headerPolicy, display, engine } =
       options;
+    this.traffic = options.traffic;
     this.engine = engine ?? "camoufox";
 
     // An explicit `display` option wins over the process-wide env (needed when
@@ -508,6 +517,9 @@ export class PlaywrightMcpSession {
    */
   private resetState(): void {
     this.cleanupConfigFile();
+    const capture = this.trafficCapture;
+    this.trafficCapture = undefined;
+    void capture?.close().catch(() => {});
     this.mcpClient = null;
     this.mcpTransport = null;
     this.mcpProcess = null;
@@ -675,6 +687,13 @@ export class PlaywrightMcpSession {
     };
   }
 
+  configureTraffic(options: BrowserTrafficOptions): void {
+    if (this.traffic) return;
+    if (this.mcpClient || this.connectionPromise)
+      throw new Error("Configure traffic before starting the browser");
+    this.traffic = options;
+  }
+
   private async installHeaderRoute(client: Client): Promise<void> {
     if (!this.headerPolicy) return;
     await withTimeout(
@@ -722,6 +741,28 @@ export class PlaywrightMcpSession {
         this.currentLaunchId = launchId;
 
         const { cfg, env } = await this.buildMcpLaunch(launchId);
+        if (this.traffic) {
+          this.trafficCapture = await createBrowserCapture(this.traffic);
+          const browser = (
+            cfg as {
+              browser: {
+                initPage?: string[];
+                launchOptions: Record<string, unknown>;
+                contextOptions?: Record<string, unknown>;
+              };
+            }
+          ).browser;
+          browser.initPage = [this.trafficCapture.path];
+          if (this.traffic.proxy) {
+            browser.launchOptions.proxy = {
+              server: validateTrafficProxy(this.traffic.proxy),
+            };
+            browser.contextOptions = {
+              ...browser.contextOptions,
+              ignoreHTTPSErrors: this.traffic.proxy.browserIgnoreHTTPSErrors,
+            };
+          }
+        }
         this.mcpConfigPath = join(
           os.tmpdir(),
           `pensar-mcp-${process.pid}-${Date.now()}.json`,
@@ -762,6 +803,20 @@ export class PlaywrightMcpSession {
           "MCP client connection timed out",
         );
         await this.installHeaderRoute(client);
+        if (this.traffic) {
+          const ready = await withTimeout(
+            client.callTool({
+              name: "browser_run_code",
+              arguments: {
+                code: "async page => { if (!page.context().__apexTraffic) throw new Error('Traffic observer unavailable'); return 'APEX_TRAFFIC_READY'; }",
+              },
+            }),
+            MCP_TOOL_CALL_TIMEOUT_MS,
+            "Traffic observer initialization timed out",
+          );
+          if (ready.isError)
+            throw new Error("Traffic observer initialization failed");
+        }
 
         this.mcpClient = client;
         this.mcpTransport = transport;
@@ -1039,6 +1094,7 @@ export function createPlaywrightBrowserBackend(
   viewportSize?: string | null,
   existingSession?: PlaywrightMcpSession,
   headerPolicy?: BrowserHeaderPolicy,
+  traffic?: BrowserTrafficOptions,
 ): BrowserBackend {
   let session: PlaywrightMcpSession;
 
@@ -1056,6 +1112,7 @@ export function createPlaywrightBrowserBackend(
       userAgent,
       viewportSize,
       headerPolicy,
+      traffic,
     });
 
     if (abortSignal) {
