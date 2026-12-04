@@ -12,3 +12,88 @@
 # id = "GHSA-xxxx-xxxx-xxxx"
 # ignoreUntil = 2027-01-01
 # reason = "Only reachable through the dev server, which never runs in production."
+
+# ── Fixes still inside the release-age wait (bun.lock) ──
+# @modelcontextprotocol/sdk and weave pull cross-spawn; @daytona/sdk pulls tar,
+# whose remaining fixes are in the 8.x major (7.5.24, the newest 7.x, is in
+# the overrides).
+
+[[IgnoredVulns]]
+id = "GHSA-ghv9-86vm-4v8m"
+reason = "release-age-wait: fixed in cross-spawn 7.1.0, published 2026-11-28; clears the wait on 2026-12-05."
+
+[[IgnoredVulns]]
+id = "GHSA-m6qr-m48x-3xhh"
+reason = "release-age-wait: fixed in cross-spawn 7.1.0, published 2026-11-28; clears the wait on 2026-12-05."
+
+[[IgnoredVulns]]
+id = "GHSA-25mm-r35j-6hgm"
+reason = "release-age-wait: fixed in tar 8.0.0, a major published 2026-11-28; clears the wait on 2026-12-12 (14 days for a major)."
+
+[[IgnoredVulns]]
+id = "GHSA-3wwj-8j6r-q339"
+reason = "release-age-wait: fixed in tar 8.0.0, a major published 2026-11-28; clears the wait on 2026-12-12 (14 days for a major)."
+
+[[IgnoredVulns]]
+id = "GHSA-4pf9-5fpx-xmr6"
+reason = "release-age-wait: fixed in tar 8.0.0, a major published 2026-11-28; clears the wait on 2026-12-12 (14 days for a major)."
+
+[[IgnoredVulns]]
+id = "GHSA-6wwr-g865-f46r"
+reason = "release-age-wait: fixed in tar 8.0.0, a major published 2026-11-28; clears the wait on 2026-12-12 (14 days for a major)."
+
+[[IgnoredVulns]]
+id = "GHSA-72fp-85cc-g945"
+reason = "release-age-wait: fixed in tar 8.0.0, a major published 2026-11-28; clears the wait on 2026-12-12 (14 days for a major)."
+
+[[IgnoredVulns]]
+id = "GHSA-7c32-79xj-j3jp"
+reason = "release-age-wait: fixed in tar 8.0.2, a major published 2026-11-28; clears the wait on 2026-12-12 (14 days for a major)."
+
+[[IgnoredVulns]]
+id = "GHSA-98v3-7xjr-fg83"
+reason = "release-age-wait: fixed in tar 8.0.0, a major published 2026-11-28; clears the wait on 2026-12-12 (14 days for a major)."
+
+[[IgnoredVulns]]
+id = "GHSA-9hmx-4f52-v64x"
+reason = "release-age-wait: fixed in tar 8.0.0, a major published 2026-11-28; clears the wait on 2026-12-12 (14 days for a major)."
+
+[[IgnoredVulns]]
+id = "GHSA-ffhw-4r4q-5cwv"
+reason = "release-age-wait: fixed in tar 8.0.0, a major published 2026-11-28; clears the wait on 2026-12-12 (14 days for a major)."
+
+[[IgnoredVulns]]
+id = "GHSA-gvrf-jx37-rjv5"
+reason = "release-age-wait: fixed in tar 8.0.0, a major published 2026-11-28; clears the wait on 2026-12-12 (14 days for a major)."
+
+[[IgnoredVulns]]
+id = "GHSA-hqgx-p3r3-2cfg"
+reason = "release-age-wait: fixed in tar 8.0.0, a major published 2026-11-28; clears the wait on 2026-12-12 (14 days for a major)."
+
+[[IgnoredVulns]]
+id = "GHSA-jmj2-9c5q-vw73"
+reason = "release-age-wait: fixed in tar 8.0.0, a major published 2026-11-28; clears the wait on 2026-12-12 (14 days for a major)."
+
+[[IgnoredVulns]]
+id = "GHSA-mhqm-9wj8-w7r4"
+reason = "release-age-wait: fixed in tar 8.0.0, a major published 2026-11-28; clears the wait on 2026-12-12 (14 days for a major)."
+
+[[IgnoredVulns]]
+id = "GHSA-mpg7-vg3p-wc3m"
+reason = "release-age-wait: fixed in tar 8.0.0, a major published 2026-11-28; clears the wait on 2026-12-12 (14 days for a major)."
+
+[[IgnoredVulns]]
+id = "GHSA-qv2w-fc3h-pm27"
+reason = "release-age-wait: fixed in tar 8.0.0, a major published 2026-11-28; clears the wait on 2026-12-12 (14 days for a major)."
+
+[[IgnoredVulns]]
+id = "GHSA-rgjp-p5j7-w36x"
+reason = "release-age-wait: fixed in tar 8.0.0, a major published 2026-11-28; clears the wait on 2026-12-12 (14 days for a major)."
+
+[[IgnoredVulns]]
+id = "GHSA-wpwg-r92p-fjjh"
+reason = "release-age-wait: fixed in tar 8.0.0, a major published 2026-11-28; clears the wait on 2026-12-12 (14 days for a major)."
+
+[[IgnoredVulns]]
+id = "GHSA-xm6h-2993-3ch9"
+reason = "release-age-wait: fixed in tar 8.0.0, a major published 2026-11-28; clears the wait on 2026-12-12 (14 days for a major)."
