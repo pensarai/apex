@@ -9,6 +9,7 @@ import {
   toGrpcPentestContext,
 } from "../../specialized/attackSurface/grpcSchema";
 import type { WhiteboxAttackSurfaceResult } from "../../specialized/whiteboxAttackSurface";
+import { inheritRuntime } from "../inheritRuntime";
 import type { ToolContext } from "./types";
 
 const log = scopedLogger(() => createLogger("run_attack_surface"));
@@ -79,12 +80,7 @@ should be passed directly to spawn_pentest_swarm for deep testing.`,
               session: ctx.session,
               ...getModelSettings(ctx),
               abortSignal: ctx.abortSignal,
-              backends: ctx.backends,
-              languageModelMiddleware: ctx.languageModelMiddleware,
-              toolProtocol: ctx.toolProtocol,
-              usageRecorder: ctx.usageRecorder,
-              toolExecutionContext: ctx.toolExecutionContext,
-              streamIdFactory: ctx.streamIdFactory,
+              ...inheritRuntime(ctx),
             },
             parentBus: ctx.eventBus,
             subagentName,
@@ -151,12 +147,7 @@ should be passed directly to spawn_pentest_swarm for deep testing.`,
             session: ctx.session,
             ...getModelSettings(ctx),
             abortSignal: ctx.abortSignal,
-            backends: ctx.backends,
-            languageModelMiddleware: ctx.languageModelMiddleware,
-            toolProtocol: ctx.toolProtocol,
-            usageRecorder: ctx.usageRecorder,
-            toolExecutionContext: ctx.toolExecutionContext,
-            streamIdFactory: ctx.streamIdFactory,
+            ...inheritRuntime(ctx),
           },
           parentBus: ctx.eventBus,
           subagentName,

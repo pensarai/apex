@@ -3,6 +3,7 @@ import { z } from "zod";
 import { parseTargetUrl, withHttpScheme } from "../../../../util/url";
 import { getModelSettings } from "../../../ai";
 import { RECON_WORKER_TOOLS } from "../../specialized/attackSurface/reconToolset";
+import { inheritRuntime } from "../inheritRuntime";
 import { type SpawnOptions, spawnBatch } from "../subagentSpawner";
 import { describeMapForWorker } from "./documentTopology";
 import { assertUrlInScope, ScopeViolationError } from "./scopeGuard";
@@ -170,17 +171,12 @@ function reconSpawnOptions(
     runtime: {
       session: ctx.session,
       ...getModelSettings(ctx),
-      toolProtocol: ctx.toolProtocol,
+      ...inheritRuntime(ctx),
       abortSignal: ctx.abortSignal,
       sandbox: ctx.sandbox,
-      backends: ctx.backends,
       credentialManager: ctx.credentialManager,
       environmentVariables: ctx.environmentVariables,
       secretValues: ctx.secretValues,
-      languageModelMiddleware: ctx.languageModelMiddleware,
-      usageRecorder: ctx.usageRecorder,
-      toolExecutionContext: ctx.toolExecutionContext,
-      streamIdFactory: ctx.streamIdFactory,
     },
     parentBus: ctx.eventBus,
     subagentName: item.name,

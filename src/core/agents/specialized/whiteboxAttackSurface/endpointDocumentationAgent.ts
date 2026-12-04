@@ -18,6 +18,7 @@ import { createLogger } from "../../../logger/structured";
 import type { SessionInfo } from "../../../session";
 import { scopedLogger } from "../../../util/lazyLogger";
 import type { AgentHooks } from "../../offSecAgent";
+import { inheritRuntime } from "../../offSecAgent/inheritRuntime";
 import {
   inProcessSubagentSpawner,
   type SpawnOptions,
@@ -268,12 +269,10 @@ function endpointDocumentationSpawnOptions(
       reasoning,
       onStepFinish,
       onCacheMetrics,
-      backends: hooks?.backends,
       sandbox: hooks?.sandbox,
-      languageModelMiddleware: hooks?.languageModelMiddleware,
-      usageRecorder: hooks?.usageRecorder,
-      toolExecutionContext: hooks?.toolExecutionContext,
-      streamIdFactory: hooks?.streamIdFactory,
+      ...inheritRuntime(hooks ?? {}),
+      // These children run with the default tool protocol, not the parent's.
+      toolProtocol: undefined,
     },
     subagentId,
     subagentName: displayName,

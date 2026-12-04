@@ -38,6 +38,7 @@ import type {
   PentestResult,
   TargetedPentestAgent,
 } from "../specialized/pentest/agent";
+import { inheritRuntime } from "./inheritRuntime";
 import type { PlaywrightMcpSession, UnifiedSandbox } from "./tools";
 import type {
   AgentHooks,
@@ -419,14 +420,9 @@ const runPentestChild: SubagentRunner<"pentest"> = async (spec, ctx) => {
     display: ctx.display,
     hooks: {
       findingPolicy: ctx.findingPolicy,
-      backends: ctx.backends,
+      ...inheritRuntime(ctx),
       callbacks: ctx.callbacks,
       sandbox: ctx.sandbox,
-      languageModelMiddleware: ctx.languageModelMiddleware,
-      toolProtocol: ctx.toolProtocol,
-      usageRecorder: ctx.usageRecorder,
-      toolExecutionContext: ctx.toolExecutionContext,
-      streamIdFactory: ctx.streamIdFactory,
     },
     seams: inProcessSeams(),
     onAgentConstructed: (agent) => {
@@ -458,15 +454,10 @@ const runCodeChild: SubagentRunner<"code"> = async (spec, ctx) => {
     subagentId: ctx.subagentId,
     subagentName: ctx.subagentName,
     sandbox: ctx.sandbox,
-    backends: ctx.backends,
+    ...inheritRuntime(ctx),
     display: ctx.display,
     onStepFinish: ctx.onStepFinish,
     onCacheMetrics: ctx.onCacheMetrics,
-    languageModelMiddleware: ctx.languageModelMiddleware,
-    toolProtocol: ctx.toolProtocol,
-    usageRecorder: ctx.usageRecorder,
-    toolExecutionContext: ctx.toolExecutionContext,
-    streamIdFactory: ctx.streamIdFactory,
   });
   return { run: () => agent.consume(), drained: () => agent.drained };
 };
@@ -489,18 +480,13 @@ const runReconWorkerChild: SubagentRunner<"recon-worker"> = async (
     subagentId: ctx.subagentId,
     subagentName: ctx.subagentName,
     sandbox: ctx.sandbox,
-    backends: ctx.backends,
+    ...inheritRuntime(ctx),
     credentialManager: ctx.credentialManager,
     environmentVariables: ctx.environmentVariables,
     secretValues: ctx.secretValues,
     display: ctx.display,
     onStepFinish: ctx.onStepFinish,
     onCacheMetrics: ctx.onCacheMetrics,
-    languageModelMiddleware: ctx.languageModelMiddleware,
-    toolProtocol: ctx.toolProtocol,
-    usageRecorder: ctx.usageRecorder,
-    toolExecutionContext: ctx.toolExecutionContext,
-    streamIdFactory: ctx.streamIdFactory,
   });
   return {
     run: async () => ({ response: await agent.consume() }),
@@ -526,12 +512,7 @@ const runWhiteboxChild: SubagentRunner<"whitebox-attack-surface"> = async (
     subagentId: ctx.subagentId,
     subagentName: ctx.subagentName,
     sandbox: ctx.sandbox,
-    backends: ctx.backends,
-    languageModelMiddleware: ctx.languageModelMiddleware,
-    toolProtocol: ctx.toolProtocol,
-    usageRecorder: ctx.usageRecorder,
-    toolExecutionContext: ctx.toolExecutionContext,
-    streamIdFactory: ctx.streamIdFactory,
+    ...inheritRuntime(ctx),
   });
   return { run: () => agent.consume(), drained: () => agent.drained };
 };
@@ -553,12 +534,7 @@ const runBlackboxChild: SubagentRunner<"blackbox-attack-surface"> = async (
     eventBus: ctx.eventBus,
     subagentId: ctx.subagentId,
     sandbox: ctx.sandbox,
-    backends: ctx.backends,
-    languageModelMiddleware: ctx.languageModelMiddleware,
-    toolProtocol: ctx.toolProtocol,
-    usageRecorder: ctx.usageRecorder,
-    toolExecutionContext: ctx.toolExecutionContext,
-    streamIdFactory: ctx.streamIdFactory,
+    ...inheritRuntime(ctx),
   });
   return { run: () => agent.consume(), drained: () => agent.drained };
 };
@@ -581,12 +557,7 @@ const runAuthChild: SubagentRunner<"authentication"> = async (spec, ctx) => {
         subagentName: ctx.subagentName,
         environmentVariables: ctx.environmentVariables,
         secretValues: ctx.secretValues,
-        backends: ctx.backends,
-        languageModelMiddleware: ctx.languageModelMiddleware,
-        toolProtocol: ctx.toolProtocol,
-        usageRecorder: ctx.usageRecorder,
-        toolExecutionContext: ctx.toolExecutionContext,
-        streamIdFactory: ctx.streamIdFactory,
+        ...inheritRuntime(ctx),
       }),
   };
 };
@@ -603,14 +574,9 @@ const runJudgeChild: SubagentRunner<"finding-judge"> = async (spec, ctx) => {
         subagentId: ctx.subagentId,
         subagentName: ctx.subagentName,
         sandbox: ctx.sandbox,
-        backends: ctx.backends,
+        ...inheritRuntime(ctx),
         callbacks: ctx.callbacks,
         target: spec.target,
-        languageModelMiddleware: ctx.languageModelMiddleware,
-        toolProtocol: ctx.toolProtocol,
-        usageRecorder: ctx.usageRecorder,
-        toolExecutionContext: ctx.toolExecutionContext,
-        streamIdFactory: ctx.streamIdFactory,
       }),
   };
 };
