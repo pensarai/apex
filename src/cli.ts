@@ -237,6 +237,7 @@ async function resolveCliModel(): Promise<AIModel> {
   const pensarConfig = await appConfig.get();
   const explicit = resolveExplicitCliModel({
     model: getArg("--model"),
+    localModelName: pensarConfig.localModelName,
     provider: getArg("--model-provider"),
     customProviders: pensarConfig.customProviders,
     hoonifyModels: pensarConfig.hoonifyModels,
