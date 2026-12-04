@@ -106,7 +106,9 @@ export function getAvailableModels(config: Config): ModelInfo[] {
       model.provider === "bedrock-mantle" ? "bedrock" : model.provider;
     return isProviderConfigured(provider as ProviderType, config);
   }).map((model) =>
-    model.provider === "openrouter" && model.id === config.localModelName
+    model.provider === "openrouter" &&
+    (model.id === config.localModelName ||
+      config.selectedModelId === `openrouter:${model.id}`)
       ? { ...model, id: `openrouter:${model.id}` }
       : model,
   );
@@ -158,11 +160,26 @@ export function getAvailableModels(config: Config): ModelInfo[] {
 export function getSavedModelForConfig(config: Config): ModelInfo | null {
   let id = config.selectedModelId;
   if (!id) return null;
-  if (id === config.localModelName) id = `local:${id}`;
+  let info: ModelInfo;
+  try {
+    info = getModelInfo(id);
+  } catch {
+    return null;
+  }
+  if (
+    id === config.localModelName &&
+    isProviderConfigured("local", config) &&
+    (info.provider === "local" || info.provider === "openrouter")
+  )
+    id = `local:${id}`;
   const available = getAvailableModels(config).find((model) => model.id === id);
   // Catalog outages must not silently switch an explicit provider selection.
   return (
     available ??
+    (info.provider === "openrouter" &&
+    isProviderConfigured("openrouter", config)
+      ? info
+      : null) ??
     (id.startsWith("ollama:") ? getModelInfo(id) : null) ??
     (id.startsWith("hoonify:") &&
     isProviderConfigured("hoonify", config) &&

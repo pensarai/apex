@@ -81,7 +81,7 @@ Refresh OpenRouter models, output budgets and reasoning metadata together:
 
 ```sh
 bun run generate:openrouter
-bunx biome format --write src/core/ai/models/openrouter.ts src/core/ai/models/openrouter-reasoning.json
+bunx biome format --write src/core/ai/models/openrouter.ts src/core/ai/models/openrouter-compatibility.ts src/core/ai/models/openrouter-reasoning.json
 ```
 
 The sync adds tool-capable text models with published prices and at least 128K
@@ -91,6 +91,10 @@ out of the agent picker. Reviewed legacy limits and IDs live in `openrouter-revi
 Use `--catalog-file .cache/openrouter-catalog.json` to replay the enriched catalog
 offline. Local selections use `local:<model>` so a new remote ID cannot capture
 them; a colliding OpenRouter choice uses `openrouter:<model>`.
+Saved OpenRouter IDs remain valid after a local rename. Future syncs retain
+previously published routes in `openrouter-compatibility.ts` for restoration,
+while excluding ineligible routes from discovery. Keep that file formatted
+alongside the catalog after a sync.
 
 To refresh reasoning metadata alone:
 

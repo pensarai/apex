@@ -135,7 +135,6 @@ export type AIAuthConfig = {
   };
   local?: {
     baseURL: string;
-    modelId?: string;
   };
 };
 
@@ -163,7 +162,6 @@ export function buildAuthConfig(cfg: {
   gatewayUrl?: string | null;
   bedrockAPIKey?: string | null;
   localModelUrl?: string | null;
-  localModelName?: string | null;
 }): AIAuthConfig {
   return {
     customProviders: cfg.customProviders,
@@ -184,16 +182,7 @@ export function buildAuthConfig(cfg: {
     gatewaySigningKey: cfg.gatewaySigningKey ?? undefined,
     gatewayUrl: cfg.gatewayUrl ?? undefined,
     bedrock: cfg.bedrockAPIKey ? { apiKey: cfg.bedrockAPIKey } : undefined,
-    local:
-      cfg.localModelUrl || cfg.localModelName
-        ? {
-            baseURL:
-              cfg.localModelUrl ||
-              process.env.LOCAL_MODEL_URL ||
-              "http://127.0.0.1:1234/v1",
-            modelId: cfg.localModelName ?? undefined,
-          }
-        : undefined,
+    local: cfg.localModelUrl ? { baseURL: cfg.localModelUrl } : undefined,
   };
 }
 
@@ -201,10 +190,7 @@ export function getProviderModel(
   model: AIModel,
   authConfig?: AIAuthConfig,
 ): LanguageModelV3 {
-  const { provider } =
-    model === authConfig?.local?.modelId
-      ? { provider: "local" as const }
-      : getModelInfo(model);
+  const { provider } = getModelInfo(model);
 
   const openAiAPIKey = authConfig?.openAiAPIKey || process.env.OPENAI_API_KEY;
   const anthropicAPIKey =
@@ -485,10 +471,7 @@ export function getProviderModel(
     }
 
     case "local": {
-      const localModelId =
-        model === authConfig?.local?.modelId
-          ? model
-          : model.replace(/^local:/, "");
+      const localModelId = model.replace(/^local:/, "");
       providerModel = createOpenAI({
         baseURL: localBaseURL,
         apiKey: "",

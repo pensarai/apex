@@ -26,6 +26,35 @@ const entry = (id: string) => ({
 });
 
 describe("OpenRouter catalog sync", () => {
+  it("retains saved routes when a later refresh excludes them from discovery", () => {
+    const model = entry("vendor/previously-published");
+    const first = buildOpenRouterCatalog({ data: [model] }, [], {});
+    const second = buildOpenRouterCatalog(
+      { data: [{ ...model, context_length: 65_536 }] },
+      [],
+      {},
+      first.reasoning,
+      first,
+    );
+    expect(second.models).toEqual([]);
+    expect(second.compatibilityModels).toEqual([
+      { ...first.models[0], contextLength: 65_536 },
+    ]);
+    expect(second.compatibilityBudgets[model.id]).toBe(32_768);
+    expect(second.reasoning[model.id]).toEqual(first.reasoning[model.id]);
+    const third = buildOpenRouterCatalog(
+      { data: [entry("vendor/another")] },
+      [],
+      {},
+      second.reasoning,
+      {
+        models: second.compatibilityModels,
+        budgets: second.compatibilityBudgets,
+      },
+    );
+    expect(third.compatibilityModels).toEqual(second.compatibilityModels);
+    expect(third.reasoning[model.id]).toEqual(first.reasoning[model.id]);
+  });
   it("adds every interactive model with upstream limits and reasoning", () => {
     const result = buildOpenRouterCatalog(
       { data: [entry("openai/gpt-6.2-sol"), entry("qwen/qwen4-max")] },
