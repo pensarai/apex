@@ -99,6 +99,9 @@ out of the agent picker. Reviewed legacy limits and IDs live in `openrouter-revi
 Use `--catalog-file .cache/openrouter-catalog.json` to replay the enriched catalog
 offline. Local selections use `local:<model>` so a new remote ID cannot capture
 them; a colliding OpenRouter choice uses `openrouter:<model>`.
+Older saved local aliases retain local routing. If a CLI name is both a local
+alias and a qualified OpenRouter ID, choose `--model local:<literal-name>` for
+local or `--model-provider openrouter --model <route-id>` for OpenRouter.
 Saved OpenRouter IDs remain valid after a local rename. Future syncs retain
 previously published routes in `openrouter-compatibility.ts` for restoration,
 while excluding ineligible routes from discovery. Keep that file formatted

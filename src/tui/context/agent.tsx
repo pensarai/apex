@@ -124,9 +124,11 @@ export function AgentProvider({ children }: AgentProviderProps) {
 
         const configUpdate: {
           selectedModelId: string;
+          modelSelectionVersion: 1;
           recentModelIds: string[];
         } = {
           selectedModelId: newModel.id,
+          modelSelectionVersion: 1,
           recentModelIds: nextRecentModelIds,
         };
         updateConfig(configUpdate).catch((err) => {

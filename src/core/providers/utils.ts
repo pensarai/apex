@@ -107,8 +107,7 @@ export function getAvailableModels(config: Config): ModelInfo[] {
     return isProviderConfigured(provider as ProviderType, config);
   }).map((model) =>
     model.provider === "openrouter" &&
-    (model.id === config.localModelName ||
-      config.selectedModelId === `openrouter:${model.id}`)
+    config.selectedModelId === `openrouter:${model.id}`
       ? { ...model, id: `openrouter:${model.id}` }
       : model,
   );
@@ -160,6 +159,11 @@ export function getAvailableModels(config: Config): ModelInfo[] {
 export function getSavedModelForConfig(config: Config): ModelInfo | null {
   let id = config.selectedModelId;
   if (!id) return null;
+  const legacyLocal =
+    config.modelSelectionVersion !== 1 &&
+    id === config.localModelName &&
+    isProviderConfigured("local", config);
+  if (legacyLocal && id.startsWith("openrouter:")) id = `local:${id}`;
   let info: ModelInfo;
   try {
     info = getModelInfo(id);
@@ -167,9 +171,8 @@ export function getSavedModelForConfig(config: Config): ModelInfo | null {
     return null;
   }
   if (
+    legacyLocal &&
     id === config.localModelName &&
-    !id.startsWith("openrouter:") &&
-    isProviderConfigured("local", config) &&
     (info.provider === "local" || info.provider === "openrouter")
   )
     id = `local:${id}`;

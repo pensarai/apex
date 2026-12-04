@@ -36,6 +36,27 @@ afterEach(() => {
 });
 
 describe("provider environment fallbacks", () => {
+  it("distinguishes legacy saved names from newly persisted model selections", async () => {
+    await init();
+    const file = path.join(homeDirectory, ".pensar", "config.json");
+    const id = "openrouter:openai/gpt-oss-120b";
+    writeFileSync(
+      file,
+      JSON.stringify({
+        responsibleUseAccepted: true,
+        localModelName: id,
+        selectedModelId: id,
+      }),
+    );
+    expect((await get()).modelSelectionVersion).toBeUndefined();
+    await update({ themeMode: "dark" });
+    expect((await get()).modelSelectionVersion).toBeUndefined();
+    await update({ selectedModelId: id });
+    expect((await get()).modelSelectionVersion).toBeUndefined();
+    await update({ selectedModelId: id, modelSelectionVersion: 1 });
+    expect((await get()).modelSelectionVersion).toBe(1);
+    expect(JSON.parse(readFileSync(file, "utf8")).selectedModelId).toBe(id);
+  });
   it("loads Ollama at startup without persisting discovery or changing a manual local endpoint", async () => {
     const ollama = {
       baseURL: "http://127.0.0.1:11434",
