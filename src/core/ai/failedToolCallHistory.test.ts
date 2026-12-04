@@ -8,6 +8,7 @@ import {
 import { MockLanguageModelV3 } from "ai/test";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { splitResumeTail } from "./contextManagement";
 import { projectFailedToolCalls } from "./failedToolCallHistory";
 
 const usage = {
@@ -54,6 +55,27 @@ const rejected = [
 ];
 
 describe("failed tool-call provider view", () => {
+  it("preserves the operator correction and scheduled goal when a tool failure becomes a user-role diagnostic", () => {
+    const correction: ModelMessage = {
+      role: "user",
+      content: "Compare only the two parsers.",
+    };
+    const goal: ModelMessage = {
+      role: "user",
+      content: "Wrap up.",
+      providerOptions: { apex: { goalContinuation: true } },
+    };
+    const view = projectFailedToolCalls(
+      [correction, ...history(), goal],
+      rejected,
+    );
+    expect(view.at(-2)?.role).toBe("user");
+    const { head, latestUser, pinned } = splitResumeTail(view);
+    expect(latestUser).toEqual(correction);
+    expect(pinned).toEqual([goal]);
+    expect(head).toContain(view.at(-2));
+  });
+
   it("keeps historical errors untouched without an actual NoSuchToolError receipt", () => {
     const messages = history();
     expect(projectFailedToolCalls(messages, [])).toBe(messages);
