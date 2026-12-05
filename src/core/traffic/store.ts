@@ -5,9 +5,11 @@ import { join } from "node:path";
 import { withTrafficLock } from "./lock";
 import {
   digest,
+  exchangeSecrets,
   REDACTED,
   redactBody,
   redactHeaders,
+  redactKnownSecrets,
   redactUrl,
   utf8Prefix,
 } from "./redaction";
@@ -85,28 +87,31 @@ export class TrafficStore implements TrafficBackend {
   async capture(input: TrafficInput): Promise<{ id?: string; state: string }> {
     try {
       if (!this.inScope(input.url)) return { state: "out-of-scope" };
+      const secrets = exchangeSecrets(input);
+      const scrub = (text: string) =>
+        this.scrub(redactKnownSecrets(text, secrets));
       const record: TrafficRecord = {
         version: 1,
         id: randomUUID(),
         owner: this.owner,
         importedAt: new Date().toISOString(),
         source: input.source,
-        method: utf8Prefix(input.method, 32),
-        url: redactUrl(input.url, this.scrub),
+        method: utf8Prefix(scrub(input.method), 32),
+        url: redactUrl(input.url, scrub),
         urlRedacted: false,
-        requestHeaders: redactHeaders(input.requestHeaders ?? [], this.scrub),
-        responseHeaders: redactHeaders(input.responseHeaders ?? [], this.scrub),
+        requestHeaders: redactHeaders(input.requestHeaders ?? [], scrub),
+        responseHeaders: redactHeaders(input.responseHeaders ?? [], scrub),
         requestBody: redactBody(
           input.requestBody,
           input.requestBodyState,
           input.requestHeaders ?? [],
-          this.scrub,
+          scrub,
         ),
         responseBody: redactBody(
           input.responseBody,
           input.responseBodyState,
           input.responseHeaders ?? [],
-          this.scrub,
+          scrub,
         ),
         status: input.status,
         resourceType: input.resourceType?.slice(0, 64),
@@ -117,7 +122,7 @@ export class TrafficStore implements TrafficBackend {
         generation: input.generation?.slice(0, 128),
         replayOf: input.replayOf?.slice(0, 128),
         redirectOf: input.redirectOf?.slice(0, 128),
-        fidelity: input.fidelity && utf8Prefix(this.scrub(input.fidelity), 512),
+        fidelity: input.fidelity && utf8Prefix(scrub(input.fidelity), 512),
       };
       record.urlRedacted = record.url !== input.url;
       const content = JSON.stringify(record);

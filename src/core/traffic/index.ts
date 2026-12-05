@@ -1,6 +1,7 @@
 export type { BrowserTrafficOptions } from "./browser";
 export { createBrowserCapture } from "./browser";
 export { parseTrafficFlags } from "./flags";
+export { redactKnownSecrets } from "./redaction";
 export { TrafficStore } from "./store";
 export type {
   TrafficBackend,

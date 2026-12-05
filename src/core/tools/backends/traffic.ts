@@ -7,7 +7,11 @@ import {
   getPromptInjectionLibrary,
   redactPromptInjectionPayloads,
 } from "../../prompt-injections";
-import { type TrafficInput, TrafficStore } from "../../traffic";
+import {
+  redactKnownSecrets,
+  type TrafficInput,
+  TrafficStore,
+} from "../../traffic";
 
 type TrafficContext = Pick<
   ToolContext,
@@ -61,10 +65,7 @@ export function localTraffic(ctx: TrafficContext): TrafficStore | undefined {
             Object.values(item.tokens.customHeaders),
           ),
         ];
-        for (const secret of secrets
-          .filter(Boolean)
-          .sort((a, b) => b.length - a.length))
-          value = value.split(secret).join("[REDACTED]");
+        value = redactKnownSecrets(value, secrets);
         return ctx.promptInjectionLibrary
           ? redactPromptInjectionPayloads(value, ctx.promptInjectionLibrary)
           : value;

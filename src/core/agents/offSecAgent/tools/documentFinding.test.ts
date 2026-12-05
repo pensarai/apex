@@ -211,7 +211,8 @@ describe("documentVulnerability judge handling", () => {
       url: "https://example.com/admin",
       method: "GET",
       requestBody: "",
-      responseBody: "retained-only-response",
+      responseHeaders: [{ name: "Content-Type", value: "application/json" }],
+      responseBody: '"retained-only-response"',
       status: 200,
     });
     if (!captured.id) throw new Error("Missing traffic reference");

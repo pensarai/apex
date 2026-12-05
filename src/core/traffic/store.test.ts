@@ -20,8 +20,10 @@ const exchange: TrafficInput = {
   source: "http",
   url: "https://example.test/api",
   method: "POST",
-  requestBody: "hello",
-  responseBody: "world",
+  requestHeaders: [{ name: "Content-Type", value: "application/json" }],
+  responseHeaders: [{ name: "Content-Type", value: "application/json" }],
+  requestBody: '"hello"',
+  responseBody: '"world"',
   status: 200,
 };
 afterEach(async () => {
@@ -138,6 +140,7 @@ describe("retained traffic", () => {
     );
     const duplicate = await store.capture({
       ...exchange,
+      requestBody: "",
       requestHeaders: [
         { name: "X-Test", value: "one" },
         { name: "x-test", value: "two" },
@@ -148,6 +151,7 @@ describe("retained traffic", () => {
     );
     const truncatedName = await store.capture({
       ...exchange,
+      requestBody: "",
       requestHeaders: [{ name: "X-" + "a".repeat(130), value: "one" }],
     });
     await expect(store.resolveRequest(truncatedName.id!)).rejects.toThrow(
@@ -158,7 +162,10 @@ describe("retained traffic", () => {
   it("bounds escaped and multibyte reads with advancing byte offsets", async () => {
     const { store } = await fixture();
     const body = "🙂\u0001".repeat(10000);
-    const { id } = await store.capture({ ...exchange, responseBody: body });
+    const { id } = await store.capture({
+      ...exchange,
+      responseBody: JSON.stringify(body),
+    });
     let offset: number | null = 0;
     let restored = "";
     while (offset !== null) {
@@ -176,7 +183,7 @@ describe("retained traffic", () => {
       restored += result.content;
       offset = result.nextOffset;
     }
-    expect(restored).toBe(body);
+    expect(JSON.parse(restored)).toBe(body);
   });
 
   it("reports quota failure and keeps earlier referenced evidence readable", async () => {

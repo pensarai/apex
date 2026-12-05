@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +10,7 @@ import {
   trafficAvailable,
 } from "../../agents/offSecAgent/tools/traffic";
 import type { ToolContext } from "../../agents/offSecAgent/tools/types";
+import { CredentialManager } from "../../credentials";
 import { LocalBackends } from "./local";
 import { localTraffic } from "./traffic";
 
@@ -49,8 +50,8 @@ describe("traffic tool boundaries", () => {
     const server = createServer((req, res) => {
       methods.push(req.method!);
       req.resume();
-      res.writeHead(200, { "Content-Type": "text/plain" });
-      res.end("retained response");
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end('"retained response"');
     });
     servers.push(server);
     await new Promise<void>((resolve) =>
@@ -66,7 +67,8 @@ describe("traffic tool boundaries", () => {
       {
         url,
         method: "POST",
-        body: "first",
+        headers: JSON.stringify({ "Content-Type": "application/json" }),
+        body: '"first"',
         followRedirects: false,
         toolCallDescription: "Capture",
       },
@@ -81,7 +83,7 @@ describe("traffic tool boundaries", () => {
       id: response.traffic.id,
       section: "responseBody",
     });
-    expect(read.content).toBe("retained response");
+    expect(read.content).toBe('"retained response"');
     await tool.execute!(
       {
         requestRef: response.traffic.id,
@@ -226,7 +228,7 @@ describe("traffic tool boundaries", () => {
     const final = JSON.parse((await store.snapshot(rows[1]!.id)).content);
     expect(final.redirectOf).toBe(rows[0]!.id);
     expect(final.requestBody).toMatchObject({ text: "", state: "complete" });
-    expect(final.responseBody).toMatchObject({ text: html, state: "complete" });
+    expect(final.responseBody).toMatchObject({ text: "", state: "omitted" });
     expect(final.responseHeaders).toContainEqual({
       name: "x-proof",
       value: "retained",
@@ -277,6 +279,102 @@ describe("traffic tool boundaries", () => {
         body: "note=replacement",
       }),
     ).toMatchObject({ body: "note=replacement" });
+  });
+
+  it.each([
+    "http",
+    "browser",
+  ] as const)("keeps credentials and common encodings out of persisted %s artifacts", async (source) => {
+    const { ctx, root } = await fixture();
+    ctx.credentialManager = new CredentialManager();
+    const store = localTraffic(ctx)!;
+    const known = 'fixture+value/with space"';
+    ctx.credentialManager.add({ password: known });
+    ctx.secretValues = ["runtime-fixture-value"];
+    ctx.session.config!.headers = { "X-Custom": "configured-fixture-value" };
+    const variants = [
+      known,
+      encodeURIComponent(known),
+      encodeURIComponent(encodeURIComponent(known)),
+      encodeURIComponent(known).replace(/%[0-9A-F]{2}/g, (value) =>
+        value.toLowerCase(),
+      ),
+      Buffer.from(known).toString("base64"),
+      Buffer.from(known).toString("base64url"),
+      ...ctx.secretValues,
+      "configured-fixture-value",
+      "issued-bearer-value",
+      "basic-password-value",
+      "issued-cookie-value",
+      "issued-response-value",
+      "issued-query-value",
+      "issued-json-value",
+    ];
+    const captured = await store.capture({
+      source,
+      url: `https://example.test/${encodeURIComponent(known)}?token=issued-query-value`,
+      method: "POST",
+      requestHeaders: [
+        { name: "Authorization", value: "Bearer issued-bearer-value" },
+        {
+          name: "Proxy-Authorization",
+          value: `Basic ${Buffer.from("fixture-user:basic-password-value").toString("base64")}`,
+        },
+        { name: "Cookie", value: "sid=issued-cookie-value; preference=dark" },
+        { name: "Content-Type", value: "application/json" },
+      ],
+      responseHeaders: [
+        {
+          name: "Set-Cookie",
+          value: "sid=issued-response-value; HttpOnly; Secure",
+        },
+        { name: "Content-Type", value: "application/json" },
+        { name: "Location", value: "/callback?code=oauth-fixture-value" },
+      ],
+      requestBody: JSON.stringify({
+        password: "issued-json-value",
+        reflected: variants,
+      }),
+      responseBody: JSON.stringify({ reflected: variants }),
+    });
+    expect(captured.id).toBeTruthy();
+    const directory = join(root, "traffic");
+    const saved = (
+      await Promise.all(
+        (
+          await readdir(directory)
+        ).map((name) => readFile(join(directory, name), "utf8")),
+      )
+    ).join("\n");
+    for (const value of [...variants, "oauth-fixture-value"])
+      expect(saved).not.toContain(value);
+    const snapshot = await store.snapshot(captured.id!);
+    for (const value of variants) expect(snapshot.content).not.toContain(value);
+    if (process.platform !== "win32") {
+      expect(
+        (await stat(join(directory, `${captured.id}.json`))).mode & 0o777,
+      ).toBe(0o600);
+      expect((await stat(directory)).mode & 0o777).toBe(0o700);
+    }
+    await expect(store.resolveRequest(captured.id!)).rejects.toThrow();
+  });
+
+  it("writes nothing when the credential scrubber fails", async () => {
+    const { ctx, root } = await fixture();
+    ctx.credentialManager = new CredentialManager();
+    vi.spyOn(ctx.credentialManager, "listReferences").mockImplementation(() => {
+      throw new Error("fixture-value");
+    });
+    const result = await localTraffic(ctx)!.capture({
+      source: "http",
+      url: "https://example.test/",
+      method: "GET",
+      responseBody: "fixture-value",
+    });
+    expect(result).toEqual({
+      state: "degraded: traffic could not be retained",
+    });
+    expect(await readdir(root)).toEqual([]);
   });
 
   it("does not expose local traffic capture or replay for classic sandboxes", async () => {

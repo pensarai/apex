@@ -13,7 +13,7 @@ API callers can set `session.config.traffic = { enabled: true }`. Existing sessi
 
 The bundled `traffic-investigation` skill teaches the agent to select relevant exchanges, replay a hypothesis, and attach evidence. Only its description is exposed initially; `read_skill` loads the procedure when needed. Headless pentest leads and workers can read bundled skills without scanning the host filesystem. An explicitly supplied skill registry remains authoritative.
 
-The skill also describes bounded `dumpcap`/`tshark` capture and analysis through existing command tools when those binaries and permissions are already available. It covers capture-job cleanup, narrow metadata reads, TLS-key limitations and private raw-artifact handling. These are workflow instructions, not an automatic PCAP importer, privilege installer, or additional capture backend. Native PCAP ingestion remains deferred.
+The skill also describes bounded `dumpcap`/`tshark` capture and analysis through existing command tools when those binaries and permissions are already available. It covers capture-job cleanup, narrow metadata reads, TLS-key limitations and private raw-artifact handling. These are workflow instructions, not an automatic PCAP importer, privilege installer, or additional capture backend. Native PCAP ingestion remains deferred. PCAPs and TLS key logs from that workflow remain raw sensitive files; the traffic archive redactor does not sanitize them.
 
 ## Investigation and replay
 
@@ -39,9 +39,9 @@ Reads are owner-scoped. A worker cannot search, read, replay or attach a sibling
 | Run retention      | 10,000 records, 64 MiB serialized artifacts/index    |
 | Browser collection | Four concurrent exchanges; bounded receiver messages |
 
-Browser bodies are best-effort. Unknown-length, encoded, streaming and unsupported bodies may be metadata-only. Playwright returns a full buffer when a body is requested, so retained-byte limits are not a hard browser-process memory guarantee. Capture gaps are reported as degraded health; previously referenced evidence is never evicted to make room.
+Body retention accepts complete, parseable JSON and URL-encoded forms. HTML, XML, plain text, multipart, binary, unknown-format and incomplete bodies are omitted; an empty request body remains replayable. Known secrets and values recognized in sensitive fields are scrubbed, including common URL/JSON/base64 encodings and reflected authorization/cookie values. Browser bodies are best-effort. Unknown-length, encoded, streaming and unsupported bodies may be metadata-only. Playwright returns a full buffer when a body is requested, so retained-byte limits are not a hard browser-process memory guarantee. Capture gaps are reported as degraded health; previously referenced evidence is never evicted to make room.
 
-Known credentials, sensitive headers and structured fields, and configured hidden injection payloads are scrubbed before retention. This is a sanitized investigation archive. Files are private to the local user; digests detect changed representations, not server-origin authenticity.
+Known credentials, sensitive headers and structured fields, and configured hidden injection payloads are scrubbed before retention. This is a sanitized investigation archive. Files are private to the local user; digests detect changed representations, not server-origin authenticity. Redaction cannot identify every application-specific secret or arbitrary encoding, so archives and selected finding snapshots remain sensitive assessment artifacts. Disabling capture or reverting code does not delete or re-sanitize existing archives, finding snapshots, or exported copies.
 
 Standalone traffic CLI commands, `get_page` readability capture, Burp XML/live history/Repeater, proxy/CA configuration, automatic shell/scanner capture and PCAP ingestion, classic sandbox capture, and Console integration are follow-ups outside this increment.
 
