@@ -14,6 +14,16 @@ import {
 } from "./index";
 
 describe("Bedrock catalog ids", () => {
+  it.each([
+    "global.zai.glm-5.3",
+    "us.zai.glm-5.3",
+  ])("routes %s to Bedrock with its context and output limits", (id) => {
+    expect(getModelInfo(id)).toMatchObject({
+      provider: "bedrock",
+      contextLength: 1_048_576,
+    });
+    expect(getMaxOutputTokens(id)).toBe(131_072);
+  });
   it("lists Sonnet 4.6 under the ids Bedrock accepts, which carry no -v1 suffix", () => {
     for (const id of [
       "anthropic.claude-sonnet-4-6",

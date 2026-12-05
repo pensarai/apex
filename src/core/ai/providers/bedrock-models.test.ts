@@ -22,6 +22,50 @@ function completion() {
 
 afterEach(() => vi.unstubAllGlobals());
 
+describe.each([
+  "global.zai.glm-5.3",
+  "us.zai.glm-5.3",
+])("Bedrock %s", (model) => {
+  it.each([
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+    "default",
+  ] as const)("sends %s effort through the Bedrock Converse endpoint", async (reasoning) => {
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) => completion(),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await getProviderModel(model, {
+      bedrock: { apiKey: "test-key", region: "us-east-1" },
+    }).doGenerate({
+      prompt: [{ role: "user", content: [{ type: "text", text: "Check" }] }],
+      providerOptions: buildReasoningProviderOptions(model, { reasoning }),
+    });
+    const call = fetchMock.mock.calls[0];
+    if (!call) throw new Error("Expected a Bedrock request");
+    expect(String(call[0])).toBe(
+      `https://bedrock-runtime.us-east-1.amazonaws.com/model/${model}/converse`,
+    );
+    const body = JSON.parse(String(call[1]?.body));
+    expect(body.additionalModelRequestFields).toEqual({
+      reasoning_effort: reasoning === "default" ? "max" : reasoning,
+    });
+  });
+
+  it.each([
+    "none",
+    "minimal",
+    "disabled",
+  ] as const)("rejects unsupported %s reasoning before inference", (reasoning) => {
+    expect(() => buildReasoningProviderOptions(model, { reasoning })).toThrow(
+      "not supported",
+    );
+  });
+});
+
 describe("Bedrock Claude Haiku 5.5", () => {
   it("sends adaptive max effort to the global inference profile", async () => {
     const fetchMock = vi.fn(

@@ -95,6 +95,7 @@ const CONTEXT_LENGTHS: Record<string, number> = {
   "gemma-3": 8192,
 
   // Bedrock provider-specific
+  "zai.glm-5.3": 1048576,
   "amazon.titan-tg1": 8000,
   "amazon.titan-text-express": 8000,
   "amazon.titan-text-lite": 4000,
@@ -503,6 +504,8 @@ function formatModelName(modelId: string, provider: string): string {
     return name + dateSuffix;
   }
 
+  if (id === "zai.glm-5.3") return `GLM 5.3${regionSuffix || " (Bedrock)"}`;
+
   // --- Fallback ---
   const name = id + dateSuffix;
   if (provider === "bedrock") {
@@ -701,6 +704,8 @@ function main() {
 
   // Models available on Bedrock but not yet in the AI SDK type definitions
   appendMissing(bedrockBaseIds, [
+    "global.zai.glm-5.3",
+    "us.zai.glm-5.3",
     "moonshotai.kimi-k2.5",
     "anthropic.claude-haiku-5-5",
     "us.anthropic.claude-haiku-5-5",
