@@ -1599,7 +1599,11 @@ export function modelSupportsOpenAIReasoning(modelId: string): boolean {
 }
 
 export function modelRequiresReasoning(modelId: string): boolean {
-  return modelId === CONCENTRATE_GLM_5_3_MODEL_ID;
+  const cap = getReasoningCapabilities(modelId);
+  return (
+    modelId === CONCENTRATE_GLM_5_3_MODEL_ID ||
+    (cap.transport === "bedrock" && !cap.thinking && !!cap.alwaysOn)
+  );
 }
 
 export function getOpenAIReasoningEfforts(
