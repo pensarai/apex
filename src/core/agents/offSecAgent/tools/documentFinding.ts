@@ -591,7 +591,7 @@ async function runDocumentVulnerability(
     const materializedEvidence =
       formatMateriality(input) +
       (trafficNotes.length
-        ? `\n\nSelected traffic (imports are not fresh target interactions):\n${trafficNotes.join("\n")}`
+        ? `\n\nSelected traffic (inspect request/response evidence before confirming):\n${trafficNotes.join("\n")}`
         : "");
 
     if (ctx.findingsRegistry) {

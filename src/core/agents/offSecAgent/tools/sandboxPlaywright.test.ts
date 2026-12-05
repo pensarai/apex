@@ -2,7 +2,6 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { localTraffic } from "../../../tools/backends/traffic";
 import { createBrowserToolset } from "./browserTools";
 import type { SandboxExecutionResult, UnifiedSandbox } from "./sandbox";
 import {
@@ -72,57 +71,6 @@ describe("SandboxBrowserBackend", () => {
   afterEach(() => {
     rmSync(rootPath, { recursive: true, force: true });
     vi.restoreAllMocks();
-  });
-
-  it.each([
-    "missing",
-    "malformed",
-    "quota",
-    "overflow",
-  ] as const)("reports %s capture without exposing the private transfer", async (failure) => {
-    const { sandbox } = makeFakeSandbox({ success: true });
-    const ctx = makeCtx(sandbox, rootPath);
-    ctx.session.targets = ["https://target.example"];
-    ctx.session.config = { traffic: { enabled: true } };
-    const store = localTraffic(ctx);
-    if (!store) throw new Error("Missing store");
-    if (failure === "quota")
-      vi.spyOn(store, "capture").mockResolvedValue({ state: "degraded" });
-    vi.mocked(sandbox.execute).mockImplementation(async (command) => {
-      if (!command.includes("pw_action.js")) return ok();
-      const script = generatedPlaywrightScript([command]);
-      const marker = script.match(/__APEX_TRAFFIC_[a-f0-9-]+__/)?.[0];
-      if (!marker) throw new Error("Missing private marker");
-      const payload =
-        failure === "malformed"
-          ? "invalid-json"
-          : JSON.stringify({
-              records: [
-                {
-                  source: "browser",
-                  url: "https://target.example/api",
-                  method: "GET",
-                  responseBody: "private-transfer-body",
-                  status: 200,
-                },
-              ],
-              dropped: failure === "overflow" ? 7 : 0,
-            });
-      return ok(
-        `${failure === "missing" ? "" : marker + Buffer.from(payload).toString("base64") + marker}${RESULT_START}{"success":true}${RESULT_END}`,
-      );
-    });
-    const result = await SandboxBrowserBackend(ctx).navigate(
-      "https://target.example",
-    );
-    expect(result.success).toBe(true);
-    expect(JSON.stringify(result)).not.toContain("private-transfer-body");
-    expect(JSON.stringify(result)).not.toContain("__APEX_TRAFFIC_");
-    expect((await store.search({})).health).toContain("degraded");
-    expect(result).toHaveProperty(
-      "traffic.state",
-      failure === "overflow" || failure === "quota" ? "partial" : "degraded",
-    );
   });
 
   it.each([

@@ -2,23 +2,9 @@ import { z } from "zod";
 
 export const TrafficConfigSchema = z.object({
   enabled: z.boolean(),
-  proxy: z
-    .object({
-      url: z.string().url(),
-      caFile: z.string().optional(),
-      browserIgnoreHTTPSErrors: z.boolean().default(false),
-      commands: z.boolean().default(false),
-    })
-    .optional(),
-  burp: z
-    .object({
-      mcpUrl: z.string().url(),
-      dedicatedProject: z.boolean().default(false),
-    })
-    .optional(),
 });
 export type TrafficConfig = z.infer<typeof TrafficConfigSchema>;
-export type TrafficSource = "http" | "browser" | "burp-live" | "burp-xml";
+export type TrafficSource = "http" | "browser";
 export type TrafficHeaders = Array<{ name: string; value: string }>;
 export type TrafficBodyState =
   | "complete"
@@ -29,7 +15,6 @@ export type TrafficBodyState =
 export interface TrafficInput {
   source: TrafficSource;
   url: string;
-  urlInferred?: boolean;
   method: string;
   requestHeaders?: TrafficHeaders;
   requestBody?: string;
@@ -43,7 +28,6 @@ export interface TrafficInput {
   generation?: string;
   replayOf?: string;
   redirectOf?: string;
-  sourceRef?: string;
   fidelity?: string;
 }
 

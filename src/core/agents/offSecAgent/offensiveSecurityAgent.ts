@@ -38,11 +38,7 @@ import type { ApprovalGate } from "../../operator";
 import { ApprovalDeniedError } from "../../operator";
 import type { RunContextRecorder } from "../../runtime/runContext";
 import { create as createSession, type SessionInfo } from "../../session";
-import {
-  captureTraffic,
-  closeLocalTraffic,
-  localTraffic,
-} from "../../tools/backends/traffic";
+import { captureTraffic, localTraffic } from "../../tools/backends/traffic";
 import { scopedLogger } from "../../util/lazyLogger";
 import { basetenStartup } from "./basetenStartup";
 import {
@@ -487,6 +483,14 @@ export class OffensiveSecurityAgent<TResult = void> {
   }
 
   constructor(input: OffensiveSecurityAgentInput<TResult>) {
+    if (
+      !input.backends &&
+      input.sandbox &&
+      input.session.config?.traffic?.enabled
+    )
+      throw new Error(
+        "Traffic capture requires local execution; classic sandbox capture is not supported",
+      );
     this.agentMode = AgentModeSchema.parse(input.mode ?? "default");
     this.usesOllama = input.model.startsWith("ollama:");
     if (this.usesOllama && input.authConfig?.ollama) {
@@ -695,7 +699,6 @@ export class OffensiveSecurityAgent<TResult = void> {
       this.browserSession?.configureTraffic({
         capture: (record) => captureTraffic(toolCtx, record),
         onGap: () => localTraffic(toolCtx)?.markGap(),
-        proxy: input.session.config.traffic.proxy,
       });
     }
 
@@ -1684,11 +1687,6 @@ export class OffensiveSecurityAgent<TResult = void> {
     };
 
     try {
-      try {
-        await closeLocalTraffic(this.toolCtx);
-      } catch (error) {
-        recordFinalizationError(error);
-      }
       try {
         await this.codeModeRuntime?.dispose();
       } catch (error) {

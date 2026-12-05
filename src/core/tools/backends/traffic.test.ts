@@ -1,9 +1,7 @@
-import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { httpRequest } from "../../agents/offSecAgent/tools/httpRequest";
 import {
@@ -95,6 +93,36 @@ describe("traffic tool boundaries", () => {
       { ...options, toolCallId: "second" },
     );
     expect(methods).toEqual(["POST", "POST"]);
+    ctx.session.targets = [url];
+    const outsideScope = await tool.execute!(
+      {
+        requestRef: response.traffic.id,
+        url: "https://outside.example.test/api",
+        method: undefined,
+        followRedirects: false,
+        toolCallDescription: "Reject replay outside current scope",
+      },
+      options,
+    );
+    expect(outsideScope).toMatchObject({
+      success: false,
+      status: 0,
+      error: expect.stringContaining("scope"),
+    });
+    ctx.session.config!.allowDestructiveActions = false;
+    const destructive = await tool.execute!(
+      {
+        requestRef: response.traffic.id,
+        url: undefined,
+        method: "DELETE",
+        followRedirects: false,
+        toolCallDescription: "Reject destructive replay",
+      },
+      options,
+    );
+    expect(destructive).toMatchObject({ success: false, status: 0 });
+    expect(methods).toEqual(["POST", "POST"]);
+    ctx.session.config!.allowDestructiveActions = true;
     vi.spyOn(localTraffic(ctx)!, "capture").mockResolvedValue({
       state: "degraded",
     });
@@ -241,50 +269,17 @@ describe("traffic tool boundaries", () => {
     ).toMatchObject({ body: "note=replacement" });
   });
 
-  it("preserves shell-sensitive request bytes in sandbox dispatch and retained replay", async () => {
+  it("does not expose local traffic capture or replay for classic sandboxes", async () => {
     const { ctx } = await fixture();
-    const execute = promisify(execFile);
-    ctx.sandbox = {
-      type: "linux",
-      async execute(command: string) {
-        const { stdout, stderr } = await execute("sh", ["-c", command]);
-        return { stdout, stderr, exitCode: 0, success: true };
-      },
-    } as ToolContext["sandbox"];
-    let received = "";
-    const server = createServer(async (req, res) => {
-      for await (const part of req) received += part.toString();
-      res.writeHead(200, { "Content-Type": "text/plain" }).end(received);
-    });
-    servers.push(server);
-    await new Promise<void>((resolve) =>
-      server.listen(0, "127.0.0.1", resolve),
+    ctx.sandbox = { type: "linux" } as ToolContext["sandbox"];
+    expect(trafficAvailable(ctx)).toBe(false);
+    expect(localTraffic(ctx)).toBeUndefined();
+    expect(LocalBackends(ctx).traffic).toBeUndefined();
+    const { OffensiveSecurityAgent } = await import(
+      "../../agents/offSecAgent/offensiveSecurityAgent"
     );
-    const address = server.address();
-    if (!address || typeof address === "string")
-      throw new Error("Missing fixture address");
-    const body = [
-      "100% \\path",
-      "'literal' $value `printf injected` $(printf injected)",
-      "multiline π",
-    ].join("\n");
-    const result = await LocalBackends(ctx).http.request({
-      url: `http://127.0.0.1:${address.port}/echo`,
-      method: "POST",
-      body,
-    });
-    expect(result.success).toBe(true);
-    expect(received).toBe(body);
-    const store = localTraffic(ctx)!;
-    const snapshot = JSON.parse(
-      (await store.snapshot(result.traffic!.id!)).content,
-    );
-    expect(snapshot.requestBody).toMatchObject({
-      state: "complete",
-      text: received,
-    });
-    expect((await store.resolveRequest(result.traffic!.id!)).body).toBe(
-      received,
+    expect(() => new OffensiveSecurityAgent(ctx as never)).toThrow(
+      "classic sandbox capture is not supported",
     );
   });
 

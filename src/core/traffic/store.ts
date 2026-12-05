@@ -117,11 +117,9 @@ export class TrafficStore implements TrafficBackend {
         generation: input.generation?.slice(0, 128),
         replayOf: input.replayOf?.slice(0, 128),
         redirectOf: input.redirectOf?.slice(0, 128),
-        sourceRef: input.sourceRef?.slice(0, 128),
         fidelity: input.fidelity && utf8Prefix(this.scrub(input.fidelity), 512),
       };
-      record.urlRedacted =
-        record.url !== input.url || input.urlInferred === true;
+      record.urlRedacted = record.url !== input.url;
       const content = JSON.stringify(record);
       const entry: CatalogEntry = {
         id: record.id,

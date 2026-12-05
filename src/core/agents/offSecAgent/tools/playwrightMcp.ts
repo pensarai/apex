@@ -1,7 +1,6 @@
 import {
   type BrowserTrafficOptions,
   createBrowserCapture,
-  validateTrafficProxy,
 } from "../../../traffic";
 /**
  * Playwright MCP Browser Tools
@@ -747,30 +746,10 @@ export class PlaywrightMcpSession {
             cfg as {
               browser: {
                 initPage?: string[];
-                launchOptions: Record<string, unknown>;
-                contextOptions?: Record<string, unknown>;
               };
             }
           ).browser;
           browser.initPage = [this.trafficCapture.path];
-          if (this.traffic.proxy) {
-            browser.launchOptions.proxy = {
-              server: validateTrafficProxy(this.traffic.proxy),
-            };
-            if (this.engine === "camoufox") {
-              browser.launchOptions.firefoxUserPrefs = {
-                ...(browser.launchOptions.firefoxUserPrefs as Record<
-                  string,
-                  unknown
-                >),
-                "network.proxy.allow_hijacking_localhost": true,
-              };
-            }
-            browser.contextOptions = {
-              ...browser.contextOptions,
-              ignoreHTTPSErrors: this.traffic.proxy.browserIgnoreHTTPSErrors,
-            };
-          }
         }
         this.mcpConfigPath = join(
           os.tmpdir(),

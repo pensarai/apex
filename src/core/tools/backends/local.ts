@@ -40,7 +40,6 @@ import {
 import { verifyLocalResearchFetchToken } from "../../http/researchFetchToken";
 import { resolveEffectiveHeaders, targetFetch } from "../../http/targetHeaders";
 import type { HeaderRecord } from "../../http/types";
-import { trafficCommandEnv } from "../../traffic";
 import { collectCommand } from "./collectCommand";
 import {
   CAPS,
@@ -54,7 +53,7 @@ import {
   type ToolPolicy,
   ToolPolicyDeniedError,
 } from "./policy";
-import { captureTraffic, localTraffic, localTrafficBackend } from "./traffic";
+import { captureTraffic, localTraffic } from "./traffic";
 import type {
   ApplyPatchResult,
   CommandEvent,
@@ -333,7 +332,6 @@ export function LocalBackends(
             ? {
                 capture: (input) => captureTraffic(ctx, input),
                 onGap: () => localTraffic(ctx)?.markGap(),
-                proxy: ctx.session.config?.traffic?.proxy,
               }
             : undefined,
         );
@@ -410,7 +408,7 @@ export function LocalBackends(
 
   return {
     get traffic() {
-      return localTrafficBackend(ctx);
+      return localTraffic(ctx);
     },
     fs,
     command,
@@ -457,7 +455,6 @@ async function* runCommand(
     throw new ToolPolicyDeniedError("command", "run", decision.reason);
   }
 
-  const proxyEnv = trafficCommandEnv(ctx.session.config?.traffic);
   const abortSignal = o?.abortSignal ?? ctx.abortSignal;
   if (abortSignal?.aborted) {
     yield { type: "start" };
@@ -473,7 +470,6 @@ async function* runCommand(
       cwd: ctx.agentCwd,
       envVars: {
         ...readSandboxAgentEnv(),
-        ...proxyEnv,
         ...ctx.environmentVariables,
         ...o?.envVars,
       },
@@ -537,7 +533,7 @@ async function* runCommand(
   const execPromise = execute({
     cwd: ctx.agentCwd,
     timeoutSeconds: normalized,
-    env: { ...proxyEnv, ...o?.envVars },
+    env: o?.envVars,
     onData: (chunk: string) => {
       rawStreamedLen += chunk.length;
       queue.push({
@@ -766,7 +762,6 @@ async function fetchSandboxWithRedirects(
   const startedAt = Date.now();
   let request = initialRequest;
   let redirected = false;
-  let redirectOf: string | undefined;
 
   for (let redirectCount = 0; ; redirectCount++) {
     const elapsed = Date.now() - startedAt;
@@ -788,37 +783,18 @@ async function fetchSandboxWithRedirects(
         timeout,
       },
     );
-    const traffic = await captureHttp(
-      ctx,
-      request,
-      response,
-      response.capture.complete,
-      redirectOf,
-    );
-    redirectOf = traffic?.id;
     if (
       !request.followRedirects ||
       !response.capture.complete ||
       !REDIRECT_STATUSES.has(response.status)
     ) {
-      return {
-        ...response,
-        url: request.url,
-        redirected,
-        ...(traffic ? { traffic } : {}),
-      };
+      return { ...response, url: request.url, redirected };
     }
     if (redirectCount >= 9) {
       throw new Error("Too many redirects (maximum 10)");
     }
     const location = responseHeader(response.headers, "location");
-    if (!location)
-      return {
-        ...response,
-        url: request.url,
-        redirected,
-        ...(traffic ? { traffic } : {}),
-      };
+    if (!location) return { ...response, url: request.url, redirected };
 
     const next = redirectedHttpRequest(
       request,

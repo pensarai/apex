@@ -57,15 +57,8 @@ async function run(flags: string[]) {
 }
 
 describe("targeted pentest traffic CLI", () => {
-  it.each([
-    ["--capture-traffic"],
-    [
-      "--capture-traffic",
-      "--traffic-burp-mcp",
-      "http://127.0.0.1:9876/mcp",
-      "--traffic-burp-dedicated",
-    ],
-  ])("enables capture without unrelated header, evidence or reasoning flags: %j", async (...flags) => {
+  it("enables capture without unrelated header, evidence or reasoning flags", async () => {
+    const flags = ["--capture-traffic"];
     const result = await run(flags);
     expect(result.error).toBeUndefined();
     expect(result.status, result.stderr).toBe(0);
@@ -79,11 +72,6 @@ describe("targeted pentest traffic CLI", () => {
     expect(input.config.modelReasoning).toBeUndefined();
     expect(input.config.headers).toBeUndefined();
     expect(input.config.nativeRolloutEvidence).toBeUndefined();
-    if (flags.includes("--traffic-burp-mcp"))
-      expect(input.config.traffic.burp).toMatchObject({
-        mcpUrl: "http://127.0.0.1:9876/mcp",
-        dedicatedProject: true,
-      });
   });
 
   it("validates traffic flags even when no other session settings are present", async () => {
@@ -92,7 +80,7 @@ describe("targeted pentest traffic CLI", () => {
       "http://127.0.0.1:9876/mcp",
     ]);
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain("require --capture-traffic");
+    expect(result.stderr).toContain("Unsupported traffic option");
     expect(result.stdout).not.toContain("SESSION:");
   });
 });

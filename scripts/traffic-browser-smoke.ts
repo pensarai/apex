@@ -4,6 +4,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createBrowserToolset } from "../src/core/agents/offSecAgent/tools/browserTools";
+import { httpRequest } from "../src/core/agents/offSecAgent/tools/httpRequest";
 import { PlaywrightMcpSession } from "../src/core/agents/offSecAgent/tools/playwrightMcp";
 import {
   readTraffic,
@@ -36,9 +37,8 @@ assert(
   Number.isSafeInteger(count) && count >= 1 && count <= 1000,
   "--requests must be 1..1000",
 );
-const fixture = flag("--url") ? undefined : await createTrafficFixture();
-const url = flag("--url") ?? fixture?.url;
-assert(url, "Missing fixture URL");
+const fixture = createTrafficFixture();
+const url = fixture.url;
 const root = await mkdtemp(join(tmpdir(), "apex-traffic-smoke-"));
 const bus = new AgentEventBus();
 const events: unknown[] = [];
@@ -50,8 +50,9 @@ const ctx = {
     rootPath: root,
     logsPath: join(root, "logs"),
     targets: [url],
-    config: { traffic: { enabled: true } },
+    config: { traffic: { enabled: true }, allowDestructiveActions: true },
   },
+  activeToolNames: ["http_request", "search_traffic", "read_traffic"],
   eventBus: bus,
   secretValues: [TRAFFIC_CANARY],
   target: url,
@@ -60,7 +61,6 @@ const ctx = {
 const store = localTraffic(ctx);
 assert(store);
 let persistenceOmissions = 0;
-const proxy = flag("--proxy");
 const session = new PlaywrightMcpSession({
   headless: true,
   engine,
@@ -72,17 +72,6 @@ const session = new PlaywrightMcpSession({
       return result;
     },
     onGap: () => store.markGap(),
-    ...(proxy
-      ? {
-          proxy: {
-            url: proxy,
-            commands: false,
-            browserIgnoreHTTPSErrors: process.argv.includes(
-              "--ignore-https-errors",
-            ),
-          },
-        }
-      : {}),
   },
   headerPolicy: {
     allowedHosts: [new URL(url).hostname],
@@ -150,10 +139,42 @@ try {
   });
   assert(!JSON.stringify(posted).includes("### Error"), "POST failed");
   await drain();
-  assert(
-    (await store.search({ method: "POST" })).rows.length > 0,
-    "POST missing",
+  const capturedPost = (await store.search({ method: "POST" })).rows[0];
+  assert(capturedPost, "POST missing");
+  const replayed = await httpRequest(ctx).execute?.(
+    {
+      requestRef: capturedPost.id,
+      url: undefined,
+      method: undefined,
+      body: "fixture-replayed",
+      followRedirects: false,
+      toolCallDescription: "Replay captured browser request",
+    },
+    options,
   );
+  assert(
+    replayed && typeof replayed === "object" && "traffic" in replayed,
+    "Replay capture missing",
+  );
+  const replay = replayed as {
+    success: boolean;
+    body: string;
+    traffic: { id: string };
+  };
+  assert(replay.success, JSON.stringify(replayed));
+  assert.equal(replay.body, "");
+  assert.notEqual(replay.traffic.id, capturedPost.id);
+  assert.equal(
+    JSON.parse((await store.snapshot(replay.traffic.id)).content).replayOf,
+    capturedPost.id,
+  );
+  assert.deepEqual(fixture.received.at(-1), {
+    method: "POST",
+    path: "/post",
+    body: "fixture-replayed",
+    header: "routed",
+  });
+  visible.push(replayed);
   assert.equal(
     events.length,
     0,
@@ -202,8 +223,8 @@ try {
     /^[a-f0-9-]+\.json$/.test(name),
   );
   assert(
-    files.length + dropped >= (fixture?.requests() ?? count),
-    `Unreported capture loss: ${files.length} retained, ${dropped} omitted, ${fixture?.requests() ?? count} requested`,
+    files.length + dropped >= fixture.requests(),
+    `Unreported capture loss: ${files.length} retained, ${dropped} omitted, ${fixture.requests()} requested`,
   );
   if (dropped > 0) {
     for (
@@ -228,11 +249,10 @@ try {
     !JSON.stringify({ visible, events }).includes(TRAFFIC_CANARY),
     "Secret reached model context",
   );
-  if (fixture)
-    assert(
-      fixture.received.every((request) => request.header === "routed"),
-      "Effective headers changed",
-    );
+  assert(
+    fixture.received.every((request) => request.header === "routed"),
+    "Effective headers changed",
+  );
   const before = files.length;
   await session.disconnect();
   const restarted = await browser.browser_navigate.execute?.(
@@ -263,6 +283,7 @@ try {
       "navigation",
       "xhr-body",
       "post",
+      "browser-to-http-replay",
       "popup",
       "effective-headers",
       "background-context-isolation",
@@ -290,6 +311,6 @@ try {
 } finally {
   await runtime.dispose();
   await session.disconnect();
-  await fixture?.close();
+  await fixture.close();
   await rm(root, { recursive: true, force: true });
 }

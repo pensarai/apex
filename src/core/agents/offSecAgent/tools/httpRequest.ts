@@ -19,6 +19,7 @@ import {
   resolverSessionFromCtx,
   ScopeViolationError,
 } from "./scopeGuard";
+import { trafficAvailable } from "./traffic";
 import type { ToolContext } from "./types";
 
 const MAX_INLINE_BODY = 5_000;
@@ -286,24 +287,14 @@ COMMON TESTING PATTERNS:
 - Look for admin panels (/admin, /administrator, /wp-admin)
 - Test for backup files (.bak, .old, ~, .swp)`,
     inputSchema: httpRequestInputSchema.extend({
-      url:
-        ctx.session.config?.traffic?.enabled || ctx.backends?.traffic
-          ? z.string().optional()
-          : httpRequestInputSchema.shape.url,
-      method:
-        ctx.session.config?.traffic?.enabled || ctx.backends?.traffic
-          ? z
-              .enum([
-                "GET",
-                "POST",
-                "PUT",
-                "DELETE",
-                "PATCH",
-                "OPTIONS",
-                "HEAD",
-              ])
-              .optional()
-          : httpRequestInputSchema.shape.method,
+      url: trafficAvailable(ctx)
+        ? z.string().optional()
+        : httpRequestInputSchema.shape.url,
+      method: trafficAvailable(ctx)
+        ? z
+            .enum(["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"])
+            .optional()
+        : httpRequestInputSchema.shape.method,
       requestRef: z
         .string()
         .uuid()

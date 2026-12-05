@@ -15,7 +15,6 @@ import {
 } from "../../http/redirects";
 import { resolveEffectiveHeaders, shellQuote } from "../../http/targetHeaders";
 import { isUrlInSessionScope } from "../../http/targetScope";
-import { trafficCommandEnv } from "../../traffic";
 
 const MAX_DOWNLOAD_BYTES = 5 * 1024 * 1024;
 
@@ -319,15 +318,6 @@ async function requestSandboxHttpSingleHop(
             : Math.max(timeoutSeconds, 30),
     };
 
-    const traffic = ctx.session.config?.traffic;
-    const proxyEnv =
-      traffic?.enabled && traffic.proxy
-        ? trafficCommandEnv({
-            ...traffic,
-            proxy: { ...traffic.proxy, commands: true },
-          })
-        : {};
-    executeOpts.envVars = proxyEnv;
     let command: string;
     if (sandbox.type === "windows") {
       // Windows helper: fixed encoded script; request data (CRT-quoted argv,
@@ -344,7 +334,7 @@ async function requestSandboxHttpSingleHop(
         exitMarker,
       });
       command = win.command;
-      executeOpts.envVars = { ...proxyEnv, ...win.envVars };
+      executeOpts.envVars = win.envVars;
     } else {
       let curlCommand = `curl -sS -i -X ${method}`;
       for (const [key, value] of Object.entries(headers)) {
@@ -356,7 +346,11 @@ async function requestSandboxHttpSingleHop(
       if (body && ["POST", "PUT", "PATCH"].includes(method)) {
         bodyTempFile = `/tmp/apex_http_body_${Date.now()}_${Math.random().toString(36).slice(2, 11)}.txt`;
 
-        const writeCommand = `printf '%s' '${body.replace(/'/g, "'\\''")}' > ${bodyTempFile}`;
+        // Use printf to safely write the body to the temp file
+        const escapedForPrintf = body
+          .replace(/\\/g, "\\\\")
+          .replace(/%/g, "%%");
+        const writeCommand = `printf '%s' '${escapedForPrintf.replace(/'/g, "'\\''")}' > ${bodyTempFile}`;
 
         const writeResult = await sandbox.execute(writeCommand, {
           timeout: 30,

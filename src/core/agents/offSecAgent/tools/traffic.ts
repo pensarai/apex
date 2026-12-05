@@ -6,18 +6,18 @@ import type { ToolContext } from "./types";
 export function trafficAvailable(ctx: ToolContext): boolean {
   return ctx.backends
     ? !!ctx.backends.traffic
-    : ctx.session.config?.traffic?.enabled === true;
+    : !ctx.sandbox && ctx.session.config?.traffic?.enabled === true;
 }
 
 export function searchTraffic(ctx: ToolContext) {
   return tool({
     description:
-      "Search retained traffic metadata. Start here, then read only relevant exchange IDs. Background traffic is not conversation history. Imported traffic is not a fresh target test.",
+      "Search retained traffic metadata. Start here, then read only relevant exchange IDs. Background traffic is not conversation history. Retained traffic alone does not confirm a vulnerability.",
     inputSchema: z.object({
       url: z.string().max(256).optional(),
       method: z.string().max(32).optional(),
       status: z.number().int().min(0).max(599).optional(),
-      source: z.enum(["browser", "http", "burp-live", "burp-xml"]).optional(),
+      source: z.enum(["browser", "http"]).optional(),
       includeStatic: z.boolean().optional(),
       cursor: z.number().int().min(0).max(10_000).optional(),
       limit: z.number().int().min(1).max(20).optional(),

@@ -3,16 +3,15 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { TrafficConfig, TrafficInput } from "./types";
+import type { TrafficInput } from "./types";
 
 export interface BrowserTrafficOptions {
   capture(input: TrafficInput): Promise<unknown>;
-  proxy?: TrafficConfig["proxy"];
   onGap?: () => void;
 }
 
 // Runs in the Node MCP process, so it must remain self-contained when serialized.
-export function browserObserverSource(generation: string): string {
+function browserObserverSource(generation: string): string {
   return `async function install(context, emit) {
     if (context.__apexTraffic) return;
     const effective = new WeakMap();

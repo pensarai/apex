@@ -1,12 +1,6 @@
 export type { BrowserTrafficOptions } from "./browser";
-export { browserObserverSource, createBrowserCapture } from "./browser";
-export { BurpConnection, importBurpXml } from "./burp";
+export { createBrowserCapture } from "./browser";
 export { parseTrafficFlags } from "./flags";
-export {
-  trafficCommandEnv,
-  trafficFetchOptions,
-  validateTrafficProxy,
-} from "./proxy";
 export { TrafficStore } from "./store";
 export type {
   TrafficBackend,

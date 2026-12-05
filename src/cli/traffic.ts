@@ -1,7 +1,6 @@
 import { getPromptInjectionLibrary } from "../core/prompt-injections";
 import { sessions } from "../core/session";
 import { localTraffic } from "../core/tools/backends/traffic";
-import { BurpConnection, importBurpXml } from "../core/traffic";
 
 export async function runTrafficCli(args: string[]) {
   const flag = (name: string) => {
@@ -12,7 +11,7 @@ export async function runTrafficCli(args: string[]) {
   const id = flag("--session");
   if (!id || args.includes("--help")) {
     console.log(
-      "Usage: pensar traffic <search|read|import-burp|burp-sync|repeater> --session <id> [--id <exchange>] [--file <xml>] [--mcp-url <url> --dedicated-project --origin <url>] [--section <metadata|requestHeaders|responseHeaders|requestBody|responseBody>] [--cursor <n>] [--offset <n>]",
+      "Usage: pensar traffic <search|read> --session <id> [--id <exchange>] [--section <metadata|requestHeaders|responseHeaders|requestBody|responseBody>] [--cursor <n>] [--offset <n>]",
     );
     if (!args.includes("--help")) throw new Error("--session is required");
     return;
@@ -57,30 +56,6 @@ export async function runTrafficCli(args: string[]) {
         section,
         offset: Number(flag("--offset") ?? 0),
       });
-      break;
-    }
-    case "import-burp": {
-      const path = flag("--file");
-      if (!path) throw new Error("--file is required");
-      result = await importBurpXml(path, store);
-      break;
-    }
-    case "burp-sync":
-    case "repeater": {
-      const endpoint = flag("--mcp-url") ?? session.config.traffic.burp?.mcpUrl;
-      if (!endpoint) throw new Error("--mcp-url is required");
-      const connection = new BurpConnection(endpoint);
-      try {
-        result =
-          args[0] === "burp-sync"
-            ? await connection.sync(store, {
-                dedicatedProject: args.includes("--dedicated-project"),
-                origin: flag("--origin"),
-              })
-            : await connection.sendToRepeater(store, exchange());
-      } finally {
-        await connection.close();
-      }
       break;
     }
     default:

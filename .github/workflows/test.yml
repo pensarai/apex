@@ -83,14 +83,10 @@ jobs:
         env:
           TRAFFIC_ENGINE: ${{ matrix.engine }}
         run: bun build/traffic-browser-smoke.mjs "$TRAFFIC_ENGINE" --requests 1000 --report traffic-browser-result.json
-      - name: Verify TLS and proxy failures
-        env:
-          TRAFFIC_ENGINE: ${{ matrix.engine }}
-        run: bun scripts/traffic-tls-smoke.ts --engine "$TRAFFIC_ENGINE" --report traffic-tls-result.json
       - name: Save traffic assertions
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: traffic-${{ matrix.engine }}
-          path: traffic-*-result.json
+          path: traffic-browser-result.json
           retention-days: 14

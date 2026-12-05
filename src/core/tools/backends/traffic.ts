@@ -7,15 +7,11 @@ import {
   getPromptInjectionLibrary,
   redactPromptInjectionPayloads,
 } from "../../prompt-injections";
-import {
-  BurpConnection,
-  type TrafficBackend,
-  type TrafficInput,
-  TrafficStore,
-} from "../../traffic";
+import { type TrafficInput, TrafficStore } from "../../traffic";
 
 type TrafficContext = Pick<
   ToolContext,
+  | "sandbox"
   | "session"
   | "subagentId"
   | "target"
@@ -25,66 +21,9 @@ type TrafficContext = Pick<
   | "promptInjectionLibrary"
 >;
 const stores = new WeakMap<TrafficContext, TrafficStore>();
-const readers = new WeakMap<
-  ToolContext,
-  { backend: TrafficBackend; close: () => Promise<void> }
->();
-
-export function localTrafficBackend(
-  ctx: ToolContext,
-): TrafficBackend | undefined {
-  const store = localTraffic(ctx);
-  const config = ctx.session.config?.traffic?.burp;
-  if (!store || !config || ctx.subagentId) return store;
-  const existing = readers.get(ctx);
-  if (existing) return existing.backend;
-  const connection = new BurpConnection(config.mcpUrl);
-  let pending: Promise<unknown> | undefined;
-  const backend: TrafficBackend = {
-    async search(query) {
-      ctx.abortSignal?.throwIfAborted();
-      pending ??= (async () => {
-        ctx.promptInjectionLibrary ??= await getPromptInjectionLibrary({
-          source:
-            ctx.promptInjectionLibrarySource ??
-            ctx.session.config?.promptInjectionLibrarySource,
-        });
-        return connection.sync(store, {
-          dedicatedProject: config.dedicatedProject,
-          origin: ctx.target ?? ctx.session.targets[0],
-          limit: 2,
-        });
-      })();
-      let burp: unknown;
-      try {
-        burp = await pending;
-      } catch {
-        burp = {
-          state:
-            "unavailable: check Burp connection, dedicated-project setting and history access",
-        };
-      } finally {
-        pending = undefined;
-      }
-      const result = await store.search(query);
-      return { ...result, burp };
-    },
-    read: (query) => store.read(query),
-    resolveRequest: (id, replacement) => store.resolveRequest(id, replacement),
-    snapshot: (id) => store.snapshot(id),
-  };
-  readers.set(ctx, { backend, close: () => connection.close() });
-  return backend;
-}
-
-export async function closeLocalTraffic(ctx: ToolContext): Promise<void> {
-  const reader = readers.get(ctx);
-  readers.delete(ctx);
-  await reader?.close();
-}
-
 export function localTraffic(ctx: TrafficContext): TrafficStore | undefined {
-  if (ctx.backends || !ctx.session.config?.traffic?.enabled) return undefined;
+  if (ctx.backends || ctx.sandbox || !ctx.session.config?.traffic?.enabled)
+    return undefined;
   let store = stores.get(ctx);
   if (!store) {
     store = new TrafficStore(
