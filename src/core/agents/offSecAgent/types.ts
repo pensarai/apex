@@ -241,6 +241,9 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
   /** Session providing paths for findings, POCs, logs, etc. */
   session: SessionInfo;
 
+  /** Host-granted local traffic access for a judge; injected backends own their grants. */
+  trafficReadOwner?: string;
+
   /**
    * Explicit working directory for this agent instance. Overrides
    * `session.config.agentCwd`; defaults to `session.rootPath`. Drives command
@@ -586,6 +589,9 @@ export interface SpecializedAgentInput extends AgentHooks {
 
   /** Session providing paths for findings, POCs, logs, etc. */
   session: SessionInfo;
+
+  /** Host-granted local traffic access; deliberately absent from inherited spawn hooks. */
+  trafficReadOwner?: string;
 
   /** Optional per-provider API key overrides */
   authConfig?: AIAuthConfig;

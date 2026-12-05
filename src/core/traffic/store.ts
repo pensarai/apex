@@ -59,8 +59,11 @@ export class TrafficStore implements TrafficBackend {
     readonly owner: string,
     private readonly scrub: (text: string) => string = (text) => text,
     private readonly inScope: (url: string) => boolean = () => true,
+    private readonly readOwner?: string,
   ) {
     if (!owner || owner.length > 128) throw new Error("Invalid traffic owner");
+    if (readOwner !== undefined && (!readOwner || readOwner.length > 128))
+      throw new Error("Invalid traffic read owner");
     this.directory = join(root, "traffic");
   }
 
@@ -212,7 +215,8 @@ export class TrafficStore implements TrafficBackend {
     for (; cursor < entries.length; cursor++) {
       const entry = entries[cursor]!;
       if (
-        entry.owner !== this.owner ||
+        (entry.owner !== this.owner &&
+          (!this.readOwner || entry.owner !== this.readOwner)) ||
         (query.url && !entry.url.includes(query.url)) ||
         (query.method && entry.method !== query.method) ||
         (query.status !== undefined && entry.status !== query.status) ||
@@ -253,7 +257,10 @@ export class TrafficStore implements TrafficBackend {
     if (!/^[0-9a-f-]{36}$/.test(id))
       throw new Error("Invalid traffic reference");
     const entry = (await this.catalog()).find(
-      (entry) => entry.id === id && entry.owner === this.owner,
+      (entry) =>
+        entry.id === id &&
+        (entry.owner === this.owner ||
+          (!!this.readOwner && entry.owner === this.readOwner)),
     );
     if (!entry)
       throw new Error("Traffic reference is unavailable to this owner");
@@ -264,7 +271,7 @@ export class TrafficStore implements TrafficBackend {
     if (digest(content) !== entry.sha256)
       throw new Error("Traffic artifact digest mismatch");
     const record = JSON.parse(content) as TrafficRecord;
-    if (record.owner !== this.owner || record.id !== id)
+    if (record.owner !== entry.owner || record.id !== id)
       throw new Error("Traffic ownership mismatch");
     return { record, sha256: entry.sha256 };
   }

@@ -206,6 +206,7 @@ describe("documentVulnerability judge handling", () => {
     });
     const ctx = makeToolContext(rootPath);
     ctx.session.config = { traffic: { enabled: true } };
+    ctx.subagentId = "submitting-worker";
     const store = localTraffic(ctx);
     if (!store) throw new Error("Missing traffic store");
     const captured = await store.capture({
@@ -222,12 +223,25 @@ describe("documentVulnerability judge handling", () => {
       documentVulnerabilityInputSchema.parse({
         ...makeDocumentInput(),
         trafficRefs: [{ id: captured.id, role: "proof" }],
+        trafficOwner: "sibling-worker",
       }),
       { toolCallId: "traffic-proof", messages: [] },
     )) as DocumentToolResult & {
       finding: { evidenceFiles: Array<{ path: string; type: string }> };
     };
     expect(result.success).toBe(accepted);
+    const [judgeInput, judgeContext] = mockedJudgeFinding.mock.calls[0];
+    expect(judgeInput.trafficOwner).toBe("submitting-worker");
+    const judgeStore = localTraffic({
+      ...ctx,
+      subagentId: judgeContext.subagentId,
+      trafficReadOwner: judgeInput.trafficOwner,
+    });
+    expect((await judgeStore!.search({})).rows).toHaveLength(1);
+    expect(
+      (await judgeStore!.read({ id: captured.id, section: "responseBody" }))
+        .content,
+    ).toContain("retained-only-response");
     const resolve = targetedPentestWorker.resolveResult!;
     const loaded = await resolve(
       { session: ctx.session } as Parameters<typeof resolve>[0],
@@ -269,6 +283,9 @@ describe("documentVulnerability judge handling", () => {
     ).toContain("retained-only-response");
     expect(documentVulnerabilityInputSchema.shape).not.toHaveProperty(
       "trafficRefs",
+    );
+    expect(documentVulnerabilityInputSchema.shape).not.toHaveProperty(
+      "trafficOwner",
     );
   });
 

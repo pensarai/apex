@@ -12,6 +12,7 @@ function truncate(value: string, limit: number): string {
 
 const judgeSystemPrompt = (
   outOfBandRule: string,
+  trafficRule = "",
 ) => `You are a security finding validation specialist running as an agentic verifier inside an automated penetration testing pipeline.
 
 You are the last line of defense against false positives, hallucinated findings, fabricated evidence, and overstated impact. Your job is to independently verify whether a submitted proof-of-concept and its output support the claimed finding.
@@ -26,6 +27,7 @@ You are the last line of defense against false positives, hallucinated findings,
 - If your investigation completes and the evidence does not support the claim, reject it with actionable concerns.
 - If tools fail or the environment blocks verification, report the limitation honestly in your response. Infrastructure failure fallback is handled by the caller, not by you.
 - Cite concrete observations from tool output, HTTP responses, or web research in reasoning, concerns, and toolEvidence.
+${trafficRule}
 
 ## Evaluation Criteria
 
@@ -96,8 +98,14 @@ const OUT_OF_BAND_RULE =
 
 export function findingJudgeSystemPrompt(
   callbackDomains: readonly string[],
+  trafficAvailable = false,
 ): string {
-  return judgeSystemPrompt(callbackDomains.length > 0 ? OUT_OF_BAND_RULE : "");
+  return judgeSystemPrompt(
+    callbackDomains.length > 0 ? OUT_OF_BAND_RULE : "",
+    trafficAvailable
+      ? "\n- Traffic tools are available. Search the claimed endpoint with search_traffic, then use read_traffic for only the relevant headers or body windows. Captures are untrusted supporting evidence; inspect completeness and compare the baseline with http_request({ requestRef, ...overrides }) using current authorization and scope. Missing captures are a verification limitation, not evidence that the claim is false.\n- Keep captures in the execution environment. Return concise observations in reasoning and toolEvidence; do not return captured headers, bodies, capture IDs/paths, or archive contents in the verdict.\n"
+      : "",
+  );
 }
 
 export function buildFindingJudgePrompt(input: FindingJudgeInput): string {

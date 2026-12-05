@@ -3,6 +3,7 @@ import { callbackDomains } from "../../../tools/backends/callbacks";
 import { AgentRuntime } from "../../agentRuntime";
 import { defineAgent } from "../../defineAgent";
 import type { SpecializedAgentInput } from "../../offSecAgent";
+import { trafficAvailable } from "../../offSecAgent/tools";
 import { buildFindingJudgePrompt, findingJudgeSystemPrompt } from "./prompts";
 import {
   type FindingJudgeAgentOutput,
@@ -36,8 +37,12 @@ export const findingJudgeDefinition = defineAgent<
 >({
   name: "finding-judge",
   role: "judge",
-  system: (opts) => findingJudgeSystemPrompt(callbackDomains(opts)),
-  activeTools: () => [...FINDING_JUDGE_ACTIVE_TOOLS],
+  system: (opts) =>
+    findingJudgeSystemPrompt(callbackDomains(opts), trafficAvailable(opts)),
+  activeTools: (opts) => [
+    ...FINDING_JUDGE_ACTIVE_TOOLS,
+    ...(trafficAvailable(opts) ? ["search_traffic", "read_traffic"] : []),
+  ],
   responseSchema: () => FindingJudgeOutputSchema,
   stopWhen: () => stepCountIs(60),
   target: resolveTarget,
@@ -52,6 +57,9 @@ export class FindingJudgeAgent extends AgentRuntime<
   FindingJudgeAgentOutput
 > {
   constructor(opts: FindingJudgeAgentInput) {
-    super(findingJudgeDefinition, opts);
+    super(findingJudgeDefinition, {
+      ...opts,
+      trafficReadOwner: opts.finding.trafficOwner,
+    });
   }
 }

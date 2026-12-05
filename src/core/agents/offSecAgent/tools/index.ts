@@ -176,6 +176,7 @@ export { spawnPentestSwarm } from "./spawnPentestSwarm";
 export { spawnReconAgent } from "./spawnReconAgent";
 export { submitPlan } from "./submitPlan";
 export { testEndpointVariations } from "./testEndpointVariations";
+export { trafficAvailable } from "./traffic";
 export type { ToolContext } from "./types";
 export { updateFile } from "./updateFile";
 export { updateTask } from "./updateTask";

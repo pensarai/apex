@@ -90,6 +90,9 @@ export type ToolContext = {
    */
   backends?: ToolBackends;
 
+  /** Host-granted local traffic access for a judge; never inherited by other children. */
+  trafficReadOwner?: string;
+
   /** AI model — needed by tools that delegate to sub-agents */
   model?: AIModel;
   toolProtocol?: AgentToolProtocolPreference;

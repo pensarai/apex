@@ -14,6 +14,6 @@ The first increment captures local browser and `http_request` exchanges. Injecte
 
 - Background capture creates no model messages. Investigation consumes context only when the agent requests bounded metadata or content.
 - Capture errors do not retry external effects. Missing, redacted, truncated and modified evidence remains explicit.
-- Owner isolation also limits convenience: sharing authentication does not grant historical traffic, and parent-to-child reference grants require a separate explicit host operation.
+- Owner isolation also limits convenience: sharing authentication does not grant historical traffic. The host grants the finding judge read/replay access to its submitting worker's local captures; other child grants remain deferred. Injected hosts own their grants and durable retention policy.
 - Browser body capture has declared coverage limits. Console capture adapters must keep archives in their sandbox without copying them to the runtime host or Console storage. Native capture does not observe shell commands or external scanners; the skill can guide explicit packet-tool capture. This feature does not provide universal packet capture.
 - Byte budgets, source-fidelity tests and a real browser smoke test are the guardrails against context growth and pinned-MCP interface drift.

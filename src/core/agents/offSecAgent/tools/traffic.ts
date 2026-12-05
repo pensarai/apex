@@ -3,7 +3,9 @@ import { z } from "zod";
 import { resolveBackends } from "../../../tools/backends/resolve";
 import type { ToolContext } from "./types";
 
-export function trafficAvailable(ctx: ToolContext): boolean {
+export function trafficAvailable(
+  ctx: Pick<ToolContext, "backends" | "sandbox" | "session">,
+): boolean {
   return ctx.backends
     ? !!ctx.backends.traffic
     : !ctx.sandbox && ctx.session.config?.traffic?.enabled === true;

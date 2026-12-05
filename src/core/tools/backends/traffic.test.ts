@@ -44,7 +44,10 @@ async function fixture() {
 }
 
 describe("traffic tool boundaries", () => {
-  it("captures HTTP once, suppresses body context, and replays the captured method through dispatch", async () => {
+  it.each([
+    "owner",
+    "judge",
+  ])("captures HTTP once and enforces replay policy for %s", async (reader) => {
     const { ctx } = await fixture();
     const methods: string[] = [];
     const server = createServer((req, res) => {
@@ -61,7 +64,7 @@ describe("traffic tool boundaries", () => {
     if (!address || typeof address === "string")
       throw new Error("No server address");
     const url = `http://127.0.0.1:${address.port}/api`;
-    const tool = httpRequest(ctx);
+    let tool = httpRequest(ctx);
     const options = { toolCallId: "first", messages: [] };
     const first = await tool.execute!(
       {
@@ -77,9 +80,14 @@ describe("traffic tool boundaries", () => {
     if (!first || typeof first !== "object" || !("traffic" in first))
       throw new Error("Missing traffic result");
     const response = first as { traffic: { id: string }; body: string };
+    const readCtx =
+      reader === "judge"
+        ? { ...ctx, subagentId: "judge", trafficReadOwner: "root" }
+        : ctx;
+    tool = httpRequest(readCtx);
     expect(response.body).toBe("");
     expect(ctx.eventBus!.emit).not.toHaveBeenCalled();
-    const read = await localTraffic(ctx)!.read({
+    const read = await localTraffic(readCtx)!.read({
       id: response.traffic.id,
       section: "responseBody",
     });

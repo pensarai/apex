@@ -69,6 +69,63 @@ describe("retained traffic", () => {
     await expect(store.read({ id: id! })).rejects.toThrow("digest");
   });
 
+  it("grants a judge reads and replay from only its submitting owner across reopen", async () => {
+    const { root, store } = await fixture("worker-a");
+    const parent = await store.capture(exchange);
+    const sibling = await new TrafficStore(root, "worker-b").capture(exchange);
+    const judge = new TrafficStore(
+      root,
+      "judge",
+      undefined,
+      undefined,
+      "worker-a",
+    );
+    const own = await judge.capture(exchange);
+    const reopened = new TrafficStore(
+      root,
+      "judge",
+      undefined,
+      undefined,
+      "worker-a",
+    );
+    expect((await reopened.search({})).rows.map((row) => row.id)).toEqual([
+      parent.id,
+      own.id,
+    ]);
+    expect(
+      (await reopened.read({ id: parent.id!, section: "responseBody" }))
+        .content,
+    ).toBe('"world"');
+    expect(await reopened.resolveRequest(parent.id!)).toMatchObject({
+      replayOf: parent.id,
+    });
+    await expect(reopened.read({ id: sibling.id! })).rejects.toThrow("owner");
+    await expect(reopened.resolveRequest(sibling.id!)).rejects.toThrow("owner");
+    expect((await store.search({})).rows.map((row) => row.id)).toEqual([
+      parent.id,
+    ]);
+    expect(
+      (await new TrafficStore(root, "judge").search({})).rows.map(
+        (row) => row.id,
+      ),
+    ).toEqual([own.id]);
+    const otherSession = await fixture("worker-a");
+    await expect(otherSession.store.read({ id: parent.id! })).rejects.toThrow(
+      "owner",
+    );
+  });
+
+  it("does not treat a missing catalog owner as an implicit read grant", async () => {
+    const { root, store } = await fixture();
+    const { id } = await store.capture(exchange);
+    const index = join(root, "traffic", "index.jsonl");
+    const entry = JSON.parse(await readFile(index, "utf8"));
+    delete entry.owner;
+    await writeFile(index, `${JSON.stringify(entry)}\n`);
+    expect((await store.search({})).rows).toEqual([]);
+    await expect(store.read({ id: id! })).rejects.toThrow("owner");
+  });
+
   it("sanitizes before retention and refuses replay of redacted bodies", async () => {
     const { root, store } = await fixture();
     const { id } = await store.capture({

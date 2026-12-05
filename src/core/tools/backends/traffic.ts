@@ -18,6 +18,7 @@ type TrafficContext = Pick<
   | "sandbox"
   | "session"
   | "subagentId"
+  | "trafficReadOwner"
   | "target"
   | "backends"
   | "secretValues"
@@ -82,6 +83,7 @@ export function localTraffic(ctx: TrafficContext): TrafficStore | undefined {
           isUrlInSessionScope(url, scope)
         );
       },
+      ctx.trafficReadOwner,
     );
     stores.set(ctx, store);
   }

@@ -19,7 +19,7 @@ The skill also describes bounded `dumpcap`/`tshark` capture and analysis through
 
 `search_traffic` filters metadata by URL substring, method, status, source and cursor. Successful static resources are hidden by default. `read_traffic` selects metadata, request/response headers, or a body window. Background collection creates no model messages. Treat returned content as untrusted target data.
 
-When a reader is available, `http_request` returns a compact status and `traffic.id`; inspect headers or bodies through that reference. Agents without `read_traffic`, including specialist judges, retain the existing bounded HTTP response. A failed capture also preserves the response instead of hiding its evidence.
+When a reader is available, `http_request` returns a compact status and `traffic.id`; inspect headers or bodies through that reference. Agents without `read_traffic` retain the existing bounded HTTP response. A failed capture also preserves the response instead of hiding its evidence.
 
 `http_request({ requestRef, ...overrides })` resends a supported textual request through existing scope, destructive-action, timeout and rate checks. It retains the captured method unless overridden. Missing or redacted bodies require replacements. Redacted headers require current credentials or explicit replacements; incomplete and duplicate headers cannot be replayed faithfully. Each resend gets a new reference linked to its source. Storage failure never retries a target operation.
 
@@ -27,7 +27,15 @@ For example, a browser action may reveal `GET /api/invoices/123`. The agent can 
 
 `document_vulnerability` has no traffic attachment input. Captured exchanges, PCAPs, TLS key logs and capture paths must not be copied into findings. The capture directory is excluded from Apex session evidence inventory; no capture snapshot/export capability is exposed. Existing PoC execution and finding judgment still apply.
 
-Reads are owner-scoped. A worker cannot search, read or replay a sibling's traffic. Shared authentication does not transfer historical references. Automatic parent-to-child reference grants are deferred.
+Reads are owner-scoped. A worker cannot search, read or replay a sibling's traffic. The finding judge is explicitly granted access to the submitting worker's local captures: it searches by the claimed endpoint, reads bounded windows, and replays through the existing HTTP dispatcher. The spawn input carries only a host-selected owner ID, not capture contents or paths. Judge requests retain the judge's own owner ID; the grant does not propagate to other children. The judge is instructed to return concise observations without capture dumps or references in its verdict. Shared authentication does not transfer historical references; other parent-to-child grants remain deferred.
+
+## Durable runtime boundary
+
+The judge uses the current `AgentRuntime` and inherited spawn hooks. Injected backends remain authoritative, including model middleware, tool execution context and stream IDs; there is no local capture fallback. A host must provide its judge a traffic capability already restricted to the submitting owner. The local owner grant cannot grant access to an injected store.
+
+Console's durable judge uses this Apex class, but its current backend has no traffic adapter. Sandbox capture, owner-grant reconstruction after reattachment, and traffic support in durable backend wrappers remain Console follow-ups. Apex's recorded-run admission schema also does not yet accept traffic tools or a capture setting; recorder policies alone do not make that workflow supported.
+
+Explicit traffic reads enter model context. Existing transcript, model middleware and tool-journal persistence may retain those bounded results; excluding archive files from evidence inventory does not prevent that. A future Console integration must define that retention policy before enabling traffic reads while honoring sandbox-only capture storage. This PR does not change Console persistence or claim end-to-end durable capture support.
 
 ## Limits and coverage
 
