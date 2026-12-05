@@ -33,7 +33,7 @@ describe("traffic writer ownership", () => {
   it("recovers after a killed process without changing retained evidence", async () => {
     const { root, store, lock } = await fixture();
     const first = await store.capture(exchange);
-    const before = await store.snapshot(first.id!);
+    const before = await store.read({ id: first.id! });
     const child = spawn(
       "bun",
       [
@@ -65,7 +65,7 @@ describe("traffic writer ownership", () => {
       await exited;
       const reopened = new TrafficStore(root, "root");
       expect((await reopened.capture(exchange)).id).toBeTruthy();
-      expect(await reopened.snapshot(first.id!)).toEqual(before);
+      expect(await reopened.read({ id: first.id! })).toEqual(before);
       expect((await reopened.search({})).rows).toHaveLength(2);
     } finally {
       child.kill("SIGKILL");

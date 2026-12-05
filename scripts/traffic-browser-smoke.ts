@@ -165,7 +165,7 @@ try {
   assert.equal(replay.body, "");
   assert.notEqual(replay.traffic.id, capturedPost.id);
   assert.equal(
-    JSON.parse((await store.snapshot(replay.traffic.id)).content).replayOf,
+    JSON.parse((await store.read({ id: replay.traffic.id })).content).replayOf,
     capturedPost.id,
   );
   assert.deepEqual(fixture.received.at(-1), {

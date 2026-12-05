@@ -225,7 +225,9 @@ describe("traffic tool boundaries", () => {
       { url: `${origin}/old`, status: 302 },
       { url: `${origin}/new`, status: 200 },
     ]);
-    const final = JSON.parse((await store.snapshot(rows[1]!.id)).content);
+    const final = JSON.parse(
+      await readFile(join(store.directory, `${rows[1]!.id}.json`), "utf8"),
+    );
     expect(final.redirectOf).toBe(rows[0]!.id);
     expect(final.requestBody).toMatchObject({ text: "", state: "complete" });
     expect(final.responseBody).toMatchObject({ text: "", state: "omitted" });
@@ -253,7 +255,12 @@ describe("traffic tool boundaries", () => {
         ["note", "safe"],
       ]).toString(),
     });
-    const snapshot = await store.snapshot(result.id!);
+    const snapshot = {
+      content: await readFile(
+        join(store.directory, `${result.id}.json`),
+        "utf8",
+      ),
+    };
     const saved = JSON.parse(snapshot.content);
     expect(decodeURIComponent(saved.url)).not.toContain(secret);
     expect(new URL(saved.url).searchParams.getAll("note")).toEqual([
@@ -348,7 +355,12 @@ describe("traffic tool boundaries", () => {
     ).join("\n");
     for (const value of [...variants, "oauth-fixture-value"])
       expect(saved).not.toContain(value);
-    const snapshot = await store.snapshot(captured.id!);
+    const snapshot = {
+      content: await readFile(
+        join(store.directory, `${captured.id}.json`),
+        "utf8",
+      ),
+    };
     for (const value of variants) expect(snapshot.content).not.toContain(value);
     if (process.platform !== "win32") {
       expect(

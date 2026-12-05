@@ -249,7 +249,7 @@ export class TrafficStore implements TrafficBackend {
 
   private async record(
     id: string,
-  ): Promise<{ record: TrafficRecord; content: string; sha256: string }> {
+  ): Promise<{ record: TrafficRecord; sha256: string }> {
     if (!/^[0-9a-f-]{36}$/.test(id))
       throw new Error("Invalid traffic reference");
     const entry = (await this.catalog()).find(
@@ -266,7 +266,7 @@ export class TrafficStore implements TrafficBackend {
     const record = JSON.parse(content) as TrafficRecord;
     if (record.owner !== this.owner || record.id !== id)
       throw new Error("Traffic ownership mismatch");
-    return { record, content, sha256: entry.sha256 };
+    return { record, sha256: entry.sha256 };
   }
 
   async read(query: TrafficRead) {
@@ -394,10 +394,5 @@ export class TrafficStore implements TrafficBackend {
       replayOf: id,
       requiredHeaders,
     };
-  }
-
-  async snapshot(id: string) {
-    const { content, sha256 } = await this.record(id);
-    return { id, content, sha256 };
   }
 }

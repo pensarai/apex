@@ -1,17 +1,17 @@
 # Traffic investigation
 
-Opt-in capture retains local browser and `http_request` exchanges outside the agent conversation. The agent can discover API routes, parameters and response fields from actual activity, then replay a relevant request and attach the resulting evidence to a finding. This adds two read tools and reuses existing HTTP dispatch and finding judgment.
+Opt-in capture retains local browser and `http_request` exchanges outside the agent conversation. The agent can discover API routes, parameters and response fields from actual activity, then replay a relevant request to validate a finding. Capture files stay in the execution environment and are not attached to findings or included in Apex session evidence exports. This adds two read tools and reuses existing HTTP dispatch and finding judgment.
 
 ```sh
 pensar pentest --target https://app.example --capture-traffic
 pensar -p 'Investigate the account API' --target https://app.example --capture-traffic
 ```
 
-API callers can set `session.config.traffic = { enabled: true }`. Existing sessions without this setting retain their existing HTTP and browser behavior. Classic sandbox capture is unsupported and an enabled capture setting is rejected before agent execution. Injected backends must supply their own optional `traffic` capability; the flag does not add Console support.
+API callers can set `session.config.traffic = { enabled: true }`. Existing sessions without this setting retain their existing HTTP and browser behavior. Classic sandbox capture is unsupported and an enabled capture setting is rejected before agent execution. Injected backends must supply their own optional `traffic` capability; the flag does not add Console support. Standalone CLI capture remains opt-in on the local machine. A future Console adapter must keep captures inside its sandbox, without mirroring them to the runtime host, findings or Console storage.
 
 ## On-demand investigation skill
 
-The bundled `traffic-investigation` skill teaches the agent to select relevant exchanges, replay a hypothesis, and attach evidence. Only its description is exposed initially; `read_skill` loads the procedure when needed. Headless pentest leads and workers can read bundled skills without scanning the host filesystem. An explicitly supplied skill registry remains authoritative.
+The bundled `traffic-investigation` skill teaches the agent to select relevant exchanges, replay a hypothesis, and summarize validated behavior without attaching captures. Only its description is exposed initially; `read_skill` loads the procedure when needed. Headless pentest leads and workers can read bundled skills without scanning the host filesystem. An explicitly supplied skill registry remains authoritative.
 
 The skill also describes bounded `dumpcap`/`tshark` capture and analysis through existing command tools when those binaries and permissions are already available. It covers capture-job cleanup, narrow metadata reads, TLS-key limitations and private raw-artifact handling. These are workflow instructions, not an automatic PCAP importer, privilege installer, or additional capture backend. Native PCAP ingestion remains deferred. PCAPs and TLS key logs from that workflow remain raw sensitive files; the traffic archive redactor does not sanitize them.
 
@@ -25,9 +25,9 @@ When a reader is available, `http_request` returns a compact status and `traffic
 
 For example, a browser action may reveal `GET /api/invoices/123`. The agent can search for that exchange, inspect its parameters and response, and replay a permitted change to the object ID under the current account. Comparing the authorized baseline with the test response supplies concrete evidence for an access-control finding. A suspicious route or a successful status alone is not confirmation.
 
-`document_vulnerability` accepts up to three `trafficRefs`, each with an `id` and a `baseline`, `proof`, or `supporting` role. Selected snapshots are saved with existing finding artifacts and hashes. The judge receives bounded metadata and artifact paths; existing PoC execution and judgment still apply.
+`document_vulnerability` has no traffic attachment input. Captured exchanges, PCAPs, TLS key logs and capture paths must not be copied into findings. The capture directory is excluded from Apex session evidence inventory; no capture snapshot/export capability is exposed. Existing PoC execution and finding judgment still apply.
 
-Reads are owner-scoped. A worker cannot search, read, replay or attach a sibling's traffic. Shared authentication does not transfer historical references. Automatic parent-to-child reference grants are deferred.
+Reads are owner-scoped. A worker cannot search, read or replay a sibling's traffic. Shared authentication does not transfer historical references. Automatic parent-to-child reference grants are deferred.
 
 ## Limits and coverage
 
@@ -41,13 +41,13 @@ Reads are owner-scoped. A worker cannot search, read, replay or attach a sibling
 
 Body retention accepts complete, parseable JSON and URL-encoded forms. HTML, XML, plain text, multipart, binary, unknown-format and incomplete bodies are omitted; an empty request body remains replayable. Known secrets and values recognized in sensitive fields are scrubbed, including common URL/JSON/base64 encodings and reflected authorization/cookie values. Browser bodies are best-effort. Unknown-length, encoded, streaming and unsupported bodies may be metadata-only. Playwright returns a full buffer when a body is requested, so retained-byte limits are not a hard browser-process memory guarantee. Capture gaps are reported as degraded health; previously referenced evidence is never evicted to make room.
 
-Known credentials, sensitive headers and structured fields, and configured hidden injection payloads are scrubbed before retention. This is a sanitized investigation archive. Files are private to the local user; digests detect changed representations, not server-origin authenticity. Redaction cannot identify every application-specific secret or arbitrary encoding, so archives and selected finding snapshots remain sensitive assessment artifacts. Disabling capture or reverting code does not delete or re-sanitize existing archives, finding snapshots, or exported copies.
+Known credentials, sensitive headers and structured fields, and configured hidden injection payloads are scrubbed before retention. This is a sanitized investigation archive. Files are private to the local user; digests detect changed representations, not server-origin authenticity. Redaction cannot identify every application-specific secret or arbitrary encoding, so capture files remain sensitive assessment working data. Disabling capture or reverting code does not delete or re-sanitize existing capture files. Sandbox teardown and retention cleanup remain the deployment's responsibility; Apex does not upload these files.
 
 Standalone traffic CLI commands, `get_page` readability capture, Burp XML/live history/Repeater, proxy/CA configuration, automatic shell/scanner capture and PCAP ingestion, classic sandbox capture, and Console integration are follow-ups outside this increment.
 
 ## Validation
 
-Unit tests cover redaction, owner isolation, retention quotas, output budgets, crash-safe concurrent writes, replay fidelity, backend gating and finding artifacts. The real browser harness also verifies browser-to-HTTP replay:
+Unit tests cover redaction, owner isolation, retention quotas, output budgets, crash-safe concurrent writes, replay fidelity, backend gating and exclusion of captures from findings and evidence exports. The real browser harness also verifies browser-to-HTTP replay:
 
 ```sh
 bun build scripts/traffic-browser-smoke.ts --target node --packages external --outfile build/traffic-browser-smoke.mjs

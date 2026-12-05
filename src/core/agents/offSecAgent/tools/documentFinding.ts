@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import path, { join, posix, win32 } from "node:path";
 import { tool } from "ai";
 import { z } from "zod";
@@ -54,15 +53,6 @@ import type { ToolContext } from "./types";
 const log = scopedLogger(() => createLogger("document-finding"));
 
 export const documentVulnerabilityInputSchema = z.object({
-  trafficRefs: z
-    .array(
-      z.object({
-        id: z.string().uuid(),
-        role: z.enum(["baseline", "proof", "supporting"]),
-      }),
-    )
-    .max(3)
-    .optional(),
   background: z
     .boolean()
     .nullish()
@@ -543,56 +533,7 @@ async function runDocumentVulnerability(
   let findingPersisted = false;
   try {
     // Early dedup check — avoid POC execution + LLM calls for known vulns
-    const trafficEvidence: EvidenceFileEntry[] = [];
-    const trafficNotes: string[] = [];
-    for (const ref of input.trafficRefs ?? []) {
-      const traffic = resolveBackends(ctx).traffic;
-      if (!traffic) throw new Error("Traffic evidence is unavailable");
-      const snapshot = await traffic.snapshot(ref.id);
-      if (
-        snapshot.id !== ref.id ||
-        snapshot.sha256 !==
-          createHash("sha256").update(snapshot.content).digest("hex") ||
-        Buffer.byteLength(snapshot.content) > 4 * 1024 * 1024
-      )
-        throw new Error("Selected traffic snapshot failed validation");
-      const name = `traffic-${ref.id}-${snapshot.sha256}.json`;
-      const destination = artifactPath(ctx, findingsRoot(ctx), "traffic", name);
-      const existing = await resolveArtifactFs(ctx).readRaw(destination);
-      if (existing.success && existing.content !== snapshot.content)
-        throw new Error("Selected traffic snapshot changed");
-      if (!existing.success) {
-        const written = await writeArtifact(
-          ctx,
-          destination,
-          snapshot.content,
-          { mode: "overwrite" },
-        );
-        if (!written.success)
-          throw new Error("Selected traffic evidence could not be retained");
-      }
-      trafficEvidence.push({
-        path: `findings/traffic/${name}`,
-        type: "traffic",
-        description: `${ref.role} exchange ${ref.id}; SHA-256 ${snapshot.sha256}`,
-      });
-      const metadata = await traffic.read({
-        id: ref.id,
-        section: "metadata",
-        bytes: 1024,
-      });
-      const serializedMetadata = JSON.stringify(metadata);
-      if (Buffer.byteLength(serializedMetadata) > 12288)
-        throw new Error("Selected traffic metadata exceeded its budget");
-      trafficNotes.push(
-        `${ref.role}: findings/traffic/${name}\n${serializedMetadata}`,
-      );
-    }
-    const materializedEvidence =
-      formatMateriality(input) +
-      (trafficNotes.length
-        ? `\n\nSelected traffic (inspect request/response evidence before confirming):\n${trafficNotes.join("\n")}`
-        : "");
+    const materializedEvidence = formatMateriality(input);
 
     if (ctx.findingsRegistry) {
       const quickCheck = ctx.findingsRegistry.isDuplicate({
@@ -755,7 +696,7 @@ async function runDocumentVulnerability(
     );
 
     // Build structured evidence file links
-    const evidenceFiles: EvidenceFileEntry[] = [...trafficEvidence];
+    const evidenceFiles: EvidenceFileEntry[] = [];
 
     evidenceFiles.push({
       path: `pocs/${filename}.output.json`,

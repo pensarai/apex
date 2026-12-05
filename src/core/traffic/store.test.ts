@@ -55,14 +55,13 @@ describe("retained traffic", () => {
     expect(JSON.stringify(first)).not.toContain("world");
   });
 
-  it("rejects sibling reads, replay, snapshots, traversal and modified artifacts", async () => {
+  it("rejects sibling reads, replay, traversal and modified artifacts", async () => {
     const { root, store } = await fixture("worker-a");
     const { id } = await store.capture(exchange);
     const sibling = new TrafficStore(root, "worker-b");
     expect((await sibling.search({})).rows).toEqual([]);
     await expect(sibling.read({ id: id! })).rejects.toThrow("owner");
     await expect(sibling.resolveRequest(id!)).rejects.toThrow("owner");
-    await expect(sibling.snapshot(id!)).rejects.toThrow("owner");
     await expect(store.read({ id: "../../etc/passwd" })).rejects.toThrow(
       "Invalid",
     );
@@ -123,7 +122,7 @@ describe("retained traffic", () => {
       ...exchange,
       url: `https://example.test/${path}`,
     });
-    const snapshot = JSON.parse((await store.snapshot(result.id!)).content);
+    const snapshot = JSON.parse((await store.read({ id: result.id! })).content);
     expect(snapshot.url).not.toContain("fixture");
     expect(snapshot.urlRedacted).toBe(true);
     await expect(store.resolveRequest(result.id!)).rejects.toThrow();
@@ -195,6 +194,6 @@ describe("retained traffic", () => {
     );
     expect((await store.capture(exchange)).id).toBeUndefined();
     expect((await store.search({})).health).toContain("degraded");
-    expect((await store.snapshot(first.id!)).id).toBe(first.id);
+    expect((await store.read({ id: first.id! })).id).toBe(first.id);
   });
 });

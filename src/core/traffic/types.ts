@@ -93,9 +93,6 @@ export interface TrafficBackend {
       headers?: Record<string, string>;
     },
   ): Promise<TrafficReplay>;
-  snapshot(
-    id: string,
-  ): Promise<{ id: string; content: string; sha256: string }>;
 }
 
 export const TRAFFIC_LIMITS = {
