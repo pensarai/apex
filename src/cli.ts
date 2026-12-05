@@ -283,7 +283,6 @@ Usage:
   pensar topology                     Read and edit the system topology
   pensar agent-runs                   Record and inspect local agent runs
   pensar targets                      List pentest targets and view their agent logs
-  pensar traffic [options]           Inspect retained browser and HTTP traffic
   pensar incidents                    Read incidents and record decisions
   pensar issues                       List and manage security issues
   pensar fixes                        View security fixes
@@ -874,9 +873,6 @@ try {
     await import("./cli/export-trajectory");
   } else if (command === "upgrade" || command === "update") {
     await runUpgrade();
-  } else if (command === "traffic") {
-    const { runTrafficCli } = await import("./cli/traffic");
-    await runTrafficCli(args.slice(1));
   } else if (command === "pentest") {
     await runPentest();
   } else if (command === "targeted-pentest") {

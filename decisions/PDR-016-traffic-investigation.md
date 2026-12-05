@@ -8,7 +8,7 @@ Browser activity produces many more HTTP exchanges than agent tool calls. Inject
 
 Capture is opt-in. Retain sanitized, owner-scoped exchanges outside the conversation and expose two bounded read tools. Reuse HTTP dispatch for replay, including current scope/action policy, credentials and rate accounting. Persist only selected traffic snapshots with finding evidence; do not rehash the growing traffic archive at every recorded step.
 
-The first increment captures local browser and native HTTP exchanges. Injected backends explicitly supply their own optional capability. Burp import/live history/Repeater, target proxy/CA routing, classic sandbox capture, and Console integration are deferred. There is no new agent, planner, or replay dispatcher. An on-demand runtime skill explains native investigation and bounded packet-tool use through existing commands; capture infrastructure and normalization remain host code, not model responsibilities.
+The first increment captures local browser and `http_request` exchanges. Injected backends explicitly supply their own optional capability. Standalone traffic CLI commands, `get_page` readability capture, Burp import/live history/Repeater, target proxy/CA routing, classic sandbox capture, and Console integration are deferred. There is no new agent, planner, or replay dispatcher. An on-demand runtime skill explains native investigation and bounded packet-tool use through existing commands; capture infrastructure and normalization remain host code, not model responsibilities.
 
 ## Consequences
 

@@ -1,6 +1,6 @@
 # Traffic investigation
 
-Opt-in capture retains local browser and native HTTP exchanges outside the agent conversation. The agent can discover API routes, parameters and response fields from actual activity, then replay a relevant request and attach the resulting evidence to a finding. This adds two read tools and reuses existing HTTP dispatch and finding judgment.
+Opt-in capture retains local browser and `http_request` exchanges outside the agent conversation. The agent can discover API routes, parameters and response fields from actual activity, then replay a relevant request and attach the resulting evidence to a finding. This adds two read tools and reuses existing HTTP dispatch and finding judgment.
 
 ```sh
 pensar pentest --target https://app.example --capture-traffic
@@ -27,12 +27,7 @@ For example, a browser action may reveal `GET /api/invoices/123`. The agent can 
 
 `document_vulnerability` accepts up to three `trafficRefs`, each with an `id` and a `baseline`, `proof`, or `supporting` role. Selected snapshots are saved with existing finding artifacts and hashes. The judge receives bounded metadata and artifact paths; existing PoC execution and judgment still apply.
 
-Reads are owner-scoped. A worker cannot search, read, replay or attach a sibling's traffic. Shared authentication does not transfer historical references. The operator can inspect a specific owner using `--owner`; automatic parent-to-child reference grants are deferred.
-
-```sh
-pensar traffic search --session SESSION_ID --url /api/
-pensar traffic read --session SESSION_ID --id EXCHANGE_ID --section responseBody
-```
+Reads are owner-scoped. A worker cannot search, read, replay or attach a sibling's traffic. Shared authentication does not transfer historical references. Automatic parent-to-child reference grants are deferred.
 
 ## Limits and coverage
 
@@ -48,7 +43,7 @@ Browser bodies are best-effort. Unknown-length, encoded, streaming and unsupport
 
 Known credentials, sensitive headers and structured fields, and configured hidden injection payloads are scrubbed before retention. This is a sanitized investigation archive. Files are private to the local user; digests detect changed representations, not server-origin authenticity.
 
-Burp XML/live history/Repeater, proxy/CA configuration, automatic shell/scanner capture and PCAP ingestion, classic sandbox capture, and Console integration are follow-ups outside this increment.
+Standalone traffic CLI commands, `get_page` readability capture, Burp XML/live history/Repeater, proxy/CA configuration, automatic shell/scanner capture and PCAP ingestion, classic sandbox capture, and Console integration are follow-ups outside this increment.
 
 ## Validation
 

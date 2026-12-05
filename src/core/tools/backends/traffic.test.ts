@@ -180,7 +180,10 @@ describe("traffic tool boundaries", () => {
       expect((await localTraffic(ctx)!.search({})).rows).toHaveLength(1);
   });
 
-  it("retains the actual redirect destination and raw response before readability extraction", async () => {
+  it.each([
+    "http_request",
+    "readability",
+  ])("captures redirects only for http_request: %s", async (mode) => {
     const { ctx } = await fixture();
     const html =
       "<html><head><title>Proof</title></head><body>raw evidence</body></html>";
@@ -204,11 +207,18 @@ describe("traffic tool boundaries", () => {
     const origin = `http://127.0.0.1:${address.port}`;
     const result = await LocalBackends(ctx).http.request({
       url: `${origin}/old`,
-      extract: "readability",
+      followRedirects: true,
+      ...(mode === "readability" ? { extract: "readability" as const } : {}),
     });
     expect(result).toMatchObject({ success: true, url: `${origin}/new` });
     const store = localTraffic(ctx)!;
     const rows = (await store.search({})).rows;
+    if (mode === "readability") {
+      expect(result.body).toContain("raw evidence");
+      expect(result.traffic).toBeUndefined();
+      expect(rows).toEqual([]);
+      return;
+    }
     expect(rows.map(({ url, status }) => ({ url, status }))).toEqual([
       { url: `${origin}/old`, status: 302 },
       { url: `${origin}/new`, status: 200 },

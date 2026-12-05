@@ -729,18 +729,20 @@ async function fetchTargetWithRedirects(
     }
 
     await response.body?.cancel().catch(() => {});
-    const hopHeaders: Record<string, string> = {};
-    response.headers.forEach((value, name) => {
-      hopHeaders[name] = value;
-    });
-    const captured = await captureHttp(
-      ctx,
-      request,
-      { status: response.status, headers: hopHeaders, body: "" },
-      false,
-      redirectOf,
-    );
-    redirectOf = captured?.id;
+    if (request.extract !== "readability") {
+      const hopHeaders: Record<string, string> = {};
+      response.headers.forEach((value, name) => {
+        hopHeaders[name] = value;
+      });
+      const captured = await captureHttp(
+        ctx,
+        request,
+        { status: response.status, headers: hopHeaders, body: "" },
+        false,
+        redirectOf,
+      );
+      redirectOf = captured?.id;
+    }
     const next = redirectedHttpRequest(
       request,
       response.status,
@@ -1000,11 +1002,7 @@ async function fetchReadable(
     : controller.signal;
   try {
     const fetched = fetchToken
-      ? {
-          ...(await fetchBrokeredResearch(url, fetchToken, combinedSignal)),
-          request: undefined,
-          redirectOf: undefined,
-        }
+      ? await fetchBrokeredResearch(url, fetchToken, combinedSignal)
       : await fetchTargetWithRedirects(
           ctx,
           {
@@ -1020,34 +1018,11 @@ async function fetchReadable(
           authorize,
         );
     const { response, redirectChain } = fetched;
-    const read = await readHttpBodyCapped(
-      response,
-      5 * 1024 * 1024,
-      combinedSignal,
-    );
-    const responseHeaders: Record<string, string> = {};
-    response.headers.forEach((value, name) => {
-      responseHeaders[name] = value;
-    });
-    const traffic = fetched.request
-      ? await captureHttp(
-          ctx,
-          fetched.request,
-          {
-            status: response.status,
-            headers: responseHeaders,
-            body: read.text,
-          },
-          read.stopReason === "end",
-          fetched.redirectOf,
-        )
-      : undefined;
 
     if (!response.ok) {
       response.body?.cancel().catch(() => {});
       return {
         success: false,
-        ...(traffic ? { traffic } : {}),
         url: fetched.url,
         status: response.status,
         statusText: response.statusText,
@@ -1068,7 +1043,6 @@ async function fetchReadable(
       response.body?.cancel().catch(() => {});
       return {
         success: false,
-        ...(traffic ? { traffic } : {}),
         url: fetched.url,
         status: response.status,
         statusText: response.statusText,
@@ -1080,6 +1054,11 @@ async function fetchReadable(
       };
     }
 
+    const read = await readHttpBodyCapped(
+      response,
+      5 * 1024 * 1024,
+      combinedSignal,
+    );
     const producerStop =
       read.stopReason === "end"
         ? undefined
@@ -1106,7 +1085,6 @@ async function fetchReadable(
               : errMessage(read.cause);
       return {
         success: false,
-        ...(traffic ? { traffic } : {}),
         url: fetched.url,
         title,
         status: response.status,
@@ -1125,7 +1103,6 @@ async function fetchReadable(
       ...(previewTruncated
         ? { contentTruncated: true, stopReason: "content-limit" as const }
         : {}),
-      ...(traffic ? { traffic } : {}),
       url: fetched.url,
       title,
       status: response.status,
