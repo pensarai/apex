@@ -149,7 +149,7 @@ export type ToolContext = {
 
   /**
    * Skills registry for on-demand skill loading.
-   * When present, read_skill is available.
+   * Without one, read_skill serves only bundled skills.
    */
   skillsRegistry?: SkillsRegistry;
 

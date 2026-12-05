@@ -452,7 +452,7 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
 
   /**
    * Skills registry for on-demand skill loading.
-   * When provided, read_skill is available.
+   * Without one, read_skill serves only bundled skills.
    */
   skillsRegistry?: SkillsRegistry;
 

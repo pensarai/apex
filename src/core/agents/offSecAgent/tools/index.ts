@@ -497,12 +497,7 @@ const TOOL_REGISTRY = [
   { name: "web_search", factory: webSearch },
   { name: "get_page", factory: getPage },
 
-  // Skill tools (conditional — only when registry is provided)
-  {
-    name: "read_skill",
-    factory: readSkill,
-    available: (ctx) => Boolean(ctx.skillsRegistry),
-  },
+  { name: "read_skill", factory: readSkill },
 
   { name: ASK_USER_QUESTIONS_TOOL_NAME, factory: askUserQuestions },
 

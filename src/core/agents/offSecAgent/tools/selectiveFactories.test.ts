@@ -137,9 +137,9 @@ describe("createAllTools (full construction)", () => {
   it("constructs one tool per retained key — no discarded duplicates", () => {
     reset();
     const tools = createAllTools(makeCtx());
-    expect(Object.keys(tools)).toHaveLength(88);
+    expect(Object.keys(tools)).toHaveLength(89);
     // One construction per retained key — no discarded duplicates.
-    expect(counts.toolCtor).toBe(88);
+    expect(counts.toolCtor).toBe(89);
     expect(counts.browserGroupRouter).toBe(1);
     expect(counts.sharedBrowserFactories).toBe(1);
     expect(counts.emailGroup).toBe(0);
@@ -148,7 +148,7 @@ describe("createAllTools (full construction)", () => {
     expect(tools).toHaveProperty("stop_callback_listener");
   });
 
-  it("conditional context adds exactly the five conditional constructions", () => {
+  it("conditional context adds exactly four additional constructions", () => {
     reset();
     const tools = createAllTools(
       makeCtx({
@@ -263,7 +263,6 @@ describe("createToolsForNames selective construction", () => {
   it("unavailable conditional factories never construct even when named", () => {
     reset();
     const selected = createToolsForNames(makeCtx(), [
-      "read_skill",
       "checkpoint_state",
       "create_task",
       "update_task",
@@ -274,7 +273,7 @@ describe("createToolsForNames selective construction", () => {
     expect(counts.toolCtor).toBe(1);
   });
 
-  it("conditional members construct when their context is provided", () => {
+  it("provided registries and conditional members retain their factories", () => {
     reset();
     const selected = createToolsForNames(
       makeCtx({
@@ -373,17 +372,13 @@ type _ToolNameMatchesMapKeys = Assert<Equal<ToolName, keyof AllTools & string>>;
 type _ExecuteCommandInference = Assert<
   Equal<AllTools["execute_command"], ReturnType<typeof executeCommand>>
 >;
-type _ConditionalSkillRemainsOptional = Assert<
-  undefined extends AllTools["read_skill"] ? true : false
->;
 type _ReadSkillInference = Assert<
-  Equal<AllTools["read_skill"], ReturnType<typeof readSkill> | undefined>
+  Equal<AllTools["read_skill"], ReturnType<typeof readSkill>>
 >;
 void (null as unknown as {
   noUnknown: _NoUnknownTool;
   nameMatchesMapKeys: _ToolNameMatchesMapKeys;
   exec: _ExecuteCommandInference;
-  skillOptional: _ConditionalSkillRemainsOptional;
   skillInference: _ReadSkillInference;
 });
 

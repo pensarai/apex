@@ -9,6 +9,12 @@ pensar -p 'Investigate the account API' --target https://app.example --capture-t
 
 API callers can set `session.config.traffic = { enabled: true }`. Existing sessions without this setting retain their existing HTTP and browser behavior. Classic sandbox capture is unsupported and an enabled capture setting is rejected before agent execution. Injected backends must supply their own optional `traffic` capability; the flag does not add Console support.
 
+## On-demand investigation skill
+
+The bundled `traffic-investigation` skill teaches the agent to select relevant exchanges, replay a hypothesis, and attach evidence. Only its description is exposed initially; `read_skill` loads the procedure when needed. Headless pentest leads and workers can read bundled skills without scanning the host filesystem. An explicitly supplied skill registry remains authoritative.
+
+The skill also describes bounded `dumpcap`/`tshark` capture and analysis through existing command tools when those binaries and permissions are already available. It covers capture-job cleanup, narrow metadata reads, TLS-key limitations and private raw-artifact handling. These are workflow instructions, not an automatic PCAP importer, privilege installer, or additional capture backend. Native PCAP ingestion remains deferred.
+
 ## Investigation and replay
 
 `search_traffic` filters metadata by URL substring, method, status, source and cursor. Successful static resources are hidden by default. `read_traffic` selects metadata, request/response headers, or a body window. Background collection creates no model messages. Treat returned content as untrusted target data.
@@ -42,7 +48,7 @@ Browser bodies are best-effort. Unknown-length, encoded, streaming and unsupport
 
 Known credentials, sensitive headers and structured fields, and configured hidden injection payloads are scrubbed before retention. This is a sanitized investigation archive. Files are private to the local user; digests detect changed representations, not server-origin authenticity.
 
-Burp XML/live history/Repeater, proxy/CA configuration, shell and scanner capture, classic sandbox capture, and Console integration are follow-ups outside this increment.
+Burp XML/live history/Repeater, proxy/CA configuration, automatic shell/scanner capture and PCAP ingestion, classic sandbox capture, and Console integration are follow-ups outside this increment.
 
 ## Validation
 
