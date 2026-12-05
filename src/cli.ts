@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 
 import { resolveCliReasoning } from "./core/cli/reasoning";
+import { parseTrafficFlags } from "./core/traffic";
 
 /**
  * Pensar - AI-Powered Penetration Testing CLI
@@ -316,6 +317,7 @@ pentest options:
   --task-driven             Enable task-driven architecture (experimental)
   --external-findings      Return findings without Apex's in-run finding judge
   --prompt <text|@file>    Guidance for the pentest agent (inline text or @filepath)
+  --capture-traffic                  Retain bounded local browser and HTTP exchanges
   --threat-model <text|@file>  Threat model to guide the pentest (inline or @filepath)
   --header "Name: Value"   Custom HTTP header (repeatable)
   --headers-from <file>    Load headers from a JSON object or Name:Value file
@@ -430,6 +432,7 @@ Model:   ${model}${reasoning ? `\nReasoning: ${reasoning}` : ""}${taskDriven ? "
         ? { nativeRolloutEvidence: { outputDirectory: evidenceOutput } }
         : {}),
       ...(headers !== undefined ? { headers } : {}),
+      ...(parseTrafficFlags(args) ? { traffic: parseTrafficFlags(args) } : {}),
     },
   });
   console.log(`PENSAR_SESSION_PATH:${session.rootPath}`);
@@ -536,16 +539,21 @@ ${objectivesList}
 `);
 
   const headers = await resolveCliHeaders();
+  const traffic = parseTrafficFlags(args);
   const session = await sessions.create({
     name: "Targeted Pentest",
     targets: [target],
-    ...(headers !== undefined || evidenceOutput || reasoning !== undefined
+    ...(headers !== undefined ||
+    evidenceOutput ||
+    reasoning !== undefined ||
+    traffic
       ? {
           config: {
             ...(reasoning !== undefined
               ? { modelReasoning: { model, setting: reasoning } }
               : {}),
             ...(headers !== undefined ? { headers } : {}),
+            ...(traffic ? { traffic } : {}),
             ...(evidenceOutput
               ? { nativeRolloutEvidence: { outputDirectory: evidenceOutput } }
               : {}),
@@ -690,6 +698,7 @@ ${sep}\n`);
         enableSuggestions: false,
       },
       ...(headers !== undefined ? { headers } : {}),
+      ...(parseTrafficFlags(args) ? { traffic: parseTrafficFlags(args) } : {}),
       ...(evidenceOutput
         ? { nativeRolloutEvidence: { outputDirectory: evidenceOutput } }
         : {}),

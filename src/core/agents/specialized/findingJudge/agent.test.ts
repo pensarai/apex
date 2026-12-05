@@ -67,6 +67,36 @@ describe("findingJudgeDefinition — golden prompt/toolset", () => {
     );
   });
 
+  it("exposes traffic tools and guidance only with a local or injected capability", () => {
+    const opts = makeOpts();
+    opts.session.config = { traffic: { enabled: true } };
+    expect(findingJudgeDefinition.activeTools(opts, undefined)).toEqual(
+      expect.arrayContaining([
+        "search_traffic",
+        "read_traffic",
+        "http_request",
+      ]),
+    );
+    expect(findingJudgeDefinition.system?.(opts, undefined)).toContain(
+      "Traffic tools are available",
+    );
+    opts.backends = {} as NonNullable<FindingJudgeAgentInput["backends"]>;
+    expect(findingJudgeDefinition.activeTools(opts, undefined)).not.toContain(
+      "read_traffic",
+    );
+    expect(findingJudgeDefinition.system?.(opts, undefined)).not.toContain(
+      "Traffic tools are available",
+    );
+    opts.backends.traffic = {
+      search: vi.fn(),
+      read: vi.fn(),
+      resolveRequest: vi.fn(),
+    };
+    expect(findingJudgeDefinition.activeTools(opts, undefined)).toContain(
+      "read_traffic",
+    );
+  });
+
   it("resolves target from the finding when set", () => {
     const opts = makeOpts();
     opts.finding.target = "https://example.com/reported-endpoint";
@@ -85,6 +115,30 @@ describe("findingJudgeDefinition — golden prompt/toolset", () => {
 });
 
 describe("FindingJudgeAgent hook forwarding", () => {
+  it("preserves durable host hooks and passes only an owner grant for capture access", () => {
+    constructorCalls.length = 0;
+    const opts = makeOpts();
+    opts.finding.trafficOwner = "submitting-worker";
+    opts.backends = {
+      traffic: { search: vi.fn(), read: vi.fn(), resolveRequest: vi.fn() },
+    } as unknown as FindingJudgeAgentInput["backends"];
+    opts.languageModelMiddleware = { specificationVersion: "v3" };
+    opts.toolExecutionContext = { run: async (_call, execute) => execute() };
+    opts.streamIdFactory = vi.fn();
+    new FindingJudgeAgent(opts);
+    const forwarded = constructorCalls[0]!;
+    expect(forwarded.trafficReadOwner).toBe("submitting-worker");
+    expect(forwarded.backends).toBe(opts.backends);
+    expect(forwarded.languageModelMiddleware).toBe(
+      opts.languageModelMiddleware,
+    );
+    expect(forwarded.toolExecutionContext).toBe(opts.toolExecutionContext);
+    expect(forwarded.streamIdFactory).toBe(opts.streamIdFactory);
+    expect(forwarded.activeTools).toEqual(
+      expect.arrayContaining(["search_traffic", "read_traffic"]),
+    );
+  });
+
   it("forwards extraTools, subagentSpawner, smsInbox and emailAdapterFor — the hooks the pre-A7 constructor dropped", () => {
     constructorCalls.length = 0;
 

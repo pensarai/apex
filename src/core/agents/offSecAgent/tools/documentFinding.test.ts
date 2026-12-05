@@ -16,18 +16,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CredentialManager } from "../../../credentials";
 import { AgentEventBus, type AgentEventMap } from "../../../eventBus";
 import { setLogSink } from "../../../logger/structured";
+import { collectSessionEvidence } from "../../../runtime/runEvidence";
 import { LocalBackends } from "../../../tools/backends/local";
 import * as artifactBackends from "../../../tools/backends/resolve";
+import { localTraffic } from "../../../tools/backends/traffic";
 import type { ToolBackends } from "../../../tools/backends/types";
 import { scoreFindingWithCVSS } from "../../specialized/cvssScorer";
 import {
   type FindingJudgeResult,
   judgeFinding,
 } from "../../specialized/findingJudge";
+import { targetedPentestWorker } from "../../specialized/pentest/agent";
 import { inProcessSubagentSpawner } from "../subagentSpawner";
 import { BackgroundJobs } from "./backgroundJobs";
 import {
   documentVulnerability,
+  documentVulnerabilityInputSchema,
   validatePocPortability,
 } from "./documentFinding";
 import { executeCommand } from "./executeCommand";
@@ -189,6 +193,99 @@ describe("documentVulnerability judge handling", () => {
     );
     expect(tool.description).toContain(
       "do not leave the chain only in the description or evidence",
+    );
+  });
+
+  it.each([
+    true,
+    false,
+  ])("keeps capture files out of findings and exports when judge acceptance is %s", async (accepted) => {
+    mockedJudgeFinding.mockResolvedValue({
+      ...makeAcceptedJudgeResult(),
+      valid: accepted,
+    });
+    const ctx = makeToolContext(rootPath);
+    ctx.session.config = { traffic: { enabled: true } };
+    ctx.subagentId = "submitting-worker";
+    const store = localTraffic(ctx);
+    if (!store) throw new Error("Missing traffic store");
+    const captured = await store.capture({
+      source: "http",
+      url: "https://example.com/admin",
+      method: "GET",
+      requestBody: "",
+      responseHeaders: [{ name: "Content-Type", value: "application/json" }],
+      responseBody: '"retained-only-response"',
+      status: 200,
+    });
+    if (!captured.id) throw new Error("Missing traffic reference");
+    const result = (await documentVulnerability(ctx).execute?.(
+      documentVulnerabilityInputSchema.parse({
+        ...makeDocumentInput(),
+        trafficRefs: [{ id: captured.id, role: "proof" }],
+        trafficOwner: "sibling-worker",
+      }),
+      { toolCallId: "traffic-proof", messages: [] },
+    )) as DocumentToolResult & {
+      finding: { evidenceFiles: Array<{ path: string; type: string }> };
+    };
+    expect(result.success).toBe(accepted);
+    const [judgeInput, judgeContext] = mockedJudgeFinding.mock.calls[0];
+    expect(judgeInput.trafficOwner).toBe("submitting-worker");
+    const judgeStore = localTraffic({
+      ...ctx,
+      subagentId: judgeContext.subagentId,
+      trafficReadOwner: judgeInput.trafficOwner,
+    });
+    expect((await judgeStore!.search({})).rows).toHaveLength(1);
+    expect(
+      (await judgeStore!.read({ id: captured.id, section: "responseBody" }))
+        .content,
+    ).toContain("retained-only-response");
+    const resolve = targetedPentestWorker.resolveResult!;
+    const loaded = await resolve(
+      { session: ctx.session } as Parameters<typeof resolve>[0],
+      { effectiveRole: "orchestrator", reportedError: null },
+      { response: Promise.resolve({ messages: [] }) } as unknown as Parameters<
+        typeof resolve
+      >[2],
+      undefined,
+    );
+    expect(loaded.findings).toHaveLength(accepted ? 1 : 0);
+    expect(
+      readdirSync(ctx.session.findingsPath).filter((name) =>
+        name.endsWith(".json"),
+      ),
+    ).toHaveLength(accepted ? 1 : 0);
+    expect(existsSync(join(ctx.session.findingsPath, "traffic"))).toBe(false);
+    const exported = JSON.stringify({
+      result,
+      findings: loaded.findings,
+      judge: mockedJudgeFinding.mock.calls[0][0],
+    });
+    expect(exported).not.toContain(captured.id);
+    expect(exported).not.toContain("retained-only-response");
+    const evidence = await collectSessionEvidence(ctx.session);
+    expect(
+      evidence.every(
+        (ref) =>
+          !ref.path.startsWith("traffic/") &&
+          !ref.path.startsWith("findings/traffic/"),
+      ),
+    ).toBe(true);
+    for (const ref of evidence) {
+      const content = readFileSync(join(rootPath, ref.path), "utf8");
+      expect(content).not.toContain(captured.id);
+      expect(content).not.toContain("retained-only-response");
+    }
+    expect(
+      (await store.read({ id: captured.id, section: "responseBody" })).content,
+    ).toContain("retained-only-response");
+    expect(documentVulnerabilityInputSchema.shape).not.toHaveProperty(
+      "trafficRefs",
+    );
+    expect(documentVulnerabilityInputSchema.shape).not.toHaveProperty(
+      "trafficOwner",
     );
   });
 

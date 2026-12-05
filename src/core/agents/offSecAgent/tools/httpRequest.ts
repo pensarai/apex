@@ -11,7 +11,7 @@ import {
   resolvePromptInjectionRefs,
 } from "../../../prompt-injections";
 import { resolveBackends } from "../../../tools/backends/resolve";
-import type { HttpResponse } from "../../../tools/backends/types";
+import type { HttpMethod, HttpResponse } from "../../../tools/backends/types";
 import { agentLogsDir } from "./agentScratch";
 import { assertHttpActionAllowed } from "./destructiveGuard";
 import {
@@ -19,6 +19,7 @@ import {
   resolverSessionFromCtx,
   ScopeViolationError,
 } from "./scopeGuard";
+import { trafficAvailable } from "./traffic";
 import type { ToolContext } from "./types";
 
 const MAX_INLINE_BODY = 5_000;
@@ -285,16 +286,35 @@ COMMON TESTING PATTERNS:
 - Check for API endpoints (/api/, /v1/, /graphql)
 - Look for admin panels (/admin, /administrator, /wp-admin)
 - Test for backup files (.bak, .old, ~, .swp)`,
-    inputSchema: httpRequestInputSchema,
+    inputSchema: httpRequestInputSchema.extend({
+      url: trafficAvailable(ctx)
+        ? z.string().optional()
+        : httpRequestInputSchema.shape.url,
+      method: trafficAvailable(ctx)
+        ? z
+            .enum(["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"])
+            .optional()
+        : httpRequestInputSchema.shape.method,
+      requestRef: z
+        .string()
+        .uuid()
+        .optional()
+        .describe(
+          "Replay a retained request; overrides still pass current scope and action guards",
+        ),
+    }),
     execute: async ({
-      url,
-      method,
+      url: inputUrl,
+      method: inputMethod,
+      requestRef,
       headers: rawHeaders,
       body,
       followRedirects,
       timeoutMs,
       timeout,
     }): Promise<HttpResponse> => {
+      let url = inputUrl ?? "";
+      let method = inputMethod ?? "GET";
       let headers = parseHeaders(rawHeaders);
 
       // Pre-dispatch failures: nothing was requested, so nothing was captured.
@@ -318,6 +338,68 @@ COMMON TESTING PATTERNS:
           capturedBytesBasis: "raw",
         },
       });
+
+      if (requestRef) {
+        const traffic = resolveBackends(ctx).traffic;
+        if (!traffic) return notSent("Traffic replay is unavailable");
+        try {
+          const replay = await traffic.resolveRequest(requestRef, {
+            url: inputUrl,
+            body:
+              body === undefined
+                ? undefined
+                : typeof body === "string"
+                  ? body
+                  : JSON.stringify(body),
+            headers: resolveEffectiveHeaders(
+              resolverSessionFromCtx(ctx),
+              inputUrl ?? "",
+              headers,
+            ),
+          });
+          if (
+            ![
+              "GET",
+              "POST",
+              "PUT",
+              "DELETE",
+              "PATCH",
+              "OPTIONS",
+              "HEAD",
+            ].includes(replay.method)
+          )
+            return notSent("Captured HTTP method is unsupported");
+          url = replay.url;
+          method = inputMethod ?? (replay.method as HttpMethod);
+          headers = replay.headers;
+          const currentHeaders = resolveEffectiveHeaders(
+            resolverSessionFromCtx(ctx),
+            url,
+            headers,
+          );
+          for (const name of replay.requiredHeaders ?? []) {
+            if (
+              !Object.entries(currentHeaders).some(
+                ([key, value]) =>
+                  key.toLowerCase() === name.toLowerCase() &&
+                  value &&
+                  !value.includes("[REDACTED]"),
+              )
+            )
+              return notSent(
+                `Supply a current value for redacted header ${name}`,
+              );
+          }
+          if (body === undefined) body = replay.body;
+        } catch (error) {
+          return notSent(
+            error instanceof Error
+              ? error.message
+              : "Traffic replay unavailable",
+          );
+        }
+      }
+      if (!url) return notSent("Supply url or requestRef");
 
       // Pre-dispatch alias resolution: conflicts fail before anything is
       // requested, and the default applies only after the aliases resolve.
@@ -398,7 +480,14 @@ COMMON TESTING PATTERNS:
 
       {
         const response = await resolveBackends(ctx).http.request(
-          { url, method, headers, body: resolvedBody, followRedirects },
+          {
+            url,
+            method,
+            headers,
+            body: resolvedBody,
+            followRedirects,
+            ...(requestRef ? { replayOf: requestRef } : {}),
+          },
           { timeoutMs: effectiveTimeoutMs, abortSignal: ctx.abortSignal },
         );
         return formatHttpResponse(response, ctx, library);
@@ -412,6 +501,22 @@ function formatHttpResponse<T extends HttpResponse>(
   ctx: ToolContext,
   library: PromptInjectionLibrary,
 ): T {
+  if (response.traffic?.id && ctx.activeToolNames?.includes("read_traffic")) {
+    return {
+      ...response,
+      url: "",
+      statusText: "",
+      redirectChain: undefined,
+      headers: {},
+      body: "",
+      ...(response.error
+        ? {
+            error:
+              "HTTP request or capture incomplete; inspect the traffic reference",
+          }
+        : {}),
+    };
+  }
   const body = redactPromptInjectionPayloads(response.body, library);
   const capture = response.capture;
   const incompleteNote =

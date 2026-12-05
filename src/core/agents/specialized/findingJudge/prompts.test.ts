@@ -5,6 +5,16 @@ import {
 } from "./prompts";
 
 describe("finding judge out-of-band rule", () => {
+  it("lets the judge inspect and replay captures without copying them into its verdict", () => {
+    const prompt = findingJudgeSystemPrompt([], true);
+    expect(prompt).toContain("search_traffic");
+    expect(prompt).toContain("read_traffic");
+    expect(prompt).toContain("http_request({ requestRef");
+    expect(prompt).toContain(
+      "do not return captured headers, bodies, capture IDs/paths",
+    );
+    expect(prompt).toContain("Missing captures are a verification limitation");
+  });
   it("accepts blind claims only on a cited callback hit, at capped confidence, when the host supplies callback domains", () => {
     const prompt = findingJudgeSystemPrompt(["probe.cb.example.net"]);
     expect(prompt).toContain(
