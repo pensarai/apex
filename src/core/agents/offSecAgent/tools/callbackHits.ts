@@ -124,7 +124,7 @@ Pass the unique path or query marker you embedded in a payload to see only that 
         0,
       );
       const summaryParts = [
-        `${matching.length} callback${matching.length === 1 ? "" : "s"} ${label}.`,
+        `${matching.length} ${unstoredPaths.length > 0 ? "stored " : ""}callback${matching.length === 1 ? "" : "s"} ${label}.`,
         ...(unstored > 0
           ? [
               `${unstored} more were received past the storage cap and are not readable.`,

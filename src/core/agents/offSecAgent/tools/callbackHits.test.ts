@@ -257,6 +257,9 @@ describe("read_callback_hits", () => {
     expect(result.data?.unstoredPaths).toEqual([
       "/late-marker: 2 more hits on this path, last at 2026-11-05T13:00:00.000Z from an unknown IP",
     ]);
+    expect(result.summary).toMatch(
+      /^0 stored callbacks matching "late-marker"\. .*2 of them on 1 matching path were counted/,
+    );
   });
 
   it("reports exhausted storage, never no callback, when a marker matches nothing past the path limit", async () => {
