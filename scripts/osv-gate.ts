@@ -1,21 +1,23 @@
 #!/usr/bin/env bun
 /**
  * Fails a PR that introduces a dependency with a critical or high advisory, or
- * any malware advisory, in a gated lockfile (`GATED_LOCKFILES`), or whose
+ * any malware advisory, in any gated lockfile (`GATED_LOCKFILES`), or whose
  * lockfile holds a registry package osv-scanner did not read.
  *
- * Each lockfile in the head checkout and the base ref's copy are scanned
- * offline in one `osv-scanner` run, so all match one advisory database snapshot
- * under the same exceptions. An advisory is introduced when its id appears on a
- * package in the head scan but not on that package in the base scan, so moving
- * to a less vulnerable version passes, and an advisory published against an
- * unchanged package is reported without blocking the PR that happened to run.
+ * Every gated lockfile, from the head checkout and the base ref's copy, is
+ * scanned offline in one `osv-scanner` run, so all of them match one advisory
+ * database snapshot under the same exceptions. An advisory is introduced when
+ * its id appears on a package in the head scan but not on that package in the
+ * base scan, so moving to a less vulnerable version passes, and an advisory
+ * published against an unchanged package is reported without blocking the PR
+ * that happened to run. A lockfile the PR adds has no base, so all of its
+ * advisories are introduced.
  *
- * The gate also reads each lockfile itself and fails when a registry package in
- * the head copy is missing from osv-scanner's result: a package the scanner
- * never read is never matched against an advisory. A package hidden by a
- * `[[PackageOverrides]]` entry with `ignore = true` is excepted. A shortfall in
- * the base copy is a warning only.
+ * The gate also reads each lockfile itself and fails when a registry package
+ * in the head copy is missing from osv-scanner's result, since a package the
+ * scanner never read is never matched against an advisory. A package hidden by
+ * a `[[PackageOverrides]]` entry with `ignore = true` is excepted. A shortfall
+ * in the base copy is a warning only.
  *
  * Severity is the OSV CVSS score: 9.0 and up is critical, 7.0 and up is high.
  * An introduced advisory with no score is a warning. Existing advisories and
@@ -24,12 +26,18 @@
  *
  * Exceptions are `[[IgnoredVulns]]` entries in `osv-scanner.toml`, each with a
  * `reason`. Run `bun run check:osv-gate [--base <ref>]`; the base defaults to
- * the remote default branch (`origin/HEAD`).
+ * the remote default branch (`origin/HEAD`). `--check-config` (`bun run
+ * check:osv-config`, part of `bun run lint`) checks only the exception format.
+ * `--full [--out <file>] [--json] [--redact]` reports every unaccepted
+ * critical, high or malware advisory in every gated lockfile, for the daily and
+ * deploy scans (.github/workflows/security-scan.yml). `--json` prints the
+ * report as JSON instead of the summary, for automation running it locally.
+ * `--redact`, for a public repo's Actions output, prints only counts; on a PR
+ * it still names the advisories the PR introduces.
  */
 import { spawnSync } from "node:child_process";
 import {
   appendFileSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -37,7 +45,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 export type Severity = "critical" | "high" | "medium" | "low" | "unscored";
 
@@ -73,7 +81,37 @@ export interface Finding {
   score: number | null;
   malware: boolean;
   fixAvailable: boolean;
+  /** The lowest fixed version above the locked one, or null. */
+  fixedIn: string | null;
   summary: string;
+}
+
+const VERSION = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$/;
+
+/** Orders `x.y.z[-pre]` versions; null when either is not one. */
+export function compareVersions(a: string, b: string): number | null {
+  const x = VERSION.exec(a);
+  const y = VERSION.exec(b);
+  if (!x || !y) return null;
+  for (let i = 1; i <= 3; i++) {
+    const d = Number(x[i]) - Number(y[i]);
+    if (d) return Math.sign(d);
+  }
+  // A prerelease sorts before its release; two prereleases compare as text.
+  if (x[4] === y[4]) return 0;
+  if (!x[4]) return 1;
+  if (!y[4]) return -1;
+  return x[4] < y[4] ? -1 : 1;
+}
+
+/**
+ * The lowest fixed version above `version`: an advisory lists one fix per
+ * release line (7.3.7, 6.4.4), and the nearest one is the smallest upgrade.
+ */
+export function nearestFix(version: string, fixed: string[]): string | null {
+  const above = fixed.filter((f) => (compareVersions(f, version) ?? 0) > 0);
+  above.sort((a, b) => compareVersions(a, b) ?? 0);
+  return above[0] ?? null;
 }
 
 export interface GateResult {
@@ -82,54 +120,6 @@ export interface GateResult {
   introduced: Finding[];
   existing: Finding[];
   addedPackages: string[];
-}
-
-/** Lockfiles the gate blocks on, relative to the repository root. */
-export const GATED_LOCKFILES = [
-  "bun.lock",
-  // Installed with `npm ci` into the offsec Camoufox sandbox images.
-  "scripts/offsec-sandbox/package-lock.json",
-];
-
-export interface LockfilePair {
-  /** Path relative to the repo root, used in the summary and annotations. */
-  path: string;
-  /** The merge base's copy; absent when the PR adds the lockfile. */
-  base?: string;
-  head: string;
-}
-
-export interface LockfileResult {
-  path: string;
-  result: GateResult;
-}
-
-export interface ScannedLockfile extends LockfileResult {
-  files: LockfilePair;
-  base: OsvScan;
-  head: OsvScan;
-  /** Packages the run's exceptions left out (`ignoredPackagesFrom`). */
-  ignored: Set<string>;
-}
-
-/** What osv-scanner read of each copy; `base` is null for a lockfile the PR adds. */
-export interface LockfileCoverage {
-  head: Coverage;
-  base: Coverage | null;
-}
-
-export interface Coverage {
-  /** Registry packages the lockfile holds. */
-  total: number;
-  /** Workspace, link, file, Git and tarball entries, which are not checked. */
-  other: number;
-  missing: string[];
-  /** Left out on purpose by a `[[PackageOverrides]]` ignore. */
-  hidden: string[];
-}
-
-export interface GatedLockfile extends LockfileResult {
-  coverage: LockfileCoverage;
 }
 
 export function severityOf(maxSeverity: string | undefined): {
@@ -158,6 +148,18 @@ export function findingsFromScan(scan: OsvScan): Finding[] {
         throw new Error(`osv-scanner group without an id on ${p.package.name}`);
       const vuln = vulns.get(id);
       const ids = [...group.ids, ...(group.aliases ?? [])];
+      // An advisory can cover several packages, and every record in the group is
+      // the same advisory: any record may list the fix, for this package only.
+      const fixEvents = group.ids
+        .flatMap((gid) => vulns.get(gid)?.affected ?? [])
+        .filter(
+          (a) =>
+            a.package?.name === p.package.name &&
+            (!a.package.ecosystem ||
+              a.package.ecosystem === p.package.ecosystem),
+        )
+        .flatMap((a) => (a.ranges ?? []).flatMap((r) => r.events ?? []))
+        .filter((e) => "fixed" in e);
       findings.push({
         id,
         aliases: ids,
@@ -165,22 +167,11 @@ export function findingsFromScan(scan: OsvScan): Finding[] {
         version: p.package.version,
         ...severityOf(group.max_severity),
         malware: ids.some((i) => i.startsWith("MAL-")),
-        // An advisory can cover several packages; only this package's entries say whether it has a fix.
-        // Every record in the group is the same advisory; any of them may list
-        // the fix, but only for this package's entries.
-        fixAvailable: group.ids
-          .flatMap((gid) => vulns.get(gid)?.affected ?? [])
-          .filter(
-            (a) =>
-              a.package?.name === p.package.name &&
-              (!a.package.ecosystem ||
-                a.package.ecosystem === p.package.ecosystem),
-          )
-          .some((a) =>
-            (a.ranges ?? []).some((r) =>
-              (r.events ?? []).some((e) => "fixed" in e),
-            ),
-          ),
+        fixAvailable: fixEvents.length > 0,
+        fixedIn: nearestFix(
+          p.package.version,
+          fixEvents.map((e) => e.fixed ?? ""),
+        ),
         summary: vuln?.summary ?? "",
       });
     }
@@ -371,6 +362,94 @@ export function invalidExceptions(config: OsvConfig): string[] {
   return [...ignored, ...overrides];
 }
 
+// The categories and date rules of .grype.yaml (scripts/check-grype-config.ts),
+// so one exception format serves both scans. Keep the two in step.
+export const EXCEPTION_CATEGORIES = [
+  "offensive-tool",
+  "build-tool",
+  "false-positive",
+  "no-upstream-fix",
+  "release-age-wait",
+] as const;
+const WHOLE_PACKAGE_CATEGORIES = new Set(["offensive-tool", "build-tool"]);
+const CATEGORY_REASON = new RegExp(`^(${EXCEPTION_CATEGORIES.join("|")}): \\S`);
+const FIXED_IN = /\bfixed in \S+ (?:\d+:)?v?\d+(?:\.\d+)+/i;
+const ARRIVES_WITH = /\barrives with \S/i;
+const CLEARS_ON = /\bclears the wait on (\d{4}-\d{2}-\d{2})\b/i;
+
+const isDate = (value: string) => {
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value);
+};
+
+function reasonProblems(
+  at: string,
+  reason: unknown,
+  wholePackage: boolean,
+  today: string,
+): string[] {
+  if (typeof reason !== "string" || !CATEGORY_REASON.test(reason))
+    return [
+      `${at}: the reason must start with one of ${EXCEPTION_CATEGORIES.map((c) => `\`${c}:\``).join(", ")} and say why`,
+    ];
+  const category = reason.slice(0, reason.indexOf(":"));
+  const problems: string[] = [];
+  if (wholePackage && !WHOLE_PACKAGE_CATEGORIES.has(category))
+    problems.push(
+      `${at} hides every advisory on a package, which only \`offensive-tool\` and \`build-tool\` may do; accept each advisory in an [[IgnoredVulns]] entry`,
+    );
+  if (
+    category === "no-upstream-fix" &&
+    !(FIXED_IN.test(reason) && ARRIVES_WITH.test(reason))
+  )
+    problems.push(
+      `${at}: the reason must name the fixed version ("fixed in <package> <version>") and the release that brings it ("arrives with <release>")`,
+    );
+  if (category === "release-age-wait") {
+    const clears = CLEARS_ON.exec(reason)?.[1];
+    if (!FIXED_IN.test(reason) || !clears || !isDate(clears))
+      problems.push(
+        `${at}: the reason must name the fixed version ("fixed in <package> <version>") and the date it clears the release-age wait ("clears the wait on YYYY-MM-DD")`,
+      );
+    else if (clears < today)
+      problems.push(
+        `${at} waited for a release that cleared the wait on ${clears}; land the upgrade and remove the entry`,
+      );
+  }
+  return problems;
+}
+
+/**
+ * The exception format `bun run lint` enforces (`--check-config`): every way
+ * the file hides a finding has a reason that starts with its category, and a
+ * `release-age-wait` entry fails after its date. `today` is a UTC
+ * `YYYY-MM-DD`. Rules: docs/agents/dependencies.md.
+ */
+export function exceptionFormatProblems(
+  config: OsvConfig,
+  today = new Date().toISOString().slice(0, 10),
+): string[] {
+  const ignored = config.IgnoredVulns.flatMap((e, i) =>
+    reasonProblems(
+      typeof e.id === "string" && e.id ? e.id : `[[IgnoredVulns]] ${i + 1}`,
+      e.reason,
+      false,
+      today,
+    ),
+  );
+  const overrides = config.PackageOverrides.flatMap((o, i) =>
+    overrideHides(o)
+      ? reasonProblems(
+          `[[PackageOverrides]] ${typeof o.name === "string" ? o.name : i + 1}`,
+          o.reason,
+          true,
+          today,
+        )
+      : [],
+  );
+  return [...invalidExceptions(config), ...ignored, ...overrides];
+}
+
 const SEVERITY_ORDER: Severity[] = [
   "critical",
   "high",
@@ -378,6 +457,11 @@ const SEVERITY_ORDER: Severity[] = [
   "medium",
   "low",
 ];
+
+/** Registry and advisory text is external: keep it inside one table cell. */
+function tableCell(text: string): string {
+  return text.replace(/\s*[\r\n]+\s*/g, " ").replace(/\|/g, "\\|");
+}
 
 function findingRows(findings: Finding[]): string[] {
   return [...findings]
@@ -387,7 +471,7 @@ function findingRows(findings: Finding[]): string[] {
     )
     .map(
       (f) =>
-        `| ${f.malware ? "malware" : f.severity}${f.score === null ? "" : ` (${f.score})`} | \`${f.pkg}@${f.version}\` | ${f.id} | ${f.fixAvailable ? "yes" : "no"} | ${f.summary.replace(/\|/g, "\\|")} |`,
+        `| ${f.malware ? "malware" : f.severity}${f.score === null ? "" : ` (${f.score})`} | \`${f.pkg}@${f.version}\` | ${f.id} | ${f.fixAvailable ? "yes" : "no"} | ${tableCell(f.summary)} |`,
     );
 }
 
@@ -397,15 +481,11 @@ function counts(findings: Finding[]): string {
     const key = f.malware ? "malware" : f.severity;
     by.set(key, (by.get(key) ?? new Set()).add(`${f.pkg}\0${f.id}`));
   }
-  const parts = ["malware", ...SEVERITY_ORDER].flatMap((s) => {
-    const seen = by.get(s);
-    return seen ? [`${seen.size} ${s}`] : [];
-  });
+  const parts = ["malware", ...SEVERITY_ORDER]
+    .filter((s) => by.has(s))
+    .map((s) => `${by.get(s)!.size} ${s}`);
   return parts.length ? parts.join(", ") : "none";
 }
-
-const HEADER =
-  "| Severity | Package | Advisory | Fix | Summary |\n| --- | --- | --- | --- | --- |";
 
 const MAX_LISTED = 20;
 
@@ -416,21 +496,25 @@ function packageList(packages: string[]): string {
   return listed.join(", ");
 }
 
-function coverageLines(
-  { head, base }: LockfileCoverage,
-  path: string,
-): string[] {
+/** What osv-scanner read of each copy of a lockfile; `base` is null for a lockfile the PR adds. */
+export interface LockfileCoverage {
+  head: Coverage;
+  base: Coverage | null;
+}
+
+function coverageLines(coverage: LockfileCoverage, lockfile: string): string[] {
+  const { head, base } = coverage;
   const lines: string[] = [];
   if (head.missing.length) {
     lines.push(
-      `**Blocked:** osv-scanner did not read ${head.missing.length} of the ${head.total} registry packages locked in \`${path}\`, so they were never checked for advisories: ${packageList(head.missing)}. Check that the lockfile is one the package manager wrote, and the osv-scanner version.`,
+      `**Blocked:** osv-scanner did not read ${head.missing.length} of the ${head.total} registry packages locked in \`${lockfile}\`, so they were never checked for advisories: ${packageList(head.missing)}. Check that the lockfile is one the package manager wrote, and the osv-scanner version.`,
     );
   } else {
     const hidden = head.hidden.length
       ? `, apart from ${head.hidden.length} that \`[[PackageOverrides]]\` entries hide with \`ignore = true\``
       : "";
     lines.push(
-      `osv-scanner read all ${head.total} registry packages locked in \`${path}\`${hidden}.`,
+      `osv-scanner read all ${head.total} registry packages locked in \`${lockfile}\`${hidden}.`,
     );
   }
   if (head.other)
@@ -439,56 +523,74 @@ function coverageLines(
     );
   if (base === null)
     lines.push(
-      `\`${path}\` is new in this PR, so every advisory in it counts as introduced.`,
+      `\`${lockfile}\` is new in this PR, so every advisory in it counts as introduced.`,
     );
   else if (base.missing.length)
     lines.push(
-      `**Warning:** osv-scanner did not read ${base.missing.length} of the ${base.total} registry packages in the merge base's \`${path}\`: ${packageList(base.missing)}. Advisories already on them may show as introduced by this PR.`,
+      `**Warning:** osv-scanner did not read ${base.missing.length} of the ${base.total} registry packages in the merge base's \`${lockfile}\`: ${packageList(base.missing)}. Advisories already on them may show as introduced by this PR.`,
     );
   return [lines.join(" "), ""];
 }
 
-function lockfileSection(
-  { path, result, coverage }: GatedLockfile,
+export const REDACTED_EXISTING =
+  "This repository's Actions output is public, so advisories already on the trunk are counted, not named. Run `bun run check:osv-gate` (docs/agents/dependencies.md) to see them.";
+
+/**
+ * `redact`, for a public repo's PR gate, still names what the PR introduces,
+ * which its author needs, and only counts what is already on the trunk.
+ */
+export function renderSummary(
+  result: GateResult,
   licenses: Map<string, string>,
-): string[] {
-  const lines = [`### \`${path}\``, "", ...coverageLines(coverage, path)];
+  lockfile: string,
+  coverage: LockfileCoverage,
+  { redact = false }: { redact?: boolean } = {},
+): string {
+  const header =
+    "| Severity | Package | Advisory | Fix | Summary |\n| --- | --- | --- | --- | --- |";
+  const lines = [
+    `## Vulnerable dependencies in \`${lockfile}\``,
+    "",
+    ...coverageLines(coverage, lockfile),
+  ];
   if (result.blocking.length) {
     lines.push(
-      `**Blocked:** this PR introduces ${result.blocking.length} critical, high or malware advisories in \`${path}\`. Upgrade or remove the package, or add an \`[[IgnoredVulns]]\` entry with a \`reason\` to \`osv-scanner.toml\`.`,
+      `**Blocked:** this PR introduces ${result.blocking.length} critical, high or malware advisories in \`${lockfile}\`. Upgrade or remove the package, or add an \`[[IgnoredVulns]]\` entry with a \`reason\` to \`osv-scanner.toml\`.`,
       "",
-      HEADER,
+      header,
       ...findingRows(result.blocking),
       "",
     );
   } else {
     lines.push(
-      `No critical, high or malware advisories introduced in \`${path}\`.`,
+      `No critical, high or malware advisories introduced in \`${lockfile}\`.`,
       "",
     );
   }
   const other = result.introduced.filter((f) => !result.blocking.includes(f));
   if (other.length) {
     lines.push(
-      "#### Other introduced advisories",
+      "### Other introduced advisories",
       "",
-      HEADER,
+      header,
       ...findingRows(other),
       "",
     );
   }
   lines.push(
-    "#### Already in the lockfile",
+    "### Already in the lockfile",
     "",
     `Not blocking: ${counts(result.existing)}.`,
     "",
   );
   const existingSevere = result.existing.filter(isBlocking);
-  if (existingSevere.length) {
+  if (existingSevere.length && redact) {
+    lines.push(REDACTED_EXISTING, "");
+  } else if (existingSevere.length) {
     lines.push(
       "<details><summary>Critical and high</summary>",
       "",
-      HEADER,
+      header,
       ...findingRows(existingSevere),
       "",
       "</details>",
@@ -497,25 +599,17 @@ function lockfileSection(
   }
   if (result.addedPackages.length) {
     lines.push(
-      `#### Added packages (${result.addedPackages.length})`,
+      `### Added packages (${result.addedPackages.length})`,
       "",
       "| Package | License |",
       "| --- | --- |",
       ...result.addedPackages.map(
-        (p) => `| \`${p}\` | ${licenses.get(p) ?? "not looked up"} |`,
+        (p) =>
+          `| \`${p}\` | ${tableCell(licenses.get(p) ?? "not looked up")} |`,
       ),
       "",
     );
   }
-  return lines;
-}
-
-export function renderSummary(
-  results: GatedLockfile[],
-  licenses: Map<string, string>,
-): string {
-  const lines = ["## Vulnerable dependencies", ""];
-  for (const r of results) lines.push(...lockfileSection(r, licenses));
   return lines.join("\n");
 }
 
@@ -559,10 +653,12 @@ export async function lookupLicenses(
   return licenses;
 }
 
-/** Whether `path` exists in `commit`; a lockfile the PR adds does not. */
-function existsAt(commit: string, path: string): boolean {
-  return spawnSync("git", ["cat-file", "-e", `${commit}:${path}`]).status === 0;
-}
+/** Every lockfile the gate checks. A new lockfile is gated by adding it here. */
+export const GATED_LOCKFILES = [
+  "bun.lock",
+  // Installed with `npm ci` into the offsec Camoufox sandbox images.
+  "scripts/offsec-sandbox/package-lock.json",
+];
 
 function git(args: string[]): string {
   const res = spawnSync("git", args, {
@@ -574,15 +670,18 @@ function git(args: string[]): string {
   return res.stdout;
 }
 
+/**
+ * `download` refreshes the local advisory database. Only the first scan does it,
+ * so every scan in one run compares against the same snapshot.
+ */
 function scan(
   lockfiles: string[],
-  config?: string,
-  { download = true }: { download?: boolean } = {},
+  { config, download = false }: { config?: string; download?: boolean } = {},
 ): OsvScan {
   const args = [
     "scan",
     "source",
-    // Full offline mode: only the advisory database download below touches the
+    // Full offline mode: only the advisory database download touches the
     // network; no other scanner feature can send the dependency list anywhere.
     "--offline",
     ...(download ? ["--download-offline-databases"] : []),
@@ -610,9 +709,10 @@ function scan(
 
 /**
  * The npm packages osv-scanner logs as dropped by a `[[PackageOverrides]]`
- * ignore ("Package npm/<name>/<version> has been filtered out because: …"), as
- * `name@version`. The scanner applies its own override rules, so the gate takes
- * its word; a log line it does not recognize excuses nothing.
+ * ignore ("Package npm/<name>/<version> has been filtered out because: …"),
+ * as `name@version`. The scanner applies its own override rules (regex names,
+ * groups, expiry), so the gate takes its word rather than repeating them. A
+ * log line it does not recognize excuses nothing, so the gate fails closed.
  */
 export function ignoredPackagesFrom(log: string | undefined): Set<string> {
   const ignored = new Set<string>();
@@ -651,41 +751,55 @@ export function splitBySource(scan: OsvScan, lockfiles: string[]): OsvScan[] {
   });
 }
 
-/** Scans every base and head lockfile together, then compares each pair. */
+/** A gated lockfile's copies; `base` is null for a lockfile the PR adds. */
+export interface LockfilePair {
+  base: string | null;
+  head: string;
+}
+
+export interface GatedScan {
+  base: OsvScan;
+  head: OsvScan;
+  result: GateResult;
+  /** Packages the run's exceptions left out (`ignoredPackagesFrom`). */
+  ignored: Set<string>;
+}
+
+/**
+ * Scans every gated lockfile and its base copy together, then compares each
+ * pair. A lockfile the PR adds is compared against an empty scan, so every
+ * advisory in it is introduced.
+ */
 export function scanAndCompare(
   pairs: LockfilePair[],
   config: string,
   scanner: typeof scan = scan,
-): ScannedLockfile[] {
-  // One run over every lockfile: both sides honor the exceptions (a finding
+): GatedScan[] {
+  // One run over every lockfile: all sides honor the exceptions (a finding
   // hidden only on the head would read as a version the PR removed), match
-  // against one database snapshot, and load every ecosystem either one uses.
-  const files = pairs.flatMap((p) => (p.base ? [p.base, p.head] : [p.head]));
-  const scanned = scanner(files, config, { download: true });
-  const scans = splitBySource(scanned, files);
+  // against one database snapshot, and load every ecosystem any one uses.
+  const lockfiles = pairs.flatMap((p) =>
+    p.base ? [p.base, p.head] : [p.head],
+  );
+  const scanned = scanner(lockfiles, { config, download: true });
+  const scans = splitBySource(scanned, lockfiles);
   const ignored = scanned.ignoredPackages ?? new Set<string>();
-  const byFile = new Map(files.map((f, i) => [f, scans[i]!]));
   return pairs.map((p) => {
-    // A lockfile the PR adds has no base: everything in it is introduced.
-    const base = p.base ? byFile.get(p.base)! : { results: [] };
-    const head = byFile.get(p.head)!;
-    return {
-      path: p.path,
-      result: compareScans(base, head),
-      files: p,
-      base,
-      head,
-      ignored,
-    };
+    const base: OsvScan = p.base ? scans.shift()! : { results: [] };
+    const head = scans.shift()!;
+    return { base, head, result: compareScans(base, head), ignored };
   });
 }
 
-/** bun.lock is JSON that allows trailing commas; drops them outside strings. */
+/**
+ * bun.lock is JSON that allows trailing commas. Drops each comma that only
+ * precedes a closing bracket, outside strings, then parses it as JSON.
+ */
 export function parseJsonWithTrailingCommas(text: string): unknown {
   const out: string[] = [];
   let inString = false;
   for (let i = 0; i < text.length; i++) {
-    const c = text.charAt(i);
+    const c = text[i]!;
     if (inString) {
       if (c === "\\") {
         out.push(c, text[i + 1] ?? "");
@@ -696,7 +810,7 @@ export function parseJsonWithTrailingCommas(text: string): unknown {
     } else if (c === '"') inString = true;
     else if (c === ",") {
       let j = i + 1;
-      while (j < text.length && " \t\r\n".includes(text.charAt(j))) j++;
+      while (j < text.length && " \t\r\n".includes(text[j]!)) j++;
       if (text[j] === "}" || text[j] === "]") continue;
     }
     out.push(c);
@@ -704,8 +818,9 @@ export function parseJsonWithTrailingCommas(text: string): unknown {
   return JSON.parse(out.join(""));
 }
 
-// Any other version is a workspace, link, file, Git or tarball dependency,
-// which osv-scanner names differently, or an entry the gate cannot read.
+// A version a registry package can have. Anything else in a lockfile entry is
+// a workspace, link, file, Git or tarball dependency, which osv-scanner reports
+// under another name or with no version, or an entry the gate cannot read.
 const REGISTRY_VERSION = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/;
 // Bun writes a local tarball as a bare path: ./x.tgz, ../x.tgz or /x.tgz.
 const BUN_NOT_REGISTRY =
@@ -715,16 +830,22 @@ const NPM_NOT_REGISTRY = /^(?:git\+|git:|github:|file:)/;
 export interface LockedPackages {
   /** Registry packages as `name@version`, each once. */
   registry: Set<string>;
+  /** Workspace, link, file, Git and tarball entries, not checked. */
   other: number;
 }
 
 /**
- * The registry packages a lockfile holds, read without osv-scanner. Each name
- * and version counts once, as osv-scanner lists it. bun.lock entries hold the
- * resolved `name@version` first (an npm alias resolves to the real name);
- * package-lock.json keys are install paths, where the root, links and
- * workspace or out-of-tree targets are not registry packages. An entry the
- * gate cannot read throws.
+ * The registry packages a lockfile holds, read without osv-scanner so the gate
+ * can check what the scanner read. Each name and version is counted once, as
+ * osv-scanner lists it, however many places it is installed. An entry the gate
+ * cannot read fails the gate.
+ *
+ * - bun.lock: each `packages` entry is an array whose first item is the
+ *   resolved `name@version`. An npm alias already resolves to the real name.
+ * - package-lock.json: each `packages` key is an install path. The root `""`,
+ *   links, and workspace or out-of-tree targets (keys without `node_modules/`)
+ *   are not registry packages; the name is the entry's `name` (an alias) or
+ *   the path after the last `node_modules/`.
  */
 export function lockedPackages(path: string, text: string): LockedPackages {
   const isBun = basename(path) === "bun.lock";
@@ -734,7 +855,9 @@ export function lockedPackages(path: string, text: string): LockedPackages {
     );
   const lock = (
     isBun ? parseJsonWithTrailingCommas(text) : JSON.parse(text)
-  ) as { packages?: unknown } | null;
+  ) as {
+    packages?: unknown;
+  } | null;
   const packages = lock?.packages;
   if (!packages || typeof packages !== "object" || Array.isArray(packages))
     throw new Error(`${path} has no packages map the gate can read`);
@@ -786,10 +909,23 @@ export function lockedPackages(path: string, text: string): LockedPackages {
   return { registry, other };
 }
 
+export interface Coverage {
+  /** Registry packages the lockfile holds. */
+  total: number;
+  /** Entries not checked: workspace, link, file, Git and tarball. */
+  other: number;
+  /** Registry packages osv-scanner did not read. */
+  missing: string[];
+  /** Registry packages a `[[PackageOverrides]]` ignore left out on purpose. */
+  hidden: string[];
+}
+
 /**
- * Locked registry packages missing from osv-scanner's result: their advisories
- * were never checked. A package the scanner says a `[[PackageOverrides]]`
- * ignore left out is returned as `hidden`; that entry already needs a reason.
+ * Locked registry packages missing from osv-scanner's result for that
+ * lockfile. A package the scanner never read was never matched against an
+ * advisory, so its advisories cannot block. Packages the scanner says a
+ * `[[PackageOverrides]]` ignore left out (`ignored`) are returned as `hidden`
+ * instead; the gate already requires their reason.
  */
 export function unreadPackages(
   locked: LockedPackages,
@@ -806,6 +942,246 @@ export function unreadPackages(
   return { total: locked.registry.size, other: locked.other, missing, hidden };
 }
 
+const DEPENDENCY_FIELDS = [
+  "dependencies",
+  "devDependencies",
+  "optionalDependencies",
+  "peerDependencies",
+] as const;
+
+/**
+ * The packages a manifest in the lockfile asks for by name: bun.lock's
+ * `workspaces`, or the root and workspace entries (keys without
+ * `node_modules/`) of a package-lock.json. Anything else is transitive.
+ */
+export function directDependencies(path: string, text: string): Set<string> {
+  const isBun = basename(path) === "bun.lock";
+  const lock = (
+    isBun ? parseJsonWithTrailingCommas(text) : JSON.parse(text)
+  ) as Record<string, unknown>;
+  const manifests = isBun
+    ? Object.values((lock.workspaces ?? {}) as Record<string, unknown>)
+    : Object.entries((lock.packages ?? {}) as Record<string, unknown>)
+        .filter(([key]) => !key.includes("node_modules/"))
+        .map(([, entry]) => entry);
+  const names = new Set<string>();
+  for (const manifest of manifests) {
+    if (!manifest || typeof manifest !== "object") continue;
+    for (const field of DEPENDENCY_FIELDS) {
+      const deps = (manifest as Record<string, unknown>)[field];
+      if (deps && typeof deps === "object")
+        for (const name of Object.keys(deps)) names.add(name);
+    }
+  }
+  return names;
+}
+
+/** What most likely clears a finding, for the findings issue. */
+export type LikelyFix =
+  | "remove"
+  | "upgrade"
+  | "override"
+  | "major-bump"
+  | "accept";
+
+export function likelyFix(finding: Finding, direct: boolean): LikelyFix {
+  if (finding.malware) return "remove";
+  if (!finding.fixedIn) return "accept";
+  const [major, minor] = finding.version.split(".").map(Number);
+  const [fixMajor, fixMinor] = finding.fixedIn
+    .replace(/^v/, "")
+    .split(".")
+    .map(Number);
+  // Below 1.0.0 a minor is a breaking release.
+  if (fixMajor !== major || (major === 0 && fixMinor !== minor))
+    return "major-bump";
+  return direct ? "upgrade" : "override";
+}
+
+/** One unaccepted critical, high or malware advisory the full scan found. */
+export interface FullScanFinding {
+  lockfile: string;
+  package: string;
+  version: string;
+  advisory: string;
+  aliases: string[];
+  severity: Severity | "malware";
+  score: number | null;
+  fixedIn: string | null;
+  direct: boolean;
+  fix: LikelyFix;
+  summary: string;
+}
+
+/** What `--full --out` writes for scripts/security-findings.ts. */
+export interface FullScanReport {
+  scanner: "osv";
+  lockfiles: string[];
+  findings: FullScanFinding[];
+  /** Why part of a lockfile was not checked; each fails the scan. */
+  problems: string[];
+}
+
+export function fullScanFindings(
+  scan: OsvScan,
+  lockfile: string,
+  direct: Set<string>,
+): FullScanFinding[] {
+  return findingsFromScan(scan)
+    .filter(isBlocking)
+    .map((f) => ({
+      lockfile,
+      package: f.pkg,
+      version: f.version,
+      advisory: f.id,
+      aliases: [...new Set(f.aliases)],
+      severity: f.malware ? "malware" : f.severity,
+      score: f.score,
+      fixedIn: f.fixedIn,
+      direct: direct.has(f.pkg),
+      fix: likelyFix(f, direct.has(f.pkg)),
+      summary: f.summary,
+    }));
+}
+
+export function renderFullSummary(report: FullScanReport): string {
+  const lines = [
+    "## Full OSV scan",
+    "",
+    `Every lockfile in \`GATED_LOCKFILES\`: ${report.lockfiles.map((l) => `\`${l}\``).join(", ")}.`,
+    "",
+  ];
+  for (const p of report.problems) lines.push(`**Not checked:** ${p}`, "");
+  if (!report.findings.length) {
+    lines.push("No unaccepted critical, high or malware advisories.", "");
+    return lines.join("\n");
+  }
+  lines.push(
+    `**${report.findings.length} unaccepted critical, high or malware advisories.** Fix each (upgrade, \`overrides\` pin or major bump), or accept it in \`osv-scanner.toml\` with its category (docs/agents/dependencies.md).`,
+    "",
+    "| Severity | Lockfile | Package | Advisory | Fixed in | Likely fix |",
+    "| --- | --- | --- | --- | --- | --- |",
+    ...report.findings.map(
+      (f) =>
+        `| ${f.severity}${f.score === null ? "" : ` (${f.score})`} | \`${f.lockfile}\` | \`${f.package}@${f.version}\` | ${f.advisory} | ${f.fixedIn ?? "none"} | ${f.fix} |`,
+    ),
+    "",
+  );
+  return lines.join("\n");
+}
+
+export const REDACTED_DETAIL =
+  "This repository's Actions output is public, so the details are left out. Run `bun scripts/security-findings.ts --local` (docs/agents/dependencies.md) to see them.";
+
+/**
+ * The summary for a public repo's Actions output: counts only, never an
+ * advisory, package or path. The detail comes from running the scan locally.
+ */
+export function renderRedactedFullSummary(report: FullScanReport): string {
+  const failed = report.findings.length || report.problems.length;
+  return [
+    `## Full OSV scan: ${failed ? "fail" : "pass"}`,
+    "",
+    `${report.findings.length} unaccepted critical, high or malware advisories; ${report.problems.length} lockfiles not fully read.`,
+    "",
+    ...(failed ? [REDACTED_DETAIL, ""] : []),
+  ].join("\n");
+}
+
+/**
+ * `--full`: every unaccepted critical, high or malware advisory in every gated
+ * lockfile, not only those a PR adds, for the daily scan and the staging
+ * deploy (.github/workflows/security-scan.yml). Same scanner, offline mode,
+ * fresh database and exceptions as the PR gate. Fails on a finding, or when
+ * osv-scanner did not read a locked registry package.
+ */
+async function fullScan({
+  out,
+  json,
+  redact,
+}: {
+  out: string | undefined;
+  json: boolean;
+  redact: boolean;
+}): Promise<void> {
+  let report: FullScanReport;
+  try {
+    report = fullScanReport();
+  } catch (err) {
+    // A scanner error can quote the lockfile or osv-scanner's log, which name packages.
+    if (!redact) throw err;
+    console.log(`::error title=OSV scan did not complete::${REDACTED_DETAIL}`);
+    process.exit(2);
+  }
+  if (out) writeFileSync(out, `${JSON.stringify(report, null, 2)}\n`);
+  const failed = report.findings.length > 0 || report.problems.length > 0;
+  if (json) {
+    console.log(JSON.stringify(report, null, 2));
+    if (failed) process.exit(1);
+    return;
+  }
+  const summary = redact
+    ? renderRedactedFullSummary(report)
+    : renderFullSummary(report);
+  console.log(summary);
+  if (process.env.GITHUB_STEP_SUMMARY)
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary}\n`);
+  if (redact) {
+    if (failed)
+      console.log(
+        `::error title=OSV scan failed::${report.findings.length} unaccepted advisories, ${report.problems.length} lockfiles not fully read. ${REDACTED_DETAIL}`,
+      );
+  } else {
+    for (const f of report.findings)
+      console.log(
+        `::error file=${f.lockfile},title=Vulnerable dependency::${f.package}@${f.version} ${f.advisory} (${f.severity})`,
+      );
+    for (const p of report.problems)
+      console.log(`::error title=Packages osv-scanner did not read::${p}`);
+  }
+  if (failed) process.exit(1);
+}
+
+function fullScanReport(): FullScanReport {
+  const root = git(["rev-parse", "--show-toplevel"]).trim();
+  process.chdir(root);
+  const config = resolve("osv-scanner.toml");
+  const problems = invalidExceptions(
+    parseOsvConfig(readFileSync(config, "utf8")),
+  );
+  if (problems.length)
+    throw new Error(`osv-scanner.toml: ${problems.join("; ")}`);
+  const paths = GATED_LOCKFILES.map((l) => resolve(l));
+  const scanned = scan(paths, { config, download: true });
+  const scans = splitBySource(scanned, paths);
+  const report: FullScanReport = {
+    scanner: "osv",
+    lockfiles: GATED_LOCKFILES,
+    findings: [],
+    problems: [],
+  };
+  GATED_LOCKFILES.forEach((lockfile, i) => {
+    const text = readFileSync(lockfile, "utf8");
+    const coverage = unreadPackages(
+      lockedPackages(lockfile, text),
+      scans[i]!,
+      scanned.ignoredPackages ?? new Set(),
+    );
+    if (coverage.missing.length)
+      report.problems.push(
+        `osv-scanner did not read ${coverage.missing.length} of the ${coverage.total} registry packages locked in \`${lockfile}\`: ${packageList(coverage.missing)}.`,
+      );
+    report.findings.push(
+      ...fullScanFindings(
+        scans[i]!,
+        lockfile,
+        directDependencies(lockfile, text),
+      ),
+    );
+  });
+  return report;
+}
+
 /** The trunk as the remote names it (`origin/staging` today), never hardcoded. */
 function defaultBranchRef(): string {
   const res = spawnSync(
@@ -820,7 +1196,41 @@ function defaultBranchRef(): string {
   return res.stdout.trim();
 }
 
+/** `--check-config`, run by `bun run lint`: the exception format, without a scan. */
+function checkConfig(): void {
+  const root = git(["rev-parse", "--show-toplevel"]).trim();
+  let problems: string[];
+  try {
+    problems = exceptionFormatProblems(
+      parseOsvConfig(readFileSync(join(root, "osv-scanner.toml"), "utf8")),
+    );
+  } catch (err) {
+    problems = [err instanceof Error ? err.message : String(err)];
+  }
+  if (!problems.length) {
+    console.log(
+      "osv-gate --check-config: OK — every exception has a categorized reason.",
+    );
+    return;
+  }
+  for (const p of problems) console.log(`::error file=osv-scanner.toml::${p}.`);
+  console.error(
+    `osv-gate --check-config: ${problems.length} problems. See docs/agents/dependencies.md.`,
+  );
+  process.exit(1);
+}
+
 async function main(): Promise<void> {
+  if (process.argv.includes("--check-config")) return checkConfig();
+  if (process.argv.includes("--full")) {
+    const outArg = process.argv.indexOf("--out");
+    return fullScan({
+      out: outArg === -1 ? undefined : process.argv[outArg + 1],
+      json: process.argv.includes("--json"),
+      redact: process.argv.includes("--redact"),
+    });
+  }
+  const redact = process.argv.includes("--redact");
   const baseArg = process.argv.indexOf("--base");
   const baseRef =
     baseArg === -1 ? defaultBranchRef() : process.argv[baseArg + 1];
@@ -847,70 +1257,96 @@ async function main(): Promise<void> {
 
   const mergeBase = git(["merge-base", baseRef, "HEAD"]).trim();
   const baseDir = mkdtempSync(join(tmpdir(), "osv-gate-base-"));
-  let results: GatedLockfile[];
+  let gated: {
+    lockfile: string;
+    result: GateResult;
+    coverage: LockfileCoverage;
+  }[];
   try {
-    const pairs = GATED_LOCKFILES.map((path, i): LockfilePair => {
+    const pairs = GATED_LOCKFILES.map((lockfile, i) => {
+      const headText = readFileSync(lockfile, "utf8");
+      const baseText = gitFileAt(mergeBase, lockfile);
+      let base: string | null = null;
+      if (baseText !== null) {
+        // Same file name as the head lockfile, which is how osv-scanner picks its parser.
+        mkdirSync(join(baseDir, String(i)));
+        base = join(baseDir, String(i), basename(lockfile));
+        writeFileSync(base, baseText);
+      }
       // Absolute paths: osv-scanner reports each result under the path it was given.
-      const head = resolve(path);
-      if (!existsSync(head))
-        throw new Error(`Gated lockfile ${path} is missing from the checkout`);
-      if (!existsAt(mergeBase, path)) return { path, head };
-      // osv-scanner picks its parser from the file name, so keep it.
-      const base = join(baseDir, String(i), basename(path));
-      mkdirSync(dirname(base));
-      writeFileSync(base, git(["show", `${mergeBase}:${path}`]));
-      return { path, base, head };
+      return { lockfile, headText, baseText, base, head: resolve(lockfile) };
     });
-    results = scanAndCompare(pairs, config).map(
-      ({ path, result, files, base, head, ignored }) => {
-        const coverageOf = (file: string, scanned: OsvScan) =>
-          unreadPackages(
-            lockedPackages(path, readFileSync(file, "utf8")),
-            scanned,
-            ignored,
-          );
-        return {
-          path,
-          result,
-          coverage: {
-            head: coverageOf(files.head, head),
-            base: files.base ? coverageOf(files.base, base) : null,
-          },
-        };
-      },
-    );
+    let scannedPairs: GatedScan[];
+    try {
+      scannedPairs = scanAndCompare(pairs, config);
+    } catch (err) {
+      // A scanner error can quote osv-scanner's log, which names trunk packages.
+      if (!redact) throw err;
+      console.log(
+        `::error title=OSV scan did not complete::${REDACTED_EXISTING}`,
+      );
+      process.exit(2);
+    }
+    gated = scannedPairs.map((scanned, i) => {
+      const { lockfile, headText, baseText } = pairs[i]!;
+      return {
+        lockfile,
+        result: scanned.result,
+        coverage: {
+          head: unreadPackages(
+            lockedPackages(lockfile, headText),
+            scanned.head,
+            scanned.ignored,
+          ),
+          base:
+            baseText === null
+              ? null
+              : unreadPackages(
+                  lockedPackages(lockfile, baseText),
+                  scanned.base,
+                  scanned.ignored,
+                ),
+        },
+      };
+    });
   } finally {
     rmSync(baseDir, { recursive: true, force: true });
   }
 
   const licenses = await lookupLicenses([
-    ...new Set(results.flatMap((r) => r.result.addedPackages)),
+    ...new Set(gated.flatMap((g) => g.result.addedPackages)),
   ]);
 
-  const summary = renderSummary(results, licenses);
-  console.log(summary);
-  if (process.env.GITHUB_STEP_SUMMARY)
-    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary}\n`);
-  for (const { path, result, coverage } of results) {
-    if (coverage.head.missing.length)
-      console.log(
-        `::error file=${path},title=Packages osv-scanner did not read::${coverage.head.missing.length} of ${coverage.head.total} registry packages, starting with ${coverage.head.missing.slice(0, 5).join(", ")}`,
-      );
+  let failed = false;
+  for (const { lockfile, result, coverage } of gated) {
+    const summary = renderSummary(result, licenses, lockfile, coverage, {
+      redact,
+    });
+    console.log(summary);
+    if (process.env.GITHUB_STEP_SUMMARY)
+      appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary}\n`);
     for (const f of result.blocking)
       console.log(
-        `::error file=${path},title=Vulnerable dependency::${f.pkg}@${f.version} ${f.id} (${f.malware ? "malware" : f.severity})`,
+        `::error file=${lockfile},title=Vulnerable dependency::${f.pkg}@${f.version} ${f.id} (${f.malware ? "malware" : f.severity})`,
       );
     for (const f of result.warnings)
       console.log(
-        `::warning file=${path},title=Unscored advisory::${f.pkg}@${f.version} ${f.id}`,
+        `::warning file=${lockfile},title=Unscored advisory::${f.pkg}@${f.version} ${f.id}`,
       );
+    if (coverage.head.missing.length)
+      console.log(
+        `::error file=${lockfile},title=Packages osv-scanner did not read::${coverage.head.missing.length} of ${coverage.head.total} registry packages, starting with ${coverage.head.missing.slice(0, 5).join(", ")}`,
+      );
+    if (result.blocking.length || coverage.head.missing.length) failed = true;
   }
-  if (
-    results.some(
-      (r) => r.result.blocking.length || r.coverage.head.missing.length,
-    )
-  )
-    process.exit(1);
+  if (failed) process.exit(1);
+}
+
+/** The file at a commit, or null when the commit does not have it. */
+function gitFileAt(ref: string, path: string): string | null {
+  const exists = spawnSync("git", ["cat-file", "-e", `${ref}:${path}`]);
+  if (exists.status !== 0) return null;
+  return git(["show", `${ref}:${path}`]);
 }
 
 if (import.meta.main) await main();

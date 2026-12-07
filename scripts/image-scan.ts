@@ -4,12 +4,14 @@
  * request changes, and the verdict on each one's Grype report.
  *
  *   bun scripts/image-scan.ts plan --base <sha>
- *   IMAGE_NAME=<name> bun scripts/image-scan.ts verdict <grype.json> <sbom.cdx.json>
+ *   IMAGE_NAME=<name> bun scripts/image-scan.ts verdict [--redact] <grype.json> <sbom.cdx.json>
  *
  * A finding fails the scan when it is critical or high and has a fix; Grype
  * has already moved findings accepted in .grype.yaml to `ignoredMatches`. The
  * scan also fails when the image has OS packages Grype checked none of, so the
  * verdict needs the run's SBOM, and `grype` on PATH with the scan's database.
+ * `--redact`, for this public repo's Actions output, counts the findings and
+ * prints the local command instead of naming them.
  * Rules: docs/agents/docker-images.md.
  *
  * pensarai/console has its own image-scan.ts, different on purpose: apex
@@ -243,7 +245,32 @@ const cell = (s: string) => s.replace(/[|\n]/g, " ");
 const uncheckedOs = (osGap: string) =>
   `${osGap}, so it checked none of the image's OS packages.`;
 
-export function summary(image: string, verdict: Verdict): string {
+/** How to see what a redacted summary leaves out: the scan, run locally. */
+export function localCommand(name: string): string {
+  const image = IMAGES.find((i) => i.name === name);
+  if (!image)
+    return "See docs/agents/docker-images.md to run the scan locally.";
+  const distro = image.distro ? ` --distro ${image.distro}` : "";
+  return [
+    "Run the scan locally to see them (docs/agents/docker-images.md):",
+    "",
+    "```sh",
+    `docker buildx build --platform linux/amd64 -f ${image.dockerfile} -t image-scan/${name}:local --load ${image.context}`,
+    `grype docker:image-scan/${name}:local -c .grype.yaml${distro} -o json=r.json -o cyclonedx-json=sbom.cdx.json`,
+    `IMAGE_NAME=${name} bun scripts/image-scan.ts verdict r.json sbom.cdx.json`,
+    "```",
+  ].join("\n");
+}
+
+/**
+ * `redact` counts the failing findings instead of listing them: the scan
+ * cannot tell what a PR introduced from what its base image already had.
+ */
+export function summary(
+  image: string,
+  verdict: Verdict,
+  { redact = false }: { redact?: boolean } = {},
+): string {
   const lines = [
     `### Image scan: \`${image}\` ${verdict.passed ? "passed" : "failed"}`,
     "",
@@ -261,7 +288,14 @@ export function summary(image: string, verdict: Verdict): string {
       "",
       `${uncheckedOs(verdict.osGap)} Point Grype at a release it has data for with \`--distro\` (the image's \`distro\` in \`IMAGES\`), or use a base image it supports (docs/agents/docker-images.md).`,
     );
-  if (verdict.failing.length) {
+  if (verdict.failing.length && redact) {
+    lines.push(
+      "",
+      `${verdict.failing.length} critical or high findings have a fix. This repository's Actions output is public, so they are counted, not named. Fix them, or accept one in \`.grype.yaml\` with a reason.`,
+      "",
+      localCommand(image),
+    );
+  } else if (verdict.failing.length) {
     lines.push(
       "",
       `${verdict.failing.length} critical or high findings have a fix. Fix them, or accept one in \`.grype.yaml\` with a reason (docs/agents/docker-images.md).`,
@@ -310,13 +344,15 @@ function main([command, ...args]: string[]) {
     );
     return;
   }
-  if (command === "verdict" && args.length === 2) {
+  const redact = args[0] === "--redact";
+  const files = redact ? args.slice(1) : args;
+  if (command === "verdict" && files.length === 2) {
     const image = process.env.IMAGE_NAME ?? "image";
-    const [report, sbom] = args.map((path) =>
+    const [report, sbom] = files.map((path) =>
       JSON.parse(readFileSync(path, "utf8")),
     ) as [GrypeReport, CycloneDx];
     const verdict = judge(report, osCoverageGap(report, sbom));
-    writeSummary(summary(image, verdict));
+    writeSummary(summary(image, verdict, { redact }));
     if (verdict.osGap)
       console.log(
         `::error title=Image scan failed::${image}: ${uncheckedOs(verdict.osGap)} See the job summary.`,
@@ -329,7 +365,7 @@ function main([command, ...args]: string[]) {
     return;
   }
   throw new Error(
-    "usage: image-scan.ts plan --base <sha> | image-scan.ts verdict <grype.json> <sbom.cdx.json>",
+    "usage: image-scan.ts plan --base <sha> | image-scan.ts verdict [--redact] <grype.json> <sbom.cdx.json>",
   );
 }
 

@@ -16,6 +16,7 @@ import {
   osPackageCount,
   POLICY_FILES,
   selectImages,
+  summary,
 } from "./image-scan";
 
 const root = join(__dirname, "..");
@@ -326,5 +327,29 @@ describe("judge", () => {
         "Grype could not identify the OS of this image (1 OS packages)",
       ).passed,
     ).toBe(false);
+  });
+});
+
+describe("summary", () => {
+  const failing = judge(report(match("Critical", "fixed")), null);
+
+  it("names each failing finding", () => {
+    const text = summary("kali", failing);
+    expect(text).toContain(
+      "| CVE-Critical-fixed | Critical | lib 1.0.0 (deb) | 1.0.1 | /var/lib/dpkg/status |",
+    );
+  });
+
+  it("redacted, counts the failing findings and gives the image's local command", () => {
+    const text = summary("kali", failing, { redact: true });
+    expect(text).toContain("1 critical or high findings have a fix.");
+    expect(text).toContain("| Critical | 1 | 1 |");
+    expect(text).toContain(
+      "grype docker:image-scan/kali:local -c .grype.yaml --distro debian:14",
+    );
+    expect(text).toContain("-f container/Dockerfile");
+    expect(text).not.toContain("CVE-Critical-fixed");
+    expect(text).not.toContain("lib 1.0.0");
+    expect(text).not.toContain("/var/lib/dpkg/status");
   });
 });

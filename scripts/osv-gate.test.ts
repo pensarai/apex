@@ -4,16 +4,25 @@ import { describe, expect, it, vi } from "vitest";
 import {
   type Coverage,
   compareScans,
+  compareVersions,
+  directDependencies,
+  exceptionFormatProblems,
   findingsFromScan,
+  fullScanFindings,
   GATED_LOCKFILES,
   ignoredPackagesFrom,
   invalidExceptions,
+  likelyFix,
   lockedPackages,
   lookupLicenses,
+  nearestFix,
   type OsvScan,
   packageVersions,
   parseJsonWithTrailingCommas,
   parseOsvConfig,
+  REDACTED_EXISTING,
+  renderFullSummary,
+  renderRedactedFullSummary,
   renderSummary,
   scanAndCompare,
   severityOf,
@@ -196,24 +205,24 @@ describe("compareScans", () => {
   });
 
   it("reads the fix from the reported package only", () => {
-    const a = pkg("a", "1.0.0", [
-      { id: "GHSA-multi", score: "8", fixed: false },
-    ]);
-    a.vulnerabilities[0]?.affected.push({
+    const scan = scanOf(
+      pkg("a", "1.0.0", [{ id: "GHSA-multi", score: "8", fixed: false }]),
+    );
+    scan.results![0]!.packages![0]!.vulnerabilities![0]!.affected!.push({
       package: { name: "other", ecosystem: "npm" },
       ranges: [{ events: [{ introduced: "0" }, { fixed: "2.0.0" }] }],
     });
-    expect(findingsFromScan(scanOf(a))[0]?.fixAvailable).toBe(false);
+    expect(findingsFromScan(scan)[0]?.fixAvailable).toBe(false);
   });
 
   it("finds a fix listed on any record in the advisory group", () => {
-    const a = pkg("a", "1.0.0", [
-      { id: "CVE-2026-9", score: "8", fixed: false },
-    ]);
-    a.groups[0]?.ids.push("GHSA-9");
-    a.vulnerabilities.push({
+    const scan = scanOf(
+      pkg("a", "1.0.0", [{ id: "CVE-2026-9", score: "8", fixed: false }]),
+    );
+    const p = scan.results![0]!.packages![0]!;
+    p.groups![0]!.ids.push("GHSA-9");
+    p.vulnerabilities!.push({
       id: "GHSA-9",
-      summary: "",
       affected: [
         {
           package: { name: "a", ecosystem: "npm" },
@@ -221,7 +230,7 @@ describe("compareScans", () => {
         },
       ],
     });
-    expect(findingsFromScan(scanOf(a))[0]?.fixAvailable).toBe(true);
+    expect(findingsFromScan(scan)[0]?.fixAvailable).toBe(true);
   });
 
   it("handles a scan with no results", () => {
@@ -294,23 +303,22 @@ describe("scanAndCompare", () => {
   type ScanCall = { lockfiles: string[]; config?: string; download?: boolean };
   const qs = (version: string) =>
     pkg("qs", version, [{ id: "GHSA-qs", score: "7.5" }]);
-  // Stands in for osv-scanner over several lockfiles: the config"s override
+  // Stands in for osv-scanner over several lockfiles: the config's override
   // accepts GHSA-qs on qs@1.0.0 only.
   const fakeScanner =
     (calls: ScanCall[], lockfiles: Record<string, ReturnType<typeof pkg>[]>) =>
     (
       paths: string[],
-      config?: string,
-      opts: { download?: boolean } = {},
+      opts: { config?: string; download?: boolean } = {},
     ): OsvScan => {
-      calls.push({ lockfiles: paths, config, ...opts });
+      calls.push({ lockfiles: paths, ...opts });
       return {
         results: paths.map((path) => ({
           source: { path },
           packages: (lockfiles[path] ?? []).filter(
             (p) =>
               !(
-                config &&
+                opts.config &&
                 p.package.name === "qs" &&
                 p.package.version === "1.0.0"
               ),
@@ -319,10 +327,12 @@ describe("scanAndCompare", () => {
       };
     };
 
+  const pair = [{ base: "/base/bun.lock", head: "/head/bun.lock" }];
+
   it("scans both lockfiles in one run, with the config and one database download", () => {
     const calls: ScanCall[] = [];
     scanAndCompare(
-      [{ path: "bun.lock", base: "/base/bun.lock", head: "/head/bun.lock" }],
+      pair,
       "osv-scanner.toml",
       fakeScanner(calls, {
         "/base/bun.lock": [qs("1.0.0")],
@@ -340,7 +350,7 @@ describe("scanAndCompare", () => {
 
   it("blocks a new affected version beside one an exception accepts", () => {
     const [{ result }] = scanAndCompare(
-      [{ path: "bun.lock", base: "/base/bun.lock", head: "/head/bun.lock" }],
+      pair,
       "osv-scanner.toml",
       fakeScanner([], {
         "/base/bun.lock": [qs("1.0.0")],
@@ -356,7 +366,7 @@ describe("scanAndCompare", () => {
     ]);
     requests.package.ecosystem = "PyPI";
     const [{ result }] = scanAndCompare(
-      [{ path: "bun.lock", base: "/base/bun.lock", head: "/head/bun.lock" }],
+      pair,
       "osv-scanner.toml",
       fakeScanner([], {
         "/base/bun.lock": [pkg("left-pad", "1.0.0")],
@@ -368,77 +378,73 @@ describe("scanAndCompare", () => {
     ]);
   });
 
-  it("scans every gated lockfile in the same run and gates each against its own base", () => {
+  it("fails when the scan fails", () => {
+    expect(() =>
+      scanAndCompare(pair, "osv-scanner.toml", () => {
+        throw new Error("osv-scanner failed (exit 127)");
+      }),
+    ).toThrow("exit 127");
+  });
+
+  it("scans every gated lockfile and its base in the same run, and compares each pair", () => {
     const calls: ScanCall[] = [];
-    const lock = "scripts/offsec-sandbox/package-lock.json";
-    const results = scanAndCompare(
+    const gated = scanAndCompare(
       [
-        { path: "bun.lock", base: "/base/bun.lock", head: "/head/bun.lock" },
-        { path: lock, base: "/base/package-lock.json", head: `/head/${lock}` },
+        { base: "/base/bun.lock", head: "/head/bun.lock" },
+        { base: "/base/x/bun.lock", head: "/head/x/bun.lock" },
       ],
       "osv-scanner.toml",
       fakeScanner(calls, {
         "/base/bun.lock": [qs("2.0.0")],
         "/head/bun.lock": [qs("2.0.0")],
-        "/base/package-lock.json": [pkg("left-pad", "1.0.0")],
-        [`/head/${lock}`]: [pkg("left-pad", "1.0.0"), qs("2.0.0")],
+        "/base/x/bun.lock": [pkg("left-pad", "1.3.0")],
+        "/head/x/bun.lock": [pkg("left-pad", "1.3.0"), qs("2.0.0")],
       }),
     );
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.lockfiles).toEqual([
-      "/base/bun.lock",
-      "/head/bun.lock",
-      "/base/package-lock.json",
-      `/head/${lock}`,
+    expect(calls.map((c) => c.lockfiles)).toEqual([
+      [
+        "/base/bun.lock",
+        "/head/bun.lock",
+        "/base/x/bun.lock",
+        "/head/x/bun.lock",
+      ],
     ]);
-    // qs@2.0.0 is already in bun.lock, but new to the npm lockfile.
-    expect(
-      results.map((r) => [r.path, r.result.blocking.map((f) => f.pkg)]),
-    ).toEqual([
-      ["bun.lock", []],
-      [lock, ["qs"]],
+    expect(gated[0]!.result.existing.map((f) => f.id)).toEqual(["GHSA-qs"]);
+    expect(gated[0]!.result.blocking).toEqual([]);
+    expect(gated[1]!.result.blocking.map((f) => f.id)).toEqual(["GHSA-qs"]);
+    expect([...packageVersions(gated[1]!.head)]).toEqual([
+      "left-pad@1.3.0",
+      "qs@2.0.0",
     ]);
   });
 
   it("treats every advisory in a lockfile the PR adds as introduced", () => {
     const calls: ScanCall[] = [];
-    const [{ result }] = scanAndCompare(
-      [{ path: "new/package-lock.json", head: "/head/package-lock.json" }],
+    const [gated] = scanAndCompare(
+      [{ base: null, head: "/head/new/bun.lock" }],
       "osv-scanner.toml",
-      fakeScanner(calls, { "/head/package-lock.json": [qs("2.0.0")] }),
+      fakeScanner(calls, { "/head/new/bun.lock": [qs("2.0.0")] }),
     );
-    expect(calls[0]?.lockfiles).toEqual(["/head/package-lock.json"]);
-    expect(result.blocking.map((f) => `${f.pkg}@${f.version}`)).toEqual([
-      "qs@2.0.0",
-    ]);
+    expect(calls.map((c) => c.lockfiles)).toEqual([["/head/new/bun.lock"]]);
+    expect(gated!.base).toEqual({ results: [] });
+    expect(gated!.result.blocking.map((f) => f.id)).toEqual(["GHSA-qs"]);
   });
 
   it("passes on the packages the run's exceptions left out", () => {
     const ignoredPackages = new Set(["js-yaml@4.3.2"]);
-    const [scanned] = scanAndCompare(
-      [{ path: "bun.lock", head: "/head/bun.lock" }],
+    const scanner = (paths: string[]): OsvScan => ({
+      results: paths.map((path) => ({
+        source: { path },
+        packages: [qs("2.0.0")],
+      })),
+      ignoredPackages,
+    });
+    const [gated] = scanAndCompare(
+      [{ base: null, head: "/head/bun.lock" }],
       "osv-scanner.toml",
-      (paths: string[]): OsvScan => ({
-        results: paths.map((path) => ({
-          source: { path },
-          packages: [qs("2.0.0")],
-        })),
-        ignoredPackages,
-      }),
+      scanner,
     );
-    expect(scanned?.ignored).toBe(ignoredPackages);
-  });
-
-  it("fails when the scan fails", () => {
-    expect(() =>
-      scanAndCompare(
-        [{ path: "bun.lock", base: "/base/bun.lock", head: "/head/bun.lock" }],
-        "osv-scanner.toml",
-        () => {
-          throw new Error("osv-scanner failed (exit 127)");
-        },
-      ),
-    ).toThrow("exit 127");
+    expect(gated!.ignored).toBe(ignoredPackages);
   });
 });
 
@@ -557,6 +563,113 @@ describe("parseOsvConfig and invalidExceptions", () => {
   });
 });
 
+describe("exceptionFormatProblems", () => {
+  const today = "2026-12-04";
+  const ignored = (id: string, reason?: string) =>
+    [
+      "[[IgnoredVulns]]",
+      `id = "${id}"`,
+      ...(reason === undefined ? [] : [`reason = "${reason}"`]),
+    ].join("\n");
+  const problems = (toml: string) =>
+    exceptionFormatProblems(parseOsvConfig(toml), today);
+
+  it("accepts each category in the format .grype.yaml uses", () => {
+    const toml = [
+      ignored(
+        "GHSA-1",
+        "release-age-wait: fixed in tar 8.0.2, a major published 2026-11-28; clears the wait on 2026-12-12.",
+      ),
+      ignored(
+        "GHSA-2",
+        "no-upstream-fix: fixed in qs 6.14.1, arrives with the next express release.",
+      ),
+      ignored("GHSA-3", "false-positive: OSV reads the fork as upstream."),
+      [
+        "[[PackageOverrides]]",
+        'name = "esbuild"',
+        "ignore = true",
+        'reason = "build-tool: bundles our own code at build time."',
+      ].join("\n"),
+    ].join("\n");
+    expect(problems(toml)).toEqual([]);
+  });
+
+  it("keeps an entry valid on the day it clears the wait", () => {
+    expect(
+      problems(
+        ignored(
+          "GHSA-1",
+          "release-age-wait: fixed in tar 8.0.2; clears the wait on 2026-12-04.",
+        ),
+      ),
+    ).toEqual([]);
+  });
+
+  it("fails a release-age-wait entry the day after its date", () => {
+    expect(
+      problems(
+        ignored(
+          "GHSA-1",
+          "release-age-wait: fixed in tar 8.0.2; clears the wait on 2026-12-03.",
+        ),
+      ),
+    ).toEqual([
+      "GHSA-1 waited for a release that cleared the wait on 2026-12-03; land the upgrade and remove the entry",
+    ]);
+  });
+
+  it.each([
+    ["an uncategorized reason", "dev server only", /must start with one of/],
+    [
+      "a release-age-wait without a date",
+      "release-age-wait: fixed in tar 8.0.2.",
+      /clears the wait on YYYY-MM-DD/,
+    ],
+    [
+      "a release-age-wait with an impossible date",
+      "release-age-wait: fixed in tar 8.0.2; clears the wait on 2026-02-30.",
+      /clears the wait on YYYY-MM-DD/,
+    ],
+    [
+      "a release-age-wait without the fixed version",
+      "release-age-wait: clears the wait on 2026-12-12.",
+      /fixed in <package> <version>/,
+    ],
+    [
+      "a no-upstream-fix without the release that brings it",
+      "no-upstream-fix: fixed in qs 6.14.1.",
+      /arrives with <release>/,
+    ],
+  ])("rejects %s", (_, reason, error) => {
+    const found = problems(ignored("GHSA-1", reason));
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatch(error);
+  });
+
+  it("still reports a missing reason", () => {
+    expect(problems(ignored("GHSA-1"))).toEqual([
+      "GHSA-1 has no reason",
+      "GHSA-1: the reason must start with one of `offensive-tool:`, `build-tool:`, `false-positive:`, `no-upstream-fix:`, `release-age-wait:` and say why",
+    ]);
+  });
+
+  it("lets only offensive-tool and build-tool hide a whole package", () => {
+    const toml = [
+      "[[PackageOverrides]]",
+      'name = "qs"',
+      "vulnerability.ignore = true",
+      'reason = "false-positive: not reachable."',
+      "[[PackageOverrides]]",
+      'name = "x"',
+      "license.ignore = true",
+    ].join("\n");
+    expect(problems(toml)).toEqual([
+      "[[PackageOverrides]] qs hides every advisory on a package, which only `offensive-tool` and `build-tool` may do; accept each advisory in an [[IgnoredVulns]] entry",
+    ]);
+  });
+});
+
 describe("renderSummary", () => {
   const read = (total: number, extra: Partial<Coverage> = {}): Coverage => ({
     total,
@@ -576,67 +689,83 @@ describe("renderSummary", () => {
       pkg("new", "1.0.0", [{ id: "GHSA-new", score: "7.2" }]),
     );
     const summary = renderSummary(
-      [
-        {
-          path: "bun.lock",
-          result: compareScans(base, head),
-          coverage: { head: read(2), base: read(1) },
-        },
-      ],
+      compareScans(base, head),
       new Map([["new@1.0.0", "MIT"]]),
+      "prototypes/x/bun.lock",
+      { head: read(2), base: read(1) },
+    );
+    expect(summary).toMatch(
+      /^## Vulnerable dependencies in `prototypes\/x\/bun.lock`/,
     );
     expect(summary).toContain(
-      "**Blocked:** this PR introduces 1 critical, high or malware advisories in `bun.lock`",
+      "**Blocked:** this PR introduces 1 critical, high or malware advisories in `prototypes/x/bun.lock`",
+    );
+    expect(summary).toContain(
+      "osv-scanner read all 2 registry packages locked in `prototypes/x/bun.lock`.",
     );
     expect(summary).toContain(
       "| high (7.2) | `new@1.0.0` | GHSA-new | yes | GHSA-new summary |",
     );
     expect(summary).toContain("Not blocking: 1 critical.");
-    expect(summary).toContain(
-      "osv-scanner read all 2 registry packages locked in `bun.lock`.",
-    );
     expect(summary).not.toContain("Not gated");
     expect(summary).toContain("| `new@1.0.0` | MIT |");
   });
 
-  it("says nothing was introduced when the PR is clean", () => {
+  it("redacted, names what the PR introduces and only counts what the trunk has", () => {
+    const base = scanOf(
+      pkg("old", "1.0.0", [{ id: "GHSA-old", score: "9.1" }]),
+    );
+    const head = scanOf(
+      pkg("old", "1.0.0", [{ id: "GHSA-old", score: "9.1" }]),
+      pkg("new", "1.0.0", [{ id: "GHSA-new", score: "7.2" }]),
+    );
     const summary = renderSummary(
-      [
-        {
-          path: "bun.lock",
-          result: compareScans(scanOf(), scanOf()),
-          coverage: fullyRead,
-        },
-      ],
-      new Map(),
+      compareScans(base, head),
+      new Map([["new@1.0.0", "MIT"]]),
+      "bun.lock",
+      fullyRead,
+      { redact: true },
     );
     expect(summary).toContain(
-      "No critical, high or malware advisories introduced",
+      "| high (7.2) | `new@1.0.0` | GHSA-new | yes | GHSA-new summary |",
     );
+    expect(summary).toContain("Not blocking: 1 critical.");
+    expect(summary).toContain(REDACTED_EXISTING);
+    expect(summary).not.toContain("GHSA-old");
+    expect(summary).not.toContain("old@1.0.0");
   });
 
-  it("reports each gated lockfile under its own heading", () => {
-    const clean = compareScans(scanOf(), scanOf());
-    const blocked = compareScans(
-      scanOf(),
-      scanOf(pkg("new", "1.0.0", [{ id: "GHSA-new", score: "9.8" }])),
+  it("keeps external license and advisory text inside its table cell", () => {
+    const head = scanOf(
+      pkg("new", "1.0.0", [{ id: "GHSA-new", score: "7.2" }]),
     );
+    head.results![0]!.packages![0]!.vulnerabilities![0]!.summary =
+      "first | line\n## injected";
     const summary = renderSummary(
-      [
-        { path: "bun.lock", result: clean, coverage: fullyRead },
-        {
-          path: "scripts/offsec-sandbox/package-lock.json",
-          result: blocked,
-          coverage: fullyRead,
-        },
-      ],
+      compareScans(scanOf(), head),
+      new Map([["new@1.0.0", "MIT |\n| `evil@1.0.0` | ISC"]]),
+      "bun.lock",
+      fullyRead,
+    );
+    expect(summary).toContain(
+      "| GHSA-new | yes | first \\| line ## injected |",
+    );
+    expect(summary).toContain(
+      "| `new@1.0.0` | MIT \\| \\| `evil@1.0.0` \\| ISC |",
+    );
+    expect(summary).not.toMatch(/^## injected/m);
+    expect(summary).not.toMatch(/^\| `evil@1\.0\.0`/m);
+  });
+
+  it("says nothing was introduced when the PR is clean", () => {
+    const summary = renderSummary(
+      compareScans(scanOf(), scanOf()),
       new Map(),
+      "bun.lock",
+      fullyRead,
     );
     expect(summary).toContain(
-      "No critical, high or malware advisories introduced in `bun.lock`.",
-    );
-    expect(summary).toContain(
-      "**Blocked:** this PR introduces 1 critical, high or malware advisories in `scripts/offsec-sandbox/package-lock.json`",
+      "No critical, high or malware advisories introduced in `bun.lock`",
     );
   });
 
@@ -646,17 +775,13 @@ describe("renderSummary", () => {
       (_, i) => `p${String(i).padStart(2, "0")}@1.0.0`,
     );
     const summary = renderSummary(
-      [
-        {
-          path: "bun.lock",
-          result: compareScans(scanOf(), scanOf()),
-          coverage: {
-            head: read(40, { missing, other: 3 }),
-            base: read(40, { missing: ["old@1.0.0"] }),
-          },
-        },
-      ],
+      compareScans(scanOf(), scanOf()),
       new Map(),
+      "bun.lock",
+      {
+        head: read(40, { missing, other: 3 }),
+        base: read(40, { missing: ["old@1.0.0"] }),
+      },
     );
     expect(summary).toContain(
       "**Blocked:** osv-scanner did not read 22 of the 40 registry packages locked in `bun.lock`",
@@ -673,17 +798,10 @@ describe("renderSummary", () => {
 
   it("notes packages hidden by an override and a lockfile new in the PR", () => {
     const summary = renderSummary(
-      [
-        {
-          path: "new/bun.lock",
-          result: compareScans(scanOf(), scanOf()),
-          coverage: {
-            head: read(5, { hidden: ["js-yaml@4.3.2"] }),
-            base: null,
-          },
-        },
-      ],
+      compareScans(scanOf(), scanOf()),
       new Map(),
+      "new/bun.lock",
+      { head: read(5, { hidden: ["js-yaml@4.3.2"] }), base: null },
     );
     expect(summary).toContain(
       "osv-scanner read all 5 registry packages locked in `new/bun.lock`, apart from 1 that `[[PackageOverrides]]` entries hide with `ignore = true`.",
@@ -691,41 +809,6 @@ describe("renderSummary", () => {
     expect(summary).toContain(
       "`new/bun.lock` is new in this PR, so every advisory in it counts as introduced.",
     );
-  });
-});
-
-describe("GATED_LOCKFILES", () => {
-  it("gates bun.lock and the sandbox image lockfile, and each exists", () => {
-    expect(GATED_LOCKFILES).toEqual([
-      "bun.lock",
-      "scripts/offsec-sandbox/package-lock.json",
-    ]);
-    for (const path of GATED_LOCKFILES)
-      expect(existsSync(join(import.meta.dirname, "..", path))).toBe(true);
-  });
-
-  it("reads every entry of the sandbox image lockfile as a registry package", () => {
-    const path = "scripts/offsec-sandbox/package-lock.json";
-    const locked = lockedPackages(
-      path,
-      readFileSync(join(import.meta.dirname, "..", path), "utf8"),
-    );
-    expect(locked.registry.size).toBeGreaterThan(0);
-    const manifest = JSON.parse(
-      readFileSync(
-        join(import.meta.dirname, "offsec-sandbox", "package.json"),
-        "utf8",
-      ),
-    ) as { dependencies: Record<string, string> };
-    const lock = JSON.parse(
-      readFileSync(join(import.meta.dirname, "..", path), "utf8"),
-    ) as { packages: Record<string, { version?: string }> };
-    for (const [name, version] of Object.entries(manifest.dependencies)) {
-      // The top-level install, not a nested copy, is what the manifest pins.
-      expect(lock.packages[`node_modules/${name}`]?.version).toBe(version);
-      expect(locked.registry).toContain(`${name}@${version}`);
-    }
-    expect(locked.other).toBe(0);
   });
 });
 
@@ -1029,5 +1112,191 @@ describe("lookupLicenses", () => {
       fetcher as unknown as typeof fetch,
     );
     expect(licenses.size).toBe(200);
+  });
+});
+
+describe("GATED_LOCKFILES", () => {
+  it("gates bun.lock and the sandbox image lockfile, and each exists", () => {
+    expect(GATED_LOCKFILES).toEqual([
+      "bun.lock",
+      "scripts/offsec-sandbox/package-lock.json",
+    ]);
+    for (const path of GATED_LOCKFILES)
+      expect(existsSync(join(import.meta.dirname, "..", path))).toBe(true);
+  });
+
+  it("reads every entry of the sandbox image lockfile as a registry package", () => {
+    const path = "scripts/offsec-sandbox/package-lock.json";
+    const locked = lockedPackages(
+      path,
+      readFileSync(join(import.meta.dirname, "..", path), "utf8"),
+    );
+    expect(locked.registry.size).toBeGreaterThan(0);
+    const manifest = JSON.parse(
+      readFileSync(
+        join(import.meta.dirname, "offsec-sandbox", "package.json"),
+        "utf8",
+      ),
+    ) as { dependencies: Record<string, string> };
+    const lock = JSON.parse(
+      readFileSync(join(import.meta.dirname, "..", path), "utf8"),
+    ) as { packages: Record<string, { version?: string }> };
+    for (const [name, version] of Object.entries(manifest.dependencies)) {
+      // The top-level install, not a nested copy, is what the manifest pins.
+      expect(lock.packages[`node_modules/${name}`]?.version).toBe(version);
+      expect(locked.registry).toContain(`${name}@${version}`);
+    }
+    expect(locked.other).toBe(0);
+  });
+});
+
+describe("nearestFix and compareVersions", () => {
+  it("takes the lowest fix above the locked version, across release lines", () => {
+    expect(
+      nearestFix("6.4.3", ["8.3.3", "8.2.4", "8.1.6", "7.3.7", "6.4.4"]),
+    ).toBe("6.4.4");
+    expect(nearestFix("7.0.6", ["7.1.0", "6.0.7"])).toBe("7.1.0");
+    expect(nearestFix("7.5.24", ["8.0.2", "8.0.0"])).toBe("8.0.0");
+  });
+
+  it("has no fix when every fixed version is at or below the locked one", () => {
+    expect(nearestFix("2.0.0", ["1.9.9", "2.0.0"])).toBeNull();
+    expect(nearestFix("1.0.0", [])).toBeNull();
+  });
+
+  it("orders a prerelease before its release and ignores what it cannot read", () => {
+    expect(compareVersions("1.0.0-rc.1", "1.0.0")).toBe(-1);
+    expect(compareVersions("v1.2.3", "1.2.3")).toBe(0);
+    expect(compareVersions("1.2", "1.2.0")).toBeNull();
+    expect(nearestFix("1.0.0", ["abc", "1.0.1"])).toBe("1.0.1");
+  });
+});
+
+describe("likelyFix", () => {
+  const [base] = findingsFromScan(
+    scanOf(pkg("a", "1.2.3", [{ id: "GHSA-1", score: "8" }])),
+  );
+  const f = (overrides: object) => ({ ...base!, ...overrides });
+
+  it.each([
+    ["malware", f({ malware: true }), true, "remove"],
+    ["no fix", f({ fixedIn: null }), true, "accept"],
+    ["a new major", f({ fixedIn: "2.0.0" }), true, "major-bump"],
+    [
+      "a new 0.x minor",
+      f({ version: "0.3.1", fixedIn: "0.4.0" }),
+      false,
+      "major-bump",
+    ],
+    ["a direct dependency", f({ fixedIn: "1.2.4" }), true, "upgrade"],
+    ["a transitive dependency", f({ fixedIn: "1.3.0" }), false, "override"],
+  ])("%s", (_, finding, direct, fix) => {
+    expect(likelyFix(finding, direct)).toBe(fix);
+  });
+});
+
+describe("directDependencies", () => {
+  it("reads every workspace of a bun.lock", () => {
+    const lock = `{
+      "lockfileVersion": 1,
+      "workspaces": {
+        "": { "name": "root", "dependencies": { "tar": "7.5.24" }, "devDependencies": { "vitest": "4.1.12", }, },
+        "packages/x": { "name": "x", "optionalDependencies": { "esbuild": "0.25.0" } },
+      },
+      "packages": {},
+    }`;
+    expect([...directDependencies("bun.lock", lock)].sort()).toEqual([
+      "esbuild",
+      "tar",
+      "vitest",
+    ]);
+  });
+
+  it("reads the root and workspace entries of a package-lock.json", () => {
+    const lock = JSON.stringify({
+      packages: {
+        "": { dependencies: { "camoufox-js": "0.13.0" } },
+        "packages/w": { devDependencies: { typescript: "5.9.3" } },
+        "node_modules/camoufox-js": { dependencies: { tar: "^7" } },
+      },
+    });
+    expect([...directDependencies("package-lock.json", lock)].sort()).toEqual([
+      "camoufox-js",
+      "typescript",
+    ]);
+  });
+});
+
+describe("fullScanFindings and renderFullSummary", () => {
+  const scan = scanOf(
+    pkg("tar", "7.5.24", [{ id: "GHSA-high", score: "7.2" }]),
+    pkg("qs", "6.0.0", [{ id: "GHSA-medium", score: "5" }]),
+    pkg("evil", "1.0.0", [{ id: "MAL-1", fixed: false }]),
+  );
+
+  it("keeps every critical, high and malware advisory, existing or not", () => {
+    const findings = fullScanFindings(scan, "bun.lock", new Set(["tar"]));
+    expect(findings).toEqual([
+      expect.objectContaining({
+        lockfile: "bun.lock",
+        package: "tar",
+        advisory: "GHSA-high",
+        severity: "high",
+        fixedIn: "9.9.9",
+        direct: true,
+        fix: "major-bump",
+      }),
+      expect.objectContaining({
+        package: "evil",
+        severity: "malware",
+        fixedIn: null,
+        direct: false,
+        fix: "remove",
+      }),
+    ]);
+  });
+
+  it("summarizes findings and what was not checked", () => {
+    const summary = renderFullSummary({
+      scanner: "osv",
+      lockfiles: ["bun.lock"],
+      findings: fullScanFindings(scan, "bun.lock", new Set()),
+      problems: ["osv-scanner did not read 1 of the 2 registry packages"],
+    });
+    expect(summary).toContain("**Not checked:** osv-scanner did not read");
+    expect(summary).toContain(
+      "| high (7.2) | `bun.lock` | `tar@7.5.24` | GHSA-high | 9.9.9 | major-bump |",
+    );
+    expect(
+      renderFullSummary({
+        scanner: "osv",
+        lockfiles: ["bun.lock"],
+        findings: [],
+        problems: [],
+      }),
+    ).toContain("No unaccepted critical, high or malware advisories.");
+  });
+
+  it("redacts to counts: no advisory, package or lockfile", () => {
+    const summary = renderRedactedFullSummary({
+      scanner: "osv",
+      lockfiles: ["bun.lock"],
+      findings: fullScanFindings(scan, "bun.lock", new Set()),
+      problems: ["osv-scanner did not read 1 of the 2 registry packages"],
+    });
+    expect(summary).toContain("## Full OSV scan: fail");
+    expect(summary).toMatch(
+      /^\d+ unaccepted .*; 1 lockfiles not fully read\.$/m,
+    );
+    for (const secret of ["GHSA", "tar", "bun.lock", "9.9.9"])
+      expect(summary).not.toContain(secret);
+    expect(
+      renderRedactedFullSummary({
+        scanner: "osv",
+        lockfiles: ["bun.lock"],
+        findings: [],
+        problems: [],
+      }),
+    ).toContain("## Full OSV scan: pass");
   });
 });
