@@ -39,11 +39,19 @@ id = "GHSA-25mm-r35j-6hgm"
 reason = "release-age-wait: fixed in tar 8.0.0, a major published 2026-11-28; clears the wait on 2026-12-12 (14 days for a major)."
 
 [[IgnoredVulns]]
+id = "GHSA-343g-5v7x-x325"
+reason = "release-age-wait: fixed in tar 8.0.0, a major published 2026-11-28; clears the wait on 2026-12-12 (14 days for a major)."
+
+[[IgnoredVulns]]
 id = "GHSA-3wwj-8j6r-q339"
 reason = "release-age-wait: fixed in tar 8.0.0, a major published 2026-11-28; clears the wait on 2026-12-12 (14 days for a major)."
 
 [[IgnoredVulns]]
 id = "GHSA-4pf9-5fpx-xmr6"
+reason = "release-age-wait: fixed in tar 8.0.0, a major published 2026-11-28; clears the wait on 2026-12-12 (14 days for a major)."
+
+[[IgnoredVulns]]
+id = "GHSA-5qxq-cgm8-6j7r"
 reason = "release-age-wait: fixed in tar 8.0.0, a major published 2026-11-28; clears the wait on 2026-12-12 (14 days for a major)."
 
 [[IgnoredVulns]]

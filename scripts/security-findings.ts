@@ -164,6 +164,8 @@ interface ImageVerdict {
     fixedIn?: string[];
   }[];
   osGap: string | null;
+  /** Absent from verdicts written before image-scan.ts checked .grype.yaml. */
+  configProblems?: string[];
 }
 
 export function imageFindings(verdicts: ImageVerdict[]): {
@@ -175,6 +177,8 @@ export function imageFindings(verdicts: ImageVerdict[]): {
   for (const v of verdicts) {
     const where = `${v.image}@${v.digest}`;
     if (v.osGap) problems.push(`Image scan of ${where}: ${v.osGap}`);
+    for (const p of v.configProblems ?? [])
+      problems.push(`Image scan of ${where}: \`.grype.yaml\` ${p}`);
     for (const f of v.failing) {
       const at = f.package.lastIndexOf("@");
       findings.push({
