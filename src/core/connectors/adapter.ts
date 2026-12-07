@@ -157,7 +157,8 @@ function longestPrefixWithin(text: string, limit: number): string {
   const fits = (end: number) =>
     Buffer.byteLength(JSON.stringify(text.slice(0, end))) <= limit;
   let low = 0;
-  let high = text.length;
+  // Every character takes at least one byte, so no longer prefix can fit.
+  let high = Math.min(text.length, limit);
   while (low < high) {
     const mid = Math.ceil((low + high) / 2);
     if (fits(mid)) low = mid;
