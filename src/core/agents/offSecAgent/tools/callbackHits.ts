@@ -7,6 +7,7 @@ import {
 import type {
   CallbackHit,
   CallbackUnstoredPath,
+  CallbackUnstoredReason,
 } from "../../../tools/backends/types";
 import type { ToolContext } from "./types";
 
@@ -53,14 +54,16 @@ function present(hit: CallbackHit) {
   };
 }
 
+const UNSTORED_REASON: Record<CallbackUnstoredReason, string> = {
+  "path-quota": "this path's stored-hit quota is full",
+  "storage-cap": "the probe-wide storage cap was full",
+};
+
 function describeUnstored(group: CallbackUnstoredPath): string {
   const more = group.hits - group.storedHits;
-  // A path's first callback is stored unless the probe-wide cap is already full.
-  const reason =
-    group.storedHits > 0
-      ? "this path's stored-hit quota is full"
-      : "the probe-wide storage cap was full";
-  return `${group.path.slice(0, MAX_PATH_CHARS)}: ${more} more hit${more === 1 ? "" : "s"} on this path were only counted (${reason}), last at ${group.lastReceivedAt} from ${group.lastSourceIp ?? "an unknown IP"}`;
+  const reason = group.reason && UNSTORED_REASON[group.reason];
+  const why = reason ? ` (${reason})` : ", not stored";
+  return `${group.path.slice(0, MAX_PATH_CHARS)}: ${more} more hit${more === 1 ? "" : "s"} on this path were only counted${why}, last at ${group.lastReceivedAt} from ${group.lastSourceIp ?? "an unknown IP"}`;
 }
 
 /** Built only when the host supplies a callbacks backend with domains (see the registry). */

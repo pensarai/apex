@@ -274,7 +274,10 @@ export interface CallbackHit {
   late: boolean;
 }
 
-/** A path with callbacks past its storage quota: those were counted, not stored. */
+/** Which limit stopped storing a path's callbacks. */
+export type CallbackUnstoredReason = "path-quota" | "storage-cap";
+
+/** A path with callbacks that were counted, not stored. */
 export interface CallbackUnstoredPath {
   /** Path and query, as its first callback was received. */
   path: string;
@@ -283,6 +286,8 @@ export interface CallbackUnstoredPath {
   storedHits: number;
   lastReceivedAt: string;
   lastSourceIp: string | null;
+  /** Hosts that don't say leave it out. */
+  reason?: CallbackUnstoredReason;
 }
 
 export interface CallbackHits {

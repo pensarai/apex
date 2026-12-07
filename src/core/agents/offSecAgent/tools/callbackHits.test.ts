@@ -213,6 +213,7 @@ describe("read_callback_hits", () => {
           storedHits: 5,
           lastReceivedAt: "2026-11-05T12:09:00.000Z",
           lastSourceIp: "203.0.113.7",
+          reason: "path-quota",
         },
         {
           path: "/xxe-import",
@@ -249,6 +250,7 @@ describe("read_callback_hits", () => {
             storedHits: 0,
             lastReceivedAt: "2026-11-05T13:00:00.000Z",
             lastSourceIp: null,
+            reason: "storage-cap",
           },
         ],
         ungroupedHits: 3,
@@ -263,6 +265,51 @@ describe("read_callback_hits", () => {
     expect(result.summary).toMatch(
       /^0 stored callbacks matching "late-marker"\. 600 more were only counted, not stored\. 2 of them on 1 matching path:/,
     );
+  });
+
+  it("blames the storage cap when the host says so, even for a path with stored hits", async () => {
+    const result = await read(
+      backend(async () => ({
+        hits: [hit(1, "/ssrf-cap")],
+        totalHits: 520,
+        unstoredPaths: [
+          {
+            path: "/ssrf-cap",
+            hits: 4,
+            storedHits: 1,
+            lastReceivedAt: "2026-11-05T14:00:00.000Z",
+            lastSourceIp: "203.0.113.9",
+            reason: "storage-cap",
+          },
+        ],
+      })),
+      { marker: "ssrf-cap" },
+    );
+    expect(result.data?.unstoredPaths).toEqual([
+      "/ssrf-cap: 3 more hits on this path were only counted (the probe-wide storage cap was full), last at 2026-11-05T14:00:00.000Z from 203.0.113.9",
+    ]);
+  });
+
+  it("gives no reason when the host leaves it out", async () => {
+    const result = await read(
+      backend(async () => ({
+        hits: [hit(1, "/ssrf-legacy")],
+        totalHits: 30,
+        unstoredPaths: [
+          {
+            path: "/ssrf-legacy",
+            hits: 7,
+            storedHits: 5,
+            lastReceivedAt: "2026-11-05T15:00:00.000Z",
+            lastSourceIp: null,
+          },
+        ],
+      })),
+      { marker: "ssrf-legacy" },
+    );
+    expect(result.data?.unstoredPaths).toEqual([
+      "/ssrf-legacy: 2 more hits on this path were only counted, not stored, last at 2026-11-05T15:00:00.000Z from an unknown IP",
+    ]);
   });
 
   it("reports exhausted storage, never no callback, when a marker matches nothing past the path limit", async () => {
