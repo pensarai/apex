@@ -363,6 +363,16 @@ describe("splitBySource", () => {
     ).toThrow("no results for /head/bun.lock");
   });
 
+  it("reads a lockfile the caller found empty as no packages", () => {
+    const [base, head] = splitBySource(
+      { results: [result("/base/bun.lock", pkg("qs", "1.0.0"))] },
+      ["/base/bun.lock", "/head/package-lock.json"],
+      new Set(["/head/package-lock.json"]),
+    );
+    expect([...packageVersions(base)]).toEqual(["qs@1.0.0"]);
+    expect(head).toEqual({ results: [] });
+  });
+
   it("fails on results from a lockfile it did not ask for", () => {
     expect(() =>
       splitBySource({ results: [result("bun.lock", pkg("qs", "1.0.0"))] }, [
@@ -1413,12 +1423,35 @@ describe("directDependencies", () => {
         "": { "name": "root", "dependencies": { "tar": "7.5.24" }, "devDependencies": { "vitest": "4.1.12", }, },
         "packages/x": { "name": "x", "optionalDependencies": { "esbuild": "0.25.0" } },
       },
-      "packages": {},
+      "packages": {
+        "esbuild": ["esbuild@0.25.0", "", {}, "sha512-e"],
+        "tar": ["tar@7.5.24", "", {}, "sha512-t"],
+        "vitest": ["vitest@4.1.12", "", { "dependencies": { "tar": "7.5.13" } }, "sha512-v"],
+        "vitest/tar": ["tar@7.5.13", "", {}, "sha512-n"],
+      },
     }`;
     expect([...directDependencies("bun.lock", lock)].sort()).toEqual([
-      "esbuild",
-      "tar",
-      "vitest",
+      "esbuild@0.25.0",
+      "tar@7.5.24",
+      "vitest@4.1.12",
+    ]);
+  });
+
+  it("reads a bun.lock workspace's own copy over the hoisted one", () => {
+    const lock = `{
+      "workspaces": {
+        "": { "name": "root", "dependencies": { "tar": "7.5.24" } },
+        "packages/x": { "name": "@scope/x", "dependencies": { "tar": "6.2.1" } },
+      },
+      "packages": {
+        "tar": ["tar@7.5.24", "", {}, "sha512-t"],
+        "@scope/x/tar": ["tar@6.2.1", "", {}, "sha512-x"],
+        "@scope/x": ["@scope/x@workspace:packages/x"],
+      },
+    }`;
+    expect([...directDependencies("bun.lock", lock)].sort()).toEqual([
+      "tar@6.2.1",
+      "tar@7.5.24",
     ]);
   });
 
@@ -1427,12 +1460,18 @@ describe("directDependencies", () => {
       packages: {
         "": { dependencies: { "camoufox-js": "0.13.0" } },
         "packages/w": { devDependencies: { typescript: "5.9.3" } },
-        "node_modules/camoufox-js": { dependencies: { tar: "^7" } },
+        "node_modules/camoufox-js": {
+          version: "0.13.0",
+          dependencies: { tar: "^7" },
+        },
+        "node_modules/typescript": { version: "5.9.3" },
+        "packages/w/node_modules/typescript": { version: "5.8.2" },
+        "node_modules/camoufox-js/node_modules/tar": { version: "7.5.13" },
       },
     });
     expect([...directDependencies("package-lock.json", lock)].sort()).toEqual([
-      "camoufox-js",
-      "typescript",
+      "camoufox-js@0.13.0",
+      "typescript@5.8.2",
     ]);
   });
 });
@@ -1445,7 +1484,11 @@ describe("fullScanFindings and renderFullSummary", () => {
   );
 
   it("keeps every critical, high and malware advisory, existing or not", () => {
-    const findings = fullScanFindings(scan, "bun.lock", new Set(["tar"]));
+    const findings = fullScanFindings(
+      scan,
+      "bun.lock",
+      new Set(["tar@7.5.24"]),
+    );
     expect(findings).toEqual([
       expect.objectContaining({
         lockfile: "bun.lock",
@@ -1463,6 +1506,21 @@ describe("fullScanFindings and renderFullSummary", () => {
         direct: false,
         fix: "remove",
       }),
+    ]);
+  });
+
+  it("suggests an override for a nested copy of a direct dependency", () => {
+    const findings = fullScanFindings(
+      scanOf(
+        pkg("postcss", "9.0.0", [{ id: "GHSA-root", score: "7.5" }]),
+        pkg("postcss", "9.9.1", [{ id: "GHSA-nested", score: "7.5" }]),
+      ),
+      "bun.lock",
+      new Set(["postcss@9.0.0"]),
+    );
+    expect(findings.map((f) => [f.version, f.direct, f.fix] as const)).toEqual([
+      ["9.0.0", true, "upgrade"],
+      ["9.9.1", false, "override"],
     ]);
   });
 

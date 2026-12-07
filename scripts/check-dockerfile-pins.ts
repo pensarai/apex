@@ -31,7 +31,40 @@ interface Instruction {
 const DIGEST = /@sha256:[0-9a-f]{64}$/;
 const CHECKSUM = /(?:^|\s)--checksum=sha256:[0-9a-f]{64}(?:\s|$)/;
 const URL = /:\/\/|\bgit@/;
-export const DOCKERFILE = /(^|\/)(Dockerfile(\.[^/]+)?|[^/]+\.Dockerfile)$/;
+// `Dockerfile.dockerignore` is the build-context ignore file, not a Dockerfile.
+export const DOCKERFILE =
+  /(^|\/)(Dockerfile(\.(?!dockerignore$)[^/]+)?|[^/]+\.Dockerfile)$/;
+
+/**
+ * Paths this check leaves out, as globs (`*` within a path segment, `**`
+ * across segments): files that are not this repo's own build inputs, such as
+ * deliberately vulnerable benchmark targets or hashed task bundles. Each entry
+ * carries a comment with its reason (docs/agents/docker-images.md). Each repo
+ * sets its own list.
+ */
+export const EXCLUDED_DOCKERFILE_PATHS: string[] = [];
+
+function globToRegExp(glob: string): RegExp {
+  let re = "";
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i]!;
+    if (c === "*" && glob[i + 1] === "*") {
+      // `**/` matches zero or more whole segments; a trailing `**` matches the rest.
+      const slash = glob[i + 2] === "/";
+      re += slash ? "(?:.*/)?" : ".*";
+      i += slash ? 2 : 1;
+    } else if (c === "*") re += "[^/]*";
+    else if (c === "?") re += "[^/]";
+    else re += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${re}$`);
+}
+
+/** Tracked paths minus those an `excluded` glob matches. */
+export function checkedPaths(tracked: string[], excluded: string[]): string[] {
+  const res = excluded.map(globToRegExp);
+  return tracked.filter((p) => !res.some((re) => re.test(p)));
+}
 // A command word, not part of a path such as /usr/local/bin/bunx.
 const AUTO_INSTALL = /(?<![\w/.-])(npx|bunx)\b(?!\s+--no-install\b)/g;
 const NPM_INSTALL =
@@ -241,8 +274,12 @@ function trackedFiles(root: string): string[] {
 
 async function main() {
   const root = resolve(import.meta.dir, "..");
-  const tracked = trackedFiles(root);
+  const tracked = checkedPaths(trackedFiles(root), EXCLUDED_DOCKERFILE_PATHS);
   const files = tracked.filter((p) => DOCKERFILE.test(p));
+  if (EXCLUDED_DOCKERFILE_PATHS.length)
+    console.log(
+      `check-dockerfile-pins: not checking ${EXCLUDED_DOCKERFILE_PATHS.join(", ")} (EXCLUDED_DOCKERFILE_PATHS).`,
+    );
   const violations: Violation[] = [];
   for (const path of ungatedLockfiles(tracked, GATED_LOCKFILES))
     violations.push({

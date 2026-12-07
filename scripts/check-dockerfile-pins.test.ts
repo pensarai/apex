@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   checkDockerfile,
+  checkedPaths,
+  DOCKERFILE,
   parseDockerfile,
   ungatedLockfiles,
 } from "./check-dockerfile-pins";
@@ -271,5 +273,63 @@ describe("ungatedLockfiles", () => {
         ["bun.lock", "scripts/offsec-sandbox/package-lock.json"],
       ),
     ).toEqual(["images/a/package-lock.json"]);
+  });
+});
+
+describe("DOCKERFILE", () => {
+  it.each([
+    ["Dockerfile", true],
+    ["docker/worker/Dockerfile", true],
+    ["Dockerfile.dev", true],
+    ["agent-sandbox/crucible.Dockerfile", true],
+    ["docker/penbench-controller/Dockerfile.dockerignore", false],
+    ["Dockerfile.dockerignore", false],
+    [".dockerignore", false],
+    ["src/Dockerfile.ts/x", false],
+  ])("%s → %s", (path, matches) => {
+    expect(DOCKERFILE.test(path)).toBe(matches);
+  });
+});
+
+describe("checkedPaths", () => {
+  const tracked = [
+    "Dockerfile",
+    "docker/worker/Dockerfile",
+    "suites/web/xbow/targets/XBEN-001/Dockerfile",
+    "suites/web/xbow/targets/XBEN-001/app/package-lock.json",
+    "suites/web/xbow/README.md",
+    "tasks/a/environment/Dockerfile",
+    "tasks/a/tests/package-lock.json",
+    "tasksx/Dockerfile",
+  ];
+
+  it("keeps every path when nothing is excluded", () => {
+    expect(checkedPaths(tracked, [])).toEqual(tracked);
+  });
+
+  it("leaves out the paths an excluded glob matches, Dockerfiles and lockfiles alike", () => {
+    const kept = checkedPaths(tracked, ["suites/*/*/targets/**", "tasks/**"]);
+    expect(kept).toEqual([
+      "Dockerfile",
+      "docker/worker/Dockerfile",
+      "suites/web/xbow/README.md",
+      "tasksx/Dockerfile",
+    ]);
+    expect(ungatedLockfiles(kept, [])).toEqual([]);
+  });
+
+  it("matches `*` within one segment and `**/` across zero or more", () => {
+    expect(
+      checkedPaths(
+        ["a/Dockerfile", "a/b/Dockerfile", "a/b/c/Dockerfile", "a.Dockerfile"],
+        ["a/*/Dockerfile"],
+      ),
+    ).toEqual(["a/Dockerfile", "a/b/c/Dockerfile", "a.Dockerfile"]);
+    expect(
+      checkedPaths(
+        ["Dockerfile", "x/Dockerfile", "x/y/Dockerfile", "x/Dockerfile.dev"],
+        ["**/Dockerfile"],
+      ),
+    ).toEqual(["x/Dockerfile.dev"]);
   });
 });
