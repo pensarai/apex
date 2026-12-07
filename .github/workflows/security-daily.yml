@@ -23,9 +23,9 @@ name: Daily security scan
 
 on:
   schedule:
-    # 9am Eastern in winter (EST), 10am in summer (EDT): GitHub cron is UTC and
+    # 8:52am Eastern in winter (EST), 9:52am in summer (EDT): GitHub cron is UTC and
     # ignores DST. A finding then arrives with the working day ahead.
-    - cron: "0 14 * * *"
+    - cron: "52 13 * * *"
   workflow_dispatch:
 
 concurrency:

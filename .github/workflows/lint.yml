@@ -44,3 +44,7 @@ jobs:
 
       - name: Accepted image findings
         run: bun run check:grype-config
+
+      # Also part of `bun run lint` above; its own step names the failure.
+      - name: Accepted advisories
+        run: bun run check:osv-config
