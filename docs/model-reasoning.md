@@ -31,6 +31,13 @@ endpoint in `us-east-1`, independently of `AWS_REGION`. An explicit
 `BEDROCK_MANTLE_REGION` overrides it; GPT 5.5 retains its `us-east-2` default.
 See the [AWS model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-1-sol.html).
 
+Bedrock GLM 5.3 uses `global.zai.glm-5.3` or `us.zai.glm-5.3` with the Converse
+API. Reasoning is always on: `low`, `medium`, `high`, `xhigh`, and `max` are
+supported, with `max` as the default. Apex sends the selected effort through
+`additionalModelRequestFields.reasoning_effort`; explicit `none`, `minimal`, and
+`disabled` settings are rejected. See the
+[AWS GLM 5.3 model card](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-zai-glm-5-3.html).
+
 Preferences live in `modelReasoning[modelId]` in the Apex config. An explicit CLI
 flag overrides the saved preference. Supported legacy `reasoningEnabled` and
 `openAIReasoningEffort` preferences are read when no model-specific value exists;

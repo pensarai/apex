@@ -78,6 +78,8 @@ export function resolveReasoningSetting(
   if (cap.transport === "google" || model.startsWith("custom:"))
     return undefined;
   const effort = input.openAIReasoningEffort;
+  if (cap.transport === "bedrock" && cap.alwaysOn && effort === "none")
+    return "low";
   if (defaults === "model" && effort == null) return "default";
   if (model === CONCENTRATE_GLM_5_3_MODEL_ID && effort)
     return effort === "none" || effort === "low"
@@ -169,6 +171,8 @@ export function getReasoningCapabilities(
     return UNKNOWN;
   }
   const { provider } = getModelInfo(modelId);
+  if (provider === "bedrock" && /^(?:us|global)\.zai\.glm-5\.3$/.test(modelId))
+    return { ...effort("bedrock", EXTENDED, "max"), alwaysOn: true };
   if (
     provider === "local" ||
     provider === "ollama" ||
@@ -442,6 +446,12 @@ export function buildModelReasoningOptions(
       : disabled
         ? undefined
         : setting;
+  if (cap.transport === "bedrock" && !cap.thinking)
+    return {
+      bedrock: {
+        additionalModelRequestFields: { reasoning_effort: selectedEffort },
+      },
+    };
   if (cap.transport === "openrouter") {
     return {
       openrouter: {
