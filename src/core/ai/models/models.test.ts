@@ -22,7 +22,7 @@ describe("Bedrock catalog ids", () => {
       provider: "bedrock",
       contextLength: 1_048_576,
     });
-    expect(getMaxOutputTokens(id)).toBe(131_072);
+    expect(getMaxOutputTokens(id)).toBe(128_000);
   });
   it("lists Sonnet 4.6 under the ids Bedrock accepts, which carry no -v1 suffix", () => {
     for (const id of [
