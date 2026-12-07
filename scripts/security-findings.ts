@@ -42,7 +42,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type FullScanReport, REDACTED_DETAIL } from "./osv-gate";
+import { REDACTED_DETAIL, type FullScanReport } from "./osv-gate";
 
 export type Source = "daily" | "deploy" | "local";
 

@@ -195,6 +195,19 @@
       }
     },
     {
+      // Copies of pensarai/console's scripts, kept line for line with console's
+      // Prettier output so the supply-chain audit reads them as the same logic.
+      "includes": ["scripts/osv-gate.ts", "scripts/security-findings.ts"],
+      "formatter": { "enabled": false },
+      "assist": {
+        "actions": {
+          "source": {
+            "organizeImports": "off"
+          }
+        }
+      }
+    },
+    {
       // Test files are allowed to poke at internals.
       "includes": ["**/*.test.ts", "**/*.test.tsx", "**/*.test-*.ts"],
       "linter": {

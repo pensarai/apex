@@ -668,8 +668,7 @@ export function renderSummary(
       "| Package | License |",
       "| --- | --- |",
       ...result.addedPackages.map(
-        (p) =>
-          `| \`${p}\` | ${tableCell(licenses.get(p) ?? "not looked up")} |`,
+        (p) => `| \`${p}\` | ${tableCell(licenses.get(p) ?? "not looked up")} |`,
       ),
       "",
     );
