@@ -20,6 +20,8 @@ type Result = {
     matchingHits: number;
     totalHits: number;
     recentHits: Array<Record<string, unknown>>;
+    unstoredPaths?: string[];
+    ungroupedHits?: number;
   };
   truncated?: boolean;
 };
@@ -197,6 +199,92 @@ describe("read_callback_hits", () => {
     expect(result.truncated).toBe(true);
     expect(result.summary).toContain(
       "10 more were received past the storage cap",
+    );
+  });
+
+  it("passes the marker to the host and summarises paths past their quota", async () => {
+    const readHits = vi.fn().mockResolvedValue({
+      hits: [hit(1, "/ssrf-avatar-1")],
+      totalHits: 40,
+      unstoredPaths: [
+        {
+          path: "/ssrf-avatar-1",
+          hits: 30,
+          storedHits: 5,
+          lastReceivedAt: "2026-11-05T12:09:00.000Z",
+          lastSourceIp: "203.0.113.7",
+        },
+        {
+          path: "/xxe-import",
+          hits: 9,
+          storedHits: 5,
+          lastReceivedAt: "2026-11-05T12:08:00.000Z",
+          lastSourceIp: null,
+        },
+      ],
+      unstoredPathsTruncated: false,
+      ungroupedHits: 0,
+    });
+    const result = await read(backend(readHits), { marker: "ssrf-avatar-1" });
+    expect(readHits).toHaveBeenCalledWith({ marker: "ssrf-avatar-1" });
+    expect(result.success).toBe(true);
+    expect(result.data?.unstoredPaths).toEqual([
+      "/ssrf-avatar-1: 25 more hits on this path, last at 2026-11-05T12:09:00.000Z from 203.0.113.7",
+    ]);
+    expect(result.summary).toContain("25 of them on 1 matching path");
+  });
+
+  it("finds a marker whose callbacks were only counted, not stored", async () => {
+    const result = await read(
+      backend(async () => ({
+        hits: [],
+        totalHits: 600,
+        unstoredPaths: [
+          {
+            path: "/late-marker",
+            hits: 2,
+            storedHits: 0,
+            lastReceivedAt: "2026-11-05T13:00:00.000Z",
+            lastSourceIp: null,
+          },
+        ],
+        ungroupedHits: 3,
+      })),
+      { marker: "late-marker" },
+    );
+    expect(result.success).toBe(true);
+    expect(result.data?.matchingHits).toBe(0);
+    expect(result.data?.unstoredPaths).toEqual([
+      "/late-marker: 2 more hits on this path, last at 2026-11-05T13:00:00.000Z from an unknown IP",
+    ]);
+  });
+
+  it("reports exhausted storage, never no callback, when a marker matches nothing past the path limit", async () => {
+    const result = await read(
+      backend(async () => ({
+        hits: [hit(1, "/other")],
+        totalHits: 9000,
+        unstoredPaths: [],
+        ungroupedHits: 12,
+      })),
+      { marker: "ssrf-avatar-1" },
+    );
+    expect(result.success).toBe(false);
+    expect(result.summary).toContain("Callback storage is exhausted");
+    expect(result.summary).toContain(
+      "says nothing about whether the target called back",
+    );
+  });
+
+  it("reads a host without per-path quotas as before", async () => {
+    const result = await read(
+      backend(async () => ({ hits: [], totalHits: 3 })),
+      { marker: "ssrf-avatar-1" },
+    );
+    expect(result.success).toBe(true);
+    expect(result.data?.unstoredPaths).toBeUndefined();
+    expect(result.summary).toBe(
+      '0 callbacks matching "ssrf-avatar-1". 3 more were received past the storage cap and are not readable.',
     );
   });
 

@@ -4,7 +4,10 @@ import {
   callbackBackend,
   callbackDomains,
 } from "../../../tools/backends/callbacks";
-import type { CallbackHit } from "../../../tools/backends/types";
+import type {
+  CallbackHit,
+  CallbackUnstoredPath,
+} from "../../../tools/backends/types";
 import type { ToolContext } from "./types";
 
 const MAX_RETURNED_HITS = 25;
@@ -50,6 +53,11 @@ function present(hit: CallbackHit) {
   };
 }
 
+function describeUnstored(group: CallbackUnstoredPath): string {
+  const more = group.hits - group.storedHits;
+  return `${group.path.slice(0, MAX_PATH_CHARS)}: ${more} more hit${more === 1 ? "" : "s"} on this path, last at ${group.lastReceivedAt} from ${group.lastSourceIp ?? "an unknown IP"}`;
+}
+
 /** Built only when the host supplies a callbacks backend with domains (see the registry). */
 export function readCallbackHits(ctx: ToolContext) {
   const callbacks = callbackBackend(ctx);
@@ -62,7 +70,7 @@ export function readCallbackHits(ctx: ToolContext) {
   return tool({
     description: `Read the requests your test domains (${domains.join(", ")}) have received.
 
-Pass the unique path or query marker you embedded in a payload to see only that test's callbacks. A hit proves something fetched the URL; check the source IP, user agent and timing against the payload you sent before treating it as the target. Returns the most recent ${MAX_RETURNED_HITS} matching hits with their hitIds.`,
+Pass the unique path or query marker you embedded in a payload to see only that test's callbacks. A hit proves something fetched the URL; check the source IP, user agent and timing against the payload you sent before treating it as the target. Returns the most recent ${MAX_RETURNED_HITS} matching hits with their hitIds, and for paths with more callbacks than were stored, a line with the extra count and the last one's time and source IP.`,
     inputSchema: z.object({
       marker: z
         .string()
@@ -79,7 +87,7 @@ Pass the unique path or query marker you embedded in a payload to see only that 
     execute: async ({ marker }) => {
       let result: Awaited<ReturnType<typeof callbacks.readHits>>;
       try {
-        result = await callbacks.readHits();
+        result = await callbacks.readHits(marker ? { marker } : undefined);
       } catch (error: unknown) {
         return failure(
           `Reading callbacks failed (${error instanceof Error ? error.message : String(error)}). ${NOT_EVIDENCE_OF_ABSENCE}`,
@@ -94,24 +102,72 @@ Pass the unique path or query marker you embedded in a payload to see only that 
       const matching = marker
         ? result.hits.filter((hit) => hit.path.includes(marker))
         : result.hits;
+      // A host may ignore the marker, so filter its path summaries here too.
+      const unstoredPaths = (result.unstoredPaths ?? []).filter(
+        (group) => !marker || group.path.includes(marker),
+      );
+      const ungroupedHits = result.ungroupedHits ?? 0;
+      if (
+        marker &&
+        matching.length === 0 &&
+        unstoredPaths.length === 0 &&
+        ungroupedHits > 0
+      ) {
+        return failure(
+          `Callback storage is exhausted: nothing matching "${marker}" was stored, and ${ungroupedHits} callback${ungroupedHits === 1 ? "" : "s"} arrived on new paths past the host's path limit without their paths being kept. ${NOT_EVIDENCE_OF_ABSENCE}`,
+        );
+      }
       const unstored = result.totalHits - result.hits.length;
       const label = marker ? `matching "${marker}"` : "in total";
+      const countedOnly = unstoredPaths.reduce(
+        (sum, group) => sum + group.hits - group.storedHits,
+        0,
+      );
+      const summaryParts = [
+        `${matching.length} callback${matching.length === 1 ? "" : "s"} ${label}.`,
+        ...(unstored > 0
+          ? [
+              `${unstored} more were received past the storage cap and are not readable.`,
+            ]
+          : []),
+        ...(unstoredPaths.length > 0
+          ? [
+              `${countedOnly} of them on ${unstoredPaths.length} ${marker ? "matching " : ""}path${unstoredPaths.length === 1 ? "" : "s"} were counted: see unstoredPaths for each path's count, last time and source IP.`,
+            ]
+          : []),
+        ...(ungroupedHits > 0
+          ? [
+              `${ungroupedHits} arrived on new paths past the host's path limit, so their paths are unknown.`,
+            ]
+          : []),
+      ];
       return {
         success: true,
-        summary: `${matching.length} callback${matching.length === 1 ? "" : "s"} ${label}.${unstored > 0 ? ` ${unstored} more were received past the storage cap and are not readable.` : ""}`,
+        summary: summaryParts.join(" "),
         data: {
           ...(marker ? { marker } : {}),
           matchingHits: matching.length,
           storedHits: result.hits.length,
           totalHits: result.totalHits,
           recentHits: matching.slice(-MAX_RETURNED_HITS).map(present),
+          ...(unstoredPaths.length > 0
+            ? {
+                unstoredPaths: unstoredPaths
+                  .slice(0, MAX_RETURNED_HITS)
+                  .map(describeUnstored),
+              }
+            : {}),
+          ...(ungroupedHits > 0 ? { ungroupedHits } : {}),
         },
         artifactPaths: [],
         nextActions: [
           "No hit yet is not proof of absence: the target may call back late or not reach the domain. Read again before concluding.",
           "Cite the hitIds of the callbacks you rely on in any finding; the stored hits are the evidence.",
         ],
-        truncated: matching.length > MAX_RETURNED_HITS,
+        truncated:
+          matching.length > MAX_RETURNED_HITS ||
+          unstoredPaths.length > MAX_RETURNED_HITS ||
+          result.unstoredPathsTruncated === true,
       };
     },
   });
