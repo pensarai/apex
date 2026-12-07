@@ -569,14 +569,15 @@ function AppearancePanel({ data, save }: EditorProps) {
 export default function Settings({
   onClose,
   initialTab = "Providers",
-  startSignIn = false,
+  connect,
+  switchWorkspace,
 }: {
   onClose: () => void;
   initialTab?: SettingsTab;
-  startSignIn?: boolean;
+  connect: () => void;
+  switchWorkspace: () => void;
 }) {
   const [tab, select] = useState<SettingsTab>(initialTab);
-  const [pendingSignIn, setPendingSignIn] = useState(startSignIn);
   const [data, setData] = useState<SettingsSnapshot>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -629,7 +630,6 @@ export default function Settings({
           value={tab}
           onValueChange={(value) => {
             select(value as SettingsTab);
-            if (value !== "Account") setPendingSignIn(false);
             setSaved(false);
             setError("");
           }}
@@ -654,7 +654,11 @@ export default function Settings({
                 <Models data={data} save={save} />
               </TabsContent>
               <TabsContent value="Account">
-                <AccountPanel refresh={refresh} startSignIn={pendingSignIn} />
+                <AccountPanel
+                  refresh={refresh}
+                  connect={connect}
+                  switchWorkspace={switchWorkspace}
+                />
               </TabsContent>
               <TabsContent value="Advanced">
                 <AdvancedPanel data={data} save={save} />

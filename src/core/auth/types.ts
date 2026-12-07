@@ -55,6 +55,7 @@ export interface WorkspaceInfo {
 export interface FetchWorkspacesResponse {
   workspaces: WorkspaceInfo[];
   consoleUrl?: string;
+  sessionWorkspaceId?: string;
 }
 
 // Browser-based workspace selection rendezvous (WorkOS flow). The CLI creates a

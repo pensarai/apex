@@ -38,10 +38,18 @@ export type AccountState =
       billingReady?: boolean;
       canSwitch?: boolean;
       storedCredentials?: boolean;
+      desktopAuth?: boolean;
       balance?: number;
     }
   | { stage: "authorize" | "create"; url: string; code?: string }
-  | { stage: "choose"; workspaces: { id: string; name: string }[] }
+  | { stage: "email-entry"; message?: string }
+  | { stage: "email-code"; email: string; message?: string }
+  | { stage: "browser-required"; email: string }
+  | {
+      stage: "choose";
+      workspaces: { id: string; name: string; slug: string }[];
+      selectionError?: string;
+    }
   | { stage: "error"; message: string };
 export interface SettingsSnapshot {
   providers: {
@@ -77,22 +85,20 @@ export type SettingsChange =
   | { kind: "service"; id: ServiceKey; value: string | null }
   | { kind: "header"; name: string; value: string | null }
   | { kind: "appearance"; value: Appearance };
-export type AccountAction =
-  | "inspect"
-  | "login"
-  | "cancel"
-  | "switch"
-  | "disconnect"
-  | "billing";
+export type AccountRequest =
+  | { action: "inspect" | "login" | "switch"; mode?: "desktop" }
+  | { action: "open-browser" | "cancel" | "disconnect" | "billing" }
+  | { action: "browser-sign-in"; method: BrowserSignInMethod; email?: string }
+  | { action: "send-email-code"; email: string }
+  | { action: "verify-email-code"; email: string; code: string }
+  | { action: "select"; id: string };
+export type BrowserSignInMethod = "google" | "github" | "sso";
 type Call<P, R> = { params: P; response: R };
 export type SettingsRequests = {
   desktopSettings: Call<void, SettingsSnapshot>;
   changeSettings: Call<SettingsChange, SettingsSnapshot>;
   desktopAppearance: Call<void, Appearance>;
-  accountAction: Call<
-    { action: AccountAction } | { action: "select"; id: string },
-    AccountState
-  >;
+  accountAction: Call<AccountRequest, AccountState>;
   accountStatus: Call<void, AccountState>;
   desktopBalance: Call<void, { balance: number; workspace: string } | null>;
 };

@@ -12,7 +12,15 @@ GITHUB_PACKAGES_TOKEN="$(gh auth token)" bun install --cwd desktop --frozen-lock
 bun run desktop
 ```
 
-The first desktop launch opens with the Crosswind animation. Once the mark assembles, select **Log in to Pensar** to connect your Console account or **Continue to Apex** to open the workspace. Both paths show the responsible-use disclosure when needed. Later launches open the workspace directly.
+The first desktop launch opens with the Crosswind animation. Once the mark assembles, select **Log in to Pensar** or **Continue to Apex**. Both paths show the responsible-use disclosure when needed. Sign in, then choose your Pensar workspace in Apex. Later launches open the workspace directly. Use **Settings → Account** to sign in again or switch workspaces.
+
+For the staging sign-in rollout, connect to the VPN and start Apex with a separate config directory. Use email to enter a code in Apex, or choose Google, GitHub, or company SSO to sign in and return from your browser.
+
+```sh
+env -u PENSAR_API_KEY PENSAR_API_URL=https://staging-api.pensar.dev \
+  PENSAR_CONSOLE_URL=https://staging-console.pensar.dev \
+  PENSAR_CONFIG_DIR="$(mktemp -d)" bun run desktop
+```
 
 Run `bun run --cwd desktop intro` to compare the animation fixtures in a browser. Each fixture has independent pause and replay controls. The `?intro=assembly`, `?intro=particles`, and `?intro=scan` URLs open the individual fixtures.
 

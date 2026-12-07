@@ -26,13 +26,11 @@ export async function fetchWorkspaces(
     throw new Error(`Failed to fetch workspaces (${response.status})`);
   }
 
-  const data = (await response.json()) as {
-    workspaces: WorkspaceInfo[];
-    consoleUrl?: string;
-  };
+  const data = (await response.json()) as FetchWorkspacesResponse;
   return {
     workspaces: data.workspaces,
     consoleUrl: data.consoleUrl,
+    sessionWorkspaceId: data.sessionWorkspaceId,
   };
 }
 

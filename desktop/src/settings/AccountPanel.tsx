@@ -1,95 +1,30 @@
 import { Button } from "@pensarai/design-system/ui/button";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../view/bridge";
-import type { AccountState, SettingsRequests } from "./contract";
+import { useAccount } from "./use-account";
 
 export function AccountPanel({
   refresh,
-  startSignIn = false,
+  connect,
+  switchWorkspace,
 }: {
   refresh: () => void;
-  startSignIn?: boolean;
+  connect: () => void;
+  switchWorkspace: () => void;
 }) {
-  const [account, setAccount] = useState<AccountState>({ stage: "loading" });
+  const { account, act, busy, error } = useAccount();
   const [credit, setCredit] = useState<{
     workspace: string;
     balance: number;
   } | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const sequence = useRef(0);
-  const mounted = useRef(true);
-  const action = useCallback(
-    async (request: SettingsRequests["accountAction"]["params"]) => {
-      const seq = ++sequence.current;
-      setError("");
-      setBusy(true);
-      try {
-        const value = await api.accountAction(request);
-        if (mounted.current && seq === sequence.current) {
-          setAccount(value);
-          if (request.action === "disconnect") {
-            setCredit(null);
-            refresh();
-          }
-        }
-      } catch (e) {
-        if (mounted.current && seq === sequence.current) setError(String(e));
-      } finally {
-        if (mounted.current && seq === sequence.current) setBusy(false);
-      }
-    },
-    [refresh],
-  );
-  useEffect(() => {
-    mounted.current = true;
-    api
-      .accountAction({ action: "inspect" })
-      .then((state) => {
-        if (mounted.current && sequence.current === 0) setAccount(state);
-      })
-      .catch((e) => {
-        if (mounted.current) setError(String(e));
-      });
-    return () => {
-      mounted.current = false;
-      void api.accountAction({ action: "cancel" }).catch(console.error);
-    };
-  }, []);
-  useEffect(() => {
-    if (startSignIn && account.stage === "idle" && sequence.current === 0) {
-      void action({ action: "login" });
-    }
-  }, [account.stage, action, startSignIn]);
-  const pending = ["loading", "authorize", "create"].includes(account.stage);
-  useEffect(() => {
-    if (!pending) return;
-    let active = true;
-    let timer: ReturnType<typeof setTimeout>;
-    const poll = async () => {
-      const seq = sequence.current;
-      try {
-        const result = await api.accountStatus();
-        if (!active) return;
-        if (seq === sequence.current) {
-          setAccount(result);
-          if (result.stage === "connected") refresh();
-        }
-        timer = setTimeout(poll, 750);
-      } catch (e) {
-        if (active) setError(String(e));
-      }
-    };
-    timer = setTimeout(poll, 300);
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [pending, refresh]);
+  const [balanceBusy, setBalanceBusy] = useState(false);
+  const [balanceError, setBalanceError] = useState("");
   const connectedWorkspace =
     account.stage === "connected" ? (account.workspace ?? "") : null;
+
   useEffect(() => {
     if (connectedWorkspace === null) return;
+    refresh();
     let active = true;
     setCredit(null);
     void api
@@ -97,102 +32,76 @@ export function AccountPanel({
       .then((value) => {
         if (active) setCredit(value);
       })
-      .catch((e) => {
-        if (active) setError(String(e));
+      .catch((error) => {
+        if (active) setBalanceError(String(error));
       });
     return () => {
       active = false;
     };
-  }, [connectedWorkspace]);
+  }, [connectedWorkspace, refresh]);
+
   async function balance() {
-    setBusy(true);
-    setError("");
+    setBalanceBusy(true);
+    setBalanceError("");
     try {
-      const balance = await api.desktopBalance();
-      if (mounted.current) {
-        setCredit(balance);
-        if (!balance) setError("Sign in to view credits.");
-      }
-    } catch (e) {
-      if (mounted.current) setError(String(e));
+      const value = await api.desktopBalance();
+      setCredit(value);
+      if (!value) setBalanceError("Sign in to view credits.");
+    } catch (error) {
+      setBalanceError(String(error));
     } finally {
-      if (mounted.current) setBusy(false);
+      setBalanceBusy(false);
     }
   }
+
   return (
     <section className="settings-stack">
       <h3>Pensar Console</h3>
-      {(account.stage === "idle" || account.stage === "error") && (
-        <>
-          {account.stage === "error" && <p role="alert">{account.message}</p>}
-          <Button disabled={busy} onClick={() => action({ action: "login" })}>
-            Sign in with device code
-          </Button>
-          {(account.stage === "error" || account.storedCredentials) && (
-            <Button
-              disabled={busy}
-              onClick={() => action({ action: "disconnect" })}
-            >
-              Disconnect saved account
-            </Button>
-          )}
-        </>
-      )}
       {account.stage === "loading" && (
         <p role="status">Checking Console connection…</p>
       )}
-      {(account.stage === "authorize" || account.stage === "create") && (
+      {account.stage === "connected" && (
+        <p>Connected{account.workspace ? ` to ${account.workspace}` : ""}.</p>
+      )}
+      {account.stage !== "connected" && account.stage !== "loading" && (
         <>
-          <p>
-            {account.stage === "authorize"
-              ? "Complete sign-in in your browser."
-              : "Create a workspace in your browser."}
-          </p>
-          {account.code && <code>{account.code}</code>}
-          <div className="settings-value">{account.url}</div>
+          {account.stage === "error" && <p role="alert">{account.message}</p>}
+          <Button disabled={busy} onClick={connect}>
+            {account.stage === "idle" || account.stage === "error"
+              ? "Log in to Pensar"
+              : "Finish connecting"}
+          </Button>
         </>
       )}
-      {pending && (
-        <Button disabled={busy} onClick={() => action({ action: "cancel" })}>
-          Cancel
-        </Button>
-      )}
-      {account.stage === "choose" && (
-        <>
-          <p>Select a workspace.</p>
-          {account.workspaces.map((w) => (
-            <Button
-              key={w.id}
-              disabled={busy}
-              onClick={() => action({ action: "select", id: w.id })}
-            >
-              {w.name}
+      {(account.stage === "connected" ||
+        account.stage === "error" ||
+        (account.stage === "idle" && account.storedCredentials)) && (
+        <div className="actions">
+          {account.stage === "connected" && account.canSwitch && (
+            <Button disabled={busy} onClick={switchWorkspace}>
+              Switch workspace
             </Button>
-          ))}
-        </>
+          )}
+          <Button
+            disabled={busy}
+            onClick={async () => {
+              if (await act({ action: "disconnect" })) {
+                setCredit(null);
+                refresh();
+              }
+            }}
+          >
+            {account.stage === "connected"
+              ? "Disconnect"
+              : "Disconnect saved account"}
+          </Button>
+        </div>
       )}
       {account.stage === "connected" && (
         <>
-          <p>Connected{account.workspace ? ` to ${account.workspace}` : ""}.</p>
           {account.billingReady === false && (
             <p>Your workspace needs billing setup.</p>
           )}
-          <div className="actions">
-            {account.canSwitch && (
-              <Button
-                disabled={busy}
-                onClick={() => action({ action: "switch" })}
-              >
-                Switch workspace
-              </Button>
-            )}
-            <Button
-              disabled={busy}
-              onClick={() => action({ action: "disconnect" })}
-            >
-              Disconnect
-            </Button>
-          </div>
           <h3>Credits</h3>
           {credit || account.balance != null ? (
             <p>
@@ -201,19 +110,17 @@ export function AccountPanel({
             </p>
           ) : null}
           <div className="actions">
-            <Button disabled={busy} onClick={balance}>
+            <Button disabled={busy || balanceBusy} onClick={balance}>
               Check balance
             </Button>
-            <Button
-              disabled={busy}
-              onClick={() => action({ action: "billing" })}
-            >
+            <Button disabled={busy} onClick={() => act({ action: "billing" })}>
               Open billing
             </Button>
           </div>
         </>
       )}
       {error && <p role="alert">{error}</p>}
+      {balanceError && <p role="alert">{balanceError}</p>}
     </section>
   );
 }

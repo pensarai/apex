@@ -89,22 +89,26 @@ export interface Config {
   defaultHeadersUpdatedAt?: string;
 }
 
+function configDirectory() {
+  return process.env.PENSAR_CONFIG_DIR || path.join(os.homedir(), ".pensar");
+}
+
 export async function init() {
-  const folder = path.join(os.homedir(), ".pensar");
+  const folder = configDirectory();
   const file = path.join(folder, "config.json");
   const dirExists = await fs
     .access(folder)
     .then(() => true)
     .catch(() => false);
   if (!dirExists) {
-    await fs.mkdir(folder, { recursive: true });
+    await fs.mkdir(folder, { recursive: true, mode: 0o700 });
   }
   const fileExists = await fs
     .access(file)
     .then(() => true)
     .catch(() => false);
   if (!fileExists) {
-    await fs.writeFile(file, JSON.stringify(DEFAULT_CONFIG));
+    await fs.writeFile(file, JSON.stringify(DEFAULT_CONFIG), { mode: 0o600 });
   }
 
   const version = getCurrentVersion();
@@ -179,7 +183,7 @@ function stripRetiredSettings(
 }
 
 export async function getStored(): Promise<Partial<Config>> {
-  const folder = path.join(os.homedir(), ".pensar");
+  const folder = configDirectory();
   const file = path.join(folder, "config.json");
   const exists = await fs
     .access(file)
@@ -221,10 +225,10 @@ export async function get(): Promise<Config> {
 async function persistConfig(
   getPatch: (stored: Partial<Config>) => Partial<Config>,
 ) {
-  const folder = path.join(os.homedir(), ".pensar");
+  const folder = configDirectory();
   const file = path.join(folder, "config.json");
   using _ = await lockWrite(file);
-  await fs.mkdir(folder, { recursive: true });
+  await fs.mkdir(folder, { recursive: true, mode: 0o700 });
   let stored: Partial<Config>;
   try {
     stored = JSON.parse(await fs.readFile(file, "utf8"));
@@ -240,7 +244,7 @@ async function persistConfig(
   delete newConfig.hoonifyModels;
   delete newConfig.hoonifyCatalogError;
   delete newConfig.basetenCatalogError;
-  await fs.writeFile(file, JSON.stringify(newConfig));
+  await fs.writeFile(file, JSON.stringify(newConfig), { mode: 0o600 });
 }
 
 export function update(config: Partial<Config>) {

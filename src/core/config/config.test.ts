@@ -20,6 +20,7 @@ let homeDirectory: string;
 const originalConcentrateAPIKey = process.env.CONCENTRATE_API_KEY;
 
 beforeEach(() => {
+  vi.stubEnv("PENSAR_CONFIG_DIR", undefined);
   homeDirectory = mkdtempSync(path.join(os.tmpdir(), "apex-config-test-"));
   vi.spyOn(os, "homedir").mockReturnValue(homeDirectory);
 });
@@ -33,6 +34,17 @@ afterEach(() => {
     process.env.CONCENTRATE_API_KEY = originalConcentrateAPIKey;
   }
   rmSync(homeDirectory, { recursive: true, force: true });
+});
+
+it("isolates account credentials when the config directory is overridden", async () => {
+  await update({ accessToken: "production-fixture" });
+  vi.stubEnv("PENSAR_CONFIG_DIR", path.join(homeDirectory, "staging"));
+  await init();
+  expect((await getStored()).accessToken).toBeUndefined();
+  await update({ accessToken: "staging-fixture" });
+  expect((await getStored()).accessToken).toBe("staging-fixture");
+  vi.stubEnv("PENSAR_CONFIG_DIR", undefined);
+  expect((await getStored()).accessToken).toBe("production-fixture");
 });
 
 describe("provider environment fallbacks", () => {

@@ -22,6 +22,7 @@ import { useDesktopAppearance } from "../settings/appearance";
 import type { SettingsTab } from "../settings/contract";
 import type { RunLocation } from "../shared";
 import { api } from "./bridge";
+import PensarSignIn from "./PensarSignIn";
 import { SessionSidebarFrame } from "./SessionSidebar";
 import type { SessionWorkspaceHandle } from "./SessionWorkspace";
 import type { TerminalLaunch } from "./Terminal";
@@ -58,19 +59,14 @@ export default function App({
   const [skills, showSkills] = useState<{ slug?: string }>();
   const [runLocation, setRunLocation] = useState<RunLocation>({});
   const [pentestInitial, setPentestInitial] = useState<Partial<PentestInput>>();
-  const [settings, setSettings] = useState<{
-    tab: SettingsTab;
-    startSignIn?: boolean;
-  }>();
-  const openSettings = (tab: SettingsTab = "Providers") => setSettings({ tab });
+  const [settings, setSettings] = useState<SettingsTab>();
+  const openSettings = (tab: SettingsTab = "Providers") => setSettings(tab);
+  const [accountScreen, showAccountScreen] = useState<
+    "onboarding" | "connect" | "switch" | undefined
+  >(signInOnLaunch ? "onboarding" : undefined);
   const pendingSignIn = useRef(signInOnLaunch);
   const openLaunchSettings = useCallback((hasProvider: boolean) => {
-    if (pendingSignIn.current) {
-      pendingSignIn.current = false;
-      setSettings({ tab: "Account", startSignIn: true });
-    } else if (!hasProvider) {
-      setSettings({ tab: "Providers" });
-    }
+    if (!pendingSignIn.current && !hasProvider) setSettings("Providers");
   }, []);
   const sessions = useRef<SessionWorkspaceHandle>(null);
   const [tabBar, setTabBar] = useState<HTMLDivElement | null>(null);
@@ -82,18 +78,26 @@ export default function App({
   const [terminal, setTerminal] = useState<TerminalLaunch>();
   const [exitMessage, setExitMessage] = useState("");
   useDesktopAppearance();
-  const load = useCallback(() => {
-    setError("");
-    void api
-      .workspace()
-      .then((state) => {
-        setWorkspace(state);
-        if (state.accepted) openLaunchSettings(state.hasProvider);
-      })
-      .catch((e) => setError(String(e)));
-  }, [openLaunchSettings]);
-  useEffect(load, [load]);
+  const load = useCallback(
+    (showProviderSetup = true) => {
+      setError("");
+      void api
+        .workspace()
+        .then((state) => {
+          setWorkspace(state);
+          if (state.accepted && showProviderSetup) {
+            openLaunchSettings(state.hasProvider);
+          }
+        })
+        .catch((e) => setError(String(e)));
+    },
+    [openLaunchSettings],
+  );
+  useEffect(() => load(), [load]);
+  const accountOpen =
+    workspace?.accepted === true && accountScreen !== undefined;
   useEffect(() => {
+    if (accountOpen) return;
     const keydown = (event: KeyboardEvent) => {
       if (
         (event.metaKey || event.ctrlKey) &&
@@ -106,7 +110,7 @@ export default function App({
     };
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
-  }, []);
+  }, [accountOpen]);
   const chooseFolder = async () => {
     if (!workspace) return;
     try {
@@ -131,7 +135,7 @@ export default function App({
   };
   return (
     <SidebarProvider className="desktop-sidebar-provider">
-      <div className="shell">
+      <div className="shell" inert={accountOpen}>
         <div className="app-bar electrobun-webkit-app-region-drag">
           <WindowControls
             onAction={(action) =>
@@ -216,12 +220,14 @@ export default function App({
           <div className="app-session-bar" ref={setTabBar} />
         </div>
         <div className="app-body">
-          {workspace?.accepted && <SessionSidebarFrame onMount={setSidebar} />}
+          {workspace?.accepted && accountScreen !== "onboarding" && (
+            <SessionSidebarFrame onMount={setSidebar} />
+          )}
           <main>
             {error && (
               <div role="alert">
                 {error}{" "}
-                <Button size="sm" onClick={load}>
+                <Button size="sm" onClick={() => load()}>
                   Retry
                 </Button>
               </div>
@@ -258,7 +264,7 @@ export default function App({
                   Accept and continue
                 </Button>
               </section>
-            ) : (
+            ) : accountScreen === "onboarding" ? null : (
               <Suspense
                 fallback={
                   <p className="empty">Opening {page.toLowerCase()}…</p>
@@ -360,8 +366,15 @@ export default function App({
                 )}
                 {settings && (
                   <Settings
-                    initialTab={settings.tab}
-                    startSignIn={settings.startSignIn}
+                    initialTab={settings}
+                    connect={() => {
+                      setSettings(undefined);
+                      showAccountScreen("connect");
+                    }}
+                    switchWorkspace={() => {
+                      setSettings(undefined);
+                      showAccountScreen("switch");
+                    }}
                     onClose={() => setSettings(undefined)}
                   />
                 )}
@@ -370,6 +383,29 @@ export default function App({
           </main>
         </div>
       </div>
+      {accountOpen && accountScreen && (
+        <PensarSignIn
+          mode={accountScreen}
+          onClose={(connected) => {
+            pendingSignIn.current = false;
+            showAccountScreen(undefined);
+            load(accountScreen === "onboarding");
+            if (!connected && accountScreen !== "onboarding") {
+              setSettings("Account");
+            }
+            if (connected) {
+              void api
+                .desktopSettings()
+                .then((settings) =>
+                  window.dispatchEvent(
+                    new CustomEvent("apex:settings", { detail: settings }),
+                  ),
+                )
+                .catch((error) => setError(String(error)));
+            }
+          }}
+        />
+      )}
     </SidebarProvider>
   );
 }

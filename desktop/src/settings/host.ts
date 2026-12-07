@@ -289,9 +289,10 @@ async function change(action: SettingsChange) {
 
 export function createSettingsHost(opts: {
   openExternal: (url: string) => void;
+  activateWindow?: () => void;
   requireAcceptance: () => void;
 }) {
-  const account = createAccount(opts.openExternal);
+  const account = createAccount(opts.openExternal, opts.activateWindow);
   let pending = Promise.resolve();
   const snapshot = async () => {
     const stored = await config.getStored();

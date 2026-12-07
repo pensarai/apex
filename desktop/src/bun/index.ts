@@ -84,6 +84,7 @@ const pentest = createPentestRequests({
 });
 const settings = createSettingsHost({
   requireAcceptance,
+  activateWindow: () => mainWindow.activate(),
   openExternal: (url) => {
     if (!Utils.openExternal(url))
       throw new Error("The browser could not open the requested page.");

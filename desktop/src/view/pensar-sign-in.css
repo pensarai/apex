@@ -1,0 +1,258 @@
+.pensar-auth-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-canvas);
+}
+
+.pensar-auth-app {
+  color: var(--color-fg-2);
+  font-size: 13px;
+}
+
+.pensar-auth-main {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  overflow: auto;
+  padding: 40px 24px;
+}
+
+.pensar-auth-content {
+  width: min(100%, 448px);
+  margin: auto;
+}
+
+.pensar-auth-mark {
+  display: block;
+  margin-bottom: 20px;
+  color: var(--color-fg);
+}
+
+.pensar-auth-content h1 {
+  outline: none;
+  font: 650 24px / 1.3 var(--font-sans);
+}
+
+.pensar-auth-description {
+  max-width: 44ch;
+  margin: 8px 0 20px;
+}
+
+.pensar-auth-screen button[data-slot="button"] {
+  border-radius: 0;
+}
+
+.pensar-auth-screen button:focus-visible,
+.pensar-auth-screen input:focus-visible,
+.pensar-auth-workspace:has(button:focus-visible) {
+  outline: 1px solid var(--color-fg);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+.pensar-auth-code,
+.pensar-auth-notice {
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.pensar-auth-code {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px;
+}
+
+.pensar-auth-label,
+.pensar-auth-status {
+  font: 12px / 1.5 var(--font-mono);
+  color: var(--color-fg-3);
+}
+
+.pensar-auth-code-value {
+  margin-top: 4px;
+  color: var(--color-fg);
+  font: 24px / 1.4 var(--font-mono);
+  letter-spacing: 0.06em;
+  user-select: all;
+}
+
+.pensar-auth-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 16px 0;
+}
+
+.pensar-auth-status::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--color-accent);
+  animation: pensar-state-pulse 1.6s infinite;
+}
+
+.pensar-auth-primary[data-slot="button"],
+.pensar-auth-secondary[data-slot="button"] {
+  display: flex;
+  width: 100%;
+  min-height: 40px;
+  justify-content: center;
+}
+
+.pensar-auth-secondary {
+  margin-top: 8px;
+  color: var(--color-fg-2);
+}
+
+.pensar-auth-form {
+  display: grid;
+  gap: 8px;
+}
+
+.pensar-auth-form label {
+  font-weight: 500;
+}
+
+.pensar-auth-form input {
+  height: 40px;
+  border-radius: 0;
+}
+
+.pensar-auth-form .pensar-auth-primary {
+  margin-top: 4px;
+}
+
+.pensar-auth-otp {
+  font-family: var(--font-mono);
+  letter-spacing: 0.24em;
+}
+
+.pensar-auth-methods,
+.pensar-auth-code-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.pensar-auth-methods button {
+  min-height: 40px;
+}
+
+.pensar-auth-methods button:last-child {
+  grid-column: 1 / -1;
+}
+
+.pensar-auth-notice {
+  padding: 12px;
+  margin-bottom: 16px;
+}
+
+.pensar-auth-error {
+  margin-top: 12px;
+  color: var(--color-error, var(--color-sev-critical));
+}
+
+.pensar-auth-form .pensar-auth-error {
+  margin: 0;
+}
+
+.pensar-auth-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pensar-auth-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  color: var(--color-fg-3);
+}
+
+.pensar-auth-search > svg {
+  position: absolute;
+  left: 12px;
+  pointer-events: none;
+}
+
+.pensar-auth-search input {
+  width: 100%;
+  padding-left: 36px;
+  border-radius: 0;
+}
+
+.pensar-auth-workspaces {
+  display: grid;
+  gap: 0;
+  max-height: min(38vh, 336px);
+  overflow: auto;
+  border: 1px solid var(--color-border);
+}
+
+.pensar-auth-workspace {
+  display: grid;
+  min-height: 64px;
+  grid-template-columns: 32px minmax(0, 1fr) 16px;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-left: 1px solid transparent;
+  cursor: pointer;
+}
+
+.pensar-auth-workspace + .pensar-auth-workspace {
+  border-top: 1px solid var(--color-border);
+}
+
+.pensar-auth-workspace:hover,
+.pensar-auth-workspace[data-selected] {
+  background: var(--color-surface);
+}
+
+.pensar-auth-workspace[data-selected] {
+  border-left-color: var(--color-accent);
+}
+
+.pensar-auth-workspace-icon {
+  display: grid;
+  place-items: center;
+  height: 32px;
+  border: 1px solid var(--color-border);
+  color: var(--color-fg-2);
+  font: 13px var(--font-mono);
+}
+
+.pensar-auth-workspace-name {
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.pensar-auth-workspace-name strong {
+  font-weight: 600;
+}
+
+.pensar-auth-empty {
+  padding: 16px;
+  border: 1px solid var(--color-border);
+}
+
+@keyframes pensar-state-pulse {
+  50% {
+    opacity: 0.4;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pensar-auth-status::before {
+    animation: none;
+  }
+}

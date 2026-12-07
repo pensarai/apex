@@ -16,12 +16,26 @@ import {
 } from "../../../src/core/auth";
 import { config } from "../../../src/core/config";
 import type { AccountState, SettingsRequests } from "./contract";
+import {
+  completeOrganizationSelection,
+  emailSignIn,
+  getDesktopSignInConfig,
+  type OrganizationChallenge,
+  signInInBrowser,
+} from "./sign-in";
 
-export function createAccount(openExternal: (url: string) => void) {
+export function createAccount(
+  openExternal: (url: string) => void,
+  activateWindow?: () => void,
+) {
   const apiUrl = getPensarApiUrl();
   let state: AccountState = { stage: "idle" };
   let controller: AbortController | undefined;
   let billingUrl: string | undefined;
+  let signInConfig: Awaited<ReturnType<typeof getDesktopSignInConfig>>;
+  let organizationChallenge: OrganizationChallenge | undefined;
+  const idle = (): AccountState =>
+    signInConfig ? { stage: "idle", desktopAuth: true } : { stage: "idle" };
   function open(url: string) {
     const parsed = new URL(url);
     if (!["https:", "http:"].includes(parsed.protocol))
@@ -48,7 +62,12 @@ export function createAccount(openExternal: (url: string) => void) {
       billingReady: result.billing.ready && result.confirmed,
     };
   }
-  async function workspaces(token: string, signal: AbortSignal) {
+  async function workspaces(
+    token: string,
+    signal: AbortSignal,
+    desktop: boolean,
+    useSessionWorkspace = false,
+  ) {
     const result = await fetchWorkspaces(apiUrl, token);
     signal.throwIfAborted();
     let choices = result.workspaces;
@@ -58,18 +77,35 @@ export function createAccount(openExternal: (url: string) => void) {
         result.consoleUrl ?? getPensarConsoleUrl(),
       ).href;
       state = { stage: "create", url };
-      open(url);
+      if (!desktop) open(url);
       choices = await pollForWorkspaceCreation(apiUrl, token, signal);
       signal.throwIfAborted();
     }
-    if (choices.length === 1) return select(token, choices[0]!.id, signal);
-    state = {
+    if (choices.length === 1 && !desktop)
+      return select(token, choices[0].id, signal);
+    const picker: AccountState = {
       stage: "choose",
-      workspaces: choices.map(({ id, name }) => ({ id, name })),
+      workspaces: choices.map(({ id, name, slug }) => ({ id, name, slug })),
     };
+    const sessionWorkspace = useSessionWorkspace
+      ? choices.find(({ id }) => id === result.sessionWorkspaceId)
+      : undefined;
+    if (!sessionWorkspace) {
+      state = picker;
+      return;
+    }
+    try {
+      await select(token, sessionWorkspace.id, signal);
+    } catch (error) {
+      signal.throwIfAborted();
+      state = {
+        ...picker,
+        selectionError: error instanceof Error ? error.message : String(error),
+      };
+    }
   }
 
-  async function login(signal: AbortSignal) {
+  async function login(signal: AbortSignal, desktop: boolean) {
     const flow = await startDeviceFlow(apiUrl);
     signal.throwIfAborted();
     if (flow.mode === "workos") {
@@ -79,7 +115,7 @@ export function createAccount(openExternal: (url: string) => void) {
         url: info.verification_uri_complete,
         code: info.user_code,
       };
-      open(state.url);
+      if (!desktop) open(state.url);
       const tokens = await pollWorkOSToken({
         clientId: flow.clientId,
         deviceCode: info.device_code,
@@ -87,18 +123,7 @@ export function createAccount(openExternal: (url: string) => void) {
         interval: info.interval,
         signal,
       });
-      signal.throwIfAborted();
-      await config.update({
-        accessToken: tokens.accessToken,
-        refreshToken: tokens.refreshToken,
-        pensarAPIKey: null,
-        workspaceId: null,
-        workspaceSlug: null,
-        gatewaySigningKey: null,
-        gatewayUrl: null,
-      });
-      signal.throwIfAborted();
-      await workspaces(tokens.accessToken, signal);
+      await finishSignIn(tokens, signal, desktop);
     } else {
       const info = flow.deviceInfo;
       state = {
@@ -106,7 +131,7 @@ export function createAccount(openExternal: (url: string) => void) {
         url: info.verificationUriComplete,
         code: info.userCode,
       };
-      open(state.url);
+      if (!desktop) open(state.url);
       const result = await pollLegacyToken({
         apiUrl,
         clientId: flow.clientId,
@@ -136,9 +161,30 @@ export function createAccount(openExternal: (url: string) => void) {
     }
   }
 
+  async function finishSignIn(
+    tokens: { accessToken: string; refreshToken: string },
+    signal: AbortSignal,
+    desktop: boolean,
+    useSessionWorkspace = false,
+  ) {
+    signal.throwIfAborted();
+    await config.update({
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+      pensarAPIKey: null,
+      workspaceId: null,
+      workspaceSlug: null,
+      gatewaySigningKey: null,
+      gatewayUrl: null,
+    });
+    signal.throwIfAborted();
+    await workspaces(tokens.accessToken, signal, desktop, useSessionWorkspace);
+  }
+
   function cancel() {
     controller?.abort();
     controller = undefined;
+    organizationChallenge = undefined;
   }
   function begin(task: (signal: AbortSignal) => Promise<void>) {
     cancel();
@@ -163,28 +209,132 @@ export function createAccount(openExternal: (url: string) => void) {
     action: async (
       params: SettingsRequests["accountAction"]["params"],
     ): Promise<AccountState> => {
+      if (params.action === "open-browser") {
+        if (state.stage === "authorize" || state.stage === "create")
+          open(state.url);
+        return state;
+      }
       if (params.action === "billing") {
         open(billingUrl ?? new URL("/credits", getPensarConsoleUrl()).href);
         return state;
       }
       if (params.action === "cancel") {
         cancel();
-        state = { stage: "idle" };
+        state = idle();
         return state;
       }
       if (params.action === "disconnect") {
         cancel();
         await disconnect();
         billingUrl = undefined;
-        state = { stage: "idle" };
+        state = idle();
         return state;
       }
+      if (params.action === "browser-sign-in") {
+        begin(async (signal) => {
+          if (!signInConfig)
+            throw new Error("Choose browser sign-in to continue.");
+          const result = await signInInBrowser(
+            signInConfig.workosClientId,
+            params.method,
+            params.email,
+            (url) => {
+              signal.throwIfAborted();
+              state = { stage: "authorize", url };
+              open(url);
+            },
+            signal,
+            signInConfig.desktopOrganizationSelection,
+          );
+          signal.throwIfAborted();
+          activateWindow?.();
+          if (result.stage === "organization-required") {
+            organizationChallenge = result.challenge;
+            state = {
+              stage: "choose",
+              workspaces: result.challenge.organizations.map(
+                ({ id, name }) => ({
+                  id,
+                  name,
+                  slug: "",
+                }),
+              ),
+            };
+            return;
+          }
+          await finishSignIn(result, signal, true, params.method === "sso");
+        });
+        return state;
+      }
+      if (params.action === "select" && organizationChallenge) {
+        const challenge = organizationChallenge;
+        if (!challenge.organizations.some(({ id }) => id === params.id))
+          return state;
+        begin(async (signal) => {
+          const tokens = await completeOrganizationSelection(
+            apiUrl,
+            challenge,
+            params.id,
+            signal,
+          );
+          await finishSignIn(tokens, signal, true, true);
+        });
+        return state;
+      }
+      if (
+        params.action === "send-email-code" ||
+        params.action === "verify-email-code"
+      ) {
+        const previous = state;
+        begin(async (signal) => {
+          const email = params.email.trim();
+          const verifying = params.action === "verify-email-code";
+          if (!signInConfig) throw new Error("Email sign-in is unavailable.");
+          let result: Awaited<ReturnType<typeof emailSignIn>>;
+          try {
+            result = await emailSignIn(
+              apiUrl,
+              verifying
+                ? { action: "verify", email, code: params.code }
+                : { action: "send", email },
+              signal,
+            );
+          } catch (error) {
+            signal.throwIfAborted();
+            const message =
+              error instanceof Error ? error.message : String(error);
+            state =
+              verifying || previous.stage === "email-code"
+                ? { stage: "email-code", email, message }
+                : { stage: "email-entry", message };
+            return;
+          }
+          signal.throwIfAborted();
+          if (result.stage === "authenticated") {
+            await finishSignIn(result, signal, true);
+          } else if (result.stage === "browser-required") {
+            state = { stage: "browser-required", email };
+          } else {
+            state = {
+              stage: "email-code",
+              email,
+              message:
+                result.stage === "invalid"
+                  ? "That code is incorrect or expired. Try again or request a new code."
+                  : undefined,
+            };
+          }
+        });
+        return state;
+      }
+      const desktop = "mode" in params && params.mode === "desktop";
       if (params.action === "login") {
         billingUrl = undefined;
-        begin(login);
+        begin((signal) => login(signal, desktop));
         return state;
       }
-      if (params.action === "inspect" && controller) return state;
+      if (params.action === "inspect" && (controller || organizationChallenge))
+        return state;
       const previous = state;
       begin(async (signal) => {
         const cfg = await config.get();
@@ -192,7 +342,15 @@ export function createAccount(openExternal: (url: string) => void) {
         const token = await ensureValidToken(cfg);
         signal.throwIfAborted();
         if (!token) {
-          state = { stage: "idle", storedCredentials: isConnected(cfg) };
+          if (desktop && params.action === "inspect" && !signInConfig) {
+            signInConfig = await getDesktopSignInConfig(apiUrl, signal);
+            signal.throwIfAborted();
+          }
+          state = {
+            ...idle(),
+            stage: "idle",
+            storedCredentials: isConnected(cfg),
+          };
         } else if (params.action === "select") {
           if (
             token.type !== "workos" ||
@@ -200,12 +358,21 @@ export function createAccount(openExternal: (url: string) => void) {
             !previous.workspaces.some((w) => w.id === params.id)
           )
             throw new Error("Select an available workspace.");
-          await select(token.token, params.id, signal);
+          try {
+            await select(token.token, params.id, signal);
+          } catch (error) {
+            signal.throwIfAborted();
+            state = {
+              ...previous,
+              selectionError:
+                error instanceof Error ? error.message : String(error),
+            };
+          }
         } else if (
           token.type === "workos" &&
           (params.action === "switch" || !cfg.workspaceId)
         ) {
-          await workspaces(token.token, signal);
+          await workspaces(token.token, signal, desktop);
         } else {
           state = {
             stage: "connected",
