@@ -775,6 +775,50 @@ function shouldSummarizeBeforeFitting(
   );
 }
 
+function isEmptyAssistantMessage(message: ModelMessage): boolean {
+  if (message.role !== "assistant") return false;
+  if (typeof message.content === "string")
+    return message.content.trim().length === 0;
+  return message.content.every(
+    (part) => part.type === "text" && part.text.trim().length === 0,
+  );
+}
+
+function hasAssistantToolCall(message: ModelMessage): boolean {
+  return (
+    message.role === "assistant" &&
+    Array.isArray(message.content) &&
+    message.content.some((part) => part.type === "tool-call")
+  );
+}
+
+function stripTrailingEmptyAssistantMessages(
+  messages: ModelMessage[],
+): ModelMessage[] {
+  let end = messages.length;
+  while (end > 0) {
+    const tail = messages[end - 1];
+    if (!tail || !isEmptyAssistantMessage(tail)) break;
+    end -= 1;
+  }
+  return end === messages.length ? messages : messages.slice(0, end);
+}
+
+/**
+ * Prepares accumulated history for a retry/resume call so models that forbid
+ * assistant prefill (e.g. Claude 4.6+) do not reject a trailing assistant turn.
+ */
+export function normalizeResumeMessages(
+  messages: ModelMessage[],
+): ModelMessage[] {
+  const trimmed = stripTrailingEmptyAssistantMessages(messages);
+  const last = trimmed.at(-1);
+  if (last?.role === "assistant" && !hasAssistantToolCall(last)) {
+    return [...trimmed, { role: "user", content: "Continue." }];
+  }
+  return trimmed;
+}
+
 function retryBudgetOf(opts: StreamResponseOpts): StreamRetryBudget {
   const budget = (opts as InternalStreamResponseOpts)[STREAM_RETRY_BUDGET];
   if (!budget) {
@@ -1174,7 +1218,7 @@ function wrapStreamWithErrorHandler(
                 yield* interruptedInputs;
                 const retriedStream = streamResponse({
                   ...opts,
-                  messages: resumeMessages,
+                  messages: normalizeResumeMessages(resumeMessages),
                   ...(connectionReset
                     ? { [TRANSPORT_RETRY_STEPS]: [...logicalSteps] }
                     : {}),
@@ -1238,7 +1282,7 @@ function wrapStreamWithErrorHandler(
                   ...opts,
                   messages:
                     messagesContainer.current.length > 0
-                      ? messagesContainer.current
+                      ? normalizeResumeMessages(messagesContainer.current)
                       : undefined,
                 });
 
@@ -1329,7 +1373,7 @@ function wrapStreamWithErrorHandler(
                     await recordContextRestart(postReactiveDepth + 1, opts);
                     const retried = streamResponse({
                       ...opts,
-                      messages: fitted.messages,
+                      messages: normalizeResumeMessages(fitted.messages),
                       _restartDepth: postReactiveDepth + 1,
                     });
                     finalAttempt = retried;
@@ -2540,6 +2584,9 @@ function streamResponseWithinOperation(
             system: effectiveSystem ?? null,
           });
         }
+        // Strip trailing empty assistant turns before provider dispatch so
+        // prefill-forbidding models (e.g. Claude 4.6+) never see an empty tail.
+        stepMessages = stripTrailingEmptyAssistantMessages(stepMessages);
         // Update the container with the latest messages
         messagesContainer.current = stepMessages;
         preparedInputEstimateTokens =
