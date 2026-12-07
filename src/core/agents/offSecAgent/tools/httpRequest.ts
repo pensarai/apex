@@ -262,6 +262,7 @@ USAGE GUIDANCE:
 - Test for common web vulnerabilities (SQL injection, XSS, IDOR)
 - Monitor response times for blind injection attacks
 - Test different HTTP methods (GET, POST, PUT, DELETE, PATCH, OPTIONS)
+- A request that creates something persistent on the target (webhook, job, pipeline, account, key, file, setting) leaves it running after the run. Note its identifier from the response, remove it with the same credentials once the proof is captured, and report anything you could not remove in your final response
 
 CORS TESTING (per Fetch specification browser enforcement rules):
 - Access-Control-Allow-Origin: * with NO credentials flag = any site can read non-authenticated responses. Usually LOW impact unless the response itself contains sensitive data.
