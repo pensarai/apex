@@ -4,7 +4,7 @@ import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import type { LanguageModelV3 } from "@ai-sdk/provider";
+import type { LanguageModelV3, LanguageModelV3Prompt } from "@ai-sdk/provider";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import {
   defaultSettingsMiddleware,
@@ -96,6 +96,57 @@ export function isAnthropicProvider(model: AIModel): boolean {
 // exceed the longest legitimate generation while staying below dispatchAgent's
 // autoStopInterval (see that file).
 const STREAMING_FETCH_TIMEOUT_MS = 35 * 60 * 1000;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Bedrock Converse requires every `toolUse.input` to be a JSON object, while
+ * `@ai-sdk/amazon-bedrock` casts `part.input as JSONObject` directly. Mirror
+ * upstream Vercel AI SDK's `toBedrockToolInput` by parsing valid JSON object
+ * strings and wrapping any other non-object value in `{ rawInvalidInput }`.
+ */
+export function normalizeBedrockToolInput(
+  input: unknown,
+): Record<string, unknown> {
+  if (isPlainObject(input)) return input;
+  if (typeof input === "string") {
+    try {
+      const parsed: unknown = JSON.parse(input);
+      if (isPlainObject(parsed)) return parsed;
+    } catch {
+      // Fall through to wrap malformed JSON string.
+    }
+  }
+  return { rawInvalidInput: input };
+}
+
+export function sanitizeBedrockPrompt(
+  prompt: LanguageModelV3Prompt,
+): LanguageModelV3Prompt {
+  let changed = false;
+  const nextPrompt = prompt.map((message) => {
+    if (message.role !== "assistant" || !Array.isArray(message.content)) {
+      return message;
+    }
+    let contentChanged = false;
+    const nextContent = message.content.map((part) => {
+      if (part.type !== "tool-call" || isPlainObject(part.input)) {
+        return part;
+      }
+      contentChanged = true;
+      return {
+        ...part,
+        input: normalizeBedrockToolInput(part.input),
+      };
+    });
+    if (!contentChanged) return message;
+    changed = true;
+    return { ...message, content: nextContent };
+  });
+  return changed ? nextPrompt : prompt;
+}
 
 export function buildStreamingFetchSignal(
   callerSignal?: AbortSignal | null,
@@ -342,7 +393,11 @@ export function getProviderModel(
         middleware: {
           specificationVersion: "v3",
           transformParams: async ({ params }) => {
-            const reasoning = params.providerOptions?.bedrock?.reasoningConfig;
+            const prompt = sanitizeBedrockPrompt(params.prompt);
+            const nextParams =
+              prompt === params.prompt ? params : { ...params, prompt };
+            const reasoning =
+              nextParams.providerOptions?.bedrock?.reasoningConfig;
             if (
               !model.includes("anthropic") ||
               typeof reasoning !== "object" ||
@@ -351,10 +406,10 @@ export function getProviderModel(
               reasoning.type !== "enabled" ||
               typeof reasoning.budgetTokens !== "number"
             )
-              return params;
+              return nextParams;
             // Bedrock's SDK adds thinking to maxOutputTokens; Apex reserves the total.
             const total = Math.min(
-              params.maxOutputTokens ?? reasoning.budgetTokens + 4096,
+              nextParams.maxOutputTokens ?? reasoning.budgetTokens + 4096,
               getMaxOutputTokens(model),
             );
             if (total <= reasoning.budgetTokens) {
@@ -363,7 +418,7 @@ export function getProviderModel(
               );
             }
             return {
-              ...params,
+              ...nextParams,
               maxOutputTokens: total - reasoning.budgetTokens,
             };
           },
