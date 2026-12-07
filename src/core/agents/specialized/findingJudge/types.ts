@@ -9,6 +9,8 @@ export const FINDING_TYPES = [
 export type FindingType = (typeof FINDING_TYPES)[number];
 
 export interface FindingJudgeInput {
+  /** Set by the submitting host, not model input; archives remain in the execution environment. */
+  trafficOwner?: string;
   /** The full POC script content */
   pocScript: string;
   /** Script language */

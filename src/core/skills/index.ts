@@ -1,5 +1,6 @@
 import { SkillsRegistry } from "./registry";
 
+export { BUILTIN_SKILLS } from "./builtins";
 export { SkillsRegistry } from "./registry";
 export type {
   BuiltInSkill,

@@ -18,6 +18,8 @@ const TOOL_POLICIES = {
   grep: "read_only",
   list_tasks: "read_only",
   http_request: "external_effect",
+  search_traffic: "read_only",
+  read_traffic: "read_only",
   execute_command: "shell_state",
   document_vulnerability: "local_mutation",
   write_plan: "local_mutation",

@@ -38,6 +38,7 @@ import type { ApprovalGate } from "../../operator";
 import { ApprovalDeniedError } from "../../operator";
 import type { RunContextRecorder } from "../../runtime/runContext";
 import { create as createSession, type SessionInfo } from "../../session";
+import { captureTraffic, localTraffic } from "../../tools/backends/traffic";
 import { scopedLogger } from "../../util/lazyLogger";
 import { basetenStartup } from "./basetenStartup";
 import {
@@ -482,6 +483,14 @@ export class OffensiveSecurityAgent<TResult = void> {
   }
 
   constructor(input: OffensiveSecurityAgentInput<TResult>) {
+    if (
+      !input.backends &&
+      input.sandbox &&
+      input.session.config?.traffic?.enabled
+    )
+      throw new Error(
+        "Traffic capture requires local execution; classic sandbox capture is not supported",
+      );
     this.agentMode = AgentModeSchema.parse(input.mode ?? "default");
     this.usesOllama = input.model.startsWith("ollama:");
     if (this.usesOllama && input.authConfig?.ollama) {
@@ -643,6 +652,7 @@ export class OffensiveSecurityAgent<TResult = void> {
         : undefined,
       sandbox: input.sandbox,
       backends: input.backends,
+      trafficReadOwner: input.trafficReadOwner,
       findingsRegistry: input.findingsRegistry,
       attackSurfaceRegistry: input.attackSurfaceRegistry,
       credentialManager,
@@ -682,6 +692,16 @@ export class OffensiveSecurityAgent<TResult = void> {
       toolExecutionContext: input.toolExecutionContext,
       streamIdFactory: input.streamIdFactory,
     };
+    if (
+      !input.backends &&
+      this.ownsBrowserSession &&
+      input.session.config?.traffic?.enabled
+    ) {
+      this.browserSession?.configureTraffic({
+        capture: (record) => captureTraffic(toolCtx, record),
+        onGap: () => localTraffic(toolCtx)?.markGap(),
+      });
+    }
 
     // -- Effective tool selection (names only — factories run below) ---------
     const hasEmail =

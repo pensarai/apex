@@ -48,6 +48,7 @@ import {
   SCRIPT_SYNTAX_CHECK_MAX_BYTES,
   type ScriptSyntaxResult,
 } from "./scriptSyntaxCheck";
+import { trafficAvailable } from "./traffic";
 import type { ToolContext } from "./types";
 
 const log = scopedLogger(() => createLogger("document-finding"));
@@ -623,6 +624,9 @@ async function runDocumentVulnerability(
 
     // Phase 2: LLM Finding Judge
     const judgeInput: FindingJudgeInput = {
+      ...(trafficAvailable(ctx)
+        ? { trafficOwner: ctx.subagentId ?? "root" }
+        : {}),
       pocScript: poc.pocContent,
       pocType: poc.pocType,
       pocPath,

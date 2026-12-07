@@ -1,11 +1,15 @@
 import { tool } from "ai";
 import { z } from "zod";
+import { BUILTIN_SKILLS } from "../../../skills";
 import type { ToolContext } from "./types";
 
 export function readSkill(ctx: ToolContext) {
   return tool({
     description:
-      "Load a skill's full instructions by name from the available skills catalog.",
+      "Load a skill's full instructions by name from the available skills catalog." +
+      (ctx.skillsRegistry
+        ? ""
+        : ` Built-in skills: ${BUILTIN_SKILLS.map((skill) => `${skill.slug}: ${skill.manifest.description}`).join("; ")}`),
     inputSchema: z.object({
       name: z.string().describe("Skill slug from the available skills catalog"),
       toolCallDescription: z
@@ -16,7 +20,17 @@ export function readSkill(ctx: ToolContext) {
     }),
     execute: async ({ name }) => {
       if (!ctx.skillsRegistry) {
-        return { success: false, error: "Skills not available" };
+        const builtin = BUILTIN_SKILLS.find((skill) => skill.slug === name);
+        return builtin
+          ? {
+              success: true,
+              name: builtin.manifest.name,
+              content: builtin.instructions,
+            }
+          : {
+              success: false,
+              error: `Unknown built-in skill "${name}". Available: ${BUILTIN_SKILLS.map((skill) => skill.slug).join(", ")}`,
+            };
       }
 
       try {

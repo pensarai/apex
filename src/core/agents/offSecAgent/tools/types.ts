@@ -90,6 +90,9 @@ export type ToolContext = {
    */
   backends?: ToolBackends;
 
+  /** Host-granted local traffic access for a judge; never inherited by other children. */
+  trafficReadOwner?: string;
+
   /** AI model — needed by tools that delegate to sub-agents */
   model?: AIModel;
   toolProtocol?: AgentToolProtocolPreference;
@@ -149,7 +152,7 @@ export type ToolContext = {
 
   /**
    * Skills registry for on-demand skill loading.
-   * When present, read_skill is available.
+   * Without one, read_skill serves only bundled skills.
    */
   skillsRegistry?: SkillsRegistry;
 

@@ -75,6 +75,7 @@ if (Object.keys(__apexHeaders).length > 0) {
         ([name]) => !name.startsWith(':'),
       ),
     );
+    context.__apexTraffic?.effective.set(request, { ...requestHeaders, ...__apexHeaders });
     const response = await route.fetch({
       headers: { ...requestHeaders, ...__apexHeaders },
       maxRedirects: 0,

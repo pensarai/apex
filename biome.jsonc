@@ -83,6 +83,10 @@
           "options": {
             "patterns": [
               {
+                "group": ["**/core/traffic/*", "!**/core/traffic/index"],
+                "message": "Import from the core/traffic barrel, not its internals."
+              },
+              {
                 "group": ["**/core/code-mode/*", "!**/core/code-mode/index"],
                 "message": "Import from the core/code-mode barrel (index), not its internals."
               },
