@@ -8,6 +8,7 @@ import {
   directDependencies,
   exceptionFormatProblems,
   findingsFromScan,
+  fullScanExceptionProblems,
   fullScanFindings,
   GATED_LOCKFILES,
   ignoredPackagesFrom,
@@ -20,7 +21,7 @@ import {
   packageVersions,
   parseJsonWithTrailingCommas,
   parseOsvConfig,
-  REDACTED_EXISTING,
+  REDACTED_DETAIL,
   renderFullSummary,
   renderRedactedFullSummary,
   renderSummary,
@@ -202,6 +203,34 @@ describe("compareScans", () => {
       pkg("qs", "3.0.0", [{ id: "GHSA-qs", score: "7.5" }]),
     );
     expect(compareScans(base, head).blocking).toEqual([]);
+  });
+
+  it("blocks a downgrade to an older version with the same advisory", () => {
+    const base = scanOf(
+      pkg("undici", "6.25.1", [{ id: "GHSA-old", score: "7.5" }]),
+    );
+    const head = scanOf(
+      pkg("undici", "6.25.0", [{ id: "GHSA-old", score: "7.5" }]),
+    );
+    expect(compareScans(base, head).blocking.map((f) => f.id)).toEqual([
+      "GHSA-old",
+    ]);
+  });
+
+  it("orders versions numerically, not as text", () => {
+    const base = scanOf(pkg("a", "1.9.0", [{ id: "GHSA-a", score: "7.5" }]));
+    const head = scanOf(pkg("a", "1.10.0", [{ id: "GHSA-a", score: "7.5" }]));
+    expect(compareScans(base, head).blocking).toEqual([]);
+  });
+
+  it("blocks a replacement version it cannot order", () => {
+    const base = scanOf(pkg("a", "1.9.0", [{ id: "GHSA-a", score: "7.5" }]));
+    const head = scanOf(
+      pkg("a", "git-abc123", [{ id: "GHSA-a", score: "7.5" }]),
+    );
+    expect(compareScans(base, head).blocking.map((f) => f.version)).toEqual([
+      "git-abc123",
+    ]);
   });
 
   it("reads the fix from the reported package only", () => {
@@ -711,7 +740,7 @@ describe("renderSummary", () => {
     expect(summary).toContain("| `new@1.0.0` | MIT |");
   });
 
-  it("redacted, names what the PR introduces and only counts what the trunk has", () => {
+  it("redacts the advisories already in the lockfile to counts, keeping what the PR introduces", () => {
     const base = scanOf(
       pkg("old", "1.0.0", [{ id: "GHSA-old", score: "9.1" }]),
     );
@@ -721,18 +750,24 @@ describe("renderSummary", () => {
     );
     const summary = renderSummary(
       compareScans(base, head),
-      new Map([["new@1.0.0", "MIT"]]),
-      "bun.lock",
-      fullyRead,
+      new Map(),
+      "package-lock.json",
+      { head: read(2), base: read(1) },
       { redact: true },
     );
     expect(summary).toContain(
       "| high (7.2) | `new@1.0.0` | GHSA-new | yes | GHSA-new summary |",
     );
     expect(summary).toContain("Not blocking: 1 critical.");
-    expect(summary).toContain(REDACTED_EXISTING);
-    expect(summary).not.toContain("GHSA-old");
-    expect(summary).not.toContain("old@1.0.0");
+    expect(summary).toContain(REDACTED_DETAIL);
+    for (const secret of ["GHSA-old", "old@1.0.0", "<details>"])
+      expect(summary).not.toContain(secret);
+    expect(
+      renderSummary(compareScans(base, head), new Map(), "package-lock.json", {
+        head: read(2),
+        base: read(1),
+      }),
+    ).toContain("GHSA-old");
   });
 
   it("keeps external license and advisory text inside its table cell", () => {
@@ -1170,6 +1205,41 @@ describe("nearestFix and compareVersions", () => {
     expect(compareVersions("1.2", "1.2.0")).toBeNull();
     expect(nearestFix("1.0.0", ["abc", "1.0.1"])).toBe("1.0.1");
   });
+
+  it("orders prerelease identifiers per semver: numbers by value, before text", () => {
+    const sorted = [
+      "1.10.0",
+      "1.2.0",
+      "1.2.0-beta.2",
+      "1.2.0-beta.10",
+      "1.2.0-beta",
+      "1.2.0-1",
+      "1.2.0-alpha",
+      "0.9.9",
+    ].sort((a, b) => compareVersions(a, b) ?? 0);
+    expect(sorted).toEqual([
+      "0.9.9",
+      "1.2.0-1",
+      "1.2.0-alpha",
+      "1.2.0-beta",
+      "1.2.0-beta.2",
+      "1.2.0-beta.10",
+      "1.2.0",
+      "1.10.0",
+    ]);
+  });
+
+  it('keeps a prerelease fix above a lower prerelease, so the fix is not "accept"', () => {
+    expect(nearestFix("2.0.0-beta.2", ["2.0.0-beta.10"])).toBe("2.0.0-beta.10");
+    const scan = scanOf(
+      pkg("a", "2.0.0-beta.2", [{ id: "GHSA-1", score: "8" }]),
+    );
+    scan.results![0]!.packages![0]!.vulnerabilities![0]!.affected![0]!
+      .ranges![0]!.events = [{ introduced: "0" }, { fixed: "2.0.0-beta.10" }];
+    const [finding] = findingsFromScan(scan);
+    expect(finding!.fixedIn).toBe("2.0.0-beta.10");
+    expect(likelyFix(finding!, true)).toBe("upgrade");
+  });
 });
 
 describe("likelyFix", () => {
@@ -1286,7 +1356,7 @@ describe("fullScanFindings and renderFullSummary", () => {
     });
     expect(summary).toContain("## Full OSV scan: fail");
     expect(summary).toMatch(
-      /^\d+ unaccepted .*; 1 lockfiles not fully read\.$/m,
+      /^\d+ unaccepted .*; 1 lockfiles not fully read or exceptions past their date or format\.$/m,
     );
     for (const secret of ["GHSA", "tar", "bun.lock", "9.9.9"])
       expect(summary).not.toContain(secret);
@@ -1298,5 +1368,54 @@ describe("fullScanFindings and renderFullSummary", () => {
         problems: [],
       }),
     ).toContain("## Full OSV scan: pass");
+  });
+});
+
+describe("fullScanExceptionProblems", () => {
+  const today = "2026-12-04";
+  const config = (clears: string) =>
+    parseOsvConfig(
+      [
+        "[[IgnoredVulns]]",
+        'id = "GHSA-wait"',
+        `reason = "release-age-wait: fixed in tar 8.0.2; clears the wait on ${clears}."`,
+      ].join("\n"),
+    );
+  const reportFor = (problems: string[]) => ({
+    scanner: "osv" as const,
+    lockfiles: ["bun.lock"],
+    findings: [],
+    problems,
+  });
+
+  it("fails the full scan on a release-age-wait entry dated yesterday", () => {
+    const problems = fullScanExceptionProblems(config("2026-12-03"), today);
+    expect(problems).toEqual([
+      "`osv-scanner.toml` exception GHSA-wait waited for a release that cleared the wait on 2026-12-03; land the upgrade and remove the entry",
+    ]);
+    expect(renderFullSummary(reportFor(problems))).toContain(
+      "**Not checked:** `osv-scanner.toml` exception GHSA-wait waited for a release that cleared the wait on 2026-12-03",
+    );
+    const redacted = renderRedactedFullSummary(reportFor(problems));
+    expect(redacted).toContain("## Full OSV scan: fail");
+    expect(redacted).toMatch(/^0 unaccepted .*; 1 lockfiles not fully read/m);
+    expect(redacted).not.toContain("GHSA");
+  });
+
+  it.each([
+    "2026-12-04",
+    "2026-12-05",
+  ])("passes an entry that clears the wait on %s", (clears) => {
+    expect(fullScanExceptionProblems(config(clears), today)).toEqual([]);
+  });
+
+  it("leaves out what invalidExceptions already rejects before the scan", () => {
+    const toml = ["[[IgnoredVulns]]", 'id = "GHSA-1"'].join("\n");
+    expect(invalidExceptions(parseOsvConfig(toml))).toEqual([
+      "GHSA-1 has no reason",
+    ]);
+    expect(
+      fullScanExceptionProblems(parseOsvConfig(toml), today),
+    ).not.toContainEqual(expect.stringContaining("has no reason"));
   });
 });

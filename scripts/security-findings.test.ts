@@ -194,6 +194,32 @@ describe("collect", () => {
     ).toEqual({ findings: [finding()], problems: [] });
   });
 
+  it("fails the report on an image verdict that failed only on .grype.yaml", () => {
+    newDir();
+    write("security-scan-osv-attempt-1/osv.json", { ...osv, findings: [] });
+    write("security-scan-zizmor-attempt-1/zizmor.json", []);
+    write("image-scan-fail-sha256-aa-policy-p/verdict.json", {
+      ...verdict("sandbox", "pass"),
+      verdict: "fail",
+      configProblems: [
+        "ignore[0] waited for a release that cleared the wait on 2026-12-03; land the upgrade and remove the entry",
+      ],
+    });
+    expect(
+      collect(dir, {
+        scan: "success",
+        images: "failure",
+        imagesProblem: "",
+        jobs: [...scanJobs(), job("image-scan / scan (sandbox)", "failure")],
+      }),
+    ).toEqual({
+      findings: [],
+      problems: [
+        "Image scan of sandbox@sha256:sandbox: `.grype.yaml` ignore[0] waited for a release that cleared the wait on 2026-12-03; land the upgrade and remove the entry",
+      ],
+    });
+  });
+
   it("reports a scan that left no output as incomplete, never clean", () => {
     dir = mkdtempSync(join(tmpdir(), "findings-"));
     const { findings, problems } = collect(dir, {

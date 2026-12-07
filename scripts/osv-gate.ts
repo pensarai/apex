@@ -32,8 +32,10 @@
  * critical, high or malware advisory in every gated lockfile, for the daily and
  * deploy scans (.github/workflows/security-scan.yml). `--json` prints the
  * report as JSON instead of the summary, for automation running it locally.
- * `--redact`, for a public repo's Actions output, prints only counts; on a PR
- * it still names the advisories the PR introduces.
+ * `--redact`, for a public repo's Actions output, prints only counts. On the
+ * PR gate, `--redact` keeps the detail of the advisories the PR introduces,
+ * which its author needs, and shows only counts for those already in the
+ * lockfile (`renderSummary`).
  */
 import { spawnSync } from "node:child_process";
 import {
@@ -97,11 +99,29 @@ export function compareVersions(a: string, b: string): number | null {
     const d = Number(x[i]) - Number(y[i]);
     if (d) return Math.sign(d);
   }
-  // A prerelease sorts before its release; two prereleases compare as text.
+  // A prerelease sorts before its release.
   if (x[4] === y[4]) return 0;
   if (!x[4]) return 1;
   if (!y[4]) return -1;
-  return x[4] < y[4] ? -1 : 1;
+  return comparePrerelease(x[4].split("."), y[4].split("."));
+}
+
+/** Semver: numeric identifiers by value and before text ones; a shorter list first. */
+function comparePrerelease(a: string[], b: string[]): number {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const p = a[i];
+    const q = b[i];
+    if (p === undefined) return -1;
+    if (q === undefined) return 1;
+    const pNum = /^\d+$/.test(p);
+    const qNum = /^\d+$/.test(q);
+    if (pNum && qNum) {
+      const d = Number(p) - Number(q);
+      if (d) return Math.sign(d);
+    } else if (pNum !== qNum) return pNum ? -1 : 1;
+    else if (p !== q) return p < q ? -1 : 1;
+  }
+  return 0;
 }
 
 /**
@@ -206,15 +226,25 @@ export function compareScans(base: OsvScan, head: OsvScan): GateResult {
       existing.push(h);
       continue;
     }
-    // A version that did not have this advisory at the base replaces one the
-    // PR removed, so a straight upgrade passes. Affected versions beyond the
-    // ones removed are introduced.
+    // A new affected version replaces a removed one in version order, and
+    // counts as existing only when it is newer: an upgrade still carrying the
+    // advisory passes, a downgrade or an extra affected version is introduced.
+    // Versions the gate cannot order are introduced too.
+    const byVersion = (a: string, b: string) => compareVersions(a, b) ?? 0;
     const headVersions = new Set(
       headFindings.filter((x) => same(x, h)).map((x) => x.version),
     );
-    const removed = [...baseVersions].filter((v) => !headVersions.has(v));
-    const added = [...headVersions].filter((v) => !baseVersions.has(v)).sort();
-    (added.indexOf(h.version) < removed.length ? existing : introduced).push(h);
+    const removed = [...baseVersions]
+      .filter((v) => !headVersions.has(v))
+      .sort(byVersion);
+    const added = [...headVersions]
+      .filter((v) => !baseVersions.has(v))
+      .sort(byVersion);
+    const i = added.indexOf(h.version);
+    const replaced = removed[i];
+    const upgrade =
+      replaced !== undefined && (compareVersions(h.version, replaced) ?? 0) > 0;
+    (upgrade ? existing : introduced).push(h);
   }
   const basePackages = packageVersions(base);
   return {
@@ -450,6 +480,21 @@ export function exceptionFormatProblems(
   return [...invalidExceptions(config), ...ignored, ...overrides];
 }
 
+/**
+ * The exception problems the full scan fails on beyond `invalidExceptions`,
+ * which it checks before scanning: chiefly a `release-age-wait` entry past its
+ * date, which would otherwise keep hiding the advisory once lint stops running.
+ */
+export function fullScanExceptionProblems(
+  config: OsvConfig,
+  today = new Date().toISOString().slice(0, 10),
+): string[] {
+  const invalid = new Set(invalidExceptions(config));
+  return exceptionFormatProblems(config, today)
+    .filter((p) => !invalid.has(p))
+    .map((p) => `\`osv-scanner.toml\` exception ${p}`);
+}
+
 const SEVERITY_ORDER: Severity[] = [
   "critical",
   "high",
@@ -532,12 +577,11 @@ function coverageLines(coverage: LockfileCoverage, lockfile: string): string[] {
   return [lines.join(" "), ""];
 }
 
-export const REDACTED_EXISTING =
-  "This repository's Actions output is public, so advisories already on the trunk are counted, not named. Run `bun run check:osv-gate` (docs/agents/dependencies.md) to see them.";
-
 /**
- * `redact`, for a public repo's PR gate, still names what the PR introduces,
- * which its author needs, and only counts what is already on the trunk.
+ * The PR gate's job summary. With `redact`, for a public repo, advisories
+ * already in the lockfile are counted, never named: the PR's author needs the
+ * detail of what the PR introduces, and the trunk's existing advisories do not
+ * belong in a public log.
  */
 export function renderSummary(
   result: GateResult,
@@ -584,9 +628,8 @@ export function renderSummary(
     "",
   );
   const existingSevere = result.existing.filter(isBlocking);
-  if (existingSevere.length && redact) {
-    lines.push(REDACTED_EXISTING, "");
-  } else if (existingSevere.length) {
+  if (existingSevere.length && redact) lines.push(REDACTED_DETAIL, "");
+  else if (existingSevere.length) {
     lines.push(
       "<details><summary>Critical and high</summary>",
       "",
@@ -1018,7 +1061,7 @@ export interface FullScanReport {
   scanner: "osv";
   lockfiles: string[];
   findings: FullScanFinding[];
-  /** Why part of a lockfile was not checked; each fails the scan. */
+  /** Why part of a lockfile was not checked, or an exception that no longer holds; each fails the scan. */
   problems: string[];
 }
 
@@ -1082,7 +1125,7 @@ export function renderRedactedFullSummary(report: FullScanReport): string {
   return [
     `## Full OSV scan: ${failed ? "fail" : "pass"}`,
     "",
-    `${report.findings.length} unaccepted critical, high or malware advisories; ${report.problems.length} lockfiles not fully read.`,
+    `${report.findings.length} unaccepted critical, high or malware advisories; ${report.problems.length} lockfiles not fully read or exceptions past their date or format.`,
     "",
     ...(failed ? [REDACTED_DETAIL, ""] : []),
   ].join("\n");
@@ -1092,8 +1135,9 @@ export function renderRedactedFullSummary(report: FullScanReport): string {
  * `--full`: every unaccepted critical, high or malware advisory in every gated
  * lockfile, not only those a PR adds, for the daily scan and the staging
  * deploy (.github/workflows/security-scan.yml). Same scanner, offline mode,
- * fresh database and exceptions as the PR gate. Fails on a finding, or when
- * osv-scanner did not read a locked registry package.
+ * fresh database and exceptions as the PR gate. Fails on a finding, when
+ * osv-scanner did not read a locked registry package, or when an exception is
+ * past its date or out of format.
  */
 async function fullScan({
   out,
@@ -1129,7 +1173,7 @@ async function fullScan({
   if (redact) {
     if (failed)
       console.log(
-        `::error title=OSV scan failed::${report.findings.length} unaccepted advisories, ${report.problems.length} lockfiles not fully read. ${REDACTED_DETAIL}`,
+        `::error title=OSV scan failed::${report.findings.length} unaccepted advisories, ${report.problems.length} lockfiles not fully read or exceptions past their date or format. ${REDACTED_DETAIL}`,
       );
   } else {
     for (const f of report.findings)
@@ -1137,7 +1181,7 @@ async function fullScan({
         `::error file=${f.lockfile},title=Vulnerable dependency::${f.package}@${f.version} ${f.advisory} (${f.severity})`,
       );
     for (const p of report.problems)
-      console.log(`::error title=Packages osv-scanner did not read::${p}`);
+      console.log(`::error title=Not checked::${p}`);
   }
   if (failed) process.exit(1);
 }
@@ -1146,9 +1190,8 @@ function fullScanReport(): FullScanReport {
   const root = git(["rev-parse", "--show-toplevel"]).trim();
   process.chdir(root);
   const config = resolve("osv-scanner.toml");
-  const problems = invalidExceptions(
-    parseOsvConfig(readFileSync(config, "utf8")),
-  );
+  const osvConfig = parseOsvConfig(readFileSync(config, "utf8"));
+  const problems = invalidExceptions(osvConfig);
   if (problems.length)
     throw new Error(`osv-scanner.toml: ${problems.join("; ")}`);
   const paths = GATED_LOCKFILES.map((l) => resolve(l));
@@ -1158,7 +1201,7 @@ function fullScanReport(): FullScanReport {
     scanner: "osv",
     lockfiles: GATED_LOCKFILES,
     findings: [],
-    problems: [],
+    problems: fullScanExceptionProblems(osvConfig),
   };
   GATED_LOCKFILES.forEach((lockfile, i) => {
     const text = readFileSync(lockfile, "utf8");
@@ -1276,18 +1319,7 @@ async function main(): Promise<void> {
       // Absolute paths: osv-scanner reports each result under the path it was given.
       return { lockfile, headText, baseText, base, head: resolve(lockfile) };
     });
-    let scannedPairs: GatedScan[];
-    try {
-      scannedPairs = scanAndCompare(pairs, config);
-    } catch (err) {
-      // A scanner error can quote osv-scanner's log, which names trunk packages.
-      if (!redact) throw err;
-      console.log(
-        `::error title=OSV scan did not complete::${REDACTED_EXISTING}`,
-      );
-      process.exit(2);
-    }
-    gated = scannedPairs.map((scanned, i) => {
+    gated = scanAndCompare(pairs, config).map((scanned, i) => {
       const { lockfile, headText, baseText } = pairs[i]!;
       return {
         lockfile,
@@ -1309,6 +1341,12 @@ async function main(): Promise<void> {
         },
       };
     });
+  } catch (err) {
+    // A scanner error can quote either copy of a lockfile or osv-scanner's
+    // log, which name the packages already on the trunk.
+    if (!redact) throw err;
+    console.log(`::error title=OSV gate did not complete::${REDACTED_DETAIL}`);
+    process.exit(2);
   } finally {
     rmSync(baseDir, { recursive: true, force: true });
   }
