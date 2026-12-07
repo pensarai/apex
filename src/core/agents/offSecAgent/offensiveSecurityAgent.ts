@@ -905,6 +905,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       if (!input.connectorTools) return undefined;
       const connectors = await buildConnectorTools(input.connectorTools, {
         reservedNames: reservedToolNames,
+        // Any gate allows write tools: auto-approve mode is meant to cover connector writes too.
         readOnlyOnly: this.agentMode === "plan" || !input.approvalGate,
       });
       let wrapped = connectors.tools;

@@ -116,7 +116,7 @@ describe("SIEM triage tools through the connector adapter", () => {
       triageProvider(logSearch, aws),
       { reservedNames: new Set(), readOnlyOnly: true },
     );
-    expect(names).toEqual(["siem__search_logs", "aws__inspect_incident"]);
+    expect(names).toEqual(["cx_siem__search_logs", "cx_aws__inspect_incident"]);
 
     const logInput = {
       query: "@ip:203.0.113.7",
@@ -124,7 +124,7 @@ describe("SIEM triage tools through the connector adapter", () => {
       to: "now",
       limit: 25,
     };
-    expect(await run(tools.siem__search_logs, logInput)).toEqual({
+    expect(await run(tools.cx_siem__search_logs, logInput)).toEqual({
       untrusted: true,
       source: {
         connector: "siem",
@@ -140,7 +140,7 @@ describe("SIEM triage tools through the connector adapter", () => {
       lookup: "EventName",
       value: "AuthorizeSecurityGroupIngress",
     };
-    expect(await run(tools.aws__inspect_incident, awsInput)).toMatchObject({
+    expect(await run(tools.cx_aws__inspect_incident, awsInput)).toMatchObject({
       untrusted: true,
       source: { connectionId: "conn_aws" },
       output: await run(buildAwsInvestigationTool(aws), awsInput),
@@ -153,7 +153,7 @@ describe("SIEM triage tools through the connector adapter", () => {
       { reservedNames: new Set(), readOnlyOnly: true },
     );
     expect(
-      await run(tools.aws__inspect_incident, {
+      await run(tools.cx_aws__inspect_incident, {
         accountId: "999999999999",
         region: "us-east-1",
         lookup: "EventName",

@@ -119,6 +119,30 @@ export type SubagentSpec =
       target?: string;
     };
 
+const CONNECTOR_TOOLS_BY_TYPE: {
+  [T in SubagentType]: ConnectorToolSelection;
+} = {
+  pentest: "inherit",
+  "recon-worker": "inherit",
+  "whitebox-attack-surface": "inherit",
+  "blackbox-attack-surface": "inherit",
+  code: "none",
+  authentication: "none",
+  "finding-judge": "none",
+};
+
+/**
+ * The connector tools a child of `type` gets when its spawn doesn't choose.
+ * Roles that don't need external systems get none, so injected text in what
+ * they read can't reach a connector.
+ * @public Consumed by Console's durable subagent runtime.
+ */
+export function defaultConnectorToolSelection(
+  type: SubagentType,
+): ConnectorToolSelection {
+  return CONNECTOR_TOOLS_BY_TYPE[type];
+}
+
 /**
  * Harness the parent runtime injects into every child. The durable hooks and
  * `sandbox` are inherited from the parent so a spawned child is subject to the
@@ -168,8 +192,9 @@ export interface SpawnOptions<TResult = unknown> {
   runtime: SpawnRuntime;
 
   /**
-   * Which of the parent's connector tools the child gets. Unset → inherit all.
-   * A durable spawner that rebuilds the provider applies it to the rebuilt one.
+   * Which of the parent's connector tools the child gets. Unset → the type's
+   * {@link defaultConnectorToolSelection}. A durable spawner that rebuilds the
+   * provider applies the same resolution to the rebuilt one.
    */
   connectorTools?: ConnectorToolSelection;
 
@@ -673,7 +698,7 @@ class InProcessSubagentSpawner implements SubagentSpawner {
     try {
       connectorTools = selectConnectorTools(
         opts.runtime.connectorTools,
-        opts.connectorTools,
+        opts.connectorTools ?? defaultConnectorToolSelection(opts.spec.type),
       );
       const childBus = new AgentEventBus();
       AgentEventBus.attachChild(childBus, opts.parentBus, childId);

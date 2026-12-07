@@ -387,8 +387,35 @@ describe("child runners pass the inherited runtime to every child type", () => {
       spec,
       runtime: { session, model: "test-model" as AIModel, ...inherited },
       subagentId: `${spec.type}-child`,
+      connectorTools: "inherit",
     });
     expectInherited(mocks.childInputs[spec.type], inherited);
+  });
+
+  const inheritsByDefault: { [T in SubagentType]: boolean } = {
+    pentest: true,
+    "recon-worker": true,
+    "whitebox-attack-surface": true,
+    "blackbox-attack-surface": true,
+    code: false,
+    authentication: false,
+    "finding-judge": false,
+  };
+
+  it.each(
+    Object.values(specs),
+  )("$type gets the connector tools its role needs when the spawn doesn't choose", async (spec) => {
+    const inherited = sentinels();
+    await inProcessSubagentSpawner.spawn({
+      spec,
+      runtime: { session, model: "test-model" as AIModel, ...inherited },
+      subagentId: `${spec.type}-child`,
+    });
+    expectInherited(
+      mocks.childInputs[spec.type],
+      inherited,
+      inheritsByDefault[spec.type] ? {} : { except: "connectorTools" },
+    );
   });
 
   it.each(
@@ -448,12 +475,12 @@ describe("child runners pass the inherited runtime to every child type", () => {
         connectorTools: parent,
       },
       subagentId: "code-child",
-      connectorTools: { tools: ["tickets__search"] },
+      connectorTools: { tools: ["cx_tickets__search"] },
     });
     const received = mocks.childInputs.code?.connectorTools as {
       list(): Promise<Array<{ name: string }>>;
     };
-    expect(parent.select).toHaveBeenCalledWith(["tickets__search"]);
+    expect(parent.select).toHaveBeenCalledWith(["cx_tickets__search"]);
     expect((await received.list()).map((spec) => spec.name)).toEqual([
       "search",
     ]);

@@ -224,17 +224,31 @@ describe("connector tools in the harness", () => {
     ).toEqual(await capture(makeSiemAgent({})));
   });
 
+  for (const [name, overrides] of Object.entries(ROSTER_CASES)) {
+    it(`${name}: a provider whose list fails changes nothing`, async () => {
+      const failing: ConnectorToolProvider = {
+        list: async () => {
+          throw new Error("connection refused");
+        },
+        invoke: async () => ({ output: null }),
+      };
+      expect(
+        await capture(makeAgent({ ...overrides(), connectorTools: failing })),
+      ).toEqual(await capture(makeAgent(overrides())));
+    });
+  }
+
   it("lists once, activates the read-only tools and describes them in the prompt", async () => {
     const provider = connectorProvider();
     const call = await streamCall(
       makeAgent({ toolProtocol: "direct", connectorTools: provider }),
     );
     expect(provider.list).toHaveBeenCalledOnce();
-    expect(call.activeTools).toEqual([...ACTIVE, "tickets__search"]);
-    expect(Object.keys(call.tools)).toContain("tickets__search");
-    expect(Object.keys(call.tools)).not.toContain("tickets__comment");
+    expect(call.activeTools).toEqual([...ACTIVE, "cx_tickets__search"]);
+    expect(Object.keys(call.tools)).toContain("cx_tickets__search");
+    expect(Object.keys(call.tools)).not.toContain("cx_tickets__comment");
     expect(call.system).toContain(
-      "- tickets (connection conn_1): tickets__search",
+      "- tickets (connection conn_1): cx_tickets__search",
     );
   });
 
@@ -247,8 +261,8 @@ describe("connector tools in the harness", () => {
       }),
     );
     expect(gated.activeTools.slice(-2)).toEqual([
-      "tickets__search",
-      "tickets__comment",
+      "cx_tickets__search",
+      "cx_tickets__comment",
     ]);
 
     const plan = await streamCall(
@@ -259,8 +273,8 @@ describe("connector tools in the harness", () => {
         connectorTools: connectorProvider(),
       }),
     );
-    expect(plan.activeTools).toContain("tickets__search");
-    expect(plan.activeTools).not.toContain("tickets__comment");
+    expect(plan.activeTools).toContain("cx_tickets__search");
+    expect(plan.activeTools).not.toContain("cx_tickets__comment");
   });
 
   it("runs connector calls through the approval gate, journal and execution context", async () => {
@@ -286,17 +300,17 @@ describe("connector tools in the harness", () => {
         connectorTools: provider,
       }),
     );
-    const result = await execute(call.tools, "tickets__comment", {
+    const result = await execute(call.tools, "cx_tickets__comment", {
       query: "x",
     });
     expect(approvalGate.check).toHaveBeenCalledWith(
-      "tickets__comment",
+      "cx_tickets__comment",
       "call_1",
       { query: "x" },
     );
     expect(recorder.beforeExecute).toHaveBeenCalledOnce();
     expect(context.run).toHaveBeenCalledWith(
-      { toolName: "tickets__comment", toolCallId: "call_1" },
+      { toolName: "cx_tickets__comment", toolCallId: "call_1" },
       expect.any(Function),
     );
     expect(provider.invoke).toHaveBeenCalledOnce();
@@ -312,8 +326,8 @@ describe("connector tools in the harness", () => {
       }),
     );
     expect(call.activeTools).toContain("exec");
-    expect(call.activeTools).toContain("tickets__search");
-    expect(call.tools.tickets__search?.description).toContain(
+    expect(call.activeTools).toContain("cx_tickets__search");
+    expect(call.tools.cx_tickets__search?.description).toContain(
       "Search tickets.",
     );
   });
@@ -327,12 +341,12 @@ describe("connector tools in the harness", () => {
     const call = await streamCall(
       makeAgent({
         toolProtocol: "direct",
-        extraTools: { tickets__search: callerTool },
+        extraTools: { cx_tickets__search: callerTool },
         connectorTools: connectorProvider(),
       }),
     );
-    expect(call.tools.tickets__search).toBe(callerTool);
-    expect(call.activeTools).not.toContain("tickets__search");
+    expect(call.tools.cx_tickets__search).toBe(callerTool);
+    expect(call.activeTools).not.toContain("cx_tickets__search");
   });
 
   it("requires streamReady before synchronous stream access", () => {
@@ -351,7 +365,7 @@ describe("connector tools in the harness", () => {
       "web_search",
       "response",
       "search_siem_logs",
-      "tickets__search",
+      "cx_tickets__search",
     ]);
   });
 });

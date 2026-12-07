@@ -4,9 +4,10 @@ export {
   DEFAULT_CONNECTOR_OUTPUT_BYTES,
   type FramedConnectorResult,
   MAX_CONNECTOR_OUTPUT_BYTES,
+  MAX_CONNECTOR_TOOLS,
   UNTRUSTED_RESULT_NOTE,
 } from "./adapter";
-export { connectorToolName } from "./names";
+export { connectorToolName, isConnectorToolName } from "./names";
 export { selectConnectorTools } from "./select";
 export type {
   ConnectorToolCall,

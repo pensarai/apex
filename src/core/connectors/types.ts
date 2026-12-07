@@ -10,14 +10,14 @@ export interface ConnectorToolSpec {
   connector: string;
   /** The connection the tool reaches; passed back to `invoke` and recorded on every result. */
   connectionId: string;
-  /** Tool name within the connector: letters, digits, `_` and `-`. */
+  /** Tool name within the connector, passed back to `invoke` unchanged; the model sees a safe alias (see `connectorToolName`). */
   name: string;
   description: string;
   /** JSON Schema of the tool input; must describe an object. */
   inputSchema: Record<string, unknown>;
   /** A tool that can change the external system is withheld from plan mode and from runs without an approval gate. */
   readOnly: boolean;
-  /** Cap on the serialized output; lowered to the adapter's ceiling when higher. */
+  /** Positive integer cap on the serialized output, in bytes; lowered to the adapter's ceiling when higher. Any other value drops the tool. */
   maxOutputBytes?: number;
 }
 
@@ -42,7 +42,10 @@ export interface ConnectorToolResult {
  * closes it; Apex closes only the providers it derives through `select`.
  */
 export interface ConnectorToolProvider {
-  /** Called once per agent; returns specs in a deterministic order. */
+  /**
+   * Called once per agent; returns at most `MAX_CONNECTOR_TOOLS` specs in a
+   * deterministic order. A rejection leaves the agent without connector tools.
+   */
   list(): Promise<readonly ConnectorToolSpec[]>;
   invoke(call: ConnectorToolCall): Promise<ConnectorToolResult>;
   /** Narrows to the given exposed tool names for a child agent. */
