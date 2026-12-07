@@ -281,18 +281,19 @@ describe("buildConnectorTools", () => {
     expect(warnings).toHaveLength(3);
   });
 
-  it("continues with no tools and a warning when the provider's list fails", async () => {
+  it("continues with no tools, a warning and a prompt notice when the provider's list fails", async () => {
     const failing: ConnectorToolProvider = {
       list: async () => {
         throw new Error("connection refused");
       },
       invoke: vi.fn(),
     };
-    expect(await buildConnectorTools(failing, unattended)).toEqual({
-      tools: {},
-      names: [],
-      promptSection: "",
-    });
+    const built = await buildConnectorTools(failing, unattended);
+    expect(built.tools).toEqual({});
+    expect(built.names).toEqual([]);
+    expect(built.promptSection).toContain("# Connected systems");
+    expect(built.promptSection).toContain("could not be loaded");
+    expect(built.promptSection).not.toContain("connection refused");
     expect(warnings[0]?.fields?.error).toBe("connection refused");
   });
 

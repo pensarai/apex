@@ -32,7 +32,7 @@ export interface ConnectorTools {
   tools: ToolSet;
   /** Exposed names, in the provider's order. */
   names: string[];
-  /** The "Connected systems" system-prompt section; empty when there are no tools. */
+  /** The "Connected systems" system-prompt section; empty when the provider listed no usable tools, a notice when listing failed. */
   promptSection: string;
 }
 
@@ -40,7 +40,8 @@ export interface ConnectorTools {
  * Lists the provider's tools once and turns them into agent tools. A failed
  * `list`, or a tool whose name is invalid, taken, or whose spec is unusable,
  * is skipped with a warning, so adding a connector never breaks a run that
- * worked. Listing more than {@link MAX_CONNECTOR_TOOLS} is a host bug and throws.
+ * worked; a failed `list` also tells the agent in the prompt section. Listing
+ * more than {@link MAX_CONNECTOR_TOOLS} is a host bug and throws.
  */
 export async function buildConnectorTools(
   provider: ConnectorToolProvider,
@@ -53,7 +54,11 @@ export async function buildConnectorTools(
     log.warn("Listing connector tools failed; continuing without them", {
       error: error instanceof Error ? error.message : String(error),
     });
-    return { tools: {}, names: [], promptSection: "" };
+    return {
+      tools: {},
+      names: [],
+      promptSection: CONNECTORS_UNAVAILABLE_SECTION,
+    };
   }
   if (specs.length > MAX_CONNECTOR_TOOLS) {
     throw new Error(
@@ -168,6 +173,10 @@ function longestPrefixWithin(text: string, limit: number): string {
   // Never end on half of a surrogate pair.
   return text.slice(0, last >= 0xd800 && last <= 0xdbff ? low - 1 : low);
 }
+
+const CONNECTORS_UNAVAILABLE_SECTION = `# Connected systems
+
+The external systems connected to this run could not be loaded, so their tools are unavailable. Their absence does not mean there is nothing in them to check.`;
 
 function buildConnectedSystemsSection(
   kept: ReadonlyArray<{ name: string; spec: ConnectorToolSpec }>,

@@ -30,7 +30,10 @@ vi.mock("./runtimeContext", async (importOriginal) => {
 });
 
 import type { ToolSet } from "ai";
-import type { ConnectorToolProvider } from "../../connectors";
+import {
+  buildConnectorTools,
+  type ConnectorToolProvider,
+} from "../../connectors";
 import { SiemTriageAgent } from "../specialized/siemTriage/agent";
 import { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
 
@@ -225,16 +228,30 @@ describe("connector tools in the harness", () => {
   });
 
   for (const [name, overrides] of Object.entries(ROSTER_CASES)) {
-    it(`${name}: a provider whose list fails changes nothing`, async () => {
+    it(`${name}: a provider whose list fails keeps the roster and only adds a notice to the prompt`, async () => {
       const failing: ConnectorToolProvider = {
         list: async () => {
           throw new Error("connection refused");
         },
         invoke: async () => ({ output: null }),
       };
-      expect(
-        await capture(makeAgent({ ...overrides(), connectorTools: failing })),
-      ).toEqual(await capture(makeAgent(overrides())));
+      const withFailing = await streamCall(
+        makeAgent({ ...overrides(), connectorTools: failing }),
+      );
+      const without = await streamCall(makeAgent(overrides()));
+      expect(withFailing.activeTools).toEqual(without.activeTools);
+      expect(Object.keys(withFailing.tools)).toEqual(
+        Object.keys(without.tools),
+      );
+      const { promptSection } = await buildConnectorTools(failing, {
+        reservedNames: new Set(),
+        readOnlyOnly: true,
+      });
+      expect(promptSection).toContain("could not be loaded");
+      expect(withFailing.system).toContain(`\n\n${promptSection}\n\n`);
+      expect(withFailing.system.replace(`\n\n${promptSection}`, "")).toBe(
+        without.system,
+      );
     });
   }
 
