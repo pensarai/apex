@@ -1041,8 +1041,10 @@ function wrapStreamWithErrorHandler(
                   const continued = streamResponse({
                     ...opts,
                     messages: [
-                      ...(messagesContainer.completed ??
-                        messagesContainer.current),
+                      ...stripTrailingEmptyAssistantMessages(
+                        messagesContainer.completed ??
+                          messagesContainer.current,
+                      ),
                       ...notifications,
                     ],
                   });
