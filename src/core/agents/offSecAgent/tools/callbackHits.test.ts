@@ -229,9 +229,12 @@ describe("read_callback_hits", () => {
     expect(readHits).toHaveBeenCalledWith({ marker: "ssrf-avatar-1" });
     expect(result.success).toBe(true);
     expect(result.data?.unstoredPaths).toEqual([
-      "/ssrf-avatar-1: 25 more hits on this path, last at 2026-11-05T12:09:00.000Z from 203.0.113.7",
+      "/ssrf-avatar-1: 25 more hits on this path were only counted (this path's stored-hit quota is full), last at 2026-11-05T12:09:00.000Z from 203.0.113.7",
     ]);
-    expect(result.summary).toContain("25 of them on 1 matching path");
+    expect(result.summary).toBe(
+      "1 stored callback matching \"ssrf-avatar-1\". 39 more were only counted, not stored. 25 of them on 1 matching path: see unstoredPaths for each path's count, why it was not stored, and the last one's time and source IP.",
+    );
+    expect(result.summary).not.toContain("storage cap");
   });
 
   it("finds a marker whose callbacks were only counted, not stored", async () => {
@@ -255,10 +258,10 @@ describe("read_callback_hits", () => {
     expect(result.success).toBe(true);
     expect(result.data?.matchingHits).toBe(0);
     expect(result.data?.unstoredPaths).toEqual([
-      "/late-marker: 2 more hits on this path, last at 2026-11-05T13:00:00.000Z from an unknown IP",
+      "/late-marker: 2 more hits on this path were only counted (the probe-wide storage cap was full), last at 2026-11-05T13:00:00.000Z from an unknown IP",
     ]);
     expect(result.summary).toMatch(
-      /^0 stored callbacks matching "late-marker"\. .*2 of them on 1 matching path were counted/,
+      /^0 stored callbacks matching "late-marker"\. 600 more were only counted, not stored\. 2 of them on 1 matching path:/,
     );
   });
 

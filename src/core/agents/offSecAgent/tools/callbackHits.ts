@@ -55,7 +55,12 @@ function present(hit: CallbackHit) {
 
 function describeUnstored(group: CallbackUnstoredPath): string {
   const more = group.hits - group.storedHits;
-  return `${group.path.slice(0, MAX_PATH_CHARS)}: ${more} more hit${more === 1 ? "" : "s"} on this path, last at ${group.lastReceivedAt} from ${group.lastSourceIp ?? "an unknown IP"}`;
+  // A path's first callback is stored unless the probe-wide cap is already full.
+  const reason =
+    group.storedHits > 0
+      ? "this path's stored-hit quota is full"
+      : "the probe-wide storage cap was full";
+  return `${group.path.slice(0, MAX_PATH_CHARS)}: ${more} more hit${more === 1 ? "" : "s"} on this path were only counted (${reason}), last at ${group.lastReceivedAt} from ${group.lastSourceIp ?? "an unknown IP"}`;
 }
 
 /** Built only when the host supplies a callbacks backend with domains (see the registry). */
@@ -127,12 +132,14 @@ Pass the unique path or query marker you embedded in a payload to see only that 
         `${matching.length} ${unstoredPaths.length > 0 ? "stored " : ""}callback${matching.length === 1 ? "" : "s"} ${label}.`,
         ...(unstored > 0
           ? [
-              `${unstored} more were received past the storage cap and are not readable.`,
+              result.unstoredPaths
+                ? `${unstored} more were only counted, not stored.`
+                : `${unstored} more were received past the storage cap and are not readable.`,
             ]
           : []),
         ...(unstoredPaths.length > 0
           ? [
-              `${countedOnly} of them on ${unstoredPaths.length} ${marker ? "matching " : ""}path${unstoredPaths.length === 1 ? "" : "s"} were counted: see unstoredPaths for each path's count, last time and source IP.`,
+              `${countedOnly} of them on ${unstoredPaths.length} ${marker ? "matching " : ""}path${unstoredPaths.length === 1 ? "" : "s"}: see unstoredPaths for each path's count, why it was not stored, and the last one's time and source IP.`,
             ]
           : []),
         ...(ungroupedHits > 0
