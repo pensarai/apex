@@ -104,6 +104,10 @@ function sentinels(backends?: ToolBackends): InheritedRuntime {
     usageRecorder: { __sentinel: "usage" } as unknown as UsageRecorder,
     toolExecutionContext: { run: (_call, execute) => execute() },
     streamIdFactory: (() => "sid") as unknown as StreamIdFactory,
+    connectorTools: {
+      list: async () => [],
+      invoke: async () => ({ output: null }),
+    },
   };
 }
 
@@ -383,7 +387,104 @@ describe("child runners pass the inherited runtime to every child type", () => {
       spec,
       runtime: { session, model: "test-model" as AIModel, ...inherited },
       subagentId: `${spec.type}-child`,
+      connectorTools: "inherit",
     });
     expectInherited(mocks.childInputs[spec.type], inherited);
+  });
+
+  const inheritsByDefault: { [T in SubagentType]: boolean } = {
+    pentest: true,
+    "recon-worker": true,
+    "whitebox-attack-surface": true,
+    "blackbox-attack-surface": true,
+    code: false,
+    authentication: false,
+    "finding-judge": false,
+  };
+
+  it.each(
+    Object.values(specs),
+  )("$type gets the connector tools its role needs when the spawn doesn't choose", async (spec) => {
+    const inherited = sentinels();
+    await inProcessSubagentSpawner.spawn({
+      spec,
+      runtime: { session, model: "test-model" as AIModel, ...inherited },
+      subagentId: `${spec.type}-child`,
+    });
+    expectInherited(
+      mocks.childInputs[spec.type],
+      inherited,
+      inheritsByDefault[spec.type] ? {} : { except: "connectorTools" },
+    );
+  });
+
+  it.each(
+    Object.values(specs),
+  )("$type gets no connector tools when the spawn selects none", async (spec) => {
+    const inherited = sentinels();
+    await inProcessSubagentSpawner.spawn({
+      spec,
+      runtime: { session, model: "test-model" as AIModel, ...inherited },
+      subagentId: `${spec.type}-child`,
+      connectorTools: "none",
+    });
+    expectInherited(mocks.childInputs[spec.type], inherited, {
+      except: "connectorTools",
+    });
+  });
+
+  it("narrows a child to a subset and closes only the provider select made", async () => {
+    const parentClose = vi.fn(async () => {});
+    const childClose = vi.fn(async () => {});
+    const specsListed = [
+      {
+        connector: "tickets",
+        connectionId: "conn_1",
+        name: "search",
+        description: "Search tickets",
+        inputSchema: { type: "object" },
+        readOnly: true,
+      },
+      {
+        connector: "tickets",
+        connectionId: "conn_1",
+        name: "comment",
+        description: "Comment on a ticket",
+        inputSchema: { type: "object" },
+        readOnly: false,
+      },
+    ];
+    const child = {
+      // A host select that ignores the names must still narrow.
+      list: async () => specsListed,
+      invoke: async () => ({ output: "ok" }),
+      close: childClose,
+    };
+    const parent = {
+      list: async () => specsListed,
+      invoke: async () => ({ output: "ok" }),
+      select: vi.fn(() => child),
+      close: parentClose,
+    };
+    await inProcessSubagentSpawner.spawn({
+      spec: specs.code,
+      runtime: {
+        session,
+        model: "test-model" as AIModel,
+        ...sentinels(),
+        connectorTools: parent,
+      },
+      subagentId: "code-child",
+      connectorTools: { tools: ["cx_tickets__search"] },
+    });
+    const received = mocks.childInputs.code?.connectorTools as {
+      list(): Promise<Array<{ name: string }>>;
+    };
+    expect(parent.select).toHaveBeenCalledWith(["cx_tickets__search"]);
+    expect((await received.list()).map((spec) => spec.name)).toEqual([
+      "search",
+    ]);
+    expect(childClose).toHaveBeenCalledOnce();
+    expect(parentClose).not.toHaveBeenCalled();
   });
 });
