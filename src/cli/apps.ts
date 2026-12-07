@@ -181,6 +181,10 @@ Domains:
   API-created domains are canonicalized and created idempotently by Console.
   They stay unverified and do not start reconnaissance.
 
+Archived apps:
+  --include-archived           Include archived apps ("apps", "get", "search");
+                               each app carries archivedAt, null when it isn't archived
+
 List pagination (for "apps" and "endpoints <appId>"):
   --limit <n>                  Page size (default 100, max 200)
   --offset <n>                 Page offset (default 0)
@@ -358,7 +362,12 @@ async function main(): Promise<void> {
         console.error("Usage: pensar apps get <appId>");
         return markCommandFailed();
       }
-      const app = await getApp(appId);
+      const app = await getApp(
+        appId,
+        hasFlag("--include-archived", args)
+          ? { includeArchived: true }
+          : undefined,
+      );
       console.log(JSON.stringify(app, null, 2));
     } else if (sub === "create") {
       const opts = parseAppCreateOptions(args);
@@ -482,6 +491,9 @@ async function main(): Promise<void> {
       const offset = parseInteger("--offset", getFlag("--offset", args));
       const result = await searchApps(query, {
         ...(type !== undefined ? { type } : {}),
+        ...(hasFlag("--include-archived", args)
+          ? { includeArchived: true }
+          : {}),
         ...(limit !== undefined ? { limit } : {}),
         ...(offset !== undefined ? { offset } : {}),
       });
@@ -520,6 +532,9 @@ async function main(): Promise<void> {
       const limit = parseInteger("--limit", getFlag("--limit", args));
       const offset = parseInteger("--offset", getFlag("--offset", args));
       const result = await listApps({
+        ...(hasFlag("--include-archived", args)
+          ? { includeArchived: true }
+          : {}),
         ...(limit !== undefined ? { limit } : {}),
         ...(offset !== undefined ? { offset } : {}),
       });
