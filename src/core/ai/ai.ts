@@ -2576,6 +2576,10 @@ function streamResponseWithinOperation(
             throw new InStreamCompactionRequired(fitted);
           }
         }
+        // Strip trailing empty assistant turns before checkpointing and
+        // dispatch so prefill-forbidding models (e.g. Claude 4.6+) and
+        // recorded transcripts never see a blank tail.
+        stepMessages = stripTrailingEmptyAssistantMessages(stepMessages);
         if (contextRecorder) {
           recorderBase = structuredClone(stepMessages);
           // Full logical context each turn — accepted step outputs must
@@ -2586,9 +2590,6 @@ function streamResponseWithinOperation(
             system: effectiveSystem ?? null,
           });
         }
-        // Strip trailing empty assistant turns before provider dispatch so
-        // prefill-forbidding models (e.g. Claude 4.6+) never see an empty tail.
-        stepMessages = stripTrailingEmptyAssistantMessages(stepMessages);
         // Update the container with the latest messages
         messagesContainer.current = stepMessages;
         preparedInputEstimateTokens =
