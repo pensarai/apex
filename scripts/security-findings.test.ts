@@ -51,6 +51,7 @@ const osv: FullScanReport = {
     },
   ],
   problems: [],
+  staleExceptions: [],
 };
 
 const job = (
@@ -191,7 +192,7 @@ describe("collect", () => {
         imagesProblem: "",
         jobs: [...scanJobs("failure"), job("image-scan / scan (sandbox)")],
       }),
-    ).toEqual({ findings: [finding()], problems: [] });
+    ).toEqual({ findings: [finding()], problems: [], stale: [] });
   });
 
   it("fails the report on an image verdict that failed only on .grype.yaml", () => {
@@ -217,7 +218,78 @@ describe("collect", () => {
       problems: [
         "Image scan of sandbox@sha256:sandbox: `.grype.yaml` ignore[0] waited for a release that cleared the wait on 2026-12-03; land the upgrade and remove the entry",
       ],
+      stale: [],
     });
+  });
+
+  it("reports stale exceptions without failing: osv-scanner.toml entries, and .grype.yaml entries no image matched", () => {
+    newDir();
+    write("security-scan-osv-attempt-1/osv.json", {
+      ...osv,
+      findings: [],
+      staleExceptions: ["GHSA-gone"],
+    });
+    write("security-scan-zizmor-attempt-1/zizmor.json", []);
+    write("image-scan-pass-sha256-api-policy-p/verdict.json", {
+      ...verdict("api", "pass"),
+      unmatchedRules: [
+        "GHSA-a tar",
+        "GHSA-b npm",
+        "every finding /usr/bin/ffuf",
+      ],
+    });
+    write("image-scan-pass-sha256-sandbox-policy-p/verdict.json", {
+      ...verdict("sandbox", "pass"),
+      unmatchedRules: ["GHSA-a tar", "GHSA-b npm"],
+    });
+    const jobs = [
+      ...scanJobs(),
+      job("image-scan / scan (api)"),
+      job("image-scan / scan (sandbox)"),
+    ];
+    expect(
+      collect(dir, {
+        scan: "success",
+        images: "success",
+        imagesProblem: "",
+        jobs,
+      }),
+    ).toEqual({
+      findings: [],
+      problems: [],
+      stale: [
+        "osv-scanner.toml GHSA-gone",
+        ".grype.yaml GHSA-a tar",
+        ".grype.yaml GHSA-b npm",
+      ],
+    });
+    // An image whose OS packages Grype could not check proves nothing stale.
+    write("image-scan-pass-sha256-sandbox-policy-p/verdict.json", {
+      ...verdict("sandbox", "pass"),
+      osGap: "Grype has no vulnerability data for debian:14 (900 OS packages)",
+      unmatchedRules: ["GHSA-a tar", "GHSA-b npm"],
+    });
+    expect(
+      collect(dir, {
+        scan: "success",
+        images: "success",
+        imagesProblem: "",
+        jobs,
+      }).stale,
+    ).toEqual(["osv-scanner.toml GHSA-gone"]);
+    write("image-scan-pass-sha256-sandbox-policy-p/verdict.json", {
+      ...verdict("sandbox", "pass"),
+      unmatchedRules: ["GHSA-a tar", "GHSA-b npm"],
+    });
+    // An image with no verdict in this run might be the one an entry matches.
+    expect(
+      collect(dir, {
+        scan: "success",
+        images: "success",
+        imagesProblem: "",
+        jobs: [...jobs, job("image-scan / scan (web)")],
+      }).stale,
+    ).toEqual(["osv-scanner.toml GHSA-gone"]);
   });
 
   it("reports a scan that left no output as incomplete, never clean", () => {
@@ -303,6 +375,7 @@ describe("collect", () => {
     ).toEqual({
       findings: [],
       problems: [],
+      stale: [],
     });
   });
 });
@@ -365,7 +438,7 @@ describe("collect, in a repo without one of the scans", () => {
         imagesProblem: "",
         jobs: zizmorOnly,
       }),
-    ).toEqual({ findings: [], problems: [] });
+    ).toEqual({ findings: [], problems: [], stale: [] });
     expect(
       collect(dir, {
         scan: "failure",
@@ -415,6 +488,26 @@ describe("judge: the daily run", () => {
       problems: [],
     });
     expect(outcome.summary).toContain("## Security scan: pass");
+    expect(outcome.summary).not.toContain("Stale exceptions");
+  });
+
+  it("passes with stale exceptions, listing them in the summary and report", () => {
+    newDir();
+    write("security-scan-osv-attempt-1/osv.json", {
+      ...osv,
+      findings: [],
+      staleExceptions: ["GHSA-gone"],
+    });
+    write("security-scan-zizmor-attempt-1/zizmor.json", []);
+    const outcome = full(results());
+    expect(outcome.failed).toBe(false);
+    expect(outcome.log).toEqual([]);
+    expect(outcome.report?.stale).toEqual(["osv-scanner.toml GHSA-gone"]);
+    expect(outcome.summary).toContain("## Security scan: pass");
+    expect(outcome.summary).toContain(
+      "### Stale exceptions (information only)",
+    );
+    expect(outcome.summary).toContain("- `osv-scanner.toml GHSA-gone`");
   });
 
   it("fails on a finding, with the detail in the log, summary and report", () => {
@@ -575,9 +668,15 @@ describe("renderSummary", () => {
           fix: "update-action",
           fixedIn: "v2.0.1",
         }),
+        finding({ advisory: "GHSA-n", fixedIn: null, fix: "no-fix" }),
       ],
       problems: [],
+      stale: [],
     });
+    expect(summary).toContain(
+      "- **no-fix**: no fixed version anywhere: accept it with `no-fix`",
+    );
+    expect(summary).toContain('"revisit by YYYY-MM-DD"');
     expect(summary).toContain("a\\|b c");
     expect(summary).toContain("Renovate's dependency dashboard");
     expect(summary).toContain("release-age-wait");

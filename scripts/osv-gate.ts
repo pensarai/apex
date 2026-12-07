@@ -71,6 +71,8 @@ export interface OsvScan {
   results?: { source?: { path?: string }; packages?: OsvPackage[] }[] | null;
   /** Set by `scan`: packages the run's `[[PackageOverrides]]` ignores left out. */
   ignoredPackages?: Set<string>;
+  /** Set by `scan`: the `[[IgnoredVulns]]` ids that hid a finding in the run. */
+  ignoredVulns?: Set<string>;
 }
 
 export interface Finding {
@@ -226,10 +228,11 @@ export function compareScans(base: OsvScan, head: OsvScan): GateResult {
       existing.push(h);
       continue;
     }
-    // A new affected version replaces a removed one in version order, and
-    // counts as existing only when it is newer: an upgrade still carrying the
-    // advisory passes, a downgrade or an extra affected version is introduced.
-    // Versions the gate cannot order are introduced too.
+    // A new affected version counts as existing only when it replaces an older
+    // removed one: an upgrade still carrying the advisory passes, a downgrade
+    // or an extra affected version is introduced. Walking the added versions
+    // in ascending order, each consumes the smallest unconsumed removed version
+    // it is newer than. Versions the gate cannot order are introduced too.
     const byVersion = (a: string, b: string) => compareVersions(a, b) ?? 0;
     const headVersions = new Set(
       headFindings.filter((x) => same(x, h)).map((x) => x.version),
@@ -240,11 +243,14 @@ export function compareScans(base: OsvScan, head: OsvScan): GateResult {
     const added = [...headVersions]
       .filter((v) => !baseVersions.has(v))
       .sort(byVersion);
-    const i = added.indexOf(h.version);
-    const replaced = removed[i];
-    const upgrade =
-      replaced !== undefined && (compareVersions(h.version, replaced) ?? 0) > 0;
-    (upgrade ? existing : introduced).push(h);
+    const upgrades = new Set<string>();
+    for (const a of added) {
+      const i = removed.findIndex((r) => (compareVersions(a, r) ?? 0) > 0);
+      if (i === -1) continue;
+      removed.splice(i, 1);
+      upgrades.add(a);
+    }
+    (upgrades.has(h.version) ? existing : introduced).push(h);
   }
   const basePackages = packageVersions(base);
   return {
@@ -399,6 +405,7 @@ export const EXCEPTION_CATEGORIES = [
   "build-tool",
   "false-positive",
   "no-upstream-fix",
+  "no-fix",
   "release-age-wait",
 ] as const;
 const WHOLE_PACKAGE_CATEGORIES = new Set(["offensive-tool", "build-tool"]);
@@ -406,6 +413,8 @@ const CATEGORY_REASON = new RegExp(`^(${EXCEPTION_CATEGORIES.join("|")}): \\S`);
 const FIXED_IN = /\bfixed in \S+ (?:\d+:)?v?\d+(?:\.\d+)+/i;
 const ARRIVES_WITH = /\barrives with \S/i;
 const CLEARS_ON = /\bclears the wait on (\d{4}-\d{2}-\d{2})\b/i;
+const REVISIT_BY = /\brevisit by (\d{4}-\d{2}-\d{2})\b/i;
+const REVISIT_CATEGORIES = new Set(["no-upstream-fix", "no-fix"]);
 
 const isDate = (value: string) => {
   const date = new Date(`${value}T00:00:00Z`);
@@ -435,6 +444,17 @@ function reasonProblems(
     problems.push(
       `${at}: the reason must name the fixed version ("fixed in <package> <version>") and the release that brings it ("arrives with <release>")`,
     );
+  if (REVISIT_CATEGORIES.has(category)) {
+    const revisit = REVISIT_BY.exec(reason)?.[1];
+    if (!revisit || !isDate(revisit))
+      problems.push(
+        `${at}: the reason must say when to check again for a fix ("revisit by YYYY-MM-DD")`,
+      );
+    else if (revisit < today)
+      problems.push(
+        `${at} was due for a revisit on ${revisit}; check for a fix, then upgrade and remove the entry or set a new revisit date`,
+      );
+  }
   if (category === "release-age-wait") {
     const clears = CLEARS_ON.exec(reason)?.[1];
     if (!FIXED_IN.test(reason) || !clears || !isDate(clears))
@@ -452,8 +472,8 @@ function reasonProblems(
 /**
  * The exception format `bun run lint` enforces (`--check-config`): every way
  * the file hides a finding has a reason that starts with its category, and a
- * `release-age-wait` entry fails after its date. `today` is a UTC
- * `YYYY-MM-DD`. Rules: docs/agents/dependencies.md.
+ * `release-age-wait`, `no-upstream-fix` or `no-fix` entry fails after its
+ * date. `today` is a UTC `YYYY-MM-DD`. Rules: docs/agents/dependencies.md.
  */
 export function exceptionFormatProblems(
   config: OsvConfig,
@@ -482,8 +502,9 @@ export function exceptionFormatProblems(
 
 /**
  * The exception problems the full scan fails on beyond `invalidExceptions`,
- * which it checks before scanning: chiefly a `release-age-wait` entry past its
- * date, which would otherwise keep hiding the advisory once lint stops running.
+ * which it checks before scanning: chiefly an entry past its clears-the-wait or
+ * revisit date, which would otherwise keep hiding the advisory once lint stops
+ * running.
  */
 export function fullScanExceptionProblems(
   config: OsvConfig,
@@ -747,7 +768,43 @@ function scan(
     );
   const scanned = JSON.parse(res.stdout) as OsvScan;
   scanned.ignoredPackages = ignoredPackagesFrom(res.stderr);
+  scanned.ignoredVulns = ignoredVulnsFrom(res.stderr);
   return scanned;
+}
+
+/**
+ * The `[[IgnoredVulns]]` ids osv-scanner logs as hiding a finding ("<id> and
+ * 1 alias have been filtered out because: …"), upper-cased. The scanner logs
+ * the id as the entry spells it, even when it matched an alias.
+ */
+export function ignoredVulnsFrom(log: string | undefined): Set<string> {
+  const ignored = new Set<string>();
+  for (const line of (log ?? "").split("\n")) {
+    const m =
+      /^(\S+) (?:and \d+ alias(?:es)? )?(?:has|have) been filtered out because:/.exec(
+        line.trim(),
+      );
+    if (m) ignored.add(m[1].toUpperCase());
+  }
+  return ignored;
+}
+
+/**
+ * The `[[IgnoredVulns]]` entries that hid nothing in a scan of every gated
+ * lockfile: the advisory was fixed or withdrawn, so the entry can go.
+ * Reported, never failed on. None when osv-scanner did not read every locked
+ * package (`fullyRead` false): an entry for an unread one could not have
+ * matched, and the unread packages already fail the scan.
+ */
+export function staleExceptions(
+  config: OsvConfig,
+  ignored: Set<string>,
+  fullyRead: boolean,
+): string[] {
+  if (!fullyRead) return [];
+  return config.IgnoredVulns.flatMap((e) =>
+    typeof e.id === "string" && !ignored.has(e.id.toUpperCase()) ? [e.id] : [],
+  );
 }
 
 /**
@@ -1025,10 +1082,13 @@ export type LikelyFix =
   | "upgrade"
   | "override"
   | "major-bump"
-  | "accept";
+  | "accept"
+  | "no-fix";
 
 export function likelyFix(finding: Finding, direct: boolean): LikelyFix {
   if (finding.malware) return "remove";
+  if (!finding.fixAvailable) return "no-fix";
+  // A fix exists, but not in a release above the locked version.
   if (!finding.fixedIn) return "accept";
   const [major, minor] = finding.version.split(".").map(Number);
   const [fixMajor, fixMinor] = finding.fixedIn
@@ -1063,6 +1123,8 @@ export interface FullScanReport {
   findings: FullScanFinding[];
   /** Why part of a lockfile was not checked, or an exception that no longer holds; each fails the scan. */
   problems: string[];
+  /** `[[IgnoredVulns]]` ids that hid no finding in this scan; reported, never failed on. */
+  staleExceptions: string[];
 }
 
 export function fullScanFindings(
@@ -1095,23 +1157,27 @@ export function renderFullSummary(report: FullScanReport): string {
     "",
   ];
   for (const p of report.problems) lines.push(`**Not checked:** ${p}`, "");
-  if (!report.findings.length) {
+  if (!report.findings.length)
     lines.push("No unaccepted critical, high or malware advisories.", "");
-    return lines.join("\n");
-  }
-  lines.push(
-    `**${report.findings.length} unaccepted critical, high or malware advisories.** Fix each (upgrade, \`overrides\` pin or major bump), or accept it in \`osv-scanner.toml\` with its category (docs/agents/dependencies.md).`,
-    "",
-    "| Severity | Lockfile | Package | Advisory | Fixed in | Likely fix |",
-    "| --- | --- | --- | --- | --- | --- |",
-    ...report.findings.map(
-      (f) =>
-        `| ${f.severity}${f.score === null ? "" : ` (${f.score})`} | \`${f.lockfile}\` | \`${f.package}@${f.version}\` | ${f.advisory} | ${f.fixedIn ?? "none"} | ${f.fix} |`,
-    ),
-    "",
-  );
+  else
+    lines.push(
+      `**${report.findings.length} unaccepted critical, high or malware advisories.** Fix each (upgrade, \`overrides\` pin or major bump), or accept it in \`osv-scanner.toml\` with its category (docs/agents/dependencies.md).`,
+      "",
+      "| Severity | Lockfile | Package | Advisory | Fixed in | Likely fix |",
+      "| --- | --- | --- | --- | --- | --- |",
+      ...report.findings.map(
+        (f) =>
+          `| ${f.severity}${f.score === null ? "" : ` (${f.score})`} | \`${f.lockfile}\` | \`${f.package}@${f.version}\` | ${f.advisory} | ${f.fixedIn ?? "none"} | ${f.fix} |`,
+      ),
+      "",
+    );
+  if (report.staleExceptions.length)
+    lines.push(`${STALE_NOTE}: ${report.staleExceptions.join(", ")}.`, "");
   return lines.join("\n");
 }
+
+const STALE_NOTE =
+  "Stale `osv-scanner.toml` entries, which hid no finding in this scan and can be removed (information only)";
 
 export const REDACTED_DETAIL =
   "This repository's Actions output is public, so the details are left out. Run `bun scripts/security-findings.ts --local` (docs/agents/dependencies.md) to see them.";
@@ -1127,7 +1193,13 @@ export function renderRedactedFullSummary(report: FullScanReport): string {
     "",
     `${report.findings.length} unaccepted critical, high or malware advisories; ${report.problems.length} lockfiles not fully read or exceptions past their date or format.`,
     "",
-    ...(failed ? [REDACTED_DETAIL, ""] : []),
+    ...(report.staleExceptions.length
+      ? [
+          `${report.staleExceptions.length} stale \`osv-scanner.toml\` entries hid no finding in this scan and can be removed (information only).`,
+          "",
+        ]
+      : []),
+    ...(failed || report.staleExceptions.length ? [REDACTED_DETAIL, ""] : []),
   ].join("\n");
 }
 
@@ -1202,7 +1274,9 @@ function fullScanReport(): FullScanReport {
     lockfiles: GATED_LOCKFILES,
     findings: [],
     problems: fullScanExceptionProblems(osvConfig),
+    staleExceptions: [],
   };
+  let fullyRead = true;
   GATED_LOCKFILES.forEach((lockfile, i) => {
     const text = readFileSync(lockfile, "utf8");
     const coverage = unreadPackages(
@@ -1210,10 +1284,12 @@ function fullScanReport(): FullScanReport {
       scans[i]!,
       scanned.ignoredPackages ?? new Set(),
     );
-    if (coverage.missing.length)
+    if (coverage.missing.length) {
+      fullyRead = false;
       report.problems.push(
         `osv-scanner did not read ${coverage.missing.length} of the ${coverage.total} registry packages locked in \`${lockfile}\`: ${packageList(coverage.missing)}.`,
       );
+    }
     report.findings.push(
       ...fullScanFindings(
         scans[i]!,
@@ -1222,6 +1298,11 @@ function fullScanReport(): FullScanReport {
       ),
     );
   });
+  report.staleExceptions = staleExceptions(
+    osvConfig,
+    scanned.ignoredVulns ?? new Set(),
+    fullyRead,
+  );
   return report;
 }
 
@@ -1346,7 +1427,9 @@ async function main(): Promise<void> {
     // log, which name the packages already on the trunk.
     if (!redact) throw err;
     console.log(`::error title=OSV gate did not complete::${REDACTED_DETAIL}`);
-    process.exit(2);
+    // Not process.exit: the finally must delete the lockfile copies.
+    process.exitCode = 2;
+    return;
   } finally {
     rmSync(baseDir, { recursive: true, force: true });
   }

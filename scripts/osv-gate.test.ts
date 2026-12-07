@@ -1,4 +1,14 @@
-import { existsSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -12,6 +22,7 @@ import {
   fullScanFindings,
   GATED_LOCKFILES,
   ignoredPackagesFrom,
+  ignoredVulnsFrom,
   invalidExceptions,
   likelyFix,
   lockedPackages,
@@ -28,6 +39,7 @@ import {
   scanAndCompare,
   severityOf,
   splitBySource,
+  staleExceptions,
   unreadPackages,
 } from "./osv-gate";
 
@@ -215,6 +227,51 @@ describe("compareScans", () => {
     expect(compareScans(base, head).blocking.map((f) => f.id)).toEqual([
       "GHSA-old",
     ]);
+  });
+
+  it("passes an upgrade that still carries the advisory", () => {
+    const base = scanOf(pkg("a", "1.0.0", [{ id: "GHSA-a", score: "7.5" }]));
+    const head = scanOf(pkg("a", "1.1.0", [{ id: "GHSA-a", score: "7.5" }]));
+    const result = compareScans(base, head);
+    expect(result.blocking).toEqual([]);
+    expect(result.existing.map((f) => f.version)).toEqual(["1.1.0"]);
+  });
+
+  it("blocks only the downgrade when an upgrade and a downgrade replace two versions", () => {
+    const advisory = [{ id: "GHSA-a", score: "7.5" }];
+    const base = scanOf(
+      pkg("a", "1.0.0", advisory),
+      pkg("a", "2.0.0", advisory),
+    );
+    const head = scanOf(
+      pkg("a", "1.1.0", advisory),
+      pkg("a", "0.9.0", advisory),
+    );
+    const result = compareScans(base, head);
+    expect(result.blocking.map((f) => f.version)).toEqual(["0.9.0"]);
+    expect(result.existing.map((f) => f.version)).toEqual(["1.1.0"]);
+  });
+
+  it("blocks an added version left over when fewer versions were removed", () => {
+    const advisory = [{ id: "GHSA-a", score: "7.5" }];
+    const base = scanOf(pkg("a", "1.0.0", advisory));
+    const head = scanOf(
+      pkg("a", "1.2.0", advisory),
+      pkg("a", "1.1.0", advisory),
+    );
+    const result = compareScans(base, head);
+    expect(result.blocking.map((f) => f.version)).toEqual(["1.2.0"]);
+    expect(result.existing.map((f) => f.version)).toEqual(["1.1.0"]);
+  });
+
+  it("passes an upgrade when more versions were removed than added", () => {
+    const advisory = [{ id: "GHSA-a", score: "7.5" }];
+    const base = scanOf(
+      pkg("a", "1.0.0", advisory),
+      pkg("a", "2.0.0", advisory),
+    );
+    const head = scanOf(pkg("a", "1.5.0", advisory));
+    expect(compareScans(base, head).blocking).toEqual([]);
   });
 
   it("orders versions numerically, not as text", () => {
@@ -611,9 +668,13 @@ describe("exceptionFormatProblems", () => {
       ),
       ignored(
         "GHSA-2",
-        "no-upstream-fix: fixed in qs 6.14.1, arrives with the next express release.",
+        "no-upstream-fix: fixed in qs 6.14.1, arrives with the next express release; revisit by 2026-12-20.",
       ),
       ignored("GHSA-3", "false-positive: OSV reads the fork as upstream."),
+      ignored(
+        "GHSA-4",
+        "no-fix: no release fixes it; only the dev server parses this input. Revisit by 2026-12-20.",
+      ),
       [
         "[[PackageOverrides]]",
         'name = "esbuild"',
@@ -649,6 +710,27 @@ describe("exceptionFormatProblems", () => {
   });
 
   it.each([
+    [
+      "no-upstream-fix",
+      "no-upstream-fix: fixed in qs 6.14.1, arrives with the next express release; revisit by 2026-12-03.",
+    ],
+    [
+      "no-fix",
+      "no-fix: only the dev server parses this input; revisit by 2026-12-03.",
+    ],
+  ])("keeps a %s entry through its revisit date and fails it the day after", (_, reason) => {
+    expect(
+      exceptionFormatProblems(
+        parseOsvConfig(ignored("GHSA-1", reason)),
+        "2026-12-03",
+      ),
+    ).toEqual([]);
+    expect(problems(ignored("GHSA-1", reason))).toEqual([
+      "GHSA-1 was due for a revisit on 2026-12-03; check for a fix, then upgrade and remove the entry or set a new revisit date",
+    ]);
+  });
+
+  it.each([
     ["an uncategorized reason", "dev server only", /must start with one of/],
     [
       "a release-age-wait without a date",
@@ -667,8 +749,23 @@ describe("exceptionFormatProblems", () => {
     ],
     [
       "a no-upstream-fix without the release that brings it",
-      "no-upstream-fix: fixed in qs 6.14.1.",
+      "no-upstream-fix: fixed in qs 6.14.1; revisit by 2026-12-20.",
       /arrives with <release>/,
+    ],
+    [
+      "a no-upstream-fix without a revisit date",
+      "no-upstream-fix: fixed in qs 6.14.1, arrives with the next express release.",
+      /revisit by YYYY-MM-DD/,
+    ],
+    [
+      "a no-fix without a revisit date",
+      "no-fix: only the dev server parses this input.",
+      /revisit by YYYY-MM-DD/,
+    ],
+    [
+      "a no-fix with an impossible revisit date",
+      "no-fix: only the dev server parses this input; revisit by 2026-02-30.",
+      /revisit by YYYY-MM-DD/,
     ],
   ])("rejects %s", (_, reason, error) => {
     const found = problems(ignored("GHSA-1", reason));
@@ -679,7 +776,7 @@ describe("exceptionFormatProblems", () => {
   it("still reports a missing reason", () => {
     expect(problems(ignored("GHSA-1"))).toEqual([
       "GHSA-1 has no reason",
-      "GHSA-1: the reason must start with one of `offensive-tool:`, `build-tool:`, `false-positive:`, `no-upstream-fix:`, `release-age-wait:` and say why",
+      "GHSA-1: the reason must start with one of `offensive-tool:`, `build-tool:`, `false-positive:`, `no-upstream-fix:`, `no-fix:`, `release-age-wait:` and say why",
     ]);
   });
 
@@ -1085,6 +1182,43 @@ describe("ignoredPackagesFrom", () => {
   });
 });
 
+describe("ignoredVulnsFrom and staleExceptions", () => {
+  // The lines osv-scanner 2.7.1 logs; it names the id as the entry spells it.
+  const log = [
+    "Scanned /w/bun.lock file and found 479 packages",
+    "GHSA-25mm-r35j-6hgm and 1 alias have been filtered out because: release-age-wait: a: b",
+    "CVE-2026-140252 has been filtered out because: no-fix: x",
+    "ghsa-lower-case and 3 aliases have been filtered out because: y",
+    "Package npm/js-yaml/4.3.2 has been filtered out because: build-tool: z",
+  ].join("\n");
+
+  it("reads each ignored advisory id, and no package line", () => {
+    expect(ignoredVulnsFrom(log)).toEqual(
+      new Set(["GHSA-25MM-R35J-6HGM", "CVE-2026-140252", "GHSA-LOWER-CASE"]),
+    );
+    expect(ignoredVulnsFrom(undefined)).toEqual(new Set());
+  });
+
+  it("names the [[IgnoredVulns]] entries that hid nothing, in any case", () => {
+    const config = parseOsvConfig(
+      ["GHSA-25mm-r35j-6hgm", "GHSA-lower-case", "GHSA-gone-gone-gone"]
+        .map((id) =>
+          [
+            "[[IgnoredVulns]]",
+            `id = "${id}"`,
+            'reason = "false-positive: x."',
+          ].join("\n"),
+        )
+        .join("\n"),
+    );
+    expect(staleExceptions(config, ignoredVulnsFrom(log), true)).toEqual([
+      "GHSA-gone-gone-gone",
+    ]);
+    // An entry for a package osv-scanner never read could not have matched.
+    expect(staleExceptions(config, ignoredVulnsFrom(log), false)).toEqual([]);
+  });
+});
+
 describe("lookupLicenses", () => {
   const respond = (body: unknown, status = 200) =>
     Promise.resolve(new Response(JSON.stringify(body), { status }));
@@ -1250,7 +1384,13 @@ describe("likelyFix", () => {
 
   it.each([
     ["malware", f({ malware: true }), true, "remove"],
-    ["no fix", f({ fixedIn: null }), true, "accept"],
+    [
+      "no fixed version anywhere",
+      f({ fixAvailable: false, fixedIn: null }),
+      true,
+      "no-fix",
+    ],
+    ["no fix above the locked version", f({ fixedIn: null }), true, "accept"],
     ["a new major", f({ fixedIn: "2.0.0" }), true, "major-bump"],
     [
       "a new 0.x minor",
@@ -1332,19 +1472,48 @@ describe("fullScanFindings and renderFullSummary", () => {
       lockfiles: ["bun.lock"],
       findings: fullScanFindings(scan, "bun.lock", new Set()),
       problems: ["osv-scanner did not read 1 of the 2 registry packages"],
+      staleExceptions: [],
     });
     expect(summary).toContain("**Not checked:** osv-scanner did not read");
     expect(summary).toContain(
       "| high (7.2) | `bun.lock` | `tar@7.5.24` | GHSA-high | 9.9.9 | major-bump |",
     );
+    expect(summary).not.toContain("Stale");
     expect(
       renderFullSummary({
         scanner: "osv",
         lockfiles: ["bun.lock"],
         findings: [],
         problems: [],
+        staleExceptions: [],
       }),
     ).toContain("No unaccepted critical, high or malware advisories.");
+  });
+
+  it("lists stale entries as information, clean or not", () => {
+    const summary = renderFullSummary({
+      scanner: "osv",
+      lockfiles: ["bun.lock"],
+      findings: [],
+      problems: [],
+      staleExceptions: ["GHSA-gone", "GHSA-old"],
+    });
+    expect(summary).toContain(
+      "No unaccepted critical, high or malware advisories.",
+    );
+    expect(summary).toContain(
+      "hid no finding in this scan and can be removed (information only): GHSA-gone, GHSA-old.",
+    );
+    const redacted = renderRedactedFullSummary({
+      scanner: "osv",
+      lockfiles: ["bun.lock"],
+      findings: [],
+      problems: [],
+      staleExceptions: ["GHSA-gone", "GHSA-old"],
+    });
+    expect(redacted).toContain("## Full OSV scan: pass");
+    expect(redacted).toContain("2 stale `osv-scanner.toml` entries");
+    expect(redacted).not.toContain("GHSA");
   });
 
   it("redacts to counts: no advisory, package or lockfile", () => {
@@ -1353,6 +1522,7 @@ describe("fullScanFindings and renderFullSummary", () => {
       lockfiles: ["bun.lock"],
       findings: fullScanFindings(scan, "bun.lock", new Set()),
       problems: ["osv-scanner did not read 1 of the 2 registry packages"],
+      staleExceptions: [],
     });
     expect(summary).toContain("## Full OSV scan: fail");
     expect(summary).toMatch(
@@ -1366,6 +1536,7 @@ describe("fullScanFindings and renderFullSummary", () => {
         lockfiles: ["bun.lock"],
         findings: [],
         problems: [],
+        staleExceptions: [],
       }),
     ).toContain("## Full OSV scan: pass");
   });
@@ -1386,6 +1557,27 @@ describe("fullScanExceptionProblems", () => {
     lockfiles: ["bun.lock"],
     findings: [],
     problems,
+    staleExceptions: [],
+  });
+
+  it.each([
+    "no-upstream-fix: fixed in qs 6.14.1, arrives with the next express release; revisit by 2026-12-03.",
+    "no-fix: only the dev server parses this input; revisit by 2026-12-03.",
+  ])("fails the full scan on an entry past its revisit date: %s", (reason) => {
+    const problems = fullScanExceptionProblems(
+      parseOsvConfig(
+        ["[[IgnoredVulns]]", 'id = "GHSA-due"', `reason = "${reason}"`].join(
+          "\n",
+        ),
+      ),
+      today,
+    );
+    expect(problems).toEqual([
+      "`osv-scanner.toml` exception GHSA-due was due for a revisit on 2026-12-03; check for a fix, then upgrade and remove the entry or set a new revisit date",
+    ]);
+    expect(renderFullSummary(reportFor(problems))).toContain(
+      "**Not checked:** `osv-scanner.toml` exception GHSA-due was due for a revisit",
+    );
   });
 
   it("fails the full scan on a release-age-wait entry dated yesterday", () => {
@@ -1417,5 +1609,34 @@ describe("fullScanExceptionProblems", () => {
     expect(
       fullScanExceptionProblems(parseOsvConfig(toml), today),
     ).not.toContainEqual(expect.stringContaining("has no reason"));
+  });
+});
+
+describe("the PR gate in redacted mode", () => {
+  it("deletes its lockfile copies when the scan fails", () => {
+    const work = mkdtempSync(join(tmpdir(), "osv-gate-test-"));
+    try {
+      const repo = join(work, "repo");
+      const temp = join(work, "tmp");
+      mkdirSync(repo);
+      mkdirSync(temp);
+      writeFileSync(join(repo, "osv-scanner.toml"), "");
+      const git = (...args: string[]) =>
+        spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+      git("init", "-q");
+      git("add", ".");
+      git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x");
+      // No lockfiles in the repo, so reading the first one fails mid-scan.
+      const res = spawnSync(
+        "bun",
+        [join(__dirname, "osv-gate.ts"), "--redact", "--base", "HEAD"],
+        { cwd: repo, encoding: "utf8", env: { ...process.env, TMPDIR: temp } },
+      );
+      expect(res.stdout).toContain("OSV gate did not complete");
+      expect(res.status).toBe(2);
+      expect(readdirSync(temp)).toEqual([]);
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
   });
 });

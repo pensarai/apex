@@ -12,7 +12,10 @@ const vulnRule = (reason: string, pkg = "      name: tool\n") =>
   `  - vulnerability: GHSA-aaaa-bbbb-cccc\n    package:\n${pkg}    reason: '${reason}'\n`;
 
 const NO_UPSTREAM_FIX =
-  "no-upstream-fix: tool 1.2.3 is the newest release; fixed in lib 1.4.0, arrives with tool 1.3.0.";
+  "no-upstream-fix: tool 1.2.3 is the newest release; fixed in lib 1.4.0, arrives with tool 1.3.0; revisit by 2026-12-20.";
+
+const NO_FIX =
+  "no-fix: no release of lib fixes it; only the CLI uses the parser, on our own files. Revisit by 2026-12-20.";
 
 const RELEASE_AGE_WAIT =
   "release-age-wait: fixed in lib 1.4.0, published 2026-11-28; clears the wait on 2026-12-05.";
@@ -38,6 +41,7 @@ describe("checkGrypeConfig", () => {
     for (const reason of [
       "false-positive: wrong version matched.",
       NO_UPSTREAM_FIX,
+      NO_FIX,
       RELEASE_AGE_WAIT,
     ])
       expect(
@@ -87,20 +91,55 @@ describe("checkGrypeConfig", () => {
   });
 
   it("requires a no-upstream-fix reason to name the fixed version and the release that brings it", () => {
-    expect(checkGrypeConfig(config(vulnRule(NO_UPSTREAM_FIX)))).toEqual([]);
+    expect(
+      checkGrypeConfig(config(vulnRule(NO_UPSTREAM_FIX)), "2026-12-01"),
+    ).toEqual([]);
     for (const reason of [
-      "no-upstream-fix: tool 1.2.3 is the newest release; arrives with tool 1.3.0.",
-      "no-upstream-fix: fixed in lib 1.4.0, which no release ships yet.",
-      "no-upstream-fix: fixed in lib soon, arrives with tool 1.3.0.",
+      "no-upstream-fix: tool 1.2.3 is the newest release; arrives with tool 1.3.0; revisit by 2026-12-20.",
+      "no-upstream-fix: fixed in lib 1.4.0, which no release ships yet; revisit by 2026-12-20.",
+      "no-upstream-fix: fixed in lib soon, arrives with tool 1.3.0; revisit by 2026-12-20.",
     ])
-      expect(checkGrypeConfig(config(vulnRule(reason)))).toEqual([
+      expect(checkGrypeConfig(config(vulnRule(reason)), "2026-12-01")).toEqual([
         expect.stringContaining("must name the fixed version"),
       ]);
   });
 
+  it("requires a no-upstream-fix reason to carry a real revisit date", () => {
+    for (const reason of [
+      "no-upstream-fix: fixed in lib 1.4.0, arrives with tool 1.3.0.",
+      "no-upstream-fix: fixed in lib 1.4.0, arrives with tool 1.3.0; revisit by 2026-02-30.",
+    ])
+      expect(checkGrypeConfig(config(vulnRule(reason)), "2026-12-01")).toEqual([
+        'ignore[0].reason must say when to check again for a fix ("revisit by YYYY-MM-DD")',
+      ]);
+  });
+
+  it("accepts a no-upstream-fix or no-fix entry through its revisit date, and fails it after", () => {
+    for (const reason of [NO_UPSTREAM_FIX, NO_FIX]) {
+      for (const today of ["2026-12-01", "2026-12-20"])
+        expect(checkGrypeConfig(config(vulnRule(reason)), today)).toEqual([]);
+      expect(checkGrypeConfig(config(vulnRule(reason)), "2026-12-21")).toEqual([
+        "ignore[0] was due for a revisit on 2026-12-20; check for a fix, then upgrade and remove the entry or set a new revisit date",
+      ]);
+    }
+  });
+
+  it("requires a no-fix entry to carry a revisit date", () => {
+    expect(
+      checkGrypeConfig(
+        config(
+          vulnRule("no-fix: only the CLI uses the parser, on our own files."),
+        ),
+        "2026-12-01",
+      ),
+    ).toEqual([
+      'ignore[0].reason must say when to check again for a fix ("revisit by YYYY-MM-DD")',
+    ]);
+  });
+
   it("accepts a Debian fixed version with an epoch in both version-naming categories", () => {
     for (const reason of [
-      "no-upstream-fix: fixed in ffmpeg 7:5.1.9-0+deb12u1, arrives with a Debian point release.",
+      "no-upstream-fix: fixed in ffmpeg 7:5.1.9-0+deb12u1, arrives with a Debian point release; revisit by 2026-12-20.",
       "release-age-wait: fixed in ffmpeg 7:5.1.9-0+deb12u1; clears the wait on 2026-12-05.",
     ])
       expect(checkGrypeConfig(config(vulnRule(reason)), "2026-12-01")).toEqual(
