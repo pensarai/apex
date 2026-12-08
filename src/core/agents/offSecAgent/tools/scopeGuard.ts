@@ -177,10 +177,10 @@ export function assertFindingEndpointInScope(
     return;
   }
 
-  // Only absolute http(s) URLs name their own host; anything else (a path,
+  // Only absolute target URLs name their own host; anything else (a path,
   // "host:port", a scheme-less token) is treated as relative to the in-scope
   // target and left to the existing deterministic target boundary.
-  if (!/^https?:\/\//i.test(endpoint.trim())) return;
+  if (!/^(?:https?|snmp):\/\//i.test(endpoint.trim())) return;
   assertUrlInScope(endpoint, ctx);
 }
 
@@ -195,7 +195,7 @@ export function extractHostsFromCommand(command: string): string[] {
   const hosts = new Set<string>();
 
   // 1. Extract all http(s) URLs
-  const urlPattern = /https?:\/\/[^\s"'`;|&)<>]+/gi;
+  const urlPattern = /(?:https?|snmp):\/\/[^\s"'`;|&)<>]+/gi;
   for (const match of command.matchAll(urlPattern)) {
     const hostname = extractHostname(match[0]);
     if (hostname) hosts.add(hostname);
@@ -234,6 +234,9 @@ export function extractHostsFromCommand(command: string): string[] {
     "subfinder",
     "amass",
     "feroxbuster",
+    "snmpget",
+    "snmpwalk",
+    "snmpset",
   ];
 
   const toolPattern = new RegExp(
@@ -314,7 +317,7 @@ export function extractHostsFromCommand(command: string): string[] {
       if (token.startsWith("/")) continue;
 
       // Could be a URL
-      if (token.match(/^https?:\/\//i)) {
+      if (token.match(/^(?:https?|snmp):\/\//i)) {
         const h = extractHostname(token);
         if (h) hosts.add(h);
         continue;
