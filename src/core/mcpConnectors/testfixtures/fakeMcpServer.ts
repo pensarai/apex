@@ -89,6 +89,15 @@ async function main() {
     setInterval(() => {}, 1_000);
     return;
   }
+  if (mode === "wrapper") {
+    // Like npx: runs the real server as its own child and outlives SIGTERM.
+    const { spawn } = await import("node:child_process");
+    process.on("SIGTERM", () => {});
+    spawn(process.execPath, [process.argv[1]!, "stubborn"], {
+      stdio: "inherit",
+    });
+    return;
+  }
   if (mode === "stubborn") {
     process.on("SIGTERM", () => {});
     process.stdin.on("end", () => {});

@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { connectorToolName, MAX_CONNECTOR_TOOLS } from "../connectors";
 
@@ -51,7 +51,7 @@ export type McpServerConfig =
       command: string;
       args: string[];
       env: Record<string, string>;
-      cwd?: string;
+      cwd: string;
       tools: Record<string, McpToolPolicy>;
     }
   | {
@@ -131,13 +131,8 @@ export function parseMcpConfig(raw: unknown, path: string): McpConfig {
           command: server.command,
           args: server.args ?? [],
           env: server.env ?? {},
-          ...(server.cwd
-            ? {
-                cwd: isAbsolute(server.cwd)
-                  ? server.cwd
-                  : resolve(path, "..", server.cwd),
-              }
-            : {}),
+          // Never the working directory, which may be a target's checkout.
+          cwd: resolve(dirname(path), server.cwd ?? "."),
           tools: server.tools,
         };
       }

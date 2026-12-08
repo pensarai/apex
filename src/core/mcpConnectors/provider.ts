@@ -1,4 +1,4 @@
-import type { ChildProcess } from "node:child_process";
+import { type ChildProcess, execFileSync, spawnSync } from "node:child_process";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -185,7 +185,7 @@ function openConnection(server: McpServerConfig): Connection {
     command: server.command,
     args: server.args,
     env: server.env,
-    ...(server.cwd ? { cwd: server.cwd } : {}),
+    cwd: server.cwd,
     stderr: "pipe",
   });
   let tail = "";
@@ -212,35 +212,95 @@ function openConnection(server: McpServerConfig): Connection {
 }
 
 /**
- * Never hangs: a graceful close gets `timeoutMs`, then a stdio child still
- * running is killed with SIGKILL.
+ * Never hangs: a graceful close gets `timeoutMs`, then the stdio child and
+ * every process it started (a launcher such as `npx` runs the server as its
+ * own child) are killed with SIGKILL.
  */
 async function closeConnection(
   conn: Connection,
   timeoutMs: number,
 ): Promise<void> {
   conn.alive = false;
+  // Listed first: a launcher that exits during the close orphans its children.
+  const tree = processTree(conn.child);
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([
-    conn.client.close().catch(() => {}),
+    endSession(conn).then(() => conn.client.close().catch(() => {})),
     new Promise<void>((resolve) => {
       timer = setTimeout(resolve, timeoutMs);
       timer.unref?.();
     }),
   ]);
   clearTimeout(timer);
-  killChild(conn);
+  killProcesses(conn.child, tree);
+}
+
+/** Tells a stateful HTTP server the session is over; `close` alone doesn't. */
+async function endSession(conn: Connection): Promise<void> {
+  if (!(conn.transport instanceof StreamableHTTPClientTransport)) return;
+  if (!conn.transport.sessionId) return;
+  await conn.transport.terminateSession().catch(() => {});
 }
 
 function killChild(conn: Connection) {
-  const child = conn.child;
-  if (child && child.exitCode === null && child.signalCode === null) {
+  killProcesses(conn.child, processTree(conn.child));
+}
+
+/** The child's descendants, deepest last; empty when it has exited. */
+function processTree(child: ChildProcess | undefined): number[] {
+  if (!isRunning(child) || child.pid === undefined) return [];
+  if (process.platform === "win32") return [];
+  let table: string;
+  try {
+    table = execFileSync("ps", ["-A", "-o", "pid=,ppid="], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  } catch {
+    return [];
+  }
+  const children = new Map<number, number[]>();
+  for (const line of table.split("\n")) {
+    const [pid, ppid] = line.trim().split(/\s+/).map(Number);
+    if (!pid || ppid === undefined) continue;
+    children.set(ppid, [...(children.get(ppid) ?? []), pid]);
+  }
+  const found: number[] = [];
+  const queue = [child.pid];
+  while (queue.length > 0) {
+    for (const pid of children.get(queue.shift()!) ?? []) {
+      found.push(pid);
+      queue.push(pid);
+    }
+  }
+  return found;
+}
+
+function killProcesses(child: ChildProcess | undefined, descendants: number[]) {
+  if (process.platform === "win32" && isRunning(child) && child.pid) {
+    spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+      stdio: "ignore",
+    });
+    return;
+  }
+  if (isRunning(child)) {
     try {
       child.kill("SIGKILL");
     } catch {
       // Already gone.
     }
   }
+  for (const pid of descendants) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // Already gone.
+    }
+  }
+}
+
+function isRunning(child: ChildProcess | undefined): child is ChildProcess {
+  return !!child && child.exitCode === null && child.signalCode === null;
 }
 
 type OfferedTool = Awaited<ReturnType<Client["listTools"]>>["tools"][number];

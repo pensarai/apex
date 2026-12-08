@@ -35,8 +35,9 @@ directory or from a target's source tree.
 ```
 
 - **Server names** use letters, digits and `-`.
-- **`command`** starts a stdio server; `args`, `env` and `cwd` are optional. A
-  relative `cwd` is resolved against the config file. The process gets only the
+- **`command`** starts a stdio server; `args`, `env` and `cwd` are optional. It
+  runs in the config file's directory, or in `cwd` resolved against it, never in
+  the directory you started Apex from. The process gets only the
   variables in `env` plus `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM` and `USER`,
   never the rest of your environment.
 - **`url`** reaches a Streamable HTTP server; `headers` is optional.

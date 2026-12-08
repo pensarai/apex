@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server as HttpServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -39,7 +40,7 @@ function stdioServer(
 }
 
 function config(servers: Record<string, unknown>): McpConfig {
-  return parseMcpConfig({ mcpServers: servers }, "/test/mcp.json");
+  return parseMcpConfig({ mcpServers: servers }, join(tmpdir(), "mcp.json"));
 }
 
 function isRunning(pid: number): boolean {
@@ -129,11 +130,15 @@ describe("parseMcpConfig", () => {
     expect(() => config({ a: { command: "x", tools } })).toThrow(/31 tools/);
   });
 
-  it("resolves a relative cwd against the config file", () => {
+  it("runs stdio servers from the config's directory, never the working directory", () => {
     const cfg = config({
-      a: { command: "x", cwd: "servers", tools: { t: READ_ONLY } },
+      a: { command: "x", tools: { t: READ_ONLY } },
+      b: { command: "x", cwd: "servers", tools: { t: READ_ONLY } },
     });
-    expect(cfg.servers[0]).toMatchObject({ cwd: "/test/servers" });
+    expect(cfg.servers.map((s) => "cwd" in s && s.cwd)).toEqual([
+      tmpdir(),
+      join(tmpdir(), "servers"),
+    ]);
   });
 });
 
@@ -344,6 +349,18 @@ describe("createLocalMcpProvider over stdio", () => {
     });
   });
 
+  it("kills the server a launcher started, not only the launcher", async () => {
+    const p = provider(
+      config({ docs: stdioServer("wrapper", { echo: READ_ONLY }) }),
+    );
+    await p.list();
+    const pid = await fakeServerPid();
+    await p.close();
+    await vi.waitFor(() => expect(isRunning(pid)).toBe(false), {
+      timeout: 2_000,
+    });
+  });
+
   it("closes a server still connecting, and refuses calls after close", async () => {
     const p = provider(
       config({ hung: stdioServer("hang", { echo: READ_ONLY }) }),
@@ -451,6 +468,31 @@ describe("createLocalMcpProvider over Streamable HTTP", () => {
       }),
     );
     expect((await p.list()).map((s) => s.connectionId)).toEqual(["web"]);
+  });
+});
+
+describe("createLocalMcpProvider over stateful Streamable HTTP", () => {
+  it("ends the server's session when it closes", async () => {
+    const methods: string[] = [];
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: () => randomUUID(),
+    });
+    await createFakeMcpServer().connect(transport);
+    const http = createServer((req, res) => {
+      methods.push(req.method ?? "");
+      void transport.handleRequest(req, res);
+    });
+    await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+    try {
+      const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`;
+      const p = provider(config({ web: { url, tools: { echo: READ_ONLY } } }));
+      expect(await p.list()).toHaveLength(1);
+      await p.close();
+      expect(methods).toContain("DELETE");
+    } finally {
+      http.closeAllConnections();
+      await new Promise((resolve) => http.close(resolve));
+    }
   });
 });
 
