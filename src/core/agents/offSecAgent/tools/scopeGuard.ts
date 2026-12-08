@@ -242,7 +242,7 @@ export function extractHostsFromCommand(command: string): string[] {
   const toolPattern = new RegExp(
     `(?:^|[;&|]|\\$\\()\\s*(?:sudo\\s+)?(?:timeout\\s+\\S+\\s+)?` +
       `(${networkTools.join("|")})\\s+` +
-      `([^;&|]+)`,
+      `((?:'[^']*'|"[^"]*"|[^;&|])+)`,
     "gi",
   );
 
@@ -321,7 +321,9 @@ export function extractHostsFromCommand(command: string): string[] {
     let quote: "'" | '"' | null = null;
     let started = false;
     for (const char of args) {
-      if (char === "$" || char === "`" || char === "\\") return null;
+      if (quote !== "'" && (char === "$" || char === "`" || char === "\\")) {
+        return null;
+      }
       if (quote) {
         if (char === quote) quote = null;
         else word += char;
@@ -349,7 +351,7 @@ export function extractHostsFromCommand(command: string): string[] {
       const token = tokens[i];
       if (token === "--") continue;
       if (snmpValueFlags.has(token)) {
-        if (!tokens[++i]) return null;
+        if (tokens[++i] === undefined) return null;
         continue;
       }
       if (snmpSwitchFlags.has(token) || /^-O[A-Za-z]+$/.test(token)) {
