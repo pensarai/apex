@@ -188,7 +188,11 @@ export function targetFetch(
 // Shell injector registry
 // ---------------------------------------------------------------------------
 
-type ShellInjector = (command: string, headers: HeaderRecord) => string;
+type ShellInjector = (
+  command: string,
+  headers: HeaderRecord,
+  allowPosixComments: boolean,
+) => string;
 
 // Escape a value for use inside a double-quoted shell argument. The
 // caller is responsible for wrapping the result in `"…"`.
@@ -244,19 +248,37 @@ const COMMAND_PREFIX_STRIP =
 
 // Match the tool name after any leading wrapper (`env FOO=curl curl …`) so
 // header flags are never inserted into an environment assignment or wrapper arg.
-function injectAfterTool(command: string, tool: string, flags: string): string {
+// Returns `argsStart` right after the injected header flags so downstream
+// option-flag scanning skips any leading blank lines before the tool itself.
+function injectAfterTool(
+  command: string,
+  tool: string,
+  flags: string,
+): { command: string; argsStart: number } {
   const prefixLen = COMMAND_PREFIX_STRIP.exec(command)?.[0].length ?? 0;
   const prefix = command.slice(0, prefixLen);
   const rest = command.slice(prefixLen);
-  const toolRe = new RegExp(`^(\\s*${tool}\\b)`);
-  return prefix + rest.replace(toolRe, (m) => `${m} ${flags}`);
+  const toolMatch = new RegExp(`^(\\s*${tool}\\b)`).exec(rest);
+  if (!toolMatch) {
+    return { command, argsStart: prefixLen };
+  }
+  const injectedTool = `${toolMatch[1]} ${flags}`;
+  return {
+    command: prefix + injectedTool + rest.slice(toolMatch[0].length),
+    argsStart: prefixLen + injectedTool.length,
+  };
 }
 
 // Place a redirect-blocking flag after all user options (so it overrides any
 // earlier `--max-redirs` / `--max-redirect`), but before any `--` end-of-options
-// marker, trailing POSIX `#` comment, or newline that would neutralize it.
-function insertOptionFlag(command: string, flag: string): string {
-  const start = COMMAND_PREFIX_STRIP.exec(command)?.[0].length ?? 0;
+// marker, trailing POSIX `#` comment (POSIX shells only), or newline that would
+// neutralize it.
+function insertOptionFlag(
+  command: string,
+  flag: string,
+  start: number,
+  allowPosixComments: boolean,
+): string {
   let inSingle = false;
   let inDouble = false;
   let wordStart = true;
@@ -280,7 +302,7 @@ function insertOptionFlag(command: string, flag: string): string {
     }
     if (inSingle || inDouble) continue;
 
-    const isComment = ch === "#" && wordStart;
+    const isComment = allowPosixComments && ch === "#" && wordStart;
     const isNewline = ch === "\n" || (ch === "\r" && command[i + 1] === "\n");
     const isEndOfOptions =
       wordStart &&
@@ -302,15 +324,20 @@ function insertOptionFlag(command: string, flag: string): string {
   return `${command} ${flag}`;
 }
 
-const injectCurl: ShellInjector = (command, headers) => {
+const injectCurl: ShellInjector = (command, headers, allowPosixComments) => {
   const existing = existingHeaderNames(command);
   const flags = buildHFlags(headers, existing, "-H");
   if (!flags) return command;
   const injected = injectAfterTool(command, "curl", flags);
-  return insertOptionFlag(injected, "--max-redirs 0");
+  return insertOptionFlag(
+    injected.command,
+    "--max-redirs 0",
+    injected.argsStart,
+    allowPosixComments,
+  );
 };
 
-const injectWget: ShellInjector = (command, headers) => {
+const injectWget: ShellInjector = (command, headers, allowPosixComments) => {
   const existing = existingHeaderNames(command);
   const parts: string[] = [];
   for (const [name, value] of Object.entries(headers)) {
@@ -320,7 +347,12 @@ const injectWget: ShellInjector = (command, headers) => {
   if (parts.length === 0) return command;
   const joined = parts.join(" ");
   const injected = injectAfterTool(command, "wget", joined);
-  return insertOptionFlag(injected, "--max-redirect=0");
+  return insertOptionFlag(
+    injected.command,
+    "--max-redirect=0",
+    injected.argsStart,
+    allowPosixComments,
+  );
 };
 
 const injectGenericH: (tool: string) => ShellInjector =
@@ -328,7 +360,7 @@ const injectGenericH: (tool: string) => ShellInjector =
     const existing = existingHeaderNames(command);
     const flags = buildHFlags(headers, existing, "-H");
     if (!flags) return command;
-    return injectAfterTool(command, tool, flags);
+    return injectAfterTool(command, tool, flags).command;
   };
 
 const injectSqlmap: ShellInjector = (command, headers) => {
@@ -340,7 +372,7 @@ const injectSqlmap: ShellInjector = (command, headers) => {
   }
   if (lines.length === 0) return command;
   const headerArg = `--headers="${shellQuote(lines.join("\\n"))}"`;
-  return injectAfterTool(command, "sqlmap", headerArg);
+  return injectAfterTool(command, "sqlmap", headerArg).command;
 };
 
 const injectNikto: ShellInjector = (command, headers) => {
@@ -354,7 +386,7 @@ const injectNikto: ShellInjector = (command, headers) => {
   // Literal `\n`, not 0x0A — nikto wants the two-char escape and a real
   // newline would break line-based shell argument parsing.
   const arg = `-headers "${shellQuote(lines.join("\\n"))}"`;
-  return injectAfterTool(command, "nikto", arg);
+  return injectAfterTool(command, "nikto", arg).command;
 };
 
 const shellInjectorRegistry: ReadonlyMap<string, ShellInjector> = new Map<
@@ -674,7 +706,7 @@ export function applyHeadersToShellCommand(
 
   const injector = shellInjectorRegistry.get(tool)!;
   return {
-    command: injector(command, headers),
+    command: injector(command, headers, allowDescriptorRedirect),
     status: "injected",
     tool,
   };

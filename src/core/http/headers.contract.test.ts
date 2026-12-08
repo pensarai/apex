@@ -1246,6 +1246,27 @@ describe("applyHeadersToShellCommand", () => {
     expect(envWrapped.command).toBe(
       'env FOO=curl curl -H "Authorization: Bearer secret" https://example.com/api --max-redirs 0',
     );
+
+    const leadingBlankLine = applyHeadersToShellCommand(
+      "\nwget https://example.com/api",
+      session,
+      ["example.com"],
+    );
+    expect(leadingBlankLine.status).toBe("injected");
+    expect(leadingBlankLine.command).toBe(
+      '\nwget --header="Authorization: Bearer secret" https://example.com/api --max-redirect=0',
+    );
+
+    const windowsHashArg = applyHeadersToShellCommand(
+      "curl -d #topic https://example.com/api",
+      session,
+      ["example.com"],
+      "windows",
+    );
+    expect(windowsHashArg.status).toBe("injected");
+    expect(windowsHashArg.command).toBe(
+      'curl -H "Authorization: Bearer secret" -d #topic https://example.com/api --max-redirs 0',
+    );
   });
 
   it("does not treat non-shell whitespace before a hash as a comment boundary", () => {
