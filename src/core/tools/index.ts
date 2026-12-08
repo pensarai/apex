@@ -280,6 +280,7 @@ import { listFiles } from "./listFiles";
 import { listMemories } from "./listMemories";
 import { listPromptInjections } from "./listPromptInjections";
 import { listTasksTool } from "./listTasks";
+import type { ApexToolset, ToolMetadata } from "./metadata";
 import { probeAuthEndpoints } from "./probeAuthEndpoints";
 import { profileCodebase } from "./profileCodebase";
 // import { generateReport } from "./generateReport";
@@ -336,7 +337,7 @@ export { ASK_USER_QUESTIONS_TOOL_NAME } from "./askUserQuestions";
  * share one group state per construction call; each member's tool is built
  * individually, so an unselected sibling is never constructed.
  */
-export type ToolFactoryEntry = {
+export type ToolFactoryEntry = ToolMetadata<ApexToolset> & {
   name: string;
   factory?: (ctx: ToolContext) => unknown;
   /** Group provider for member tools that share construction state. */
@@ -346,101 +347,448 @@ export type ToolFactoryEntry = {
   available?: (ctx: ToolContext) => boolean;
 };
 
-function browserEntry<N extends string & keyof BrowserToolsetFactories>(
-  name: N,
-) {
+function browserEntry<
+  N extends string & keyof BrowserToolsetFactories,
+  M extends Omit<ToolMetadata<ApexToolset>, "toolset" | "needs">,
+>(name: N, metadata: M) {
   return {
     name,
     group: createBrowserToolsetFactories,
     member: name,
-  };
+    toolset: "browser",
+    needs: ["browser"],
+    ...metadata,
+  } as const;
 }
 
 export const TOOL_REGISTRY = [
   // Browser automation tools (8 tools from Playwright MCP)
-  browserEntry("browser_navigate"),
-  browserEntry("browser_snapshot"),
-  browserEntry("browser_screenshot"),
-  browserEntry("browser_click"),
-  browserEntry("browser_fill"),
-  browserEntry("browser_evaluate"),
-  browserEntry("browser_console"),
-  browserEntry("browser_get_cookies"),
-  { name: "computer_use", factory: computerUse, available: hasDesktop },
+  browserEntry("browser_navigate", { effect: "sandbox" }),
+  browserEntry("browser_snapshot", { effect: "read" }),
+  browserEntry("browser_screenshot", { effect: "read" }),
+  browserEntry("browser_click", { effect: "sandbox" }),
+  browserEntry("browser_fill", { effect: "sandbox", sensitive: true }),
+  browserEntry("browser_evaluate", { effect: "sandbox", sensitive: true }),
+  browserEntry("browser_console", { effect: "read" }),
+  browserEntry("browser_get_cookies", { effect: "read", sensitive: true }),
+  {
+    name: "computer_use",
+    factory: computerUse,
+    available: hasDesktop,
+    effect: "sandbox",
+    sensitive: true,
+    toolset: "desktop",
+  },
 
   // Core pentest tools
-  { name: "execute_command", factory: executeCommand },
+  {
+    name: "execute_command",
+    factory: executeCommand,
+    effect: "sandbox",
+    toolset: "shell",
+    needs: ["sandbox"],
+  },
   {
     name: "command_job",
     factory: commandJob,
     available: (ctx: ToolContext) => !!ctx.backgroundJobs,
+    effect: "sandbox",
+    toolset: "shell",
+    needs: ["sandbox"],
   },
-  { name: "http_request", factory: httpRequest },
-  { name: "document_vulnerability", factory: documentVulnerability },
+  {
+    name: "http_request",
+    factory: httpRequest,
+    effect: "sandbox",
+    toolset: "http",
+    needs: ["network"],
+  },
+  {
+    name: "document_vulnerability",
+    factory: documentVulnerability,
+    effect: "write",
+    toolset: "findings",
+    needs: ["sandbox"],
+  },
 
   // Filesystem / search tools
-  { name: "read_file", factory: readFile },
-  { name: "list_files", factory: listFiles },
-  { name: "glob", factory: globFiles },
-  { name: "grep", factory: grep },
-  { name: "profile_codebase", factory: profileCodebase },
-  { name: "query_whitebox_catalog", factory: queryWhiteboxCatalog },
-  { name: "run_code_query", factory: runCodeQuery },
-  { name: "create_file", factory: createFile },
-  { name: "update_file", factory: updateFile },
-  { name: "delete_file", factory: deleteFile },
-  { name: "apply_patch", factory: applyPatch },
-  { name: "git_status", factory: gitStatus },
-  { name: "git_diff", factory: gitDiff },
-  { name: "clone_repository", factory: cloneRepository },
+  {
+    name: "read_file",
+    factory: readFile,
+    effect: "read",
+    toolset: "files",
+    needs: ["sandbox"],
+  },
+  {
+    name: "list_files",
+    factory: listFiles,
+    effect: "read",
+    toolset: "files",
+    needs: ["sandbox"],
+  },
+  {
+    name: "glob",
+    factory: globFiles,
+    effect: "read",
+    toolset: "files",
+    needs: ["sandbox"],
+  },
+  {
+    name: "grep",
+    factory: grep,
+    effect: "read",
+    toolset: "files",
+    needs: ["sandbox"],
+  },
+  {
+    name: "profile_codebase",
+    factory: profileCodebase,
+    effect: "sandbox",
+    toolset: "whitebox",
+    needs: ["sandbox"],
+  },
+  {
+    name: "query_whitebox_catalog",
+    factory: queryWhiteboxCatalog,
+    effect: "read",
+    toolset: "whitebox",
+  },
+  {
+    name: "run_code_query",
+    factory: runCodeQuery,
+    effect: "sandbox",
+    toolset: "whitebox",
+    needs: ["sandbox"],
+  },
+  {
+    name: "create_file",
+    factory: createFile,
+    effect: "sandbox",
+    toolset: "files",
+    needs: ["sandbox"],
+  },
+  {
+    name: "update_file",
+    factory: updateFile,
+    effect: "sandbox",
+    toolset: "files",
+    needs: ["sandbox"],
+  },
+  {
+    name: "delete_file",
+    factory: deleteFile,
+    effect: "destructive",
+    toolset: "files",
+    needs: ["sandbox"],
+  },
+  {
+    name: "apply_patch",
+    factory: applyPatch,
+    effect: "sandbox",
+    toolset: "files",
+    needs: ["sandbox"],
+  },
+  {
+    name: "git_status",
+    factory: gitStatus,
+    effect: "read",
+    toolset: "files",
+    needs: ["sandbox"],
+  },
+  {
+    name: "git_diff",
+    factory: gitDiff,
+    effect: "read",
+    toolset: "files",
+    needs: ["sandbox"],
+  },
+  {
+    name: "clone_repository",
+    factory: cloneRepository,
+    effect: "sandbox",
+    sensitive: true,
+    toolset: "files",
+    needs: ["sandbox", "network"],
+  },
 
   // Attack surface / recon tools
-  { name: "document_app", factory: documentApp },
-  { name: "document_boundary", factory: documentBoundary },
-  { name: "document_component", factory: documentComponent },
-  { name: "document_flow", factory: documentFlow },
-  { name: "review_topology", factory: reviewTopology },
-  { name: "retire_record", factory: retireRecord },
-  { name: "merge_records", factory: mergeRecords },
-  { name: "update_record", factory: updateRecord },
-  { name: "document_control", factory: documentControl },
-  { name: "document_threat", factory: documentThreat },
-  { name: "document_endpoint", factory: documentEndpoint },
-  { name: "list_workspace_domains", factory: listWorkspaceDomains },
-  { name: "create_workspace_domain", factory: createWorkspaceDomain },
-  { name: "list_workspace_apps", factory: listWorkspaceApps },
-  { name: "create_workspace_app", factory: createWorkspaceApp },
-  { name: "update_workspace_app", factory: updateWorkspaceApp },
-  { name: "list_workspace_endpoints", factory: listWorkspaceEndpoints },
-  { name: "create_workspace_endpoint", factory: createWorkspaceEndpoint },
-  { name: "update_workspace_endpoint", factory: updateWorkspaceEndpoint },
-  { name: "delegate_to_auth_subagent", factory: delegateAuth },
-  { name: "extract_js_endpoints", factory: extractJsEndpoints },
-  { name: "crawl_authenticated_area", factory: crawlAuthenticated },
-  { name: "test_endpoint_variations", factory: testEndpointVariations },
-  { name: "validate_discovery_completeness", factory: validateDiscovery },
-  { name: "create_attack_surface_report", factory: createAttackSurfaceReport },
+  {
+    name: "document_app",
+    factory: documentApp,
+    effect: "write",
+    toolset: "recon",
+  },
+  {
+    name: "document_boundary",
+    factory: documentBoundary,
+    effect: "write",
+    toolset: "recon",
+  },
+  {
+    name: "document_component",
+    factory: documentComponent,
+    effect: "write",
+    toolset: "recon",
+  },
+  {
+    name: "document_flow",
+    factory: documentFlow,
+    effect: "write",
+    toolset: "recon",
+  },
+  {
+    name: "review_topology",
+    factory: reviewTopology,
+    effect: "read",
+    toolset: "recon",
+  },
+  {
+    name: "retire_record",
+    factory: retireRecord,
+    effect: "write",
+    toolset: "recon",
+  },
+  {
+    name: "merge_records",
+    factory: mergeRecords,
+    effect: "write",
+    toolset: "recon",
+  },
+  {
+    name: "update_record",
+    factory: updateRecord,
+    effect: "write",
+    toolset: "recon",
+  },
+  {
+    name: "document_control",
+    factory: documentControl,
+    effect: "write",
+    toolset: "recon",
+  },
+  {
+    name: "document_threat",
+    factory: documentThreat,
+    effect: "write",
+    toolset: "recon",
+  },
+  {
+    name: "document_endpoint",
+    factory: documentEndpoint,
+    effect: "write",
+    toolset: "recon",
+  },
+  {
+    name: "list_workspace_domains",
+    factory: listWorkspaceDomains,
+    effect: "read",
+    toolset: "workspace",
+    needs: ["network"],
+  },
+  {
+    name: "create_workspace_domain",
+    factory: createWorkspaceDomain,
+    effect: "write",
+    toolset: "workspace",
+    needs: ["network"],
+  },
+  {
+    name: "list_workspace_apps",
+    factory: listWorkspaceApps,
+    effect: "read",
+    toolset: "workspace",
+    needs: ["network"],
+  },
+  {
+    name: "create_workspace_app",
+    factory: createWorkspaceApp,
+    effect: "write",
+    toolset: "workspace",
+    needs: ["network"],
+  },
+  {
+    name: "update_workspace_app",
+    factory: updateWorkspaceApp,
+    effect: "write",
+    toolset: "workspace",
+    needs: ["network"],
+  },
+  {
+    name: "list_workspace_endpoints",
+    factory: listWorkspaceEndpoints,
+    effect: "read",
+    toolset: "workspace",
+    needs: ["network"],
+  },
+  {
+    name: "create_workspace_endpoint",
+    factory: createWorkspaceEndpoint,
+    effect: "write",
+    toolset: "workspace",
+    needs: ["network"],
+  },
+  {
+    name: "update_workspace_endpoint",
+    factory: updateWorkspaceEndpoint,
+    effect: "write",
+    toolset: "workspace",
+    needs: ["network"],
+  },
+  {
+    name: "delegate_to_auth_subagent",
+    factory: delegateAuth,
+    effect: "sandbox",
+    sensitive: true,
+    toolset: "auth",
+    needs: ["network"],
+  },
+  {
+    name: "extract_js_endpoints",
+    factory: extractJsEndpoints,
+    effect: "read",
+    toolset: "recon",
+    needs: ["network"],
+  },
+  {
+    name: "crawl_authenticated_area",
+    factory: crawlAuthenticated,
+    effect: "read",
+    toolset: "recon",
+    needs: ["network"],
+  },
+  {
+    name: "test_endpoint_variations",
+    factory: testEndpointVariations,
+    effect: "sandbox",
+    toolset: "recon",
+    needs: ["network"],
+  },
+  {
+    name: "validate_discovery_completeness",
+    factory: validateDiscovery,
+    effect: "read",
+    toolset: "recon",
+  },
+  {
+    name: "create_attack_surface_report",
+    factory: createAttackSurfaceReport,
+    effect: "write",
+    toolset: "reporting",
+  },
 
   // Authentication tools
-  { name: "complete_authentication", factory: completeAuthentication },
-  { name: "detect_auth_scheme", factory: detectAuthScheme },
-  { name: "probe_auth_endpoints", factory: probeAuthEndpoints },
+  {
+    name: "complete_authentication",
+    factory: completeAuthentication,
+    effect: "sandbox",
+    sensitive: true,
+    toolset: "auth",
+  },
+  {
+    name: "detect_auth_scheme",
+    factory: detectAuthScheme,
+    effect: "read",
+    toolset: "auth",
+    needs: ["network"],
+  },
+  {
+    name: "probe_auth_endpoints",
+    factory: probeAuthEndpoints,
+    effect: "read",
+    toolset: "auth",
+    needs: ["network"],
+  },
 
   // Orchestration tools
-  { name: "run_attack_surface", factory: runAttackSurface },
-  { name: "spawn_pentest_swarm", factory: spawnPentestSwarm },
-  { name: "spawn_pentest_agent", factory: spawnPentestAgent },
-  { name: "spawn_coding_agent", factory: spawnCodingAgent },
-  { name: "spawn_recon_agent", factory: spawnReconAgent },
-  { name: "run_pentest_workflow", factory: runPentestWorkflow },
-  { name: "run_whitebox_scan", factory: runWhiteboxScan },
-  { name: "create_whitebox_candidate", factory: createWhiteboxCandidate },
-  { name: "update_whitebox_candidate", factory: updateWhiteboxCandidate },
-  { name: "list_whitebox_candidates", factory: listWhiteboxCandidates },
-  { name: "start_whitebox_job", factory: startWhiteboxJob },
-  { name: "poll_whitebox_job", factory: pollWhiteboxJob },
-  { name: "stop_whitebox_job", factory: stopWhiteboxJob },
-  { name: "read_whitebox_artifact", factory: readWhiteboxArtifact },
+  {
+    name: "run_attack_surface",
+    factory: runAttackSurface,
+    effect: "write",
+    toolset: "orchestration",
+  },
+  {
+    name: "spawn_pentest_swarm",
+    factory: spawnPentestSwarm,
+    effect: "write",
+    toolset: "orchestration",
+  },
+  {
+    name: "spawn_pentest_agent",
+    factory: spawnPentestAgent,
+    effect: "write",
+    toolset: "orchestration",
+  },
+  {
+    name: "spawn_coding_agent",
+    factory: spawnCodingAgent,
+    effect: "sandbox",
+    toolset: "orchestration",
+  },
+  {
+    name: "spawn_recon_agent",
+    factory: spawnReconAgent,
+    effect: "write",
+    toolset: "orchestration",
+  },
+  {
+    name: "run_pentest_workflow",
+    factory: runPentestWorkflow,
+    effect: "write",
+    toolset: "orchestration",
+  },
+  {
+    name: "run_whitebox_scan",
+    factory: runWhiteboxScan,
+    effect: "sandbox",
+    toolset: "whitebox",
+    needs: ["sandbox"],
+  },
+  {
+    name: "create_whitebox_candidate",
+    factory: createWhiteboxCandidate,
+    effect: "write",
+    toolset: "whitebox",
+  },
+  {
+    name: "update_whitebox_candidate",
+    factory: updateWhiteboxCandidate,
+    effect: "write",
+    toolset: "whitebox",
+  },
+  {
+    name: "list_whitebox_candidates",
+    factory: listWhiteboxCandidates,
+    effect: "read",
+    toolset: "whitebox",
+  },
+  {
+    name: "start_whitebox_job",
+    factory: startWhiteboxJob,
+    effect: "sandbox",
+    toolset: "whitebox",
+    needs: ["sandbox"],
+  },
+  {
+    name: "poll_whitebox_job",
+    factory: pollWhiteboxJob,
+    effect: "read",
+    toolset: "whitebox",
+    needs: ["sandbox"],
+  },
+  {
+    name: "stop_whitebox_job",
+    factory: stopWhiteboxJob,
+    effect: "sandbox",
+    toolset: "whitebox",
+    needs: ["sandbox"],
+  },
+  {
+    name: "read_whitebox_artifact",
+    factory: readWhiteboxArtifact,
+    effect: "read",
+    toolset: "whitebox",
+    needs: ["sandbox"],
+  },
 
   // A host-owned callback domain replaces the local listener: one callback
   // mechanism per session, never both.
@@ -448,64 +796,177 @@ export const TOOL_REGISTRY = [
     name: "start_callback_listener",
     factory: startCallbackListener,
     available: (ctx) => callbackDomains(ctx).length === 0,
+    effect: "sandbox",
+    toolset: "callbacks",
+    needs: ["network"],
   },
   {
     name: "poll_callback_listener",
     factory: pollCallbackListener,
     available: (ctx) => callbackDomains(ctx).length === 0,
+    effect: "read",
+    sensitive: true,
+    toolset: "callbacks",
+    needs: ["network"],
   },
   {
     name: "stop_callback_listener",
     factory: stopCallbackListener,
     available: (ctx) => callbackDomains(ctx).length === 0,
+    effect: "sandbox",
+    toolset: "callbacks",
+    needs: ["network"],
   },
   {
     name: "read_callback_hits",
     factory: readCallbackHits,
     available: (ctx) => callbackDomains(ctx).length > 0,
+    effect: "read",
+    sensitive: true,
+    toolset: "callbacks",
+    needs: ["network"],
   },
 
   // Reporting / benchmark tools
-  { name: "provide_comparison_results", factory: provideComparisonResults },
+  {
+    name: "provide_comparison_results",
+    factory: provideComparisonResults,
+    effect: "write",
+    toolset: "reporting",
+  },
 
   // Memory tools (persistent cross-session knowledge)
-  { name: "add_memory", factory: addMemory },
-  { name: "list_memories", factory: listMemories },
-  { name: "get_memory", factory: getMemory },
+  {
+    name: "add_memory",
+    factory: addMemory,
+    effect: "write",
+    toolset: "memory",
+  },
+  {
+    name: "list_memories",
+    factory: listMemories,
+    effect: "read",
+    toolset: "memory",
+  },
+  {
+    name: "get_memory",
+    factory: getMemory,
+    effect: "read",
+    toolset: "memory",
+  },
 
   // Prompt-injection test catalog (safe metadata only; no raw payloads)
-  { name: "list_prompt_injections", factory: listPromptInjections },
+  {
+    name: "list_prompt_injections",
+    factory: listPromptInjections,
+    effect: "read",
+    toolset: "recon",
+  },
 
   // Email tools (inbox + outbound — gated at activeTools level by base class)
-  { name: "email_list_inboxes", factory: emailListInboxes },
-  { name: "email_list_messages", factory: emailListMessages },
-  { name: "email_get_message", factory: emailGetMessage },
-  { name: "email_search_messages", factory: emailSearchMessages },
-  { name: "email_get_attachments", factory: emailGetAttachments },
-  { name: "email_mark_read", factory: emailMarkRead },
-  { name: "send_email", factory: sendEmail },
+  {
+    name: "email_list_inboxes",
+    factory: emailListInboxes,
+    effect: "read",
+    toolset: "messaging",
+    needs: ["network"],
+  },
+  {
+    name: "email_list_messages",
+    factory: emailListMessages,
+    effect: "read",
+    sensitive: true,
+    toolset: "messaging",
+    needs: ["network"],
+  },
+  {
+    name: "email_get_message",
+    factory: emailGetMessage,
+    effect: "read",
+    sensitive: true,
+    toolset: "messaging",
+    needs: ["network"],
+  },
+  {
+    name: "email_search_messages",
+    factory: emailSearchMessages,
+    effect: "read",
+    sensitive: true,
+    toolset: "messaging",
+    needs: ["network"],
+  },
+  {
+    name: "email_get_attachments",
+    factory: emailGetAttachments,
+    effect: "read",
+    sensitive: true,
+    toolset: "messaging",
+    needs: ["network"],
+  },
+  {
+    name: "email_mark_read",
+    factory: emailMarkRead,
+    effect: "write",
+    toolset: "messaging",
+    needs: ["network"],
+  },
+  {
+    name: "send_email",
+    factory: sendEmail,
+    effect: "write",
+    toolset: "messaging",
+    needs: ["network"],
+  },
 
   // Inbound SMS list (gated at activeTools level when no Mobile OTP cred)
-  { name: "sms_list_messages", factory: smsListMessages },
+  {
+    name: "sms_list_messages",
+    factory: smsListMessages,
+    effect: "read",
+    sensitive: true,
+    toolset: "messaging",
+    needs: ["network"],
+  },
 
   // Web search tools (requires Pensar account)
-  { name: "web_search", factory: webSearch },
-  { name: "get_page", factory: getPage },
+  {
+    name: "web_search",
+    factory: webSearch,
+    effect: "read",
+    toolset: "web",
+    needs: ["network"],
+  },
+  {
+    name: "get_page",
+    factory: getPage,
+    effect: "read",
+    toolset: "web",
+    needs: ["network"],
+  },
 
   // Skill tools (conditional — only when registry is provided)
   {
     name: "read_skill",
     factory: readSkill,
     available: (ctx) => Boolean(ctx.skillsRegistry),
+    effect: "read",
+    toolset: "skills",
   },
 
-  { name: ASK_USER_QUESTIONS_TOOL_NAME, factory: askUserQuestions },
+  {
+    name: ASK_USER_QUESTIONS_TOOL_NAME,
+    factory: askUserQuestions,
+    effect: "input",
+    toolset: "interaction",
+  },
 
   // Observability tools (conditional — only when trace writer is provided)
   {
     name: "checkpoint_state",
     factory: checkpointState,
     available: (ctx) => Boolean(ctx.traceWriter),
+    effect: "sandbox",
+    toolset: "observability",
   },
 
   // Task decomposition tools (conditional — only when tasksDir is configured)
@@ -513,21 +974,37 @@ export const TOOL_REGISTRY = [
     name: "create_task",
     factory: createTask,
     available: (ctx) => Boolean(ctx.tasksDir),
+    effect: "sandbox",
+    toolset: "planning",
   },
   {
     name: "update_task",
     factory: updateTask,
     available: (ctx) => Boolean(ctx.tasksDir),
+    effect: "sandbox",
+    toolset: "planning",
   },
   {
     name: "list_tasks",
     factory: listTasksTool,
     available: (ctx) => Boolean(ctx.tasksDir),
+    effect: "read",
+    toolset: "planning",
   },
 
   // Plan mode tools
-  { name: "write_plan", factory: writePlan },
-  { name: "submit_plan", factory: submitPlan },
+  {
+    name: "write_plan",
+    factory: writePlan,
+    effect: "sandbox",
+    toolset: "planning",
+  },
+  {
+    name: "submit_plan",
+    factory: submitPlan,
+    effect: "input",
+    toolset: "planning",
+  },
 ] as const satisfies readonly ToolFactoryEntry[];
 
 /** Registry order is the canonical schema order; grouped factories appear once per member. */
@@ -641,29 +1118,26 @@ function memberTool(
 /** Union of all registered tool names (finite literal union). */
 export type ToolName = RegistryEntry["name"];
 
-export const WORKSPACE_TOOL_NAMES: readonly ToolName[] = [
-  "list_workspace_domains",
-  "create_workspace_domain",
-  "list_workspace_apps",
-  "create_workspace_app",
-  "update_workspace_app",
-  "list_workspace_endpoints",
-  "create_workspace_endpoint",
-  "update_workspace_endpoint",
-];
+function namesWhere(predicate: (entry: RegistryEntry) => boolean): ToolName[] {
+  return TOOL_REGISTRY.filter(predicate).map((entry) => entry.name);
+}
+
+function isMutation(entry: RegistryEntry): boolean {
+  return entry.effect === "write" || entry.effect === "destructive";
+}
+
+export const WORKSPACE_TOOL_NAMES: readonly ToolName[] = namesWhere(
+  (entry) => entry.toolset === "workspace",
+);
 
 /**
  * Subset of {@link WORKSPACE_TOOL_NAMES} that mutate the connected Console
  * workspace. Gated more strictly than the read-only `list_*` tools: only an
  * explicit mutation request may expose them (see `filterWorkspaceToolsForRun`).
  */
-export const WORKSPACE_WRITE_TOOL_NAMES: readonly ToolName[] = [
-  "create_workspace_domain",
-  "create_workspace_app",
-  "update_workspace_app",
-  "create_workspace_endpoint",
-  "update_workspace_endpoint",
-];
+export const WORKSPACE_WRITE_TOOL_NAMES: readonly ToolName[] = namesWhere(
+  (entry) => entry.toolset === "workspace" && isMutation(entry),
+);
 
 /** All tool names as a runtime array (useful for "give me everything"). */
 export const ALL_TOOL_NAMES: ToolName[] = [
@@ -762,72 +1236,38 @@ export const ALL_TOOL_NAMES: ToolName[] = [
   ASK_USER_QUESTIONS_TOOL_NAME,
 ];
 
-/**
- * Tool names available in plan mode (read-only / non-mutating).
- *
- * Excludes: create_file, update_file, document_vulnerability,
- * document_app, document_endpoint, create_workspace_domain,
- * create_workspace_app, update_workspace_app, create_workspace_endpoint,
- * update_workspace_endpoint, profile_codebase, run_code_query,
- * run_whitebox_scan (they persist session artifacts). These should not be available
- * when the operator is in plan (read-only) mode.
- */
-export const PLAN_MODE_TOOL_NAMES: ToolName[] = [
-  // Browser automation (read-only navigation and inspection)
-  "browser_navigate",
-  "browser_snapshot",
-  "browser_screenshot",
-  "browser_click",
-  "browser_fill",
-  "browser_evaluate",
-  "browser_console",
-  "browser_get_cookies",
-  // Core pentest (read-only)
-  "execute_command",
-  "command_job",
-  "http_request",
-  // Filesystem / search (read-only)
-  "read_file",
-  "list_files",
-  "glob",
-  "grep",
-  "query_whitebox_catalog",
-  "git_status",
-  "git_diff",
-  // Recon (read-only probing and discovery)
-  "delegate_to_auth_subagent",
-  "complete_authentication",
-  "extract_js_endpoints",
-  "crawl_authenticated_area",
-  "detect_auth_scheme",
-  "probe_auth_endpoints",
-  "provide_comparison_results",
-  "list_whitebox_candidates",
-  "poll_whitebox_job",
-  "read_whitebox_artifact",
-  // Memory
-  "add_memory",
-  "list_memories",
-  "get_memory",
-  // Prompt-injection testing (safe metadata only)
-  "list_prompt_injections",
-  // Email / SMS (read-only)
-  "email_list_inboxes",
-  "email_list_messages",
-  "email_get_message",
-  "email_search_messages",
-  "email_get_attachments",
-  "sms_list_messages",
-  // Web search
-  "web_search",
-  "get_page",
-  // Plan mode tools
-  "write_plan",
-  "submit_plan",
-  "create_task",
-  "update_task",
-  "list_tasks",
-];
+// Plan mode reads, probes the target and keeps the plan; it never records
+// results, edits files or touches the workspace.
+const PLAN_MODE_PROBE_TOOLSETS: ReadonlySet<ApexToolset> = new Set([
+  "browser",
+  "shell",
+  "http",
+  "auth",
+  "planning",
+]);
+const PLAN_MODE_DENIED_TOOLSETS: ReadonlySet<ApexToolset> = new Set([
+  "workspace",
+  "callbacks",
+  "skills",
+]);
+// Historical exceptions the effect rule alone would decide the other way.
+const PLAN_MODE_OVERRIDES: Partial<Record<ToolName, boolean>> = {
+  add_memory: true,
+  provide_comparison_results: true,
+  review_topology: false,
+  validate_discovery_completeness: false,
+};
+
+function allowedInPlanMode(entry: RegistryEntry): boolean {
+  const override = PLAN_MODE_OVERRIDES[entry.name];
+  if (override !== undefined) return override;
+  if (PLAN_MODE_DENIED_TOOLSETS.has(entry.toolset)) return false;
+  if (entry.effect === "read") return true;
+  return PLAN_MODE_PROBE_TOOLSETS.has(entry.toolset) && !isMutation(entry);
+}
+
+/** Tool names available in plan mode, in registry order. */
+export const PLAN_MODE_TOOL_NAMES: ToolName[] = namesWhere(allowedInPlanMode);
 
 /** Skill tool names — conditionally included when a skills registry is provided. */
 export const SKILL_TOOL_NAMES = ["read_skill"] as const;

@@ -14,6 +14,12 @@ import {
   type NativeAgentConfig,
 } from "./index";
 
+const saveFix = {
+  name: "save_fix",
+  effect: "write",
+  toolset: "fixes",
+} as const;
+
 function consoleAgent(
   overrides: Partial<NativeAgentConfig<Names>> = {},
 ): NativeAgentConfig<Names> {
@@ -80,7 +86,7 @@ describe("extendRegistries", () => {
     const merged = extendRegistries(
       apexRegistries,
       {
-        tools: [{ name: "save_fix" }],
+        tools: [saveFix],
         skills: [{ name: "report-writing", description: "Writes reports." }],
         agents: [consoleAgent({ tools: ["http_request", "save_fix"] })],
       },
@@ -96,7 +102,10 @@ describe("extendRegistries", () => {
   });
 
   it.each([
-    ["tool", { tools: [{ name: "http_request" }] }],
+    [
+      "tool",
+      { tools: [{ name: "http_request", effect: "read", toolset: "http" }] },
+    ],
     ["skill", { skills: [{ name: "pentest", description: "Mine." }] }],
     ["agent", { agents: [consoleAgent({ name: "finding-judge" })] }],
   ] as const)("throws on a %s name collision, naming both sources", (kind, additions) => {
@@ -115,7 +124,7 @@ describe("extendRegistries", () => {
     expect(() =>
       extendRegistries(
         apexRegistries,
-        { tools: [{ name: "save_fix" }, { name: "save_fix" }] },
+        { tools: [saveFix, saveFix] },
         "console",
       ),
     ).toThrow('tool "save_fix" is defined by both console and console');

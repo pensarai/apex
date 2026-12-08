@@ -1,3 +1,4 @@
+import type { ToolMetadata } from "../tools/metadata";
 import type { AnyAgentConfig } from "./agentConfig";
 
 export type RegistrySource = "apex" | "console";
@@ -19,8 +20,9 @@ export interface Registry<T extends { name: string }> {
   list(): readonly Registered<T>[];
 }
 
-/** The static shape every tool entry shares; full tool metadata comes with the tool contract. */
-export interface ToolDefinition {
+/** The static shape every tool entry shares, whichever repo defines it. */
+export interface ToolDefinition<TToolset extends string = string>
+  extends ToolMetadata<TToolset> {
   name: string;
 }
 

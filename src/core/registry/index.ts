@@ -1,6 +1,7 @@
 import { APEX_AGENT_NAMES, APEX_AGENTS } from "../agents";
 import { BUILTIN_SKILLS } from "../skills/builtins";
 import { TOOL_REGISTRY, type ToolFactoryEntry } from "../tools";
+import type { ApexToolset } from "../tools/metadata";
 import type { ApexToolName } from "./agentConfig";
 import {
   type AgentRegistries,
@@ -11,6 +12,13 @@ import {
 } from "./registry";
 
 export { APEX_SKILL_NAMES } from "../skills";
+export {
+  APEX_TOOLSETS,
+  type ApexToolset,
+  type ToolEffect,
+  type ToolMetadata,
+  type ToolNeed,
+} from "../tools/metadata";
 export {
   type AgentConfig,
   type AgentHooks,
@@ -49,14 +57,21 @@ export {
 } from "./registry";
 export { APEX_AGENT_NAMES, APEX_AGENTS };
 
-export interface ApexToolDefinition extends ToolDefinition {
+export interface ApexToolDefinition extends ToolDefinition<ApexToolset> {
   name: ApexToolName;
   /** The tool's construction entry in the existing tool registry. */
   factoryEntry: ToolFactoryEntry;
 }
 
 const APEX_TOOLS: readonly ApexToolDefinition[] = TOOL_REGISTRY.map(
-  (entry) => ({ name: entry.name, factoryEntry: entry }),
+  (entry: ToolFactoryEntry & { name: ApexToolName }) => ({
+    name: entry.name,
+    effect: entry.effect,
+    toolset: entry.toolset,
+    ...(entry.sensitive === undefined ? {} : { sensitive: entry.sensitive }),
+    ...(entry.needs === undefined ? {} : { needs: entry.needs }),
+    factoryEntry: entry,
+  }),
 );
 
 const APEX_SKILLS: readonly SkillDefinition[] = BUILTIN_SKILLS.map((skill) => ({
