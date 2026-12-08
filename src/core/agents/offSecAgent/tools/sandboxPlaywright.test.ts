@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBrowserToolset } from "./browserTools";
+import { camoufoxFetchScript } from "./camoufoxFetch";
 import type { SandboxExecutionResult, UnifiedSandbox } from "./sandbox";
 import {
   createSandboxBrowserTools,
@@ -299,13 +300,39 @@ describe("installSandboxPlaywright Node runtime", () => {
     expect(commands.some((c) => c.includes("npm install"))).toBe(false);
   });
 
-  it("installs on a Node 22 sandbox", async () => {
+  it("installs on a Node 22 sandbox from the committed lockfile and pins", async () => {
     const { sandbox, commands } = sandboxWithNode("22.23.5");
     await installSandboxPlaywright(sandbox);
+
+    const written = (file: string) => {
+      const cmd = commands.find((c) => c.endsWith(`base64 -d > ${file}`));
+      const b64 = /^echo "([^"]+)"/.exec(cmd ?? "")?.[1] ?? "";
+      return Buffer.from(b64, "base64").toString("utf-8");
+    };
+    const committed = (file: string) =>
+      JSON.parse(
+        readFileSync(
+          join(process.cwd(), "scripts", "offsec-sandbox", file),
+          "utf-8",
+        ),
+      );
     expect(
-      commands.some((c) =>
-        c.includes("npm install --save-exact camoufox-js@0.13.0"),
-      ),
-    ).toBe(true);
+      JSON.parse(written("/opt/sandbox-playwright/package-lock.json")),
+    ).toEqual(committed("package-lock.json"));
+    expect(JSON.parse(written("/opt/sandbox-playwright/package.json"))).toEqual(
+      committed("package.json"),
+    );
+    expect(written("/opt/sandbox-playwright/pw_fetch.mjs")).toBe(
+      camoufoxFetchScript("/opt/sandbox-playwright/node_modules/camoufox-js"),
+    );
+
+    const ran = (s: string) => commands.some((c) => c.includes(s));
+    expect(ran("npm ci --no-audit --no-fund")).toBe(true);
+    expect(ran("npx --no-install playwright-core install-deps firefox")).toBe(
+      true,
+    );
+    expect(ran("node pw_fetch.mjs")).toBe(true);
+    expect(ran("npm install")).toBe(false);
+    expect(ran("camoufox-js/dist/__main__.js fetch")).toBe(false);
   });
 });
