@@ -16,8 +16,9 @@
 
 import { execFile } from "node:child_process";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { promisify } from "node:util";
+import { camoufoxFetchScript } from "./camoufoxFetch";
 
 const execFileAsync = promisify(execFile);
 
@@ -174,12 +175,12 @@ export async function resolveCamoufoxLaunchOptions(
 let ensurePromise: Promise<void> | null = null;
 
 /**
- * Ensure the Camoufox browser build is downloaded.
+ * Ensure the pinned Camoufox build and uBlock Origin are downloaded and match
+ * their committed sha256 ({@link camoufoxFetchScript}).
  *
- * `launchOptions()` throws `CamoufoxNotInstalled` rather than downloading
- * synchronously, so we provision it lazily on first browser use — idempotent
- * and fast once the ~150 MB build is cached. Mirrors the sandbox's on-demand
- * install. Bake `npx camoufox-js fetch` into the runtime image to skip this.
+ * Provisioned lazily on first browser use — idempotent and fast once the
+ * ~150 MB build is cached. It runs in a child process so camoufox-js's
+ * progress output stays off the TUI.
  */
 export function ensureCamoufox(log?: (msg: string) => void): Promise<void> {
   if (!ensurePromise) {
@@ -188,11 +189,12 @@ export function ensureCamoufox(log?: (msg: string) => void): Promise<void> {
         "Provisioning Camoufox browser (first run downloads ~150MB; cached after)…",
       );
       const require_ = createRequire(import.meta.url);
-      const pkgPath = require_.resolve("camoufox-js/package.json");
-      const fetchBin = join(dirname(pkgPath), "dist", "__main__.js");
-      await execFileAsync("node", [fetchBin, "fetch"], {
-        timeout: 5 * 60_000,
-      });
+      const pkgDir = dirname(require_.resolve("camoufox-js/package.json"));
+      await execFileAsync(
+        "node",
+        ["--input-type=module", "-e", camoufoxFetchScript(pkgDir)],
+        { timeout: 5 * 60_000 },
+      );
     })().catch((err) => {
       ensurePromise = null; // let the next browser call retry
       throw err;
