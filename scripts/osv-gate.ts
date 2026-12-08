@@ -829,10 +829,16 @@ export function ignoredPackagesFrom(log: string | undefined): Set<string> {
  * Splits a scan of several lockfiles into one scan per lockfile, in order.
  * osv-scanner names each result by the path it was given and leaves out a
  * lockfile with no packages, so a missing or unknown source fails the gate
- * rather than reading as a lockfile with no findings. osv-scanner reports
- * Windows paths with forward slashes, so both sides are compared that way.
+ * rather than reading as a lockfile with no findings. The exception is a
+ * lockfile in `empty`, which the caller read and found to lock no registry
+ * packages. osv-scanner reports Windows paths with forward slashes, so both
+ * sides are compared that way.
  */
-export function splitBySource(scan: OsvScan, lockfiles: string[]): OsvScan[] {
+export function splitBySource(
+  scan: OsvScan,
+  lockfiles: string[],
+  empty: ReadonlySet<string> = new Set(),
+): OsvScan[] {
   const slashed = (path = "") => path.replaceAll("\\", "/");
   const results = scan.results ?? [];
   for (const r of results)
@@ -844,7 +850,7 @@ export function splitBySource(scan: OsvScan, lockfiles: string[]): OsvScan[] {
     const own = results.filter(
       (r) => slashed(r.source?.path) === slashed(path),
     );
-    if (!own.length)
+    if (!own.length && !empty.has(path))
       throw new Error(`osv-scanner returned no results for ${path}`);
     return { results: own };
   });
@@ -1049,30 +1055,61 @@ const DEPENDENCY_FIELDS = [
 ] as const;
 
 /**
- * The packages a manifest in the lockfile asks for by name: bun.lock's
- * `workspaces`, or the root and workspace entries (keys without
- * `node_modules/`) of a package-lock.json. Anything else is transitive.
+ * The installed copies, as `name@version`, of the packages a manifest in the
+ * lockfile asks for by name: bun.lock's `workspaces`, or the root and workspace
+ * entries (keys without `node_modules/`) of a package-lock.json. Anything else
+ * is transitive, including another copy of a direct dependency nested under a
+ * package that pins it, which upgrading the manifest leaves where it is.
  */
 export function directDependencies(path: string, text: string): Set<string> {
   const isBun = basename(path) === "bun.lock";
   const lock = (
     isBun ? parseJsonWithTrailingCommas(text) : JSON.parse(text)
   ) as Record<string, unknown>;
-  const manifests = isBun
-    ? Object.values((lock.workspaces ?? {}) as Record<string, unknown>)
-    : Object.entries((lock.packages ?? {}) as Record<string, unknown>)
-        .filter(([key]) => !key.includes("node_modules/"))
-        .map(([, entry]) => entry);
-  const names = new Set<string>();
-  for (const manifest of manifests) {
-    if (!manifest || typeof manifest !== "object") continue;
-    for (const field of DEPENDENCY_FIELDS) {
-      const deps = (manifest as Record<string, unknown>)[field];
-      if (deps && typeof deps === "object")
-        for (const name of Object.keys(deps)) names.add(name);
+  const packages = (lock.packages ?? {}) as Record<string, unknown>;
+  const manifests: [string, Record<string, unknown>][] = (
+    isBun
+      ? Object.entries((lock.workspaces ?? {}) as Record<string, unknown>)
+      : Object.entries(packages).filter(
+          ([key]) => !key.includes("node_modules/"),
+        )
+  ).flatMap(([key, m]) =>
+    m && typeof m === "object" ? [[key, m as Record<string, unknown>]] : [],
+  );
+  // A workspace's own copy of a dependency if it has one, else the hoisted copy.
+  const installed = (
+    workspace: string,
+    manifest: Record<string, unknown>,
+    name: string,
+  ): string | undefined => {
+    if (isBun) {
+      const own =
+        workspace && typeof manifest.name === "string"
+          ? packages[`${manifest.name}/${name}`]
+          : undefined;
+      const entry = own ?? packages[name];
+      const id: unknown = Array.isArray(entry) ? entry[0] : undefined;
+      return typeof id === "string" ? id : undefined;
     }
-  }
-  return names;
+    const entry = ((workspace
+      ? packages[`${workspace}/node_modules/${name}`]
+      : undefined) ?? packages[`node_modules/${name}`]) as
+      | { name?: unknown; version?: unknown }
+      | undefined;
+    if (typeof entry?.version !== "string") return undefined;
+    return `${typeof entry.name === "string" ? entry.name : name}@${entry.version}`;
+  };
+  const direct = new Set<string>();
+  for (const [workspace, manifest] of manifests)
+    for (const field of DEPENDENCY_FIELDS) {
+      const deps = manifest[field];
+      if (!deps || typeof deps !== "object") continue;
+      for (const name of Object.keys(deps)) {
+        const copy = installed(workspace, manifest, name);
+        if (copy) direct.add(copy);
+      }
+    }
+  return direct;
 }
 
 /** What most likely clears a finding, for the findings issue. */
@@ -1126,6 +1163,7 @@ export interface FullScanReport {
   staleExceptions: string[];
 }
 
+/** `direct` holds the installed copies of direct dependencies (`directDependencies`). */
 export function fullScanFindings(
   scan: OsvScan,
   lockfile: string,
@@ -1133,19 +1171,22 @@ export function fullScanFindings(
 ): FullScanFinding[] {
   return findingsFromScan(scan)
     .filter(isBlocking)
-    .map((f) => ({
-      lockfile,
-      package: f.pkg,
-      version: f.version,
-      advisory: f.id,
-      aliases: [...new Set(f.aliases)],
-      severity: f.malware ? "malware" : f.severity,
-      score: f.score,
-      fixedIn: f.fixedIn,
-      direct: direct.has(f.pkg),
-      fix: likelyFix(f, direct.has(f.pkg)),
-      summary: f.summary,
-    }));
+    .map((f) => {
+      const isDirect = direct.has(`${f.pkg}@${f.version}`);
+      return {
+        lockfile,
+        package: f.pkg,
+        version: f.version,
+        advisory: f.id,
+        aliases: [...new Set(f.aliases)],
+        severity: f.malware ? "malware" : f.severity,
+        score: f.score,
+        fixedIn: f.fixedIn,
+        direct: isDirect,
+        fix: likelyFix(f, isDirect),
+        summary: f.summary,
+      };
+    });
 }
 
 export function renderFullSummary(report: FullScanReport): string {
@@ -1265,9 +1306,20 @@ function fullScanReport(): FullScanReport {
   const problems = invalidExceptions(osvConfig);
   if (problems.length)
     throw new Error(`osv-scanner.toml: ${problems.join("; ")}`);
+  const texts = GATED_LOCKFILES.map((l) => readFileSync(l, "utf8"));
   const paths = GATED_LOCKFILES.map((l) => resolve(l));
-  const scanned = scan(paths, { config, download: true });
-  const scans = splitBySource(scanned, paths);
+  const empty = new Set(
+    paths.filter(
+      (_, i) =>
+        lockedPackages(GATED_LOCKFILES[i]!, texts[i]!).registry.size === 0,
+    ),
+  );
+  const toScan = paths.filter((p) => !empty.has(p));
+  // osv-scanner exits 128 when no lockfile it was given holds a package.
+  const scanned: OsvScan = toScan.length
+    ? scan(toScan, { config, download: true })
+    : { results: [] };
+  const scans = splitBySource(scanned, paths, empty);
   const report: FullScanReport = {
     scanner: "osv",
     lockfiles: GATED_LOCKFILES,
@@ -1277,7 +1329,7 @@ function fullScanReport(): FullScanReport {
   };
   let fullyRead = true;
   GATED_LOCKFILES.forEach((lockfile, i) => {
-    const text = readFileSync(lockfile, "utf8");
+    const text = texts[i]!;
     const coverage = unreadPackages(
       lockedPackages(lockfile, text),
       scans[i]!,
