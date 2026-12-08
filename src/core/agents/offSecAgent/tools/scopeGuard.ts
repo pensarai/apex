@@ -241,7 +241,7 @@ export function extractHostsFromCommand(command: string): string[] {
 
   const toolPattern = new RegExp(
     `(?:^|[;&|]|\\$\\()\\s*(?:sudo\\s+)?(?:timeout\\s+\\S+\\s+)?` +
-      `(?:${networkTools.join("|")})\\s+` +
+      `(${networkTools.join("|")})\\s+` +
       `([^;&|]+)`,
     "gi",
   );
@@ -295,9 +295,12 @@ export function extractHostsFromCommand(command: string): string[] {
   ]);
 
   for (const match of command.matchAll(toolPattern)) {
-    const argsStr = match[1];
+    const toolName = match[1].toLowerCase();
+    const isSnmpTool = /^(?:snmpget|snmpwalk|snmpset)$/.test(toolName);
+    const argsStr = match[2];
     const tokens = argsStr.split(/\s+/);
     let skipNext = false;
+    let foundSnmpDestination = false;
     for (const token of tokens) {
       if (!token) continue;
 
@@ -309,12 +312,26 @@ export function extractHostsFromCommand(command: string): string[] {
       // Check if this flag takes a value argument (skip the next token)
       if (token.startsWith("-")) {
         // Handle --flag=value (no skip needed, value is attached)
-        if (!token.includes("=") && flagsWithValueArg.has(token)) {
+        if (
+          !token.includes("=") &&
+          (flagsWithValueArg.has(token) || (isSnmpTool && token === "-v"))
+        ) {
           skipNext = true;
         }
         continue;
       }
       if (token.startsWith("/")) continue;
+
+      if (isSnmpTool) {
+        const host = token.match(/^snmp:\/\//i)
+          ? extractHostname(token)
+          : token.match(
+              /^([a-zA-Z0-9][-a-zA-Z0-9.]*\.[a-zA-Z]{2,}|(?:\d{1,3}\.){3}\d{1,3})(?::\d+)?$/,
+            )?.[1];
+        hosts.add(host?.toLowerCase() ?? "<unknown SNMP destination>");
+        foundSnmpDestination = true;
+        break;
+      }
 
       // Could be a URL
       if (token.match(/^(?:https?|snmp):\/\//i)) {
@@ -330,6 +347,9 @@ export function extractHostsFromCommand(command: string): string[] {
       if (hostPortMatch) {
         hosts.add(hostPortMatch[1].toLowerCase());
       }
+    }
+    if (isSnmpTool && !foundSnmpDestination) {
+      hosts.add("<unknown SNMP destination>");
     }
   }
 

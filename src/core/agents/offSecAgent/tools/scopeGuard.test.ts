@@ -505,12 +505,39 @@ describe("extractHostsFromCommand", () => {
       extractHostsFromCommand(
         "snmpget -v2c -c public 18.215.69.208 1.3.6.1.2.1.1.1.0",
       ),
-    ).toContain("18.215.69.208");
+    ).toEqual(["18.215.69.208"]);
     expect(
       extractHostsFromCommand(
         "snmpwalk -v2c -c public snmp://18.215.69.208:161 1.3.6.1.2.1",
       ),
-    ).toContain("18.215.69.208");
+    ).toEqual(["18.215.69.208"]);
+    expect(
+      extractHostsFromCommand(
+        "snmpwalk -v2c -c public device.example.test 1.3.6.1",
+      ),
+    ).toEqual(["device.example.test"]);
+    expect(
+      extractHostsFromCommand(
+        "snmpwalk -v 2c -c public device.example.test 1.3.6.1",
+      ),
+    ).toEqual(["device.example.test"]);
+  });
+
+  it("fails closed when an SNMP command has no identifiable destination", () => {
+    const ctx = makeCtx({ target: "snmp://18.215.69.208:161" });
+    expect(() => assertCommandInScope("snmpget -v2c -c public", ctx)).toThrow(
+      ScopeViolationError,
+    );
+  });
+
+  it("allows an SNMP OID after the authorized destination", () => {
+    const ctx = makeCtx({ target: "snmp://device.example.test:161" });
+    expect(() =>
+      assertCommandInScope(
+        "snmpwalk -v2c -c public device.example.test 1.3.6.1",
+        ctx,
+      ),
+    ).not.toThrow();
   });
   it("extracts http URLs from commands", () => {
     const hosts = extractHostsFromCommand(
