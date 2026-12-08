@@ -3,9 +3,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBrowserToolset } from "./browserTools";
-import { camoufoxFetchScript } from "./camoufoxFetch";
+import {
+  CAMOUFOX_PINS,
+  camoufoxFetchScript,
+  UBLOCK_MARKER,
+} from "./camoufoxFetch";
 import type { SandboxExecutionResult, UnifiedSandbox } from "./sandbox";
 import {
+  checkSandboxPlaywright,
   createSandboxBrowserTools,
   installSandboxPlaywright,
   SandboxBrowserBackend,
@@ -334,5 +339,25 @@ describe("installSandboxPlaywright Node runtime", () => {
     expect(ran("node pw_fetch.mjs")).toBe(true);
     expect(ran("npm install")).toBe(false);
     expect(ran("camoufox-js/dist/__main__.js fetch")).toBe(false);
+  });
+
+  it("is not ready until the add-on carries the pinned sha256", async () => {
+    const commands: string[] = [];
+    const sandbox: UnifiedSandbox = {
+      type: "linux",
+      execute: vi.fn(async (command: string) => {
+        commands.push(command);
+        // No baked image, so the check runs its script.
+        if (command.startsWith("test -d"))
+          return { stdout: "", stderr: "", exitCode: 1, success: false };
+        return ok();
+      }),
+    };
+    await checkSandboxPlaywright(sandbox);
+    const write = commands.find((c) => c.includes("pw_check.js")) ?? "";
+    const b64 = /echo "([^"]+)"/.exec(write)?.[1] ?? "";
+    const script = Buffer.from(b64, "base64").toString("utf-8");
+    expect(script).toContain(`addons/UBO/${UBLOCK_MARKER}`);
+    expect(script).toContain(CAMOUFOX_PINS.ublock.sha256);
   });
 });

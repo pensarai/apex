@@ -52,7 +52,11 @@ import {
   MEMORY_FIREFOX_PREFS,
   parseViewportSize,
 } from "./camoufox";
-import { camoufoxFetchScript } from "./camoufoxFetch";
+import {
+  CAMOUFOX_PINS,
+  camoufoxFetchScript,
+  UBLOCK_MARKER,
+} from "./camoufoxFetch";
 import type { SandboxExecutionResult, UnifiedSandbox } from "./sandbox";
 import { resolverSessionFromCtx } from "./scopeGuard";
 import type { ToolContext } from "./types";
@@ -155,7 +159,11 @@ export async function checkSandboxPlaywright(
   // so probe it with dynamic import() (works on every Node version).
   // launchPath() returns the Camoufox binary path; existsSync confirms the
   // actual file was fetched (not just the npm package installed).
-  const script = `(async()=>{try{const{launchPath}=await import("camoufox-js/dist/pkgman.js");require("playwright-core");if(!require("fs").existsSync(launchPath()))process.exit(1);console.log("OK")}catch(e){process.exit(1)}})()`;
+  // The add-on marker must match the pin, or a run whose add-on check failed
+  // would pass and camoufox-js would load (or fetch) an unchecked add-on.
+  const marker = JSON.stringify(`addons/UBO/${UBLOCK_MARKER}`);
+  const ublockSha = JSON.stringify(CAMOUFOX_PINS.ublock.sha256);
+  const script = `(async()=>{try{const fs=require("fs");const{launchPath,getPath}=await import("camoufox-js/dist/pkgman.js");require("playwright-core");if(!fs.existsSync(launchPath()))process.exit(1);if(fs.readFileSync(getPath(${marker}),"utf8").trim()!==${ublockSha})process.exit(1);console.log("OK")}catch(e){process.exit(1)}})()`;
   const b64 = Buffer.from(script).toString("base64");
   await sandbox.execute(
     `mkdir -p ${SANDBOX_PW_DIR} && echo "${b64}" | base64 -d > ${SANDBOX_PW_DIR}/pw_check.js`,
