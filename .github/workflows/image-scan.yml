@@ -13,10 +13,11 @@
 # passed or none was needed, so it can be a required check.
 #
 # Apex is public, so anyone can read this workflow's logs, summaries and
-# artifacts. The verdict runs with `--redact`: the summary counts the findings
-# and gives the command that shows them locally, and no report is kept. A
-# scan cannot tell what a PR added from what its base image already had, so
-# none is named. Rules: docs/agents/docker-images.md.
+# artifacts. The scan job sets `REDACT: true`, so Grype runs `--quiet` and
+# writes only its report files, and the verdict runs with `--redact`: the
+# summary counts the findings and gives the command that shows them locally,
+# and no report is kept. A scan cannot tell what a PR added from what its base
+# image already had, so none is named. Rules: docs/agents/docker-images.md.
 
 name: Image scan
 
@@ -74,6 +75,7 @@ jobs:
       IMAGE_DOCKERFILE: ${{ matrix.image.dockerfile }}
       IMAGE_CONTEXT: ${{ matrix.image.context }}
       IMAGE_DISTRO: ${{ matrix.image.distro }}
+      REDACT: "true"
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -119,6 +121,7 @@ jobs:
           # it is not kept.
           args=(-c .grype.yaml -o "json=$RUNNER_TEMP/grype.json" -o "cyclonedx-json=$RUNNER_TEMP/sbom.cdx.json")
           if [ -n "$IMAGE_DISTRO" ]; then args+=(--distro "$IMAGE_DISTRO"); fi
+          if [ "$REDACT" = true ]; then args+=(--quiet); fi
           # Database downloads fail for reasons a retry clears.
           for attempt in 1 2 3; do
             if grype "docker:image-scan/$IMAGE_NAME:pr" "${args[@]}"; then

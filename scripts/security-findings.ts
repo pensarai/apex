@@ -42,7 +42,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type FullScanReport, REDACTED_DETAIL } from "./osv-gate";
+import { REDACTED_DETAIL, type FullScanReport } from "./osv-gate";
 
 export type Source = "daily" | "deploy" | "local";
 
@@ -57,7 +57,7 @@ export interface Finding {
   severity: string;
   fixedIn: string | null;
   /**
-   * upgrade, override, major-bump or accept (osv); update-action or
+   * upgrade, override, major-bump, accept or no-fix (osv); update-action or
    * fix-workflow (zizmor); upgrade or accept (image).
    */
   fix: string;
@@ -74,6 +74,13 @@ export interface SecurityFindings {
   findings: Finding[];
   /** Why a scan did not complete; each fails the run like a finding. */
   problems: string[];
+  /**
+   * Exceptions that accepted nothing in this run, as `<file> <entry>`:
+   * osv-scanner.toml entries, and .grype.yaml entries no image matched when
+   * every image left a verdict (always in the daily scan, which never reuses
+   * a pass; never for `--local`). Information; never fails.
+   */
+  stale: string[];
 }
 
 // ── Reading the scans ──
@@ -81,8 +88,10 @@ export interface SecurityFindings {
 export function osvFindings(report: FullScanReport): {
   findings: Finding[];
   problems: string[];
+  stale: string[];
 } {
   return {
+    stale: report.staleExceptions.map((id) => `osv-scanner.toml ${id}`),
     findings: report.findings.map((f) => ({
       scanner: "osv",
       where: f.lockfile,
@@ -166,6 +175,26 @@ interface ImageVerdict {
   osGap: string | null;
   /** Absent from verdicts written before image-scan.ts checked .grype.yaml. */
   configProblems?: string[];
+  /** The .grype.yaml entries that accepted nothing in this image; absent from older verdicts. */
+  unmatchedRules?: string[];
+}
+
+/**
+ * The .grype.yaml entries no image matched, or null when staleness cannot be
+ * known: some image has no verdict listing its unmatched entries, or Grype
+ * checked none of its OS packages (`osGap`), so an entry for one of them
+ * could not have matched.
+ */
+export function staleImageRules(
+  verdicts: ImageVerdict[],
+  images: string[],
+): string[] | null {
+  const judged = images.map((image) => verdicts.find((v) => v.image === image));
+  if (judged.some((v) => v?.osGap)) return null;
+  const lists = judged.map((v) => v?.unmatchedRules);
+  if (!lists.length || lists.some((l) => l === undefined)) return null;
+  const [first, ...rest] = lists as string[][];
+  return first.filter((rule) => rest.every((l) => l.includes(rule)));
 }
 
 export function imageFindings(verdicts: ImageVerdict[]): {
@@ -257,14 +286,17 @@ const scanRan = (results: ScanResults, job: (typeof SCAN_JOBS)[number]) =>
  * The osv and zizmor outputs are kept per attempt
  * (`security-scan-osv-attempt-<n>`), and only the one from the job's latest
  * attempt counts, so a rerun that fails before writing never reports the
- * previous attempt's findings.
+ * previous attempt's findings. Stale exceptions come from the OSV report and,
+ * when every image left a verdict in this run (the daily scan never reuses a
+ * pass), from the .grype.yaml entries no image matched.
  */
 export function collect(
   dir: string,
   results: ScanResults,
-): { findings: Finding[]; problems: string[] } {
+): { findings: Finding[]; problems: string[]; stale: string[] } {
   const findings: Finding[] = [];
   const problems: string[] = [];
+  const stale: string[] = [];
   const missing = (scan: string, result: string | null | undefined) =>
     problems.push(
       `The ${scan} did not complete (${result || "no result"}), so it found nothing to report. See the run.`,
@@ -289,6 +321,7 @@ export function collect(
       const osv = osvFindings(readJson(osvPath) as FullScanReport);
       findings.push(...osv.findings);
       problems.push(...osv.problems);
+      stale.push(...osv.stale);
     } else missing("OSV scan", conclusion("osv"));
   }
 
@@ -323,8 +356,13 @@ export function collect(
         missing(`image scan of ${job.image}`, job.conclusion);
     if (!imageJobs.length && results.images !== "success")
       missing("image scan", results.images);
+    const staleRules = staleImageRules(
+      verdicts,
+      imageJobs.map((j) => j.image),
+    );
+    stale.push(...(staleRules ?? []).map((rule) => `.grype.yaml ${rule}`));
   }
-  return { findings, problems };
+  return { findings, problems, stale };
 }
 
 // ── Redacted: which scans passed, nothing else ──
@@ -394,7 +432,9 @@ const FIX_TEXT: Record<string, string> = {
     "pin the fixed version in `overrides`, or upgrade the package that pulls it in",
   "major-bump": "the fix is in a new major: upgrade across it",
   accept:
-    "no fixed release: accept it with `no-upstream-fix` (osv-scanner.toml or .grype.yaml), or replace the package",
+    "no fixed release above this version yet: accept it with `no-upstream-fix` (osv-scanner.toml or .grype.yaml), naming the fixed version, the release that brings it and a revisit date, or replace the package",
+  "no-fix":
+    'no fixed version anywhere: accept it with `no-fix` (osv-scanner.toml or .grype.yaml), saying why it is not exploitable here and when to look again ("revisit by YYYY-MM-DD"), or replace the package',
   remove: "malware: remove the package and rotate anything it could reach",
   "update-action":
     "open the action's pending update from Renovate's dependency dashboard (SHA-pinned actions get no security fast-track)",
@@ -449,6 +489,20 @@ export function renderSummary(report: SecurityFindings): string {
       "- A fix younger than the release-age wait (7 days, 14 for a major) is accepted with `release-age-wait` and the date it clears.",
       "",
       "Rules: `docs/agents/dependencies.md` (lockfiles and actions) and `docs/agents/docker-images.md` (images).",
+      "",
+    );
+  if (report.stale.length)
+    lines.push(
+      "### Stale exceptions (information only)",
+      "",
+      `${report.stale.length} entries accepted no finding in this run: the advisory was fixed, withdrawn or no longer matches, so the entry can likely be removed. They do not fail the run.`,
+      "",
+      ...report.stale.slice(0, MAX_ROWS).map((s) => `- \`${cell(s)}\``),
+      ...(report.stale.length > MAX_ROWS
+        ? [
+            `- ${report.stale.length - MAX_ROWS} more are in the \`security-findings\` artifact.`,
+          ]
+        : []),
       "",
     );
   if (failed)
@@ -614,7 +668,7 @@ function local(out: string | undefined): void {
     if (zizmorCompleted(zizmor.status))
       writeFileSync(join(zizmorDir, "zizmor.json"), zizmor.stdout);
     const conclusion = (ok: boolean) => (ok ? "success" : "failure");
-    const { findings, problems } = collect(dir, {
+    const { findings, problems, stale } = collect(dir, {
       scan: "success",
       images: "",
       imagesProblem: "",
@@ -639,6 +693,7 @@ function local(out: string | undefined): void {
       at: new Date().toISOString(),
       findings,
       problems,
+      stale,
     };
     const json = `${JSON.stringify(report, null, 2)}\n`;
     if (out) writeFileSync(out, json);
@@ -738,7 +793,7 @@ export function judge(input: JudgeInput): Outcome {
       failed,
     };
   }
-  const { findings, problems } = collect(input.dir, input.results);
+  const { findings, problems, stale } = collect(input.dir, input.results);
   if (input.stopped) problems.push(input.stopped);
   const report: SecurityFindings = {
     version: 1,
@@ -748,6 +803,7 @@ export function judge(input: JudgeInput): Outcome {
     at: new Date().toISOString(),
     findings,
     problems,
+    stale,
   };
   const log = logLines(report);
   return {

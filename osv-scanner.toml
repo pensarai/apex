@@ -12,13 +12,21 @@
 #                    May hide a whole package.
 #   false-positive:  OSV matched the wrong package or version.
 #   no-upstream-fix: no release we can install has the fix yet. The reason
-#                    says "fixed in <package> <version>" and "arrives with
-#                    <release>". Remove the entry when that upgrade lands.
+#                    says "fixed in <package> <version>", "arrives with
+#                    <release>" and "revisit by YYYY-MM-DD". Lint and the full
+#                    scan fail after that date: look for the release again,
+#                    then remove the entry or set a new date.
+#   no-fix:          no fixed version exists anywhere. The reason says why it
+#                    is not exploitable here (unused, not reachable, dev-only)
+#                    and "revisit by YYYY-MM-DD". Lint and the full scan fail
+#                    after that date.
 #   release-age-wait: the fix is released but younger than our release-age wait
 #                    (7 days, 14 for a major). The reason says "fixed in
 #                    <package> <version>" and "clears the wait on YYYY-MM-DD".
 #                    Lint fails after that date, so remove the entry when the
 #                    upgrade lands.
+#
+# The daily scan lists entries that hid no finding as stale, for information.
 #
 # `ignoreUntil` is optional. A [[PackageOverrides]] entry that sets `ignore` or
 # `vulnerability.ignore` hides findings too, and needs a categorized `reason`

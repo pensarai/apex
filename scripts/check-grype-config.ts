@@ -5,10 +5,14 @@
  * Every `ignore` entry is scoped to a package and carries
  * `reason: "<category>: <why>"`. Only `offensive-tool` and `build-tool` may
  * accept a whole path (no `vulnerability`); `no-upstream-fix` must name the
- * fixed upstream version and the release that will bring it, and
- * `release-age-wait` the fixed version and the date it clears our release-age
- * wait, after which the entry fails so it cannot outlive the upgrade. Rules:
- * docs/agents/docker-images.md.
+ * fixed upstream version, the release that will bring it and a revisit date,
+ * `no-fix` (no fixed version anywhere) why it is not exploitable here and a
+ * revisit date, and `release-age-wait` the fixed version and the date it
+ * clears our release-age wait. Each entry fails after its date, so it cannot
+ * outlive the upgrade or go unexamined. Rules: docs/agents/docker-images.md.
+ *
+ * scripts/osv-gate.ts holds osv-scanner.toml to the same categories and date
+ * rules (`exceptionFormatProblems`); keep the two in step.
  *
  * pensarai/console runs a copy of this file at the same path. Keep the two in
  * sync: a change to either copy's logic goes into the other.
@@ -22,6 +26,7 @@ export const CATEGORIES = [
   "build-tool",
   "false-positive",
   "no-upstream-fix",
+  "no-fix",
   "release-age-wait",
 ] as const;
 const PATH_CATEGORIES = new Set(["offensive-tool", "build-tool"]);
@@ -31,6 +36,8 @@ const REASON = new RegExp(`^(${CATEGORIES.join("|")}): \\S`);
 const FIXED_IN = /\bfixed in \S+ (?:\d+:)?v?\d+(?:\.\d+)+/i;
 const ARRIVES_WITH = /\barrives with \S/i;
 const CLEARS_ON = /\bclears the wait on (\d{4}-\d{2}-\d{2})\b/i;
+const REVISIT_BY = /\brevisit by (\d{4}-\d{2}-\d{2})\b/i;
+const REVISIT_CATEGORIES = new Set(["no-upstream-fix", "no-fix"]);
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -43,7 +50,11 @@ const isDate = (value: string) => {
   return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value);
 };
 
-/** `today` is a UTC `YYYY-MM-DD`; a `release-age-wait` entry fails after its date. */
+/**
+ * `today` is a UTC `YYYY-MM-DD`; a `release-age-wait` entry fails after the
+ * date it clears the wait, and a `no-upstream-fix` or `no-fix` entry after its
+ * revisit date.
+ */
 export function checkGrypeConfig(
   text: string,
   today = new Date().toISOString().slice(0, 10),
@@ -98,6 +109,17 @@ export function checkGrypeConfig(
       problems.push(
         `${at}.reason must name the fixed version ("fixed in <package> <version>") and the release that brings it ("arrives with <release>")`,
       );
+    if (REVISIT_CATEGORIES.has(category)) {
+      const revisit = REVISIT_BY.exec(reason)?.[1];
+      if (!revisit || !isDate(revisit))
+        problems.push(
+          `${at}.reason must say when to check again for a fix ("revisit by YYYY-MM-DD")`,
+        );
+      else if (revisit < today)
+        problems.push(
+          `${at} was due for a revisit on ${revisit}; check for a fix, then upgrade and remove the entry or set a new revisit date`,
+        );
+    }
     if (category === "release-age-wait") {
       const clears = CLEARS_ON.exec(reason)?.[1];
       if (!FIXED_IN.test(reason) || !clears || !isDate(clears))
