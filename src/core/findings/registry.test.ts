@@ -1390,8 +1390,62 @@ describe("groupByRootCause", () => {
     expect(g2.normalizedSeverity).toBe("LOW");
 
     const all = registry.getFindings();
+    // finding[1] was promoted to HIGH by g1 and must not be downgraded by g2.
+    expect(all[1]?.severity).toBe("HIGH");
+    expect(all[1]?.rootCauseGroup).toBe("g1");
     // finding[2] is only in g2 and must not be inflated.
     expect(all[2]!.severity).toBe("LOW");
+  });
+
+  it("ignores non-integer and duplicate finding indices without deadlocking the mutex", async () => {
+    mockedGenerate.mockResolvedValueOnce({
+      groups: [
+        {
+          groupId: "dup-single",
+          findingIndices: [0, 0],
+          rootCause: "duplicate single index",
+        },
+        {
+          groupId: "float-and-dup",
+          findingIndices: [0, 0.5, 1, 1, Number.NaN],
+          rootCause: "shared root with malformed indices",
+        },
+      ],
+    });
+
+    const registry = FindingsRegistry.fromFindings(
+      [
+        makeFinding({
+          title: "Finding A",
+          severity: "HIGH",
+          endpoint: "https://target.com/a",
+        }),
+        makeFinding({
+          title: "Finding B",
+          severity: "LOW",
+          endpoint: "https://target.com/b",
+        }),
+      ],
+      { model: "test-model" },
+    );
+
+    const groups = await registry.groupByRootCause();
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.groupId).toBe("float-and-dup");
+    expect(groups[0]?.findingIndices).toEqual([0, 1]);
+
+    const all = registry.getFindings();
+    expect(all[0]?.relatedFindings).toEqual(["Finding B"]);
+    expect(all[1]?.relatedFindings).toEqual(["Finding A"]);
+
+    // Subsequent mutex operations must remain healthy.
+    const next = await registry.register(
+      makeFinding({
+        title: "Post-group finding",
+        endpoint: "https://target.com/c",
+      }),
+    );
+    expect(next.duplicate).toBe(false);
   });
 
   it("groups same-endpoint auth + rate-limiting findings", async () => {
