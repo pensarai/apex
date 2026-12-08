@@ -1,0 +1,464 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer, type Server as HttpServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import { buildConnectorTools } from "../connectors";
+import {
+  createLocalMcpProvider,
+  type LocalMcpProvider,
+  loadMcpConfig,
+  type McpConfig,
+  parseMcpConfig,
+} from "./index";
+import { createFakeMcpServer } from "./testfixtures/fakeMcpServer";
+
+const FAKE_SERVER = fileURLToPath(
+  new URL("./testfixtures/fakeMcpServer.ts", import.meta.url),
+);
+
+const READ_ONLY = { readOnly: true };
+
+function stdioServer(
+  mode: string,
+  tools: Record<string, { readOnly: boolean }>,
+  env: Record<string, string> = {},
+) {
+  return { command: process.execPath, args: [FAKE_SERVER, mode], env, tools };
+}
+
+function config(servers: Record<string, unknown>): McpConfig {
+  return parseMcpConfig({ mcpServers: servers }, "/test/mcp.json");
+}
+
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const providers: LocalMcpProvider[] = [];
+function provider(cfg: McpConfig, opts = {}) {
+  const p = createLocalMcpProvider(cfg, {
+    connectTimeoutMs: 10_000,
+    closeTimeoutMs: 500,
+    ...opts,
+  });
+  providers.push(p);
+  return p;
+}
+
+afterEach(async () => {
+  await Promise.all(providers.splice(0).map((p) => p.close()));
+});
+
+describe("parseMcpConfig", () => {
+  it("accepts stdio and HTTP servers and orders them by name", () => {
+    const cfg = config({
+      web: {
+        url: "https://mcp.example.test/mcp",
+        tools: { search: READ_ONLY },
+      },
+      docs: { command: "docs-mcp", tools: { "files.read": READ_ONLY } },
+    });
+    expect(cfg.servers.map((s) => [s.name, s.transport])).toEqual([
+      ["docs", "stdio"],
+      ["web", "http"],
+    ]);
+  });
+
+  it("requires a tool allowlist with an explicit readOnly for each tool", () => {
+    expect(() => config({ docs: { command: "x" } })).toThrow(/tools/);
+    expect(() => config({ docs: { command: "x", tools: {} } })).toThrow(
+      /at least one tool/,
+    );
+    expect(() =>
+      config({ docs: { command: "x", tools: { search: {} } } }),
+    ).toThrow(/readOnly/);
+  });
+
+  it("refuses server names that can't form a connector key", () => {
+    expect(() =>
+      config({ my_docs: { command: "x", tools: { a: READ_ONLY } } }),
+    ).toThrow(/only letters, digits and -/);
+  });
+
+  it("refuses a server with both or neither transport, and unknown keys", () => {
+    expect(() =>
+      config({
+        a: { command: "x", url: "https://a.test", tools: { t: READ_ONLY } },
+      }),
+    ).toThrow(/exactly one of "command"/);
+    expect(() => config({ a: { tools: { t: READ_ONLY } } })).toThrow(
+      /exactly one of "command"/,
+    );
+    expect(() =>
+      config({ a: { command: "x", tools: { t: READ_ONLY }, extra: 1 } }),
+    ).toThrow();
+  });
+
+  it("refuses two allowlisted tools that map to the same tool name", () => {
+    expect(() =>
+      config({
+        docs: {
+          command: "x",
+          tools: { "files.read": READ_ONLY, files_read: READ_ONLY },
+        },
+      }),
+    ).toThrow(/"files.read" and "files_read"/);
+  });
+
+  it("refuses more allowlisted tools than one run can take", () => {
+    const tools = Object.fromEntries(
+      Array.from({ length: 31 }, (_, i) => [`t${i}`, READ_ONLY]),
+    );
+    expect(() => config({ a: { command: "x", tools } })).toThrow(/31 tools/);
+  });
+
+  it("resolves a relative cwd against the config file", () => {
+    const cfg = config({
+      a: { command: "x", cwd: "servers", tools: { t: READ_ONLY } },
+    });
+    expect(cfg.servers[0]).toMatchObject({ cwd: "/test/servers" });
+  });
+});
+
+describe("loadMcpConfig", () => {
+  let dir: string;
+  beforeAll(async () => {
+    dir = await mkdtemp(join(tmpdir(), "mcp-config-"));
+  });
+  afterAll(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("reads an explicit path", async () => {
+    const path = join(dir, "ok.json");
+    await writeFile(
+      path,
+      JSON.stringify({
+        mcpServers: { a: { command: "x", tools: { t: READ_ONLY } } },
+      }),
+    );
+    expect((await loadMcpConfig(path))?.servers).toHaveLength(1);
+  });
+
+  it("fails on a missing explicit path or invalid JSON", async () => {
+    await expect(loadMcpConfig(join(dir, "missing.json"))).rejects.toThrow(
+      /Could not read/,
+    );
+    const bad = join(dir, "bad.json");
+    await writeFile(bad, "{");
+    await expect(loadMcpConfig(bad)).rejects.toThrow(/not valid JSON/);
+  });
+
+  it("returns no config when the default file is missing", async () => {
+    vi.stubEnv("HOME", dir);
+    try {
+      await expect(loadMcpConfig()).resolves.toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
+describe("createLocalMcpProvider over stdio", () => {
+  it("lists only allowlisted tools, with the config's readOnly", async () => {
+    const p = provider(
+      config({
+        docs: stdioServer("ok", {
+          echo: READ_ONLY,
+          "files.read": READ_ONLY,
+          write_note: { readOnly: false },
+        }),
+      }),
+    );
+    const specs = await p.list();
+    expect(
+      specs.map(({ connector, connectionId, name, readOnly }) => ({
+        connector,
+        connectionId,
+        name,
+        readOnly,
+      })),
+    ).toEqual([
+      {
+        connector: "mcp:docs",
+        connectionId: "docs",
+        name: "echo",
+        readOnly: true,
+      },
+      {
+        connector: "mcp:docs",
+        connectionId: "docs",
+        name: "files.read",
+        readOnly: true,
+      },
+      {
+        connector: "mcp:docs",
+        connectionId: "docs",
+        name: "write_note",
+        readOnly: false,
+      },
+    ]);
+  });
+
+  it("does not trust the server's readOnlyHint", async () => {
+    const p = provider(
+      config({ docs: stdioServer("ok", { echo: { readOnly: false } }) }),
+    );
+    expect((await p.list())[0]?.readOnly).toBe(false);
+  });
+
+  it("invokes by the original MCP tool name and maps results", async () => {
+    const p = provider(
+      config({
+        docs: stdioServer("ok", {
+          echo: READ_ONLY,
+          "files.read": READ_ONLY,
+          structured: READ_ONLY,
+          fail: READ_ONLY,
+        }),
+      }),
+    );
+    await p.list();
+    const call = (tool: string, input: unknown = {}) =>
+      p.invoke({ connectionId: "docs", tool, input, toolCallId: "c1" });
+    expect(await call("echo", { text: "hi" })).toEqual({ output: "hi" });
+    expect(await call("files.read")).toEqual({ output: "file body" });
+    expect(await call("structured")).toEqual({ output: { count: 2 } });
+    expect(await call("fail")).toEqual({ output: "denied", isError: true });
+  });
+
+  it("refuses a tool outside the allowlist", async () => {
+    const p = provider(
+      config({ docs: stdioServer("ok", { echo: READ_ONLY }) }),
+    );
+    await p.list();
+    await expect(
+      p.invoke({
+        connectionId: "docs",
+        tool: "not_allowlisted",
+        input: {},
+        toolCallId: "c1",
+      }),
+    ).rejects.toThrow(/not available/);
+  });
+
+  it("gives a stdio child only its configured env plus the SDK's safe defaults", async () => {
+    vi.stubEnv("APEX_TEST_SECRET", "leak");
+    try {
+      const p = provider(
+        config({
+          docs: stdioServer("ok", { env: READ_ONLY }, { DOCS_TOKEN: "t" }),
+        }),
+      );
+      await p.list();
+      const { output } = await p.invoke({
+        connectionId: "docs",
+        tool: "env",
+        input: {},
+        toolCallId: "c1",
+      });
+      const names = String(output).split(",");
+      expect(names).toContain("DOCS_TOKEN");
+      expect(names).not.toContain("APEX_TEST_SECRET");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps the other servers' tools when one fails to start or connect", async () => {
+    const p = provider(
+      config({
+        broken: stdioServer("crash", { echo: READ_ONLY }),
+        docs: stdioServer("ok", { echo: READ_ONLY }),
+        hung: stdioServer("hang", { echo: READ_ONLY }),
+        missing: {
+          command: "/nonexistent/mcp-server",
+          tools: { echo: READ_ONLY },
+        },
+      }),
+      { connectTimeoutMs: 1_500 },
+    );
+    const specs = await p.list();
+    expect(specs.map((s) => s.connectionId)).toEqual(["docs"]);
+  });
+
+  it("skips an allowlisted tool the server does not offer", async () => {
+    const p = provider(
+      config({ docs: stdioServer("ok", { echo: READ_ONLY, gone: READ_ONLY }) }),
+    );
+    expect((await p.list()).map((s) => s.name)).toEqual(["echo"]);
+  });
+
+  it("cancels a call when its abort signal fires", async () => {
+    const p = provider(
+      config({ docs: stdioServer("ok", { slow: READ_ONLY }) }),
+    );
+    await p.list();
+    const controller = new AbortController();
+    const pending = p.invoke({
+      connectionId: "docs",
+      tool: "slow",
+      input: {},
+      toolCallId: "c1",
+      abortSignal: controller.signal,
+    });
+    controller.abort();
+    await expect(pending).rejects.toThrow();
+  });
+
+  it("force-kills a child that ignores stdin closing and SIGTERM", async () => {
+    const p = provider(
+      config({ docs: stdioServer("stubborn", { echo: READ_ONLY }) }),
+    );
+    await p.list();
+    const { output } = await p.invoke({
+      connectionId: "docs",
+      tool: "echo",
+      input: { text: "up" },
+      toolCallId: "c1",
+    });
+    expect(output).toBe("up");
+    const pid = await fakeServerPid();
+    const started = Date.now();
+    await p.close();
+    expect(Date.now() - started).toBeLessThan(3_000);
+    await vi.waitFor(() => expect(isRunning(pid)).toBe(false), {
+      timeout: 2_000,
+    });
+  });
+
+  it("closes a server still connecting, and refuses calls after close", async () => {
+    const p = provider(
+      config({ hung: stdioServer("hang", { echo: READ_ONLY }) }),
+    );
+    const listing = p.list();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await p.close();
+    expect(await listing).toEqual([]);
+    expect(await p.list()).toEqual([]);
+  });
+
+  it("closes when the run's abort signal fires", async () => {
+    const controller = new AbortController();
+    const p = provider(
+      config({ docs: stdioServer("ok", { echo: READ_ONLY }) }),
+      {
+        abortSignal: controller.signal,
+      },
+    );
+    await p.list();
+    controller.abort();
+    await vi.waitFor(() =>
+      expect(
+        p.invoke({
+          connectionId: "docs",
+          tool: "echo",
+          input: { text: "x" },
+          toolCallId: "c1",
+        }),
+      ).rejects.toThrow(/not available|no longer connected/),
+    );
+  });
+
+  it("feeds the connector adapter: aliases dotted names, drops write tools without a gate", async () => {
+    const p = provider(
+      config({
+        docs: stdioServer("ok", {
+          "files.read": READ_ONLY,
+          write_note: { readOnly: false },
+        }),
+      }),
+    );
+    const built = await buildConnectorTools(p, {
+      reservedNames: new Set(),
+      readOnlyOnly: true,
+    });
+    expect(built.names).toEqual(["cx_mcp_docs__files_read"]);
+  });
+});
+
+describe("createLocalMcpProvider over Streamable HTTP", () => {
+  let http: HttpServer;
+  let url: string;
+  let lastAuth: string | undefined;
+
+  beforeAll(async () => {
+    http = createServer(async (req, res) => {
+      lastAuth = req.headers.authorization;
+      const transport = new StreamableHTTPServerTransport({
+        sessionIdGenerator: undefined,
+      });
+      const server = createFakeMcpServer();
+      res.on("close", () => {
+        void transport.close();
+        void server.close();
+      });
+      await server.connect(transport);
+      await transport.handleRequest(req, res);
+    });
+    await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+    url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`;
+  });
+  afterAll(async () => {
+    http.closeAllConnections();
+    await new Promise((resolve) => http.close(resolve));
+  });
+
+  it("lists and invokes allowlisted tools with the configured headers", async () => {
+    const p = provider(
+      config({
+        web: {
+          url,
+          headers: { Authorization: "Bearer token-1" },
+          tools: { echo: READ_ONLY },
+        },
+      }),
+    );
+    expect((await p.list()).map((s) => s.name)).toEqual(["echo"]);
+    expect(
+      await p.invoke({
+        connectionId: "web",
+        tool: "echo",
+        input: { text: "over http" },
+        toolCallId: "c1",
+      }),
+    ).toEqual({ output: "over http" });
+    expect(lastAuth).toBe("Bearer token-1");
+  });
+
+  it("warns and continues when the endpoint is unreachable", async () => {
+    const p = provider(
+      config({
+        down: { url: "http://127.0.0.1:1/mcp", tools: { echo: READ_ONLY } },
+        web: { url, tools: { echo: READ_ONLY } },
+      }),
+    );
+    expect((await p.list()).map((s) => s.connectionId)).toEqual(["web"]);
+  });
+});
+
+/** The stdio child the provider started, found by its command line. */
+async function fakeServerPid(): Promise<number> {
+  const { execFileSync } = await import("node:child_process");
+  const out = execFileSync("pgrep", ["-f", `${FAKE_SERVER} stubborn`], {
+    encoding: "utf8",
+  });
+  return Number(out.trim().split("\n")[0]);
+}

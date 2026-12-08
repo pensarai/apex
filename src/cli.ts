@@ -15,6 +15,7 @@ import packageJson from "../package.json";
 import { type AIModel, buildAuthConfig } from "./core/ai";
 import { setCurrentCommand } from "./core/api/clientIdentity";
 import { resolveCliLogLevel } from "./core/cli/logLevelArgs";
+import { parseMcpFlags } from "./core/cli/mcpFlags";
 import { resolveExplicitCliModel } from "./core/cli/model";
 import { stripObfuscateFlags } from "./core/cli/obfuscateArgs";
 import { flagIsSet, readOptionValues } from "./core/cli/optionValues";
@@ -96,6 +97,17 @@ function getArgRequired(flag: string, argv = args): string {
 
 function hasFlag(flag: string, argv = args): boolean {
   return flagIsSet(argv, flag);
+}
+
+/** The run's MCP connectors, or an exit with the config error before anything starts. */
+async function openMcpConnectorsOrExit() {
+  const { openCliMcpConnectors } = await import("./core/cli/mcp");
+  try {
+    return await openCliMcpConnectors(parseMcpFlags(args));
+  } catch (error) {
+    console.error(`Error: ${(error as Error).message}`);
+    process.exit(1);
+  }
 }
 
 function getAllArgs(flag: string, argv = args): string[] {
@@ -307,6 +319,8 @@ operator options (-p):
   --no-global-headers        Skip the global defaultHeaders snapshot
   --native-rollout-evidence <directory>
                              Capture this invocation's model-boundary evidence
+  --mcp-config <file>        MCP servers to use instead of ~/.pensar/mcp.json
+  --no-mcp                   Use no MCP servers
 
 pentest options:
   --target <url>           (required) Target URL / domain / IP
@@ -322,6 +336,8 @@ pentest options:
   --no-global-headers      Skip the global defaultHeaders snapshot
   --native-rollout-evidence <directory>
                            Capture this invocation's model-boundary evidence
+  --mcp-config <file>      MCP servers to use instead of ~/.pensar/mcp.json
+  --no-mcp                 Use no MCP servers
 
 targeted-pentest options:
   --target <url>          (required) Target URL / domain / IP
@@ -332,6 +348,8 @@ targeted-pentest options:
   --no-global-headers     Skip the global defaultHeaders snapshot
   --native-rollout-evidence <directory>
                           Capture this invocation's model-boundary evidence
+  --mcp-config <file>     MCP servers to use instead of ~/.pensar/mcp.json
+  --no-mcp                Use no MCP servers
 
 threat-model options:
   --output, -o <path>  Output file path (default: ./threat-model.md)
@@ -402,6 +420,7 @@ async function runPentest() {
   const reasoning = resolveCliReasoning(args, model, pensarConfig);
   const headers = await resolveCliHeaders();
   const { exfilMode, warning: modeWarning } = resolvePentestMode(mode);
+  const mcp = await openMcpConnectorsOrExit();
 
   if (modeWarning) {
     console.warn(modeWarning);
@@ -412,7 +431,7 @@ async function runPentest() {
 PENTEST ORCHESTRATION
 ${sep}
 Target:  ${target}${cwd ? `\nCwd:     ${cwd} (whitebox)` : ""}${exfilMode ? "\nMode:    exfil" : ""}
-Model:   ${model}${reasoning ? `\nReasoning: ${reasoning}` : ""}${taskDriven ? "\nTask-driven: enabled" : ""}${externalFindings ? "\nFindings: external evaluation" : ""}${headers ? `\nHeaders: ${Object.keys(headers).length} configured` : ""}
+Model:   ${model}${reasoning ? `\nReasoning: ${reasoning}` : ""}${taskDriven ? "\nTask-driven: enabled" : ""}${externalFindings ? "\nFindings: external evaluation" : ""}${headers ? `\nHeaders: ${Object.keys(headers).length} configured` : ""}${mcp ? `\nMCP:     ${mcp.summary}` : ""}
 `);
 
   const session = await sessions.create({
@@ -464,6 +483,7 @@ Model:   ${model}${reasoning ? `\nReasoning: ${reasoning}` : ""}${taskDriven ? "
           surfaceIntegrationEnabled: pensarConfig.surfaceIntegrationEnabled,
           authConfig: buildAuthConfig(pensarConfig),
           eventBus: pentestBus,
+          ...(mcp ? { hooks: { connectorTools: mcp.provider } } : {}),
         });
 
         if (externalFindings) {
@@ -493,6 +513,7 @@ Path:      ${findingsPath}
 POCs:      ${pocsPath}${reportPath ? `\nReport:    ${reportPath}` : ""}`);
         }
       } finally {
+        await mcp?.provider.close();
         await wandbCleanup();
       }
     },
@@ -521,6 +542,7 @@ async function runTargetedPentest() {
     console.error("Error: at least one --objective is required");
     process.exit(1);
   }
+  const mcp = await openMcpConnectorsOrExit();
 
   const sep = "=".repeat(60);
   const objectivesList = objectives
@@ -530,7 +552,7 @@ async function runTargetedPentest() {
 TARGETED PENTEST
 ${sep}
 Target:  ${target}
-Model:   ${model}
+Model:   ${model}${mcp ? `\nMCP:     ${mcp.summary}` : ""}
 Objectives:
 ${objectivesList}
 `);
@@ -574,6 +596,7 @@ ${objectivesList}
             reasoning,
             authConfig: buildAuthConfig(pensarConfig),
             eventBus: targetedBus,
+            ...(mcp ? { connectorTools: mcp.provider } : {}),
           });
 
         console.log(`
@@ -584,6 +607,7 @@ Findings:  ${findings.length}
 Path:      ${findingsPath}
 POCs:      ${pocsPath}`);
       } finally {
+        await mcp?.provider.close();
         await wandbCleanup();
       }
     },
@@ -666,12 +690,13 @@ async function runOperator() {
   const pensarConfig = await appConfig.get();
   const model = await resolveCliModel();
   const reasoning = resolveCliReasoning(args, model, pensarConfig);
+  const mcp = await openMcpConnectorsOrExit();
 
   const sep = "─".repeat(60);
   console.log(`${sep}
 OPERATOR SESSION
 ${sep}
-Model:   ${model}${target ? `\nTarget:  ${target}` : ""}
+Model:   ${model}${target ? `\nTarget:  ${target}` : ""}${mcp ? `\nMCP:     ${mcp.summary}` : ""}
 ${sep}\n`);
 
   const headers = await resolveCliHeaders();
@@ -741,6 +766,7 @@ ${sep}\n`);
             eventBus: bus,
             session,
             messages,
+            ...(mcp ? { connectorTools: mcp.provider } : {}),
           });
 
           // Read back persisted messages for the next turn
@@ -763,6 +789,7 @@ ${sep}\n`);
         }
       } finally {
         rl.close();
+        await mcp?.provider.close();
         await wandbCleanup();
       }
 

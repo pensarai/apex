@@ -1,0 +1,102 @@
+// A fake MCP server for the provider tests. Runs over stdio when started as a
+// script, or behind a Streamable HTTP endpoint through `createFakeMcpServer`.
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import {
+  CallToolRequestSchema,
+  ListToolsRequestSchema,
+} from "@modelcontextprotocol/sdk/types.js";
+
+const objectSchema = { type: "object", properties: {} } as const;
+
+const TOOLS = [
+  {
+    name: "echo",
+    description: "Echoes its text",
+    inputSchema: {
+      type: "object",
+      properties: { text: { type: "string" } },
+      required: ["text"],
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "files.read",
+    description: "Reads a file",
+    inputSchema: objectSchema,
+  },
+  {
+    name: "write_note",
+    description: "Writes a note",
+    inputSchema: objectSchema,
+    annotations: { readOnlyHint: false, destructiveHint: true },
+  },
+  { name: "structured", description: "Structured", inputSchema: objectSchema },
+  { name: "fail", description: "Always fails", inputSchema: objectSchema },
+  { name: "slow", description: "Never answers", inputSchema: objectSchema },
+  { name: "env", description: "Lists env names", inputSchema: objectSchema },
+  { name: "not_allowlisted", description: "Hidden", inputSchema: objectSchema },
+];
+
+export function createFakeMcpServer(): Server {
+  const server = new Server(
+    { name: "fake", version: "1.0.0" },
+    { capabilities: { tools: {} } },
+  );
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    tools: TOOLS,
+  }));
+  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    const args = request.params.arguments ?? {};
+    switch (request.params.name) {
+      case "echo":
+        return { content: [{ type: "text", text: String(args.text) }] };
+      case "files.read":
+        return { content: [{ type: "text", text: "file body" }] };
+      case "write_note":
+        return { content: [{ type: "text", text: "written" }] };
+      case "structured":
+        return {
+          content: [{ type: "text", text: "{}" }],
+          structuredContent: { count: 2 },
+        };
+      case "fail":
+        return { content: [{ type: "text", text: "denied" }], isError: true };
+      case "slow":
+        return new Promise(() => {});
+      case "env":
+        return {
+          content: [
+            { type: "text", text: Object.keys(process.env).sort().join(",") },
+          ],
+        };
+      default:
+        throw new Error(`unknown tool ${request.params.name}`);
+    }
+  });
+  return server;
+}
+
+async function main() {
+  const mode = process.argv[2] ?? "ok";
+  if (mode === "crash") {
+    process.stderr.write("fake server failed to start\n");
+    process.exit(1);
+  }
+  if (mode === "hang") {
+    // Never answers initialize, ignores stdin closing and SIGTERM.
+    process.on("SIGTERM", () => {});
+    setInterval(() => {}, 1_000);
+    return;
+  }
+  if (mode === "stubborn") {
+    process.on("SIGTERM", () => {});
+    process.stdin.on("end", () => {});
+    setInterval(() => {}, 1_000);
+  }
+  await createFakeMcpServer().connect(new StdioServerTransport());
+}
+
+if (process.argv[1] && import.meta.url.endsWith(process.argv[1])) {
+  void main();
+}
