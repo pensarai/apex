@@ -33,11 +33,7 @@ import { AgentEventBus } from "../eventBus";
 import type { AttackSurfaceRegistry } from "../findings/attackSurfaceRegistry";
 import type { FindingsRegistry } from "../findings/registry";
 import { createLogger } from "../logger/structured";
-import type {
-  AnyAgentConfig,
-  Names,
-  NativeAgentConfig,
-} from "../registry/agentConfig";
+import type { AnyAgentConfig } from "../registry/agentConfig";
 import type { Registry } from "../registry/registry";
 import type { SessionInfo } from "../session";
 import type { PlaywrightMcpSession, UnifiedSandbox } from "../tools";
@@ -56,7 +52,6 @@ import {
   DEFAULT_DEADLINE_TIMINGS,
   type DeadlineTimings,
   DeadlineWatch,
-  nativeAgentDefinition,
   type ResolvedAgentSpawn,
   resolveNamedAgent,
 } from "./agentSpawn";
@@ -703,34 +698,31 @@ async function runNativeChild(
   agents: Registry<AnyAgentConfig>,
   ctx: ChildRuntime,
 ): Promise<AgentHandle<unknown>> {
-  const { AgentRuntime } = await import("./agentRuntime");
-  const config = resolved.config as NativeAgentConfig<Names>;
-  const agent = new AgentRuntime(
-    nativeAgentDefinition(config, resolved.input, resolved.task),
-    {
-      findingPolicy: ctx.findingPolicy,
-      ...getModelSettings(ctx),
-      session: ctx.session,
-      abortSignal: ctx.abortSignal,
-      eventBus: ctx.eventBus,
-      subagentId: ctx.subagentId,
-      subagentName: ctx.subagentName,
-      sandbox: ctx.sandbox,
-      ...inheritRuntime(ctx),
-      callbacks: ctx.callbacks,
-      credentialManager: ctx.credentialManager,
-      environmentVariables: ctx.environmentVariables,
-      secretValues: ctx.secretValues,
-      display: ctx.display,
-      onStepFinish: ctx.onStepFinish,
-      onCacheMetrics: ctx.onCacheMetrics,
-      findingsRegistry: ctx.findingsRegistry,
-      browserSession: ctx.browserSession,
-      grpc: ctx.grpc,
-      systemScope: ctx.systemScope,
-      spawnableAgents: (config.agents ?? []).map((name) => agents.get(name)),
-    },
-  );
+  const { createAgentFromConfig } = await import("./agentRunner");
+  const agent = createAgentFromConfig(resolved.config, resolved.input, {
+    task: resolved.task,
+    agents,
+    findingPolicy: ctx.findingPolicy,
+    ...getModelSettings(ctx),
+    session: ctx.session,
+    abortSignal: ctx.abortSignal,
+    eventBus: ctx.eventBus,
+    subagentId: ctx.subagentId,
+    subagentName: ctx.subagentName,
+    sandbox: ctx.sandbox,
+    ...inheritRuntime(ctx),
+    callbacks: ctx.callbacks,
+    credentialManager: ctx.credentialManager,
+    environmentVariables: ctx.environmentVariables,
+    secretValues: ctx.secretValues,
+    display: ctx.display,
+    onStepFinish: ctx.onStepFinish,
+    onCacheMetrics: ctx.onCacheMetrics,
+    findingsRegistry: ctx.findingsRegistry,
+    browserSession: ctx.browserSession,
+    grpc: ctx.grpc,
+    systemScope: ctx.systemScope,
+  });
   return { run: () => agent.consume(), drained: () => agent.drained };
 }
 
