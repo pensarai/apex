@@ -39,8 +39,8 @@ test("new chats offer credentials and hide Details and Browser until a session s
   expect(empty).toContain('data-compact="true"');
   expect(empty).toContain("Pause Pensar logo animation");
   expect(empty).not.toContain("<h1>Apex</h1>");
-  expect(empty).not.toContain("> Browser");
-  expect(empty).not.toContain(">Details<");
+  expect(empty).not.toContain('aria-label="Browser"');
+  expect(empty).not.toContain('aria-label="Details"');
   const started = render({
     ...snapshot,
     sessionId: "started",
@@ -49,5 +49,18 @@ test("new chats offer credentials and hide Details and Browser until a session s
   expect(started).toContain("Credentials");
   expect(started).not.toContain('data-compact="true"');
   expect(started).toContain("Browser");
-  expect(started).toContain(">Details<");
+  expect(started).toContain('aria-label="Details"');
+  const rail = started.match(
+    /<nav[^>]*aria-label="Session panels"[^>]*>(.*?)<\/nav>/,
+  )?.[1];
+  expect(rail).toBeDefined();
+  for (const label of [
+    "Credentials",
+    "Browser",
+    "Attack surface",
+    "Issues",
+    "Details",
+  ])
+    expect(rail).toContain(`aria-label="${label}"`);
+  expect(rail?.replace(/<[^>]*>/g, "").trim()).toBe("");
 });

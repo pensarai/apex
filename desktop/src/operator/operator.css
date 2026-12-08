@@ -1,4 +1,5 @@
 .op-page {
+  position: relative;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -503,7 +504,7 @@
 }
 
 .op-page > header {
-  padding: 12px 24px;
+  padding: 12px 72px 12px 24px;
   border-bottom: 0;
 }
 .op-page .op-session-title {
@@ -517,8 +518,33 @@
 .op-page > header > div:first-child {
   min-width: 0;
 }
-.op-page > header > .actions {
-  flex-shrink: 0;
+.op-workspace {
+  padding-right: 48px;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.op-panel-rail {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding-block: 8px;
+  border-left: 1px solid var(--color-border);
+}
+.op-panel-rail [data-slot="button"] {
+  color: var(--color-fg-3);
+  border: 1px solid transparent;
+}
+.op-panel-rail [aria-expanded="true"],
+.op-panel-rail [aria-pressed="true"] {
+  color: var(--color-fg);
+  background: var(--color-surface-2);
+  border-color: var(--color-border-strong);
 }
 .op-transcript-view {
   display: flex;

@@ -21,9 +21,16 @@ import {
   ResizablePanelGroup,
 } from "@pensarai/design-system/ui/resizable";
 import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@pensarai/design-system/ui/tooltip";
+import {
   ArrowUp,
   File as FileIcon,
   Globe,
+  Info,
   KeyRound,
   Network,
   Paperclip,
@@ -587,91 +594,6 @@ export default function OperatorSessionView({
                 {state?.sessionId ? state.name || "Operator" : "New session"}
               </h1>
             </div>
-            <div className="actions">
-              <Button
-                size="sm"
-                ref={credentialsTrigger}
-                disabled={busy}
-                aria-expanded={credentialsOpen}
-                aria-controls={credentialsOpen ? surfaceId : undefined}
-                onClick={() => {
-                  setSurfaceOpen(false);
-                  setIssuesOpen(false);
-                  setProcessesOpen(false);
-                  setBrowserOpen(false);
-                  setCredentialsOpen((open) => !open);
-                }}
-              >
-                <KeyRound size={14} aria-hidden="true" /> Credentials
-                {!!state.credentials?.length &&
-                  ` (${state.credentials.length})`}
-              </Button>
-              {state.sessionId && (
-                <Button
-                  size="sm"
-                  ref={browserTrigger}
-                  disabled={busy}
-                  aria-expanded={browserOpen}
-                  aria-controls={browserOpen ? surfaceId : undefined}
-                  onClick={() => {
-                    setSurfaceOpen(false);
-                    setIssuesOpen(false);
-                    setProcessesOpen(false);
-                    setCredentialsOpen(false);
-                    setBrowserOpen((open) => !open);
-                  }}
-                >
-                  <Globe size={14} aria-hidden="true" /> Browser
-                </Button>
-              )}
-              {state.sessionId && (
-                <Button
-                  size="sm"
-                  ref={surfaceTrigger}
-                  aria-expanded={surfaceOpen}
-                  aria-controls={surfaceOpen ? surfaceId : undefined}
-                  onClick={() => {
-                    if (state.sessionId)
-                      surfaceReveal.markShown(state.sessionId);
-                    setProcessesOpen(false);
-                    setIssuesOpen(false);
-                    setCredentialsOpen(false);
-                    setBrowserOpen(false);
-                    setSurfaceOpen((open) => !open);
-                  }}
-                >
-                  <Network size={14} aria-hidden="true" />
-                  Attack surface
-                </Button>
-              )}
-              {state.sessionId && (
-                <Button
-                  size="sm"
-                  ref={issuesTrigger}
-                  aria-expanded={issuesOpen}
-                  aria-controls={issuesOpen ? surfaceId : undefined}
-                  onClick={() => {
-                    setSurfaceOpen(false);
-                    setProcessesOpen(false);
-                    setCredentialsOpen(false);
-                    setBrowserOpen(false);
-                    setIssuesOpen((open) => !open);
-                  }}
-                >
-                  <ShieldAlert size={14} aria-hidden="true" />
-                  Issues
-                </Button>
-              )}
-              {state.sessionId && (
-                <Button
-                  size="sm"
-                  aria-pressed={inspecting}
-                  onClick={() => setInspecting(!inspecting)}
-                >
-                  {inspecting ? "Hide details" : "Details"}
-                </Button>
-              )}
-            </div>
           </header>
         )}
         {error && <p role="alert">{error}</p>}
@@ -680,7 +602,7 @@ export default function OperatorSessionView({
             {error ? "Unable to open operator." : "Opening operator…"}
           </p>
         ) : (
-          <>
+          <div className="op-workspace">
             <ResizablePanelGroup
               orientation="horizontal"
               className="op-session-content"
@@ -1535,6 +1457,137 @@ export default function OperatorSessionView({
                 </>
               )}
             </ResizablePanelGroup>
+            <TooltipProvider delayDuration={200}>
+              <nav className="op-panel-rail" aria-label="Session panels">
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      aria-label="Credentials"
+                      size="icon-sm"
+                      ref={credentialsTrigger}
+                      disabled={busy}
+                      aria-expanded={credentialsOpen}
+                      aria-controls={credentialsOpen ? surfaceId : undefined}
+                      onClick={() => {
+                        setSurfaceOpen(false);
+                        setIssuesOpen(false);
+                        setProcessesOpen(false);
+                        setBrowserOpen(false);
+                        setCredentialsOpen((open) => !open);
+                      }}
+                    >
+                      <KeyRound size={16} aria-hidden="true" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="left" sideOffset={8}>
+                    Credentials
+                    {state.credentials?.length
+                      ? ` (${state.credentials.length})`
+                      : ""}
+                  </TooltipContent>
+                </Tooltip>
+                {state.sessionId && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        aria-label="Browser"
+                        size="icon-sm"
+                        ref={browserTrigger}
+                        disabled={busy}
+                        aria-expanded={browserOpen}
+                        aria-controls={browserOpen ? surfaceId : undefined}
+                        onClick={() => {
+                          setSurfaceOpen(false);
+                          setIssuesOpen(false);
+                          setProcessesOpen(false);
+                          setCredentialsOpen(false);
+                          setBrowserOpen((open) => !open);
+                        }}
+                      >
+                        <Globe size={16} aria-hidden="true" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent side="left" sideOffset={8}>
+                      Browser
+                    </TooltipContent>
+                  </Tooltip>
+                )}
+                {state.sessionId && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        aria-label="Attack surface"
+                        size="icon-sm"
+                        ref={surfaceTrigger}
+                        aria-expanded={surfaceOpen}
+                        aria-controls={surfaceOpen ? surfaceId : undefined}
+                        onClick={() => {
+                          if (state.sessionId)
+                            surfaceReveal.markShown(state.sessionId);
+                          setProcessesOpen(false);
+                          setIssuesOpen(false);
+                          setCredentialsOpen(false);
+                          setBrowserOpen(false);
+                          setSurfaceOpen((open) => !open);
+                        }}
+                      >
+                        <Network size={16} aria-hidden="true" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent side="left" sideOffset={8}>
+                      Attack surface
+                    </TooltipContent>
+                  </Tooltip>
+                )}
+                {state.sessionId && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        aria-label="Issues"
+                        size="icon-sm"
+                        ref={issuesTrigger}
+                        aria-expanded={issuesOpen}
+                        aria-controls={issuesOpen ? surfaceId : undefined}
+                        onClick={() => {
+                          setSurfaceOpen(false);
+                          setProcessesOpen(false);
+                          setCredentialsOpen(false);
+                          setBrowserOpen(false);
+                          setIssuesOpen((open) => !open);
+                        }}
+                      >
+                        <ShieldAlert size={16} aria-hidden="true" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent side="left" sideOffset={8}>
+                      Issues
+                    </TooltipContent>
+                  </Tooltip>
+                )}
+                {state.sessionId && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        aria-label="Details"
+                        size="icon-sm"
+                        aria-pressed={inspecting}
+                        onClick={() => setInspecting(!inspecting)}
+                      >
+                        <Info size={16} aria-hidden="true" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent side="left" sideOffset={8}>
+                      Details
+                    </TooltipContent>
+                  </Tooltip>
+                )}
+              </nav>
+            </TooltipProvider>
             {isFocused && setupOpen && (
               <Dialog
                 open
@@ -1586,7 +1639,7 @@ export default function OperatorSessionView({
                 </DialogContent>
               </Dialog>
             )}
-          </>
+          </div>
         )}
       </div>
     </BrowserLinkContext.Provider>
