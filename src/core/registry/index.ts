@@ -11,6 +11,7 @@ import {
   type ToolDefinition,
 } from "./registry";
 
+export type { SpawnedAgentResult } from "../harness/findingAttribution";
 export { APEX_SKILL_NAMES } from "../skills";
 export {
   APEX_TOOLSETS,

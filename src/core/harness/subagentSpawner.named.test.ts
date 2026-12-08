@@ -15,6 +15,9 @@ vi.mock("../agents/specialized/pentest/agent", async (importOriginal) => ({
   },
 }));
 
+// Loaded before the agents, whose pentest configs resolve the mocked module
+// first; the spawner's own import of it then sees the mock.
+import "./subagentSpawner";
 import { APEX_AGENTS } from "../agents";
 import type { ConnectorToolProvider } from "../connectors";
 import type { SessionInfo } from "../session";

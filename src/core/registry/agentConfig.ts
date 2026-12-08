@@ -8,6 +8,7 @@ import type { z } from "zod";
 import type { ApexAgentName } from "../agents";
 import type { GrpcPentestContext } from "../agents/specialized/attackSurface/grpcSchema";
 import type { FindingsRegistry } from "../findings/registry";
+import type { SpawnedAgentResult } from "../harness/findingAttribution";
 import type { LegacySubagentSpec } from "../harness/subagentSpawner";
 import type {
   Finding,
@@ -87,6 +88,8 @@ export interface AgentRunContext {
   browserSession?: PlaywrightMcpSession;
   /** Ids of the findings this run documented so far (finding file names without extension). */
   documentedFindingIds(): readonly string[];
+  /** Children this run spawned by name so far, with the findings each documented. */
+  spawnedAgents(): readonly SpawnedAgentResult[];
 }
 
 /** Tools added for one run, and the stop condition that goes with them. */
@@ -126,6 +129,8 @@ export interface AgentHooks<I, O, R extends AgentRunContext = AgentRunContext> {
   browserEngine?(input: I, run?: R): BrowserEngine | undefined;
   cwd?(input: I, run?: R): string | undefined;
   fileRoot?(input: I, run?: R): string | undefined;
+  /** Narrows the static `tools` for one run, e.g. dropping a tool whose feature is off. */
+  activeTools?(input: I, tools: readonly string[], run: R): readonly string[];
   extraTools?(input: I, run: R): AgentRunTools | undefined;
   /** Narrows the declared roster; the response and report_error tools and `extraTools` are added after. */
   activeTools?(input: I, tools: readonly string[], run: R): readonly string[];
