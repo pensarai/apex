@@ -135,8 +135,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/out"
           status=0
           # zizmor's log names the files it audits; a public run keeps it
-          # unless zizmor fails without a verdict.
-          zizmor --pedantic --format json . > "$RUNNER_TEMP/zizmor.json" 2> "$RUNNER_TEMP/zizmor.log" || status=$?
+          # unless zizmor fails without a verdict. --strict-collection fails
+          # on a workflow zizmor cannot parse, which it otherwise skips.
+          zizmor --pedantic --strict-collection --format json . > "$RUNNER_TEMP/zizmor.json" 2> "$RUNNER_TEMP/zizmor.log" || status=$?
           [ "$REDACT" = true ] || cat "$RUNNER_TEMP/zizmor.log" >&2
           # 0 is clean and 10-14 are findings by severity; anything else is a
           # failed run, which keeps no artifact so it reads as incomplete.

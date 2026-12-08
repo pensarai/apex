@@ -1,4 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -14,6 +20,7 @@ import {
   type ScanJob,
   type ScanResults,
   scanOutcomes,
+  ZIZMOR_ARGS,
   zizmorCompleted,
   zizmorFindings,
 } from "./security-findings";
@@ -111,6 +118,40 @@ describe("zizmorFindings", () => {
     });
   });
 
+  it("names the action of a ref-version-mismatch from its Related location", () => {
+    // zizmor 1.32.0: the primary location is only the version comment.
+    const step =
+      "uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v3.0.0\n";
+    const at = (kind: string, feature: string) => ({
+      symbolic: {
+        key: { Local: { verbatim_path: "./.github/workflows/t.yml" } },
+        kind,
+      },
+      concrete: { location: { start_point: { row: 7 } }, feature },
+    });
+    const [f] = zizmorFindings([
+      {
+        ident: "ref-version-mismatch",
+        desc: "detects commit SHAs that don't match their version comment tags",
+        determinations: { severity: "Medium" },
+        locations: [
+          at("Hidden", step),
+          at(
+            "Related",
+            "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+          ),
+          at("Primary", "v3.0.0"),
+        ],
+      },
+    ]);
+    expect(f).toMatchObject({
+      where: ".github/workflows/t.yml:8",
+      package: "actions/checkout@11d5960a326750d5838078e36cf38b85af677262",
+      advisory: "ref-version-mismatch",
+      fix: "fix-workflow",
+    });
+  });
+
   it("leaves out ignored findings and names other audits by their ident", () => {
     const base = {
       desc: "d",
@@ -125,6 +166,17 @@ describe("zizmorFindings", () => {
     ).toMatchObject([
       { advisory: "impostor-commit", where: "w.yml", fix: "fix-workflow" },
     ]);
+  });
+});
+
+describe("ZIZMOR_ARGS", () => {
+  it("fails on a workflow zizmor cannot parse, here and in security-scan.yml", () => {
+    expect(ZIZMOR_ARGS).toContain("--strict-collection");
+    const workflow = readFileSync(
+      join(__dirname, "../.github/workflows/security-scan.yml"),
+      "utf8",
+    );
+    expect(workflow).toContain(`zizmor ${ZIZMOR_ARGS.join(" ")} >`);
   });
 });
 
