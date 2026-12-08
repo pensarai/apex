@@ -127,6 +127,30 @@ describe("parseHeadersFromFile", () => {
     if (r.ok) expect(r.value).toHaveLength(2);
   });
 
+  it("strips a leading UTF-8 BOM in text and JSON header files", async () => {
+    const txtFile = join(tmp, "bom.txt");
+    await writeFile(txtFile, "\uFEFFX-API-Key: abc\nUser-Agent: test\n");
+    const txtRes = await parseHeadersFromFile(txtFile);
+    expect(txtRes.ok).toBe(true);
+    if (txtRes.ok) {
+      expect(txtRes.value).toEqual([
+        { name: "X-API-Key", value: "abc" },
+        { name: "User-Agent", value: "test" },
+      ]);
+    }
+
+    const jsonFile = join(tmp, "bom.json");
+    await writeFile(
+      jsonFile,
+      `\uFEFF${JSON.stringify({ "X-API-Key": "abc" })}`,
+    );
+    const jsonRes = await parseHeadersFromFile(jsonFile);
+    expect(jsonRes.ok).toBe(true);
+    if (jsonRes.ok) {
+      expect(jsonRes.value).toEqual([{ name: "X-API-Key", value: "abc" }]);
+    }
+  });
+
   it("returns file-read-failed for a missing file", async () => {
     const r = await parseHeadersFromFile(join(tmp, "does-not-exist"));
     expect(r.ok).toBe(false);

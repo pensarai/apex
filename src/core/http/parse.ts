@@ -228,6 +228,12 @@ export async function parseHeadersFromFile(
     };
   }
 
+  // Strip a single leading UTF-8 BOM so text and JSON header files saved with
+  // a BOM parse cleanly while `trimOws` stays strictly RFC 7230 SP/HTAB.
+  if (raw.startsWith("\uFEFF")) {
+    raw = raw.slice(1);
+  }
+
   const firstNonWs = raw.match(/\S/);
   if (firstNonWs && firstNonWs[0] === "{") {
     try {
