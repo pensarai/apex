@@ -1,4 +1,5 @@
 import { type ChildProcess, execFileSync, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -26,7 +27,8 @@ export const DEFAULT_CALL_TIMEOUT_MS = 120_000;
 export const DEFAULT_CLOSE_TIMEOUT_MS = 2_000;
 const MAX_TOOL_PAGES = 20;
 const STDERR_TAIL_BYTES = 2_048;
-// Absolute, so a binary of the same name in the working directory never runs.
+// Absolute paths, so a binary of the same name in the working directory never runs.
+const PS_PATHS = ["/bin/ps", "/usr/bin/ps", "/run/current-system/sw/bin/ps"];
 const TASKKILL = join(
   process.env.SystemRoot ?? "C:\\Windows",
   "System32",
@@ -264,10 +266,11 @@ function killChild(conn: Connection) {
 /** The child's descendants, deepest last; empty when it has exited. */
 function processTree(child: ChildProcess | undefined): number[] {
   if (!isRunning(child) || child.pid === undefined) return [];
-  if (process.platform === "win32") return [];
+  const ps = PS_PATHS.find((path) => existsSync(path));
+  if (process.platform === "win32" || !ps) return [];
   let table: string;
   try {
-    table = execFileSync("/bin/ps", ["-A", "-o", "pid=,ppid="], {
+    table = execFileSync(ps, ["-A", "-o", "pid=,ppid="], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     });
