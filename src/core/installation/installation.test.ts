@@ -10,7 +10,8 @@ import {
   upgrade,
 } from "./index";
 
-vi.mock("child_process", () => ({
+vi.mock("child_process", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("child_process")>()),
   spawnSync: vi.fn(),
 }));
 
@@ -234,12 +235,6 @@ describe("getUpgradeCommandString", () => {
     expect(getUpgradeCommandString("homebrew")).toBe(
       "brew upgrade pensarai/tap/apex",
     );
-  });
-
-  it("returns curl command for binary method", () => {
-    const cmd = getUpgradeCommandString("binary");
-    expect(cmd).toContain("curl");
-    expect(cmd).toContain("pensarai.com/install.sh");
   });
 });
 

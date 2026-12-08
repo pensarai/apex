@@ -1,7 +1,9 @@
 import { spawnSync } from "node:child_process";
 import packageJson from "../../../package.json";
+import { upgradeBinary } from "./binaryUpgrade";
 
 export type InstallMethod = "npm" | "homebrew" | "binary";
+type PackageManagerInstall = Exclude<InstallMethod, "binary">;
 
 export interface UpgradeResult {
   success: boolean;
@@ -92,7 +94,7 @@ export function detectInstallMethod(): InstallMethod {
   return "binary";
 }
 
-function getUpgradeCommand(method: InstallMethod): {
+function getUpgradeCommand(method: PackageManagerInstall): {
   cmd: string;
   args: string[];
 } {
@@ -101,15 +103,10 @@ function getUpgradeCommand(method: InstallMethod): {
       return { cmd: "npm", args: ["install", "-g", "@pensar/apex@latest"] };
     case "homebrew":
       return { cmd: "brew", args: ["upgrade", "pensarai/tap/apex"] };
-    case "binary":
-      return {
-        cmd: "bash",
-        args: ["-c", "curl -fsSL https://pensarai.com/install.sh | bash"],
-      };
   }
 }
 
-export function getUpgradeCommandString(method: InstallMethod): string {
+export function getUpgradeCommandString(method: PackageManagerInstall): string {
   const { cmd, args } = getUpgradeCommand(method);
   return `${cmd} ${args.join(" ")}`;
 }
@@ -142,7 +139,7 @@ export async function checkForUpdate(): Promise<CheckUpdateResult> {
 }
 
 function runUpgrade(
-  method: InstallMethod,
+  method: PackageManagerInstall,
   options?: { interactive?: boolean },
 ): UpgradeResult {
   const currentVersion = getCurrentVersion();
@@ -204,6 +201,9 @@ export async function upgrade(options?: {
   }
 
   const method = detectInstallMethod();
+  if (method === "binary") {
+    return runBinaryUpgrade(currentVersion, latestVersion, options);
+  }
   const result = runUpgrade(method, options);
 
   if (result.success) {
@@ -218,5 +218,32 @@ export async function upgrade(options?: {
     ...result,
     toVersion: latestVersion,
     message: `${result.message}\n\nYou can upgrade manually by running:\n  ${getUpgradeCommandString(method)}`,
+  };
+}
+
+async function runBinaryUpgrade(
+  currentVersion: string,
+  latestVersion: string,
+  options?: { interactive?: boolean },
+): Promise<UpgradeResult> {
+  try {
+    await upgradeBinary({
+      version: latestVersion,
+      targetPath: process.execPath,
+      log: options?.interactive ? (msg) => console.log(msg) : undefined,
+    });
+  } catch (err) {
+    return {
+      success: false,
+      message: `Upgrade failed: ${err instanceof Error ? err.message : String(err)}\n\nYou can download v${latestVersion} from:\n  https://github.com/pensarai/apex/releases/tag/v${latestVersion}`,
+      fromVersion: currentVersion,
+      toVersion: latestVersion,
+    };
+  }
+  return {
+    success: true,
+    message: `Upgraded from v${currentVersion} to v${latestVersion}. Please restart pensar.`,
+    fromVersion: currentVersion,
+    toVersion: latestVersion,
   };
 }

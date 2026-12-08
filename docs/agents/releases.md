@@ -6,7 +6,7 @@
 
 Customers run Apex with access to their targets and credentials, so each release says what built it and lets anyone check a download. `release.yml` (pushes to `release`) and `prerelease.yml` (pushes to `canary`) do this for every release.
 
-- **Every release ships `checksums.txt`**: one `<sha256 hex>  <asset name>` line (`sha256sum` format) for every other asset of the release. The install scripts on pensar.dev check the binary they download against it, so its name and format do not change, and an asset added to a release gets a line in it.
+- **Every release ships `checksums.txt`**: one `<sha256 hex>  <asset name>` line (`sha256sum` format) for every other asset of the release. The install scripts on pensar.dev check the binary they download against it, and so does `pensar upgrade` on a binary install (`src/core/installation/binaryUpgrade.ts`, which also expects the asset names in `release.yml`), so its name and format do not change, and an asset added to a release gets a line in it.
 - **Every asset and `checksums.txt` carry a build provenance attestation** from `actions/attest-build-provenance`. Only the job that attests gets `id-token: write` and `attestations: write`.
 - **Verify a download** with `gh attestation verify <file> --repo pensarai/apex`, or download `checksums.txt` from the same release and run `sha256sum -c checksums.txt --ignore-missing` (`shasum -a 256 -c` on macOS).
 - **npm publishes only from these two workflows, with `--provenance`**: `latest` from `release.yml`, `canary` from `prerelease.yml`. Never publish `@pensar/apex` from a laptop or another workflow; a version without provenance did not come from here.

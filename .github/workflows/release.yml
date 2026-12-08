@@ -119,9 +119,10 @@ jobs:
           path: artifacts
           merge-multiple: true
 
-      # pensarai-dot-com's install scripts download checksums.txt and check the
-      # binary against it, so keep its name, the sha256sum format
-      # ("<hex>  <asset name>") and a line for every release asset.
+      # pensarai-dot-com's install scripts and `pensar upgrade` download
+      # checksums.txt and check the binary against it, so keep its name, the
+      # sha256sum format ("<hex>  <asset name>") and a line for every release
+      # asset.
       - name: Write checksums.txt
         working-directory: artifacts
         run: |
