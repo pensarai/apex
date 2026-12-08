@@ -1,3 +1,5 @@
+import type { ToolName } from "../../../tools";
+
 /**
  * Tool rosters shared by the generalized attack-surface agent and its
  * `recon-worker` sub-agents. Both get the same primitive toolset — browser,
@@ -8,7 +10,7 @@
  */
 
 /** Primitive toolset shared by the orchestrator and every recon worker. */
-export const RECON_WORKER_TOOLS: string[] = [
+export const RECON_WORKER_TOOLS: ToolName[] = [
   // Browser automation for SPAs, JS-heavy apps, and auth flows.
   "browser_navigate",
   "browser_snapshot",
@@ -51,7 +53,7 @@ export const RECON_WORKER_TOOLS: string[] = [
  * The orchestrator's roster: the shared primitives plus the ability to spawn
  * scoped recon workers and to finalize the run with an attack-surface report.
  */
-export const GENERALIZED_ATTACK_SURFACE_TOOLS: string[] = [
+export const GENERALIZED_ATTACK_SURFACE_TOOLS: ToolName[] = [
   ...RECON_WORKER_TOOLS,
   "review_topology",
   "retire_record",

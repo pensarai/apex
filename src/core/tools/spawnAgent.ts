@@ -1,6 +1,7 @@
 import { tool } from "ai";
 import { z } from "zod";
 import { getModelSettings } from "../ai";
+import { FindingsRegistry } from "../findings/registry";
 import {
   AgentSpawnError,
   isChildDeadlineResult,
@@ -9,6 +10,7 @@ import {
 import { inheritRuntime } from "../harness/inheritRuntime";
 import type { AnyAgentConfig } from "../registry/agentConfig";
 import { assertUrlInScope, ScopeViolationError } from "./scopeGuard";
+import { workerInheritsGrpc } from "./spawnPentestAgent";
 import type { ToolContext } from "./types";
 
 function describeAgent(config: AnyAgentConfig): string {
@@ -60,10 +62,10 @@ ${agents.map(describeAgent).join("\n")}`,
           error: `Agent "${agent}" is not one this agent may spawn.`,
         };
       }
+      let target: string | undefined;
       try {
-        const resolved = resolveAgentSpawn(config, { task, input });
-        if (resolved.target !== undefined)
-          assertUrlInScope(resolved.target, ctx);
+        target = resolveAgentSpawn(config, { task, input }).target;
+        if (target !== undefined) assertUrlInScope(target, ctx);
       } catch (error) {
         if (
           error instanceof AgentSpawnError ||
@@ -73,6 +75,20 @@ ${agents.map(describeAgent).join("\n")}`,
         }
         throw error;
       }
+
+      // Same sharing as spawn_pentest_agent: one findings registry for the
+      // run, the parent's browser in local mode, gRPC only for the same method.
+      const findingsRegistry =
+        ctx.findingsRegistry ??
+        (config.tools.includes("document_vulnerability")
+          ? FindingsRegistry.fromDirectory(ctx.session.findingsPath, {
+              reasoning: ctx.reasoning,
+              model: ctx.model,
+              authConfig: ctx.authConfig,
+              abortSignal: ctx.abortSignal,
+              sessionId: ctx.session.id,
+            })
+          : undefined);
 
       let subagentId = "";
       let output = "";
@@ -93,6 +109,14 @@ ${agents.map(describeAgent).join("\n")}`,
             display: ctx.display,
             onStepFinish: ctx.onStepFinish,
             onCacheMetrics: ctx.onCacheMetrics,
+            findingsRegistry,
+            browserSession: ctx.sandbox ? undefined : ctx.browserSession,
+            grpc:
+              target !== undefined &&
+              workerInheritsGrpc(target, ctx.grpc, ctx.target)
+                ? ctx.grpc
+                : undefined,
+            systemScope: ctx.systemScope,
           },
           parentBus: ctx.eventBus,
           subagentName: agent,

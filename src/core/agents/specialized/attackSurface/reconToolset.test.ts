@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { nativeAgentDefinition } from "../../../harness/agentSpawn";
 import { inProcessSubagentSpawner } from "../../../harness/subagentSpawner";
 import type { SessionInfo } from "../../../session";
 import { listToolRegistryNames } from "../../../tools";
 import type { ToolContext } from "../../../tools/types";
-import { reconWorkerDefinition } from "../reconWorker/agent";
-import { generalizedAttackSurfaceDefinition } from "./generalizedAgent";
+import { generalizedAttackSurfaceConfig } from "../../generalized-attack-surface/config";
+import { reconWorkerConfig } from "../../recon-worker/config";
 import { buildGeneralizedAttackSurfacePrompt } from "./generalizedPrompts";
 import {
   GENERALIZED_ATTACK_SURFACE_TOOLS,
@@ -56,24 +57,36 @@ describe("recon toolsets", () => {
   });
 });
 
+// The roster a config's definition builds for this input, as a run would.
+function rosterOf(
+  config: Parameters<typeof nativeAgentDefinition>[0],
+  input: Record<string, unknown>,
+) {
+  const opts = { session: { rootPath: "/tmp", targets: [] } } as never;
+  const definition = nativeAgentDefinition(config, input, "");
+  return {
+    definition,
+    tools: definition.activeTools(
+      opts,
+      definition.createState?.(opts) as never,
+    ),
+  };
+}
+
 describe("generalized attack-surface agent definition", () => {
   it("is an origin-driven orchestrator with the shared toolset", () => {
-    expect(generalizedAttackSurfaceDefinition.name).toBe(
-      "generalized-attack-surface",
-    );
-    expect(generalizedAttackSurfaceDefinition.role).toBe("orchestrator");
-    const tools = generalizedAttackSurfaceDefinition.activeTools(
-      {} as never,
-      {} as never,
-    );
+    const { definition, tools } = rosterOf(generalizedAttackSurfaceConfig, {
+      target: "https://app.example",
+    });
+    expect(definition.name).toBe("generalized-attack-surface");
     expect(tools).toEqual(GENERALIZED_ATTACK_SURFACE_TOOLS);
   });
 
   it("drops excluded tools (host without durable clone/fan-out)", () => {
-    const tools = generalizedAttackSurfaceDefinition.activeTools(
-      { excludeTools: ["spawn_recon_agent", "clone_repository"] } as never,
-      {} as never,
-    );
+    const { tools } = rosterOf(generalizedAttackSurfaceConfig, {
+      target: "https://app.example",
+      excludeTools: ["spawn_recon_agent", "clone_repository"],
+    });
     expect(tools).not.toContain("spawn_recon_agent");
     expect(tools).not.toContain("clone_repository");
     expect(tools).toContain("document_component");
@@ -104,22 +117,17 @@ describe("generalized attack-surface agent definition", () => {
 
 describe("recon worker definition", () => {
   it("is a worker that cannot spawn or finalize", () => {
-    const def = reconWorkerDefinition();
-    expect(def.role).toBe("worker");
-    const tools = def.activeTools({ goal: "g" } as never, undefined as never);
+    const { definition, tools } = rosterOf(reconWorkerConfig, { goal: "g" });
+    expect(definition.role).toBe("worker");
     expect(tools).toEqual(RECON_WORKER_TOOLS);
     expect(tools).not.toContain("spawn_recon_agent");
   });
 
   it("honors excludeTools", () => {
-    const def = reconWorkerDefinition();
-    const tools = def.activeTools(
-      {
-        goal: "g",
-        excludeTools: ["browser_navigate", "computer_use"],
-      } as never,
-      undefined as never,
-    );
+    const { tools } = rosterOf(reconWorkerConfig, {
+      goal: "g",
+      excludeTools: ["browser_navigate", "computer_use"],
+    });
     expect(tools).not.toContain("browser_navigate");
     expect(tools).not.toContain("computer_use");
     expect(tools).toContain("grep");

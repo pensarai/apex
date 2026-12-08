@@ -38,12 +38,19 @@ export interface VulnerabilityDetails {
 }
 
 /**
- * Input for the PatchingAgent constructor.
+ * What a patching run is about: the repository and the vulnerability.
  */
-export interface PatchingAgentInput extends SpecializedAgentInput {
+export interface PatchingInput {
   /** Root path of the cloned repository */
   cwd: string;
 
   /** Vulnerability details to patch */
   vulnerability: VulnerabilityDetails;
 }
+
+/**
+ * Input for the PatchingAgent constructor.
+ */
+export interface PatchingAgentInput
+  extends SpecializedAgentInput,
+    PatchingInput {}

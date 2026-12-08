@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
+import type { WhiteboxAttackSurfaceResult } from "../specialized/whiteboxAttackSurface/types";
 import {
   finalizeWhiteboxResult,
   WHITEBOX_FALLBACK_RESULT,
   WhiteboxSubmitValidationError,
-} from "./agent";
-import type { WhiteboxAttackSurfaceResult } from "./types";
+} from "./task";
 
 describe("finalizeWhiteboxResult", () => {
   const captured: WhiteboxAttackSurfaceResult = {

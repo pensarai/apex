@@ -10,11 +10,7 @@ vi.mock("../../../harness/offensiveSecurityAgent", () => ({
   },
 }));
 
-import {
-  AuthenticationAgent,
-  type AuthenticationAgentInput,
-  authenticationAgentDefinition,
-} from "./agent";
+import { AuthenticationAgent, type AuthenticationAgentInput } from "./agent";
 
 function makeOpts(
   overrides: Partial<AuthenticationAgentInput> = {},
@@ -28,15 +24,17 @@ function makeOpts(
   };
 }
 
-describe("authenticationAgentDefinition — golden prompt/toolset", () => {
-  it("keeps the fixed auth toolset and target for a given input", () => {
-    const opts = makeOpts();
-    const activeTools = authenticationAgentDefinition.activeTools(
-      opts,
-      undefined,
-    );
+function build(opts: AuthenticationAgentInput): Record<string, unknown> {
+  constructorCalls.length = 0;
+  new AuthenticationAgent(opts);
+  return constructorCalls[0]!;
+}
 
-    expect(activeTools).toEqual([
+describe("AuthenticationAgent — golden prompt/toolset", () => {
+  it("keeps the fixed auth toolset and target for a given input", () => {
+    const built = build(makeOpts());
+
+    expect(built.activeTools).toEqual([
       "execute_command",
       "complete_authentication",
       "browser_navigate",
@@ -57,24 +55,48 @@ describe("authenticationAgentDefinition — golden prompt/toolset", () => {
       "web_search",
       "get_page",
     ]);
-    expect(authenticationAgentDefinition.target?.(opts, undefined)).toBe(
-      "https://app.example.com",
-    );
+    expect(built.target).toBe("https://app.example.com");
   });
 
   it("includes auth hints and application context in the prompt, unchanged for the same input", () => {
-    const opts = makeOpts({
-      authHints: { authScheme: "form", csrfRequired: true },
-      context: "Application: Billing",
-    });
-
-    const prompt = authenticationAgentDefinition.prompt(opts, undefined);
+    const prompt = build(
+      makeOpts({
+        authHints: { authScheme: "form", csrfRequired: true },
+        context: "Application: Billing",
+      }),
+    ).prompt as string;
 
     expect(prompt).toContain("TARGET: https://app.example.com");
     expect(prompt).toContain("APPLICATION CONTEXT");
     expect(prompt).toContain("Application: Billing");
     expect(prompt).toContain("Auth scheme: form");
     expect(prompt).toContain("CSRF protection detected");
+  });
+
+  it("names the environment variables in the prompt, never their values", () => {
+    const prompt = build(
+      makeOpts({ environmentVariables: { API_TOKEN: "s3cret" } }),
+    ).prompt as string;
+
+    expect(prompt).toContain("ENVIRONMENT VARIABLES:");
+    expect(prompt).toContain("- API_TOKEN");
+    expect(prompt).not.toContain("s3cret");
+    expect(build(makeOpts()).prompt).not.toContain("ENVIRONMENT VARIABLES:");
+  });
+
+  it("has no step cap and stops once complete_authentication is called", () => {
+    const stops = build(makeOpts()).stopWhen as Array<
+      (event: { steps: unknown[] }) => boolean
+    >;
+    const step = (toolName: string) => ({ toolCalls: [{ toolName }] });
+
+    expect(stops).toHaveLength(1);
+    expect(stops[0]!({ steps: [step("complete_authentication")] })).toBe(true);
+    expect(
+      stops[0]!({
+        steps: Array.from({ length: 500 }, () => step("web_search")),
+      }),
+    ).toBe(false);
   });
 });
 

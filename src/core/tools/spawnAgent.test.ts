@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { AgentEventBus } from "../eventBus";
+import type { FindingsRegistry } from "../findings/registry";
 import type { SpawnOptions } from "../harness/subagentSpawner";
 import { childDeadlineResult } from "../harness/subagentSpawner";
 import type { AnyAgentConfig } from "../registry/agentConfig";
-import { listToolRegistryNames } from "./index";
+import { listToolRegistryNames, type PlaywrightMcpSession } from "./index";
 import { spawnAgent } from "./spawnAgent";
 import type { ToolContext } from "./types";
 
@@ -28,7 +29,10 @@ const reviewer: AnyAgentConfig = {
   limits: { steps: 5 },
 };
 
-function fixture(spawnResult: unknown = { verdict: "done" }) {
+function fixture(
+  spawnResult: unknown = { verdict: "done" },
+  extra: Partial<ToolContext> = {},
+) {
   const spawn = vi.fn(async (opts: SpawnOptions<unknown>) => {
     opts.onSpawned?.("ses_child");
     const bus = new AgentEventBus();
@@ -52,6 +56,7 @@ function fixture(spawnResult: unknown = { verdict: "done" }) {
     },
     spawnableAgents: [worker, reviewer],
     subagentSpawner: { spawn },
+    ...extra,
   } as unknown as ToolContext;
   const tool = spawnAgent(ctx);
   const execute = tool.execute;
@@ -189,5 +194,43 @@ describe("spawn_agent", () => {
     expect((result as { message: string }).message).toContain(
       "stopped at its time budget of 30 minutes",
     );
+  });
+
+  it("passes the run's findings registry, browser, gRPC context and system scope to the child", async () => {
+    const findingsRegistry = { size: 0 } as unknown as FindingsRegistry;
+    const browserSession = { id: "browser" } as unknown as PlaywrightMcpSession;
+    const grpc = { serviceFqn: "shop.Orders", method: "Get" } as never;
+    const systemScope = { memberHosts: [] } as never;
+    const shared = {
+      findingsRegistry,
+      browserSession,
+      grpc,
+      systemScope,
+      target: "https://app.example.test/shop.Orders/Get",
+    };
+    const runtimeOf = async (
+      extra: Partial<ToolContext>,
+      target: string,
+    ): Promise<SpawnOptions<unknown>["runtime"]> => {
+      const { run, spawn } = fixture(undefined, extra);
+      await run({ agent: "worker", task: "Test", input: { target } });
+      const call = spawn.mock.calls[0]?.[0];
+      if (!call) throw new Error("spawn_agent did not spawn");
+      return call.runtime;
+    };
+
+    expect(
+      await runtimeOf(shared, "https://app.example.test/shop.Orders/Get"),
+    ).toMatchObject({ findingsRegistry, browserSession, grpc, systemScope });
+
+    const sibling = await runtimeOf(shared, "https://app.example.test/health");
+    expect(sibling.grpc).toBeUndefined();
+    expect(sibling.findingsRegistry).toBe(findingsRegistry);
+
+    const sandboxed = await runtimeOf(
+      { ...shared, sandbox: {} as never },
+      "https://app.example.test/shop.Orders/Get",
+    );
+    expect(sandboxed.browserSession).toBeUndefined();
   });
 });

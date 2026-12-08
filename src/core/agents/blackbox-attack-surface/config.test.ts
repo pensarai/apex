@@ -3,13 +3,12 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { CredentialManager } from "../../../credentials";
-import type { SessionInfo } from "../../../session";
-import {
-  type AttackSurfaceAgentInput,
-  blackboxAttackSurfaceDefinition,
-  buildBlackboxPrompt,
-} from "./blackboxAgent";
+import { CredentialManager } from "../../credentials";
+import { nativeAgentDefinition } from "../../harness/agentSpawn";
+import type { SessionInfo } from "../../session";
+import type { AttackSurfaceAgentInput } from "../specialized/attackSurface/blackboxAgent";
+import { blackboxAttackSurfaceConfig } from "./config";
+import { buildBlackboxPrompt } from "./task";
 
 describe("buildBlackboxPrompt", () => {
   it("guides SMS MFA without exposing the shared number", () => {
@@ -58,8 +57,11 @@ function stepHandler(onStepFinish?: AttackSurfaceAgentInput["onStepFinish"]) {
     session: { rootPath, config: {} } as SessionInfo,
     onStepFinish,
   } as AttackSurfaceAgentInput;
-  const { createState, onStepFinish: createHandler } =
-    blackboxAttackSurfaceDefinition;
+  const { createState, onStepFinish: createHandler } = nativeAgentDefinition(
+    blackboxAttackSurfaceConfig,
+    opts,
+    "",
+  );
   assert(createState && createHandler);
   const finish = createHandler(opts, createState(opts));
   assert(finish, "blackbox step-finish handler must be defined");
@@ -126,5 +128,54 @@ describe("blackbox specialized step callback", () => {
     const { finish, logPath } = stepHandler();
     await finish(stepEvent);
     expect(JSON.parse(readFileSync(logPath, "utf8"))).toEqual([]);
+  });
+});
+
+describe("blackbox attack surface config", () => {
+  function definition() {
+    const rootPath = mkdtempSync(join(tmpdir(), "blackbox-config-"));
+    stepRoots.push(rootPath);
+    const opts = {
+      cwd: "/work/repo",
+      model: "test-model",
+      session: { rootPath, config: {} } as SessionInfo,
+    } as AttackSurfaceAgentInput;
+    const def = nativeAgentDefinition(blackboxAttackSurfaceConfig, opts, "");
+    return { def, opts, rootPath, state: def.createState?.(opts) };
+  }
+
+  it("targets the cwd when no target is given", () => {
+    const { def, opts, state } = definition();
+    assert(def.target && state);
+    expect(def.target(opts, state)).toBe("/work/repo");
+    expect(def.prompt(opts, state)).toContain("TARGET: /work/repo");
+  });
+
+  it("stops on the report tool or after 10,000 steps", async () => {
+    const { def, opts, state } = definition();
+    assert(def.stopWhen && state);
+    const stops = [def.stopWhen(opts, state)].flat();
+    const stopped = async (steps: unknown[]) =>
+      (await Promise.all(stops.map((stop) => stop?.({ steps } as never)))).some(
+        Boolean,
+      );
+    const step = (toolName: string) => ({ toolCalls: [{ toolName }] });
+    expect(await stopped([step("execute_command")])).toBe(false);
+    expect(await stopped([step("create_attack_surface_report")])).toBe(true);
+    expect(await stopped(Array(10_000).fill(step("execute_command")))).toBe(
+      true,
+    );
+  });
+
+  it("reads the written report back as the result", async () => {
+    const { def, opts, rootPath, state } = definition();
+    assert(def.resolveResult && state);
+    const result = await def.resolveResult(opts, state, {} as never);
+    expect(result).toEqual({
+      results: null,
+      targets: [],
+      resultsPath: join(rootPath, "attack-surface-results.json"),
+      assetsPath: join(rootPath, "assets"),
+    });
   });
 });

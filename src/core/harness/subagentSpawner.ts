@@ -87,11 +87,18 @@ export {
   type ChildDeadlineResult,
   childDeadlineResult,
   isChildDeadlineResult,
+  type NativeDefinitionOptions,
+  nativeAgentDefinition,
   type ResolvedAgentSpawn,
   resolveAgentSpawn,
   resolveNamedAgent,
   WRAP_UP_INSTRUCTION,
 } from "./agentSpawn";
+export {
+  type DocumentedFindings,
+  documentedFindingId,
+  trackDocumentedFindings,
+} from "./findingAttribution";
 
 /**
  * A child spawned by name from an agent registry. The spawner validates
@@ -219,6 +226,12 @@ export interface SpawnRuntime {
   streamIdFactory?: StreamIdFactory;
   /** The parent's connector tools; each spawn narrows them with {@link SpawnOptions.connectorTools}. */
   connectorTools?: ConnectorToolProvider;
+  /** Passed to a child spawned by name; typed specs carry their own. */
+  findingsRegistry?: FindingsRegistry;
+  /** The parent's browser, shared with a child spawned by name; the child does not own it. */
+  browserSession?: PlaywrightMcpSession;
+  grpc?: GrpcPentestContext;
+  systemScope?: SystemPentestScope;
   /**
    * Step-usage + cache-metric callbacks forwarded to spawned workers. The inline
    * spawner path uses these for usage accounting; the durable runtime attributes
@@ -708,6 +721,10 @@ async function runNativeChild(
       display: ctx.display,
       onStepFinish: ctx.onStepFinish,
       onCacheMetrics: ctx.onCacheMetrics,
+      findingsRegistry: ctx.findingsRegistry,
+      browserSession: ctx.browserSession,
+      grpc: ctx.grpc,
+      systemScope: ctx.systemScope,
       spawnableAgents: (config.agents ?? []).map((name) => agents.get(name)),
     },
   );

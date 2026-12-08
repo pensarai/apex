@@ -13,11 +13,25 @@ vi.mock("../../harness/offensiveSecurityAgent", () => ({
   },
 }));
 
+import { nativeClassDefinition } from "../../harness/agentSpawn";
+import {
+  type BenchmarkComparisonConfigInput,
+  benchmarkComparisonConfig,
+} from "../benchmark-comparison/config";
 import {
   BenchmarkComparisonAgent,
   type BenchmarkComparisonAgentInput,
-  benchmarkComparisonDefinition,
+  type BenchmarkComparisonResult,
 } from "./benchmarkComparisonAgent";
+
+function built(opts: BenchmarkComparisonAgentInput) {
+  const definition = nativeClassDefinition<
+    BenchmarkComparisonAgentInput,
+    BenchmarkComparisonConfigInput,
+    BenchmarkComparisonResult
+  >(benchmarkComparisonConfig, opts);
+  return { definition, state: definition.createState?.(opts) };
+}
 
 let repoPath: string;
 let sessionRootPath: string;
@@ -46,21 +60,56 @@ function makeOpts(): BenchmarkComparisonAgentInput {
   };
 }
 
-describe("benchmarkComparisonDefinition — golden prompt/toolset", () => {
+describe("benchmark comparison config — golden prompt/toolset", () => {
   it("exposes only the single comparison-results tool", () => {
     const opts = makeOpts();
-    expect(benchmarkComparisonDefinition.activeTools(opts, undefined)).toEqual([
+    const { definition, state } = built(opts);
+    expect(definition.activeTools(opts, state)).toEqual([
       "provide_comparison_results",
     ]);
+    expect(definition.responseSchema?.(opts, state)).toBeUndefined();
+    expect(definition.extraTools?.(opts, state)).toBeUndefined();
   });
 
   it("includes the expected findings loaded from repoPath in the prompt", () => {
     const opts = makeOpts();
-    const prompt = benchmarkComparisonDefinition.prompt(opts, undefined);
+    const { definition, state } = built(opts);
+    const prompt = definition.prompt(opts, state);
 
     expect(prompt).toContain("SQL Injection");
     expect(prompt).toContain("Expected Findings");
     expect(prompt).toContain("Actual Findings");
+  });
+
+  it("stops on the comparison tool call or at 10000 steps", () => {
+    const opts = makeOpts();
+    const { definition, state } = built(opts);
+    const stops = [definition.stopWhen?.(opts, state)].flat();
+    const stopped = (steps: unknown[]) =>
+      stops.some((stop) => stop?.({ steps: steps as never }));
+    const idle = { toolCalls: [] };
+    const compared = {
+      toolCalls: [{ toolName: "provide_comparison_results" }],
+    };
+    expect(stopped([idle, idle])).toBe(false);
+    expect(stopped([idle, compared])).toBe(true);
+    expect(stopped(Array.from({ length: 10000 }, () => idle))).toBe(true);
+  });
+
+  it("reads the comparison results the tool wrote into the session", async () => {
+    const opts = makeOpts();
+    const { definition, state } = built(opts);
+    const resolve = () =>
+      definition.resolveResult?.(opts, state, {} as never, undefined);
+    expect(await resolve()).toEqual({
+      comparison: null,
+      resultsPath: join(sessionRootPath, "comparison-results.json"),
+    });
+    writeFileSync(
+      join(sessionRootPath, "comparison-results.json"),
+      JSON.stringify({ score: 1 }),
+    );
+    expect(await resolve()).toMatchObject({ comparison: { score: 1 } });
   });
 });
 

@@ -1,37 +1,7 @@
 import { AgentRuntime } from "../../../harness/agentRuntime";
-import { defineAgent } from "../../../harness/defineAgent";
-import {
-  buildEnvironmentPrompt,
-  buildEnvironmentSystemPrompt,
-} from "./prompts";
-import {
-  type EnvironmentAgentInput,
-  type EnvironmentResult,
-  EnvironmentResultSchema,
-} from "./types";
-
-export const environmentAgentDefinition = defineAgent<
-  EnvironmentAgentInput,
-  EnvironmentResult
->({
-  name: "environment-agent",
-  role: "worker",
-  system: () => buildEnvironmentSystemPrompt(),
-  activeTools: () => [
-    "read_file",
-    "list_files",
-    "grep",
-    "create_file",
-    "update_file",
-    "execute_command",
-    "response",
-    // Web search tools — look up tool installation, environment configuration docs
-    "web_search",
-    "get_page",
-  ],
-  responseSchema: () => EnvironmentResultSchema,
-  prompt: (opts) => buildEnvironmentPrompt(opts.cwd, opts.config),
-});
+import { nativeClassDefinition } from "../../../harness/agentSpawn";
+import { environmentAgentConfig } from "../../environment-agent/config";
+import type { EnvironmentAgentInput, EnvironmentResult } from "./types";
 
 /**
  * A dev-environment setup agent that starts and validates development
@@ -67,9 +37,10 @@ export const environmentAgentDefinition = defineAgent<
  */
 export class EnvironmentAgent extends AgentRuntime<
   EnvironmentAgentInput,
-  EnvironmentResult
+  EnvironmentResult,
+  unknown
 > {
   constructor(opts: EnvironmentAgentInput) {
-    super(environmentAgentDefinition, opts);
+    super(nativeClassDefinition(environmentAgentConfig, opts), opts);
   }
 }
