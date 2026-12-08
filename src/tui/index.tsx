@@ -793,10 +793,12 @@ export async function startTui(options: TuiOptions = {}) {
     if (model) resumeArgv.push("--model", model.id);
   }
   if (obfuscateEnabled) resumeArgv.push("--obfuscate");
-  if (options.mcp?.disabled) resumeArgv.push("--no-mcp");
-  if (options.mcp?.configPath) {
-    resumeArgv.push("--mcp-config", resolve(options.mcp.configPath));
-  }
+  const mcpLaunchArgs = options.mcp?.disabled
+    ? ["--no-mcp"]
+    : options.mcp?.configPath
+      ? ["--mcp-config", resolve(options.mcp.configPath)]
+      : [];
+  resumeArgv.push(...mcpLaunchArgs);
   herdr.report({
     state: options.sessionId ? "working" : "idle",
     session: { id: options.sessionId, resumeArgv },
@@ -814,7 +816,9 @@ export async function startTui(options: TuiOptions = {}) {
           <ToastProvider>
             <ErrorBoundary>
               <HerdrProvider reporter={herdr}>
-                <ConnectorToolsProvider provider={mcp?.provider}>
+                <ConnectorToolsProvider
+                  value={{ provider: mcp?.provider, launchArgs: mcpLaunchArgs }}
+                >
                   <App
                     appConfig={appConfig}
                     onExit={cleanup}

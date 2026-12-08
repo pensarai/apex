@@ -80,6 +80,7 @@ export function createLocalMcpProvider(
   let closed = false;
   const opened = new Set<Connection>();
   const connections = new Map<string, Connection>();
+  const reconnecting = new Map<string, Promise<Connection>>();
   let specs: Promise<ConnectorToolSpec[]> | undefined;
 
   // Once per connection: a shutdown during a failed start's cleanup waits on
@@ -142,13 +143,14 @@ export function createLocalMcpProvider(
   const invoke = async (
     call: ConnectorToolCall,
   ): Promise<ConnectorToolResult> => {
-    const conn = connections.get(call.connectionId);
+    let conn = connections.get(call.connectionId);
     if (!conn || !Object.hasOwn(conn.server.tools, call.tool)) {
       throw new Error(`MCP tool ${call.tool} is not available to this run`);
     }
-    if (closed || !conn.alive) {
+    if (closed) {
       throw new Error(`MCP server ${conn.server.name} is no longer connected`);
     }
+    if (!conn.alive) conn = await reconnect(conn);
     let result: CallResult;
     try {
       result = await conn.client.callTool(
@@ -168,6 +170,39 @@ export function createLocalMcpProvider(
       };
     }
     return toConnectorResult(result);
+  };
+
+  /** One fresh connection for a server that went away; shared by concurrent calls. */
+  const reconnect = (dead: Connection): Promise<Connection> => {
+    const { server } = dead;
+    let pending = reconnecting.get(server.name);
+    if (!pending) {
+      pending = (async () => {
+        await release(dead);
+        const fresh = openConnection(server);
+        opened.add(fresh);
+        try {
+          await withTimeout(
+            fresh.client.connect(fresh.transport),
+            connectTimeoutMs,
+            `did not reconnect within ${connectTimeoutMs} ms`,
+          );
+        } catch (error) {
+          await release(fresh);
+          throw new Error(
+            `MCP server ${server.name} disconnected and could not reconnect: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+        if (closed) {
+          await release(fresh);
+          throw new Error(`MCP server ${server.name} is no longer connected`);
+        }
+        connections.set(server.name, fresh);
+        return fresh;
+      })().finally(() => reconnecting.delete(server.name));
+      reconnecting.set(server.name, pending);
+    }
+    return pending;
   };
 
   // Exit handlers can't await, so a process exiting before `close` still

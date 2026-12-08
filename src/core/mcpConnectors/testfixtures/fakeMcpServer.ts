@@ -41,6 +41,8 @@ const TOOLS = [
     description: "Has a user note",
     inputSchema: objectSchema,
   },
+  { name: "pid", description: "Its process id", inputSchema: objectSchema },
+  { name: "quit", description: "Exits the server", inputSchema: objectSchema },
   { name: "not_allowlisted", description: "Hidden", inputSchema: objectSchema },
 ];
 
@@ -117,6 +119,11 @@ export function createFakeMcpServer({ paged = false } = {}): Server {
             : [forModel, userNote],
         };
       }
+      case "pid":
+        return { content: [{ type: "text", text: String(process.pid) }] };
+      case "quit":
+        setTimeout(() => process.exit(0), 10);
+        return { content: [{ type: "text", text: "bye" }] };
       default:
         throw new Error(`unknown tool ${request.params.name}`);
     }

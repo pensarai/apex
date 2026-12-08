@@ -1,25 +1,32 @@
 import { createContext, type ReactNode, useContext } from "react";
 import type { ConnectorToolProvider } from "../../core/connectors";
 
-const ConnectorToolsContext = createContext<ConnectorToolProvider | undefined>(
-  undefined,
-);
+interface ConnectorTools {
+  provider: ConnectorToolProvider | undefined;
+  /** The MCP flags the TUI was started with, so a Herdr resume reads the same config. */
+  launchArgs: readonly string[];
+}
+
+const ConnectorToolsContext = createContext<ConnectorTools>({
+  provider: undefined,
+  launchArgs: [],
+});
 
 /** The TUI's connector tools, such as local MCP servers; the process owns and closes them. */
 export function ConnectorToolsProvider({
-  provider,
+  value,
   children,
 }: {
-  provider: ConnectorToolProvider | undefined;
+  value: ConnectorTools;
   children: ReactNode;
 }) {
   return (
-    <ConnectorToolsContext.Provider value={provider}>
+    <ConnectorToolsContext.Provider value={value}>
       {children}
     </ConnectorToolsContext.Provider>
   );
 }
 
-export function useConnectorTools(): ConnectorToolProvider | undefined {
+export function useConnectorTools(): ConnectorTools {
   return useContext(ConnectorToolsContext);
 }

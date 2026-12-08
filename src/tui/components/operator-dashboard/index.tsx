@@ -192,7 +192,8 @@ export default function OperatorDashboard({
   );
   const route = useRoute();
   const config = useConfig();
-  const connectorTools = useConnectorTools();
+  const { provider: connectorTools, launchArgs: mcpLaunchArgs } =
+    useConnectorTools();
   const {
     model,
     setModel,
@@ -641,6 +642,7 @@ export default function OperatorDashboard({
         sessionId: herdrSessionId,
         modelId: model.id,
         obfuscateEnabled,
+        launchArgs: mcpLaunchArgs,
       }),
     );
   }, [
@@ -653,15 +655,16 @@ export default function OperatorDashboard({
     herdrSessionId,
     model.id,
     obfuscateEnabled,
+    mcpLaunchArgs,
   ]);
 
   // Leaving the dashboard returns the user to home: reset the resume argv
   // instead of releasing — the process still owns the pane.
   useEffect(() => {
     return () => {
-      herdr.report(buildHomeHerdrReport(obfuscateRef.current));
+      herdr.report(buildHomeHerdrReport(obfuscateRef.current, mcpLaunchArgs));
     };
-  }, [herdr]);
+  }, [herdr, mcpLaunchArgs]);
 
   // ---------------------------------------------------------------------------
   // Display event adapter — root display projections (partial text, tool-arg

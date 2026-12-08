@@ -571,6 +571,26 @@ describe("createLocalMcpProvider over stdio", () => {
     });
   });
 
+  it("reconnects a server that went away before the next call", async () => {
+    const p = provider(
+      config({ docs: stdioServer("ok", { pid: READ_ONLY, quit: READ_ONLY }) }),
+    );
+    await p.list();
+    const call = (tool: string) =>
+      p.invoke({ connectionId: "docs", tool, input: {}, toolCallId: "c1" });
+    const before = Number((await call("pid")).output);
+    await call("quit");
+    await vi.waitFor(() => expect(isRunning(before)).toBe(false), {
+      timeout: 10_000,
+    });
+    const [first, second] = await vi.waitFor(
+      async () => Promise.all([call("pid"), call("pid")]),
+      { timeout: 10_000 },
+    );
+    expect(Number(first.output)).not.toBe(before);
+    expect(second.output).toBe(first.output);
+  });
+
   it("closes a server still connecting, and refuses calls after close", async () => {
     const p = provider(
       config({ hung: stdioServer("hang", { echo: READ_ONLY }) }),
