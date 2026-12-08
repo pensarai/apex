@@ -9,7 +9,7 @@ import { simulateReadableStream, stepCountIs, type ToolSet, tool } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
-import { createAllTools } from "../agents/offSecAgent/tools";
+import { createAllTools } from "../tools";
 import type { StreamResponseOpts } from "./ai";
 
 const state = vi.hoisted(() => ({

@@ -65,6 +65,17 @@ import type { AIModel, UsageRecorder } from "../../ai";
 import type { SessionInfo } from "../../session";
 import { LocalBackends } from "../../tools/backends/local";
 import type { ToolBackends } from "../../tools/backends/types";
+import { delegateAuth } from "../../tools/delegateAuth";
+import { documentVulnerability } from "../../tools/documentFinding";
+import { PerCommandShell } from "../../tools/perCommandShell";
+import { runAttackSurface } from "../../tools/runAttackSurface";
+import { runPentestWorkflow } from "../../tools/runPentestWorkflow";
+import { spawnCodingAgent } from "../../tools/spawnCodingAgent";
+import { spawnPentestAgent } from "../../tools/spawnPentestAgent";
+import { spawnPentestSwarm } from "../../tools/spawnPentestSwarm";
+import { spawnReconAgent } from "../../tools/spawnReconAgent";
+import { generateThreatModelForEndpoint } from "../../tools/threatModelGenerator";
+import type { ToolContext } from "../../tools/types";
 import { runAppEndpointDocumentation } from "../specialized/whiteboxAttackSurface/endpointDocumentationAgent";
 import {
   type InheritedRuntime,
@@ -78,17 +89,6 @@ import {
   type SubagentSpec,
   type SubagentType,
 } from "./subagentSpawner";
-import { delegateAuth } from "./tools/delegateAuth";
-import { documentVulnerability } from "./tools/documentFinding";
-import { PerCommandShell } from "./tools/perCommandShell";
-import { runAttackSurface } from "./tools/runAttackSurface";
-import { runPentestWorkflow } from "./tools/runPentestWorkflow";
-import { spawnCodingAgent } from "./tools/spawnCodingAgent";
-import { spawnPentestAgent } from "./tools/spawnPentestAgent";
-import { spawnPentestSwarm } from "./tools/spawnPentestSwarm";
-import { spawnReconAgent } from "./tools/spawnReconAgent";
-import { generateThreatModelForEndpoint } from "./tools/threatModelGenerator";
-import type { ToolContext } from "./tools/types";
 import type { StreamIdFactory } from "./types";
 
 const INHERITED_KEYS = Object.keys(inheritRuntime({})) as InheritedRuntimeKey[];

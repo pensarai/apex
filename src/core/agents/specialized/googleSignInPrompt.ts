@@ -1,4 +1,4 @@
-import type { BrowserEngine } from "../offSecAgent/tools/playwrightMcp";
+import type { BrowserEngine } from "../../tools/playwrightMcp";
 
 export type { BrowserEngine };
 

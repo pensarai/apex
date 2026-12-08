@@ -2,9 +2,9 @@
 
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { agentLogsDir } from "../../agents/offSecAgent/tools/agentScratch";
-import type { UnifiedSandbox } from "../../agents/offSecAgent/tools/sandbox";
-import type { ToolContext } from "../../agents/offSecAgent/tools/types";
+import { agentLogsDir } from "../agentScratch";
+import type { UnifiedSandbox } from "../sandbox";
+import type { ToolContext } from "../types";
 
 /** Readability limits and the inline output spill threshold. */
 export const CAPS = {

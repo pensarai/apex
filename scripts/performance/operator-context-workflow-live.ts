@@ -26,11 +26,11 @@ const fixtureFiles = [
   "src/core/agents/offSecAgent/runtimeContext.ts",
   "src/core/agents/offSecAgent/streamDiagnostics.ts",
   "src/core/agents/offSecAgent/subagentSpawner.ts",
-  "src/core/agents/offSecAgent/tools/fileWorkspace.ts",
-  "src/core/agents/offSecAgent/tools/grepImpl.ts",
-  "src/core/agents/offSecAgent/tools/executeCommand.ts",
-  "src/core/agents/offSecAgent/tools/applyPatchImpl.ts",
-  "src/core/agents/offSecAgent/tools/browserToolFactories.ts",
+  "src/core/tools/fileWorkspace.ts",
+  "src/core/tools/grepImpl.ts",
+  "src/core/tools/executeCommand.ts",
+  "src/core/tools/applyPatchImpl.ts",
+  "src/core/tools/browserToolFactories.ts",
 ] as const;
 const searchTerms = ["context", "session", "tool", "stream", "error"];
 const requestedSteps = Number(process.argv[2] ?? 30);
@@ -152,8 +152,7 @@ function inspectNext(): string {
   let result: string;
   if (index % 10 === 0) {
     listOps++;
-    const directory =
-      index % 20 === 0 ? "src/core/ai" : "src/core/agents/offSecAgent/tools";
+    const directory = index % 20 === 0 ? "src/core/ai" : "src/core/tools";
     const names = readdirSync(join(snapshotPath, directory)).sort();
     result = `list_files ${directory}\n${names.join("\n")}`;
   } else if (index % 10 === 1) {

@@ -147,7 +147,7 @@ try {
   // createBrowserToolset takes the MCP (@playwright/mcp + Camoufox) path.
   const driver = `
 import { sessions } from "./src/core/session";
-import { createBrowserToolset } from "./src/core/agents/offSecAgent/tools/browserTools";
+import { createBrowserToolset } from "./src/core/tools/browserTools";
 
 const target = ${JSON.stringify(target)};
 const session = await sessions.create({ name: "mcp-camoufox-smoke", targets: [target] });

@@ -23,13 +23,13 @@
 import path from "node:path";
 import { Daytona, Image } from "@daytona/sdk";
 import { inProcessSubagentSpawner } from "../src/core/agents/offSecAgent/subagentSpawner";
-import type { UnifiedSandbox } from "../src/core/agents/offSecAgent/tools/sandbox";
+import { sessions } from "../src/core/session";
+import type { UnifiedSandbox } from "../src/core/tools/sandbox";
 import {
   ensureSandboxPlaywright,
   SandboxBrowserBackend,
-} from "../src/core/agents/offSecAgent/tools/sandboxPlaywright";
-import type { ToolContext } from "../src/core/agents/offSecAgent/tools/types";
-import { sessions } from "../src/core/session";
+} from "../src/core/tools/sandboxPlaywright";
+import type { ToolContext } from "../src/core/tools/types";
 
 function arg(flag: string): string | undefined {
   const i = process.argv.indexOf(flag);

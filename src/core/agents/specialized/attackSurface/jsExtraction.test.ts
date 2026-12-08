@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HttpResponse } from "../../../tools/backends/types";
-import type { ToolContext } from "../../offSecAgent/tools/types";
+import type { ToolContext } from "../../../tools/types";
 import {
   extractJavascriptEndpoints,
   extractJavascriptEndpointsFromHtml,

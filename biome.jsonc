@@ -110,17 +110,19 @@
               },
               {
                 "group": [
-                  "**/core/agents/offSecAgent/tools/*",
-                  "!**/core/agents/offSecAgent/tools/index"
+                  "**/core/tools/*",
+                  "!**/core/tools/index",
+                  "!**/core/tools/daytonaSandbox",
+                  "!**/core/tools/backends"
                 ],
-                "message": "Import from the offSecAgent/tools barrel (index), not its internals."
+                "message": "Import from the core/tools barrel (index), not its internals."
               },
               {
                 "group": [
-                  "**/core/agents/offSecAgent/tools/email/*",
-                  "!**/core/agents/offSecAgent/tools/email/index"
+                  "**/core/tools/email/*",
+                  "!**/core/tools/email/index"
                 ],
-                "message": "Import from the offSecAgent/tools/email barrel (index), not its internals."
+                "message": "Import from the core/tools/email barrel (index), not its internals."
               },
               {
                 "group": [
@@ -235,7 +237,11 @@
       // Agent tools must route target HTTP through `targetFetch` so the
       // resolver applies session/credential headers. Raw fetch silently
       // bypasses it. Factor exceptions into src/core/http/*.
-      "includes": ["**/src/core/agents/offSecAgent/tools/**"],
+      "includes": [
+        "**/src/core/tools/**",
+        "!**/src/core/tools/backends/**",
+        "!**/src/core/tools/daytonaSandbox.ts"
+      ],
       "linter": {
         "rules": {
           "style": {

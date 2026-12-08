@@ -10,7 +10,7 @@ import { parseArgs } from "node:util";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { generateText, stepCountIs, type Tool, type ToolSet, tool } from "ai";
 import { z } from "zod";
-import type { ToolContext } from "../src/core/agents/offSecAgent/tools/types";
+import type { ToolContext } from "../src/core/tools/types";
 
 const MAX_STEPS = 8;
 type ToolResultOutput = Awaited<ReturnType<NonNullable<Tool["toModelOutput"]>>>;
@@ -162,7 +162,7 @@ async function loadVariant(
   label: "baseline" | "candidate",
   checkout: string,
 ): Promise<LoadedVariant> {
-  const toolsDir = join(checkout, "src/core/agents/offSecAgent/tools");
+  const toolsDir = join(checkout, "src/core/tools");
   const [execMod, readMod, grepMod, shellMod] = await Promise.all([
     importFile(join(toolsDir, "executeCommand.ts")),
     importFile(join(toolsDir, "readFile.ts")),

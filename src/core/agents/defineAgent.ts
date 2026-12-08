@@ -5,7 +5,7 @@ import type {
   ToolSet,
 } from "ai";
 import type { z } from "zod";
-import type { BrowserEngine } from "./offSecAgent/tools/playwrightMcp";
+import type { BrowserEngine } from "../tools/playwrightMcp";
 import type {
   AgentMode,
   SpecializedAgentInput,

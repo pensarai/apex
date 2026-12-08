@@ -3,7 +3,7 @@
  */
 
 import { resolveBackends } from "../../../tools/backends";
-import type { ToolContext } from "../../offSecAgent/tools/types";
+import type { ToolContext } from "../../../tools/types";
 
 export interface ExtractJavascriptEndpointsParams {
   url: string;

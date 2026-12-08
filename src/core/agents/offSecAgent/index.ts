@@ -10,16 +10,6 @@ export { AgentEventBus } from "../../eventBus";
 export { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
 /** Runtime marker for hosts that require Apex's externally graded finding policy. */
 export const EXTERNAL_FINDING_POLICY_CAPABILITY = "v1" as const;
-// ---------------------------------------------------------------------------
-// System prompts
-// ---------------------------------------------------------------------------
-export {
-  BASE_SYSTEM_PROMPT,
-  type BaseSystemPromptOptions,
-  buildBaseSystemPrompt,
-  buildProvidedFilesSection,
-  buildSessionWorkspaceSection,
-} from "./prompt";
 export type {
   AskUserQuestion,
   AskUserQuestionAnswer,
@@ -44,7 +34,7 @@ export type {
   ToolContext,
   ToolName,
   UnifiedSandbox,
-} from "./tools";
+} from "../../tools";
 // ---------------------------------------------------------------------------
 // Tools — re-exported via the tools barrel.
 // ---------------------------------------------------------------------------
@@ -139,7 +129,17 @@ export {
   validateDiscovery,
   webSearch,
   writePlan,
-} from "./tools";
+} from "../../tools";
+// ---------------------------------------------------------------------------
+// System prompts
+// ---------------------------------------------------------------------------
+export {
+  BASE_SYSTEM_PROMPT,
+  type BaseSystemPromptOptions,
+  buildBaseSystemPrompt,
+  buildProvidedFilesSection,
+  buildSessionWorkspaceSection,
+} from "./prompt";
 export type {
   CheckpointInput,
   InitRecord,

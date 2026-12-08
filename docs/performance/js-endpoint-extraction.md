@@ -3,7 +3,7 @@
 ## Scope
 
 `src/core/agents/specialized/attackSurface/jsExtraction.ts` and
-`src/core/agents/offSecAgent/tools/crawlAuthenticated.ts`.
+`src/core/tools/crawlAuthenticated.ts`.
 
 - The fetching helper `extractJavascriptEndpoints` is unchanged in behavior;
   its body now delegates to a new pure parser
@@ -25,7 +25,7 @@ the fetching helper.
 
 ## Regression gates
 
-- `src/core/agents/offSecAgent/tools/crawlAuthenticated.test.ts`
+- `src/core/tools/crawlAuthenticated.test.ts`
   - "issues exactly one authenticated request per visited page" — work-count
     gate; the baseline made two requests per page.
   - "extracts endpoints from the Authorization+Cookie authenticated body it

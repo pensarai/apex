@@ -5,6 +5,8 @@ import type {
   RunOpts,
   ToolBackends,
 } from "../../tools/backends/types";
+import { PerCommandShell } from "../../tools/perCommandShell";
+import type { ToolContext } from "../../tools/types";
 import {
   buildBundledAssetsSection,
   buildRuntimeContextSection,
@@ -17,8 +19,6 @@ import {
   resolveCommandPlatform,
   UNKNOWN_FACTS,
 } from "./runtimeContext";
-import { PerCommandShell } from "./tools/perCommandShell";
-import type { ToolContext } from "./tools/types";
 
 afterEach(() => {
   resetRuntimeFactsCache();

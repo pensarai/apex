@@ -1,14 +1,14 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { hasToolCall, stepCountIs } from "ai";
-import { AgentRuntime } from "../../agentRuntime";
-import { defineAgent } from "../../defineAgent";
-import type { SpecializedAgentInput } from "../../offSecAgent";
-import { describeDocumentedTopology } from "../../offSecAgent/tools/documentTopology";
+import { describeDocumentedTopology } from "../../../tools/documentTopology";
 import {
   type TopologyChangeSet,
   writeClientArtifacts,
-} from "../../offSecAgent/tools/topologyRecords";
+} from "../../../tools/topologyRecords";
+import { AgentRuntime } from "../../agentRuntime";
+import { defineAgent } from "../../defineAgent";
+import type { SpecializedAgentInput } from "../../offSecAgent";
 import {
   buildCredentialsBlock,
   buildGeneralizedAttackSurfacePrompt,

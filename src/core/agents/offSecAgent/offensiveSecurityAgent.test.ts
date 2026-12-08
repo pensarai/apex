@@ -17,9 +17,9 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-// Direct file import: the barrel "./tools" is mocked below, and this test
+// Direct file import: the barrel "../../tools" is mocked below, and this test
 // needs the real registry to exercise its retained-handle retry semantics.
-import { CallbackListenerRegistry } from "./tools/callbackListener";
+import { CallbackListenerRegistry } from "../../tools/callbackListener";
 
 const toolContexts = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 const streamResponseCalls = vi.hoisted(
@@ -47,8 +47,8 @@ vi.mock("zod", () => {
   return { z, default: z };
 });
 
-vi.mock("./tools", async () => ({
-  BackgroundJobs: (await import("./tools/backgroundJobs")).BackgroundJobs,
+vi.mock("../../tools", async () => ({
+  BackgroundJobs: (await import("../../tools/backgroundJobs")).BackgroundJobs,
   // The agent constructs via the selective entrypoint; record the tool
   // context there (createAllTools kept for any direct legacy callers).
   createToolsForNames: (

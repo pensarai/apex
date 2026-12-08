@@ -4,6 +4,9 @@ import type { ConnectorToolProvider } from "../connectors";
 import type { RunContextRecorder } from "../runtime/runContext";
 import type { ToolExecutionRecorder } from "../runtime/runToolStore";
 import type { CallbackBackend, ToolBackends } from "../tools/backends/types";
+import type { EmailAdapterResolver } from "../tools/email/adapters";
+import type { UnifiedSandbox } from "../tools/sandbox";
+import type { SmsInbox } from "../tools/smsInbox";
 import type { AgentDefinition } from "./defineAgent";
 import {
   type AgentHooks,
@@ -11,9 +14,6 @@ import {
   type SpecializedAgentInput,
 } from "./offSecAgent";
 import type { SubagentSpawner } from "./offSecAgent/subagentSpawner";
-import type { EmailAdapterResolver } from "./offSecAgent/tools/email/adapters";
-import type { UnifiedSandbox } from "./offSecAgent/tools/sandbox";
-import type { SmsInbox } from "./offSecAgent/tools/smsInbox";
 import type { FindingPolicy, StreamIdFactory } from "./offSecAgent/types";
 
 /**

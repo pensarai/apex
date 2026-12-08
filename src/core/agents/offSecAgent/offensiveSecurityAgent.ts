@@ -39,7 +39,27 @@ import type { ApprovalGate } from "../../operator";
 import { ApprovalDeniedError } from "../../operator";
 import type { RunContextRecorder } from "../../runtime/runContext";
 import { create as createSession, type SessionInfo } from "../../session";
+import {
+  ASK_USER_QUESTIONS_TOOL_NAME,
+  BackgroundJobs,
+  CallbackListenerRegistry,
+  createResponseTool,
+  createToolsForNames,
+  EMAIL_TOOL_NAMES_ACTIVE,
+  PerCommandShell,
+  PLAN_MODE_TOOL_NAMES,
+  PlaywrightMcpSession,
+  REPORT_ERROR_TOOL_NAME,
+  RESPONSE_TOOL_NAME,
+  resolveBrowserHeaderPolicy,
+  SEND_EMAIL_TOOL_NAME,
+  SMS_TOOL_NAMES_ACTIVE,
+  sessionHasSmsPasswordless,
+  WORKSPACE_TOOL_NAMES,
+  WORKSPACE_WRITE_TOOL_NAMES,
+} from "../../tools";
 import { nativeDesktopBrowserHeadless } from "../../tools/backends/desktop";
+import type { ToolContext } from "../../tools/types";
 import { scopedLogger } from "../../util/lazyLogger";
 import { basetenStartup } from "./basetenStartup";
 import {
@@ -62,26 +82,6 @@ import { responseArgBytes, StreamDiagnostics } from "./streamDiagnostics";
 import { inProcessSubagentSpawner } from "./subagentSpawner";
 import { wrapToolExecutionContext } from "./toolExecutionContext";
 import { ToolLifecycleTracker } from "./toolLifecycle";
-import {
-  ASK_USER_QUESTIONS_TOOL_NAME,
-  BackgroundJobs,
-  CallbackListenerRegistry,
-  createResponseTool,
-  createToolsForNames,
-  EMAIL_TOOL_NAMES_ACTIVE,
-  PerCommandShell,
-  PLAN_MODE_TOOL_NAMES,
-  PlaywrightMcpSession,
-  REPORT_ERROR_TOOL_NAME,
-  RESPONSE_TOOL_NAME,
-  resolveBrowserHeaderPolicy,
-  SEND_EMAIL_TOOL_NAME,
-  SMS_TOOL_NAMES_ACTIVE,
-  sessionHasSmsPasswordless,
-  WORKSPACE_TOOL_NAMES,
-  WORKSPACE_WRITE_TOOL_NAMES,
-} from "./tools";
-import type { ToolContext } from "./tools/types";
 import { StepTraceWriter } from "./trace";
 import {
   type AgentMode,

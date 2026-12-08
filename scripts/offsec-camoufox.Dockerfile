@@ -4,7 +4,7 @@
 # chrome`) instead of installing them at sandbox boot.
 #
 # This is the Camoufox analog: it bakes everything apex's offSec sandbox browser
-# path (src/core/agents/offSecAgent/tools/sandboxPlaywright.ts) needs, so
+# path (src/core/tools/sandboxPlaywright.ts) needs, so
 # `installSandboxPlaywright` finds it all present and never apt/npm/fetches at
 # runtime. Daytona builds this into a cached snapshot; sandboxes boot in seconds.
 #

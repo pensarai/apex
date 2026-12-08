@@ -13,13 +13,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { streamResponse } from "../../ai";
 import type { SessionInfo } from "../../session";
-import { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
 import {
   createReportErrorTool,
   PentestReportedError,
   REPORT_ERROR_TOOL_NAME,
   type ReportedError,
-} from "./tools/reportError";
+} from "../../tools/reportError";
+import { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
 
 const observed = vi.hoisted(() => ({
   model: undefined as MockLanguageModelV3 | undefined,
