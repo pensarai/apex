@@ -521,6 +521,21 @@ describe("extractHostsFromCommand", () => {
         "snmpwalk -v 2c -c public device.example.test 1.3.6.1",
       ),
     ).toEqual(["device.example.test"]);
+    expect(
+      extractHostsFromCommand(
+        "snmpwalk -v3 -l authPriv -u tester -d device.example.test 1.3.6.1",
+      ),
+    ).toEqual(["device.example.test"]);
+    expect(
+      extractHostsFromCommand(
+        "snmpget -v2c -c public udp:device.example.test:161 1.3.6.1",
+      ),
+    ).toEqual(["device.example.test"]);
+    expect(
+      extractHostsFromCommand(
+        "snmpget -v2c -c public 'device.example.test' 1.3.6.1",
+      ),
+    ).toEqual(["device.example.test"]);
   });
 
   it("fails closed when an SNMP command has no identifiable destination", () => {
@@ -528,6 +543,9 @@ describe("extractHostsFromCommand", () => {
     expect(() => assertCommandInScope("snmpget -v2c -c public", ctx)).toThrow(
       ScopeViolationError,
     );
+    expect(() =>
+      assertCommandInScope("snmpget -R 18.215.69.208 203.0.113.2 1.3.6.1", ctx),
+    ).toThrow(ScopeViolationError);
   });
 
   it("allows an SNMP OID after the authorized destination", () => {

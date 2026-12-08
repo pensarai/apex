@@ -188,13 +188,13 @@ export function assertFindingEndpointInScope(
  * Extract URLs and hostnames from a shell command string.
  *
  * Looks for:
- *  - Explicit URLs: http(s)://host...
+ *  - Explicit URLs: http(s)://host... or snmp://host...
  *  - Hostnames after common networking tools (curl, wget, nmap, etc.)
  */
 export function extractHostsFromCommand(command: string): string[] {
   const hosts = new Set<string>();
 
-  // 1. Extract all http(s) URLs
+  // 1. Extract explicit URLs
   const urlPattern = /(?:https?|snmp):\/\/[^\s"'`;|&)<>]+/gi;
   for (const match of command.matchAll(urlPattern)) {
     const hostname = extractHostname(match[0]);
@@ -294,13 +294,79 @@ export function extractHostsFromCommand(command: string): string[] {
     "--timeout",
   ]);
 
+  const snmpValueFlags = new Set([
+    "-v",
+    "-c",
+    "-l",
+    "-u",
+    "-a",
+    "-A",
+    "-x",
+    "-X",
+    "-e",
+    "-E",
+    "-t",
+    "-r",
+    "-m",
+    "-M",
+    "-n",
+    "-Z",
+  ]);
+  const snmpSwitchFlags = new Set(["-d", "-h", "-H", "-V"]);
+
+  function snmpDestination(args: string): string | null {
+    const tokens = args.trim().split(/\s+/);
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i];
+      if (token === "--") continue;
+      if (snmpValueFlags.has(token)) {
+        if (!tokens[++i]) return null;
+        continue;
+      }
+      if (snmpSwitchFlags.has(token) || /^-O[A-Za-z]+$/.test(token)) {
+        continue;
+      }
+      if (token.startsWith("-")) {
+        if (
+          [...snmpValueFlags].some(
+            (flag) => token.startsWith(flag) && token.length > flag.length,
+          )
+        ) {
+          continue;
+        }
+        return null;
+      }
+
+      const unquoted =
+        (token.startsWith("'") && token.endsWith("'")) ||
+        (token.startsWith('"') && token.endsWith('"'))
+          ? token.slice(1, -1)
+          : token;
+      const destination = unquoted.replace(/^udp:/i, "");
+      if (/^snmp:\/\//i.test(destination)) {
+        return extractHostname(destination);
+      }
+      return (
+        destination
+          .match(
+            /^([a-zA-Z0-9][-a-zA-Z0-9.]*\.[a-zA-Z]{2,}|(?:\d{1,3}\.){3}\d{1,3})(?::\d+)?$/,
+          )?.[1]
+          ?.toLowerCase() ?? null
+      );
+    }
+    return null;
+  }
+
   for (const match of command.matchAll(toolPattern)) {
     const toolName = match[1].toLowerCase();
     const isSnmpTool = /^(?:snmpget|snmpwalk|snmpset)$/.test(toolName);
     const argsStr = match[2];
+    if (isSnmpTool) {
+      hosts.add(snmpDestination(argsStr) ?? "<unknown SNMP destination>");
+      continue;
+    }
     const tokens = argsStr.split(/\s+/);
     let skipNext = false;
-    let foundSnmpDestination = false;
     for (const token of tokens) {
       if (!token) continue;
 
@@ -312,26 +378,12 @@ export function extractHostsFromCommand(command: string): string[] {
       // Check if this flag takes a value argument (skip the next token)
       if (token.startsWith("-")) {
         // Handle --flag=value (no skip needed, value is attached)
-        if (
-          !token.includes("=") &&
-          (flagsWithValueArg.has(token) || (isSnmpTool && token === "-v"))
-        ) {
+        if (!token.includes("=") && flagsWithValueArg.has(token)) {
           skipNext = true;
         }
         continue;
       }
       if (token.startsWith("/")) continue;
-
-      if (isSnmpTool) {
-        const host = token.match(/^snmp:\/\//i)
-          ? extractHostname(token)
-          : token.match(
-              /^([a-zA-Z0-9][-a-zA-Z0-9.]*\.[a-zA-Z]{2,}|(?:\d{1,3}\.){3}\d{1,3})(?::\d+)?$/,
-            )?.[1];
-        hosts.add(host?.toLowerCase() ?? "<unknown SNMP destination>");
-        foundSnmpDestination = true;
-        break;
-      }
 
       // Could be a URL
       if (token.match(/^(?:https?|snmp):\/\//i)) {
@@ -347,9 +399,6 @@ export function extractHostsFromCommand(command: string): string[] {
       if (hostPortMatch) {
         hosts.add(hostPortMatch[1].toLowerCase());
       }
-    }
-    if (isSnmpTool && !foundSnmpDestination) {
-      hosts.add("<unknown SNMP destination>");
     }
   }
 
