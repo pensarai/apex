@@ -91,7 +91,8 @@ const runFetch = (env: Record<string, string> = {}) =>
     [
       "--input-type=module",
       "-e",
-      camoufoxFetchScript(camoufoxJsDir, localPins()),
+      // The GeoLite2 download is camoufox-js's own, unpinned, from GitHub.
+      camoufoxFetchScript(camoufoxJsDir, localPins(), { geoip: false }),
     ],
     {
       env: { ...process.env, CAMOUFOX_INSTALL_DIR: installDir, ...env },
@@ -198,7 +199,16 @@ describe("CAMOUFOX_PINS", () => {
 });
 
 describe("GeoIP", () => {
-  it("stays off: camoufox-js would download an unpinned GeoLite2 database at launch", () => {
+  it("still downloads the GeoLite2 database by default", () => {
+    expect(camoufoxFetchScript(camoufoxJsDir)).toContain(
+      "await downloadMMDB();",
+    );
+    expect(
+      camoufoxFetchScript(camoufoxJsDir, CAMOUFOX_PINS, { geoip: false }),
+    ).not.toContain("await downloadMMDB();");
+  });
+
+  it("stays off: the GeoLite2 database is an unpinned, accepted download only while apex never reads it", () => {
     expect(CAMOUFOX_OPTIONS).not.toHaveProperty("geoip");
   });
 });

@@ -1,7 +1,8 @@
 /**
  * Pinned, sha256-checked download of the Camoufox browser and its uBlock Origin
- * add-on, installed where camoufox-js expects them. Listed in
- * docs/agents/dependencies.md under "Pins Renovate cannot update".
+ * add-on, installed where camoufox-js expects them, plus camoufox-js's unpinned
+ * GeoLite2 download. Listed in docs/agents/dependencies.md under "Pins Renovate
+ * cannot update".
  */
 
 interface PinnedFile {
@@ -60,6 +61,11 @@ export const CAMOUFOX_PINS: CamoufoxPins = {
   },
 };
 
+const GEOIP_DOWNLOAD = `
+// GeoLite2 stays unpinned: an accepted exception, see docs/agents/dependencies.md.
+await downloadMMDB();
+`;
+
 /** Holds the sha256 of the verified .xpi an add-on directory was unpacked from. */
 export const UBLOCK_MARKER = ".apex-sha256";
 
@@ -73,6 +79,7 @@ export const UBLOCK_MARKER = ".apex-sha256";
 export function camoufoxFetchScript(
   camoufoxJsDir: string,
   pins: CamoufoxPins = CAMOUFOX_PINS,
+  { geoip = true }: { geoip?: boolean } = {},
 ): string {
   return `
 import { createHash } from "node:crypto";
@@ -85,6 +92,7 @@ const dist = path.join(${JSON.stringify(camoufoxJsDir)}, "dist");
 const load = (f) => import(pathToFileURL(path.join(dist, f)).href);
 const { CamoufoxFetcher, Version, OS_NAME, getPath, launchPath, unzip } = await load("pkgman.js");
 const { loadPin } = await load("browser-pin.js");
+const { downloadMMDB } = await load("locale.js");
 
 const libraryPin = loadPin();
 if (libraryPin && libraryPin.tag !== pins.tag) {
@@ -138,5 +146,6 @@ if (installed !== pins.ublock.sha256) {
     fs.rmSync(staging, { recursive: true, force: true });
   }
 }
-`;
+
+${geoip ? GEOIP_DOWNLOAD : ""}`;
 }
