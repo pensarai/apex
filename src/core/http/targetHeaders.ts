@@ -239,12 +239,75 @@ function buildHFlags(
   return parts.join(" ");
 }
 
+const COMMAND_PREFIX_STRIP =
+  /^\s*(?:sudo\s+(?:-[^\s]*\s+)*|timeout\s+\S+\s+|env\s+(?:\S+=\S+\s+)+|nohup\s+)+/;
+
+// Match the tool name after any leading wrapper (`env FOO=curl curl …`) so
+// header flags are never inserted into an environment assignment or wrapper arg.
+function injectAfterTool(command: string, tool: string, flags: string): string {
+  const prefixLen = COMMAND_PREFIX_STRIP.exec(command)?.[0].length ?? 0;
+  const prefix = command.slice(0, prefixLen);
+  const rest = command.slice(prefixLen);
+  const toolRe = new RegExp(`^(\\s*${tool}\\b)`);
+  return prefix + rest.replace(toolRe, (m) => `${m} ${flags}`);
+}
+
+// Place a redirect-blocking flag after all user options (so it overrides any
+// earlier `--max-redirs` / `--max-redirect`), but before any `--` end-of-options
+// marker, trailing POSIX `#` comment, or newline that would neutralize it.
+function insertOptionFlag(command: string, flag: string): string {
+  const start = COMMAND_PREFIX_STRIP.exec(command)?.[0].length ?? 0;
+  let inSingle = false;
+  let inDouble = false;
+  let wordStart = true;
+
+  for (let i = start; i < command.length; i++) {
+    const ch = command[i];
+    if (!inSingle && ch === "\\" && i + 1 < command.length) {
+      wordStart = false;
+      i++;
+      continue;
+    }
+    if (!inDouble && ch === "'") {
+      inSingle = !inSingle;
+      wordStart = false;
+      continue;
+    }
+    if (!inSingle && ch === '"') {
+      inDouble = !inDouble;
+      wordStart = false;
+      continue;
+    }
+    if (inSingle || inDouble) continue;
+
+    const isComment = ch === "#" && wordStart;
+    const isNewline = ch === "\n" || (ch === "\r" && command[i + 1] === "\n");
+    const isEndOfOptions =
+      wordStart &&
+      ch === "-" &&
+      command[i + 1] === "-" &&
+      (i + 2 === command.length || /[ \t\r\n]/.test(command[i + 2] ?? ""));
+
+    if (isComment || isNewline || isEndOfOptions) {
+      const before = command.slice(0, i);
+      const trimmed = before.replace(/[ \t]+$/, "");
+      const trailingWs = before.slice(trimmed.length);
+      const sep = isNewline ? trailingWs : trailingWs || " ";
+      return `${trimmed} ${flag}${sep}${command.slice(i)}`;
+    }
+
+    wordStart = ch === " " || ch === "\t" || ch === "\n";
+  }
+
+  return `${command} ${flag}`;
+}
+
 const injectCurl: ShellInjector = (command, headers) => {
   const existing = existingHeaderNames(command);
   const flags = buildHFlags(headers, existing, "-H");
   if (!flags) return command;
-  const injected = command.replace(/(?<!\/)(\bcurl\b)/, (m) => `${m} ${flags}`);
-  return `${injected} --max-redirs 0`;
+  const injected = injectAfterTool(command, "curl", flags);
+  return insertOptionFlag(injected, "--max-redirs 0");
 };
 
 const injectWget: ShellInjector = (command, headers) => {
@@ -256,11 +319,8 @@ const injectWget: ShellInjector = (command, headers) => {
   }
   if (parts.length === 0) return command;
   const joined = parts.join(" ");
-  const injected = command.replace(
-    /(?<!\/)(\bwget\b)/,
-    (m) => `${m} ${joined}`,
-  );
-  return `${injected} --max-redirect=0`;
+  const injected = injectAfterTool(command, "wget", joined);
+  return insertOptionFlag(injected, "--max-redirect=0");
 };
 
 const injectGenericH: (tool: string) => ShellInjector =
@@ -268,8 +328,7 @@ const injectGenericH: (tool: string) => ShellInjector =
     const existing = existingHeaderNames(command);
     const flags = buildHFlags(headers, existing, "-H");
     if (!flags) return command;
-    const re = new RegExp(`(?<!/)(\\b${tool}\\b)`);
-    return command.replace(re, (m) => `${m} ${flags}`);
+    return injectAfterTool(command, tool, flags);
   };
 
 const injectSqlmap: ShellInjector = (command, headers) => {
@@ -281,7 +340,7 @@ const injectSqlmap: ShellInjector = (command, headers) => {
   }
   if (lines.length === 0) return command;
   const headerArg = `--headers="${shellQuote(lines.join("\\n"))}"`;
-  return command.replace(/(?<!\/)(\bsqlmap\b)/, (m) => `${m} ${headerArg}`);
+  return injectAfterTool(command, "sqlmap", headerArg);
 };
 
 const injectNikto: ShellInjector = (command, headers) => {
@@ -295,7 +354,7 @@ const injectNikto: ShellInjector = (command, headers) => {
   // Literal `\n`, not 0x0A — nikto wants the two-char escape and a real
   // newline would break line-based shell argument parsing.
   const arg = `-headers "${shellQuote(lines.join("\\n"))}"`;
-  return command.replace(/(?<!\/)(\bnikto\b)/, (m) => `${m} ${arg}`);
+  return injectAfterTool(command, "nikto", arg);
 };
 
 const shellInjectorRegistry: ReadonlyMap<string, ShellInjector> = new Map<
@@ -319,9 +378,6 @@ const shellInjectorRegistry: ReadonlyMap<string, ShellInjector> = new Map<
 // ---------------------------------------------------------------------------
 // Shell command header injection
 // ---------------------------------------------------------------------------
-
-const COMMAND_PREFIX_STRIP =
-  /^\s*(?:sudo\s+(?:-[^\s]*\s+)*|timeout\s+\S+\s+|env\s+(?:\S+=\S+\s+)+|nohup\s+)+/;
 
 // A character that may sit on either side of a literal `2>&1` token
 // without extending it into a larger shell word. Quote characters and `(`
