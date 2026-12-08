@@ -66,4 +66,32 @@ describe("pensar apps CLI", () => {
     const { stderr } = runApps(["endpoints", "app-1"]);
     expect(stderr).toContain('"pensar apps endpoints" is deprecated');
   });
+
+  it("rejects --auth-details without --auth-required or --no-auth-required", () => {
+    const updateRes = runApps([
+      "endpoint-update",
+      "endpoint-1",
+      "--auth-details",
+      "Bearer JWT",
+    ]);
+    expect(updateRes.status).toBe(1);
+    expect(updateRes.stderr).toContain(
+      "--auth-details requires --auth-required or --no-auth-required",
+    );
+
+    const createRes = runApps([
+      "endpoint-create",
+      "app-1",
+      "--endpoint",
+      "/v1/orders",
+      "--description",
+      "Orders",
+      "--auth-details",
+      "Bearer JWT",
+    ]);
+    expect(createRes.status).toBe(1);
+    expect(createRes.stderr).toContain(
+      "--auth-details requires --auth-required or --no-auth-required",
+    );
+  });
 });
