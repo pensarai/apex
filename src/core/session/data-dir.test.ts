@@ -1,15 +1,24 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getSessionRoot, list, sessions } from "./index";
 
 describe("PENSAR_DATA_DIR session isolation", () => {
   const previousDataDir = process.env.PENSAR_DATA_DIR;
+  const previousHome = process.env.HOME;
   let dataDir: string;
+  let fakeHome: string;
 
   beforeEach(() => {
     dataDir = mkdtempSync(join(tmpdir(), "apex-session-data-dir-"));
+    fakeHome = mkdtempSync(join(tmpdir(), "apex-session-fake-home-"));
     process.env.PENSAR_DATA_DIR = dataDir;
   });
 
@@ -19,13 +28,25 @@ describe("PENSAR_DATA_DIR session isolation", () => {
     } else {
       process.env.PENSAR_DATA_DIR = previousDataDir;
     }
+    if (previousHome === undefined) {
+      delete process.env.HOME;
+    } else {
+      process.env.HOME = previousHome;
+    }
     rmSync(dataDir, { recursive: true, force: true });
+    rmSync(fakeHome, { recursive: true, force: true });
   });
 
-  it("resolves session root under PENSAR_DATA_DIR and falls back to ~/.pensar", () => {
+  it("resolves session root under PENSAR_DATA_DIR (including relative paths) and falls back to ~/.pensar", () => {
     expect(getSessionRoot("ses_test")).toBe(
       join(dataDir, "sessions", "ses_test"),
     );
+
+    const relDataDir = relative(process.cwd(), dataDir);
+    process.env.PENSAR_DATA_DIR = relDataDir;
+    const resolvedRoot = getSessionRoot("ses_test");
+    expect(isAbsolute(resolvedRoot)).toBe(true);
+    expect(resolvedRoot).toBe(resolve(relDataDir, "sessions", "ses_test"));
 
     delete process.env.PENSAR_DATA_DIR;
     expect(getSessionRoot("ses_test")).toBe(
@@ -67,5 +88,27 @@ describe("PENSAR_DATA_DIR session isolation", () => {
 
     await sessions.remove({ sessionId: created.id });
     expect(existsSync(created.rootPath)).toBe(false);
+  });
+
+  it("removes legacy ~/.pensar artifacts when deleting a pre-upgrade split session", async () => {
+    process.env.HOME = fakeHome;
+    const sessionId = "ses_0123456789abcdef";
+    const metadataDir = join(dataDir, "sessions", sessionId);
+    const legacyRoot = join(homedir(), ".pensar", "sessions", sessionId);
+    mkdirSync(metadataDir, { recursive: true });
+    mkdirSync(legacyRoot, { recursive: true });
+    writeFileSync(
+      join(metadataDir, "session.json"),
+      JSON.stringify({ id: sessionId, rootPath: legacyRoot }),
+    );
+    writeFileSync(
+      join(legacyRoot, "messages.json"),
+      JSON.stringify([{ role: "user", content: "legacy conversation" }]),
+    );
+
+    await sessions.remove({ sessionId });
+
+    expect(existsSync(metadataDir)).toBe(false);
+    expect(existsSync(legacyRoot)).toBe(false);
   });
 });

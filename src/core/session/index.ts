@@ -386,7 +386,9 @@ export interface CreateExecutionInput {
  * Get the base Pensar directory path
  */
 function getPensarDir(): string {
-  return process.env.PENSAR_DATA_DIR ?? path.join(os.homedir(), ".pensar");
+  return path.resolve(
+    process.env.PENSAR_DATA_DIR ?? path.join(os.homedir(), ".pensar"),
+  );
 }
 
 /**
@@ -753,8 +755,38 @@ const remove = async (input: z.output<typeof RemoveInput>) => {
   try {
     // Remove the entire session directory (metadata + artifacts)
     const sessionDir = getSessionRoot(input.sessionId);
+    const defaultLegacyDir = path.resolve(
+      os.homedir(),
+      ".pensar",
+      "sessions",
+      input.sessionId,
+    );
+    let legacyRootToRemove: string | null = null;
+    if (defaultLegacyDir !== sessionDir) {
+      try {
+        const stored = await Storage.read<Partial<SessionInfo>>([
+          "sessions",
+          input.sessionId,
+          "session",
+        ]);
+        // Pre-upgrade sessions created under PENSAR_DATA_DIR stored metadata
+        // in PENSAR_DATA_DIR while writing conversations/artifacts under
+        // ~/.pensar. Only remove the exact default legacy path for this ID.
+        if (
+          typeof stored?.rootPath === "string" &&
+          path.resolve(stored.rootPath) === defaultLegacyDir
+        ) {
+          legacyRootToRemove = defaultLegacyDir;
+        }
+      } catch {
+        // Missing or unreadable metadata must not prevent directory cleanup.
+      }
+    }
     const fsp = await import("node:fs/promises");
     await fsp.rm(sessionDir, { recursive: true, force: true });
+    if (legacyRootToRemove) {
+      await fsp.rm(legacyRootToRemove, { recursive: true, force: true });
+    }
   } catch (e) {
     console.error(e);
   }
