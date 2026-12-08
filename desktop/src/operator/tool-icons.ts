@@ -59,7 +59,6 @@ const byName: Record<string, LucideIcon> = {
   spawn_coding_agent: GitBranch,
   spawn_pentest_swarm: GitBranch,
   spawn_pentest_agent: GitBranch,
-  run_pentest_workflow: GitBranch,
   delegate_to_auth_subagent: GitBranch,
   task: GitBranch,
 };

@@ -7,7 +7,7 @@ import type {
   AgentEventMap,
   PendingModelLoad,
 } from "../../../core/eventBus";
-import type { DisplayMessage, WorkflowData } from "../agent-display";
+import type { DisplayMessage } from "../agent-display";
 import { tryParsePartialJson } from "../shared/message-utils";
 import {
   appendStreamedText,
@@ -18,18 +18,11 @@ import {
   mergeCommandOutput,
   startStreamingToolCall,
 } from "./display-state";
-import {
-  applyWorkflowPhaseComplete,
-  applyWorkflowPhaseStart,
-  applyWorkflowSubagentComplete,
-  applyWorkflowSubagentSpawn,
-  isPentestAgent,
-} from "./workflow-data";
 
 // ---------------------------------------------------------------------------
 // Run event subscription lifecycle — owns subscription, generation filtering,
 // and cleanup for one agent run's bus listeners. Display projections live
-// here too (createDisplayEventHandlers); workflow/subagent/question
+// here too (createDisplayEventHandlers); subagent/question
 // projections follow in later slices.
 // ---------------------------------------------------------------------------
 
@@ -44,10 +37,6 @@ export interface OperatorRunEventHandlers {
   onError?: (e: AgentEventMap["error"]) => void;
   onSubagentSpawn?: (e: AgentEventMap["subagent-spawn"]) => void;
   onSubagentComplete?: (e: AgentEventMap["subagent-complete"]) => void;
-  onWorkflowPhaseStart?: (e: AgentEventMap["workflow-phase-start"]) => void;
-  onWorkflowPhaseComplete?: (
-    e: AgentEventMap["workflow-phase-complete"],
-  ) => void;
 }
 
 export interface BindOperatorRunEventsOptions {
@@ -104,8 +93,6 @@ export function bindOperatorRunEvents(
   bind("error", handlers.onError);
   bind("subagent-spawn", handlers.onSubagentSpawn);
   bind("subagent-complete", handlers.onSubagentComplete);
-  bind("workflow-phase-start", handlers.onWorkflowPhaseStart);
-  bind("workflow-phase-complete", handlers.onWorkflowPhaseComplete);
 
   let unbound = false;
   return () => {
@@ -123,8 +110,8 @@ export function bindOperatorRunEvents(
 
 // ---------------------------------------------------------------------------
 // Display event projections — root-level text, tool, error, and command-output
-// projections over a narrow display sink. Subagent routing, questions
-// interception, and workflow phases stay with the caller.
+// projections over a narrow display sink. Subagent routing and questions
+// interception stay with the caller.
 // ---------------------------------------------------------------------------
 
 /** Narrow sink: the only ways run events may touch display state. */
@@ -349,10 +336,6 @@ export interface RunEventProjectionDeps {
   onModelLoading?: (event: AgentEventMap["model-loading"]) => void;
   display: DisplayEventAdapter;
   subagents: SubagentEventSink;
-  /** Patch the active run_pentest_workflow tool message's workflowData. */
-  updateWorkflowData: (updater: (wd: WorkflowData) => WorkflowData) => void;
-  /** Clear all subagent sessions (new discovery phase). */
-  clearSubagentSessions: () => void;
   /** Ask-user-questions lifecycle, wired to component state. */
   questions: {
     onAsked: (toolCallId: string, questions: AskUserQuestion[]) => void;
@@ -382,7 +365,7 @@ function toRecordArgs(args: unknown): Record<string, unknown> | undefined {
 export function createRunEventProjections(deps: RunEventProjectionDeps): {
   handlers: OperatorRunEventHandlers;
 } {
-  const { display, subagents, updateWorkflowData } = deps;
+  const { display, subagents } = deps;
 
   return {
     handlers: {
@@ -476,57 +459,16 @@ export function createRunEventProjections(deps: RunEventProjectionDeps): {
         // doesn't leave the questions form stuck over a failed conversation.
         deps.questions.onCleared();
       },
-      onSubagentSpawn: ({
-        subagentId,
-        name,
-        input,
-        parentToolCallId,
-        workflowPhase,
-      }) => {
+      onSubagentSpawn: ({ subagentId, name, input, parentToolCallId }) => {
         // Hide whitebox per-app synthetic grouping nodes until #744 lands a hierarchical view.
         if (subagentId.startsWith("app:")) return;
         subagents.spawnSession(subagentId, name, input, parentToolCallId);
-        if (!isPentestAgent(subagentId, workflowPhase)) return;
-        // Pentest swarm agents → workflowData.pentesting.subagents
-        updateWorkflowData((wd) =>
-          applyWorkflowSubagentSpawn(wd, subagentId, name),
-        );
       },
       onSubagentComplete: ({ subagentId, status }) => {
         // Mirror the spawn-handler filter: synthetic per-app grouping nodes
         // were never registered as sessions, so don't try to complete them.
         if (subagentId.startsWith("app:")) return;
         subagents.completeSession(subagentId, status);
-        // Update workflowData swarm status
-        updateWorkflowData((wd) =>
-          applyWorkflowSubagentComplete(wd, subagentId, status),
-        );
-      },
-      // Workflow phase events → update workflowData on the tool message
-      onWorkflowPhaseStart: (d) => {
-        display.resetPartialText();
-        // New workflow run — clear old subagent sessions so the hub
-        // shows only the current batch.
-        if (d.phase === "discovery") {
-          deps.clearSubagentSessions();
-        }
-        updateWorkflowData((wd) =>
-          applyWorkflowPhaseStart(
-            wd,
-            d.phase as WorkflowData["currentPhase"],
-            d.label,
-          ),
-        );
-      },
-      onWorkflowPhaseComplete: (d) => {
-        display.resetPartialText();
-        updateWorkflowData((wd) =>
-          applyWorkflowPhaseComplete(
-            wd,
-            d.phase as WorkflowData["currentPhase"],
-            d.summary,
-          ),
-        );
       },
     },
   };

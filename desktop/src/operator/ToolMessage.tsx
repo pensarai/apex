@@ -12,7 +12,6 @@ import {
   useMemo,
   useState,
 } from "react";
-import WorkflowProgress from "../pentest/WorkflowProgress";
 import type { OperatorMessage } from "./contract";
 import { SubagentRows } from "./SubagentRows";
 import { streamFadeDuration } from "./stream-fade";
@@ -497,11 +496,6 @@ export const ToolMessage = memo(
               />
             </div>
           ) : null}
-          {message.workflowData && (
-            <div className="op-tool-workflow">
-              <WorkflowProgress data={message.workflowData} />
-            </div>
-          )}
         </div>
       );
     };

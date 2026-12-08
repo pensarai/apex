@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { SessionInfo } from "../../../session";
+import { pentestSkill } from "../../../skills/builtins/pentest";
 import { createToolsetState, toggleTool } from "../../../toolset";
 import { inProcessSubagentSpawner } from "../../offSecAgent/subagentSpawner";
 import {
+  ALL_TOOL_NAMES,
   createToolsForNames,
   listToolRegistryNames,
   OPERATOR_TOOL_NAMES,
@@ -62,6 +64,21 @@ describe("recon toolsets", () => {
 });
 
 describe("operator reconnaissance access", () => {
+  it("does not expose or instruct the operator to use the fixed pentest pipeline", () => {
+    const ctx = {
+      subagentSpawner: inProcessSubagentSpawner,
+      session: { id: "s", rootPath: "/tmp" } as SessionInfo,
+      agentCwd: "/tmp",
+    } as ToolContext;
+    const removedTool = "run_pentest_workflow";
+    expect(listToolRegistryNames(ctx)).not.toContain(removedTool);
+    expect(ALL_TOOL_NAMES).not.toContain(removedTool);
+    expect(OPERATOR_TOOL_NAMES).not.toContain(removedTool);
+    expect(createToolsetState().enabledTools).not.toHaveProperty(removedTool);
+    expect(pentestSkill.instructions).not.toContain(removedTool);
+    expect(OPERATOR_TOOL_NAMES).toContain("spawn_pentest_agent");
+  });
+
   it("excludes legacy recon entry points from the default and plan rosters", () => {
     for (const name of [
       "document_app",

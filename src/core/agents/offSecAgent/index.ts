@@ -112,7 +112,6 @@ export {
   readFile,
   readSkill,
   runAttackSurface,
-  runPentestWorkflow,
   SandboxBrowserBackend,
   ScopeViolationError,
   SEND_EMAIL_TOOL_NAME,

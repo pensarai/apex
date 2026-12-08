@@ -193,8 +193,7 @@
   background: var(--color-border);
   pointer-events: none;
 }
-.op-rail-nested,
-.op-tool-workflow {
+.op-rail-nested {
   margin-left: 21px;
 }
 .op-rail-entry,

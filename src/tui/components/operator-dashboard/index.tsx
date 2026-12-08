@@ -107,7 +107,7 @@ import { useObfuscation } from "../../context/obfuscation";
 import { useRoute } from "../../context/route";
 import { useTheme } from "../../theme";
 import { openFileInDefaultApp } from "../../utils/open-file.js";
-import type { DisplayMessage, WorkflowData } from "../agent-display";
+import type { DisplayMessage } from "../agent-display";
 import { InputArea } from "../chat/input-area";
 import { MessageList } from "../chat/message-list";
 import { QuestionsForm } from "../chat/questions-form";
@@ -163,7 +163,6 @@ import {
   WELCOME_LOGO_WIDTH,
   WelcomeLogo,
 } from "./welcome-logo";
-import { updateWorkflowDataMessage } from "./workflow-data";
 
 /**
  * Operator Dashboard - interactive chat interface with the offensive security agent
@@ -694,17 +693,9 @@ export default function OperatorDashboard({
   }, [displayEvents, setThinking, setIsExecuting]);
 
   // ---------------------------------------------------------------------------
-  // Run event projections — subagent routing, questions interception, and
-  // workflow phases layered over the display projections. Component state
+  // Run event projections — subagent routing and questions interception. State
   // changes stay behind the injected callbacks.
   // ---------------------------------------------------------------------------
-
-  const updateWorkflowData = useCallback(
-    (updater: (wd: WorkflowData) => WorkflowData) => {
-      setMessages((prev) => updateWorkflowDataMessage(prev, updater));
-    },
-    [setMessages],
-  );
 
   const runEventProjections = useMemo(
     () =>
@@ -722,8 +713,6 @@ export default function OperatorDashboard({
         },
         display: displayEvents,
         subagents: subagentHelpers,
-        updateWorkflowData,
-        clearSubagentSessions: () => subagentStore.setState(new Map()),
         questions: {
           onAsked: (toolCallId, questions) => {
             pendingToolCallIdRef.current = toolCallId;
@@ -742,7 +731,7 @@ export default function OperatorDashboard({
           planGateBypassedOnResumeRef.current = false;
         },
       }),
-    [toast, displayEvents, subagentHelpers, updateWorkflowData, subagentStore],
+    [toast, displayEvents, subagentHelpers],
   );
 
   // ---------------------------------------------------------------------------
@@ -991,7 +980,6 @@ export default function OperatorDashboard({
         commandCancelHandle: cancelHandleRef.current,
         skillsRegistry,
         reasoning,
-        surfaceIntegrationEnabled: config.data?.surfaceIntegrationEnabled,
         promptInjectionLibrarySource:
           initialConfig?.promptInjectionLibrarySource ??
           (route.data.type === "operator"

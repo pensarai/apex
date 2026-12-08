@@ -113,11 +113,6 @@ const definitions: Record<string, ToolDefinition> = {
     kind: "agent",
     fields: ["name", "target"],
   },
-  run_pentest_workflow: {
-    name: "Run pentest",
-    kind: "agent",
-    fields: ["target"],
-  },
   delegate_to_auth_subagent: {
     name: "Authenticate",
     kind: "agent",

@@ -1,10 +1,7 @@
 import { memo, useState } from "react";
 import type { Message } from "../../core/messages/types";
 import type { DisplayReasoning } from "../../core/session/persistence";
-import type {
-  SubagentLogEntry,
-  WorkflowData,
-} from "../../core/workflows/pentest-progress";
+import type { SubagentLogEntry } from "../../core/workflows/pentest-progress";
 import { useDimensions } from "../context/dimensions";
 import { useObfuscation } from "../context/obfuscation";
 import { useTheme } from "../theme";
@@ -15,11 +12,7 @@ import {
   markdownToStyledText,
 } from "./shared";
 
-export type {
-  SubagentLogEntry,
-  WorkflowData,
-  WorkflowPhase,
-} from "../../core/workflows/pentest-progress";
+export type { SubagentLogEntry } from "../../core/workflows/pentest-progress";
 
 export type Subagent = {
   id: string;
@@ -62,8 +55,6 @@ export type DisplayMessage = {
   status?: ToolStatus;
   logs?: string[];
   subagentLogs?: Record<string, SubagentLogEntry>;
-  // Pentest workflow display (present for run_pentest_workflow tool)
-  workflowData?: WorkflowData;
   // Plan review display (present when isPlanReview === true)
   isPlanReview?: boolean;
   planContent?: string;

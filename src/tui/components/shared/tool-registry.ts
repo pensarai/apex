@@ -111,10 +111,6 @@ const TOOL_SUMMARY_MAP: Record<string, ToolSummaryFn> = {
     const name = (args.name as string) ?? "pentest worker";
     return `pentest worker — ${name}`;
   },
-  run_pentest_workflow: (args) => {
-    const mode = args.cwd ? "whitebox" : "blackbox";
-    return `pentest workflow (${mode}) ${args.target || ""}`;
-  },
   profile_codebase: (args) =>
     `profile codebase${args.path ? ` ${args.path}` : ""}`,
   query_whitebox_catalog: (args) =>

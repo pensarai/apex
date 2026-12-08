@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentEventBus, AgentEventMap } from "../../../core/eventBus";
 import { AgentEventBus as Bus } from "../../../core/eventBus";
-import type { DisplayMessage, WorkflowData } from "../agent-display";
+import type { DisplayMessage } from "../agent-display";
 import {
   bindOperatorRunEvents,
   createDisplayEventHandlers,
@@ -9,7 +9,6 @@ import {
   type OperatorRunEventHandlers,
   type SubagentEventSink,
 } from "./run-events";
-import { initialWorkflowData } from "./workflow-data";
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -59,16 +58,6 @@ const EVENT_CASES: readonly EventCase[] = [
     "subagent-complete",
     "onSubagentComplete",
     { subagentId: "pentest-agent-1", status: "completed" },
-  ],
-  [
-    "workflow-phase-start",
-    "onWorkflowPhaseStart",
-    { phase: "discovery", label: "Recon" },
-  ],
-  [
-    "workflow-phase-complete",
-    "onWorkflowPhaseComplete",
-    { phase: "reporting", summary: { findingsCount: 2 } },
   ],
 ] as const;
 
@@ -650,7 +639,7 @@ describe("createDisplayEventHandlers", () => {
 });
 
 // ---------------------------------------------------------------------------
-// createRunEventProjections — subagent routing, questions, workflow phases
+// createRunEventProjections — subagent routing and questions
 // ---------------------------------------------------------------------------
 
 describe("createRunEventProjections", () => {
@@ -673,8 +662,6 @@ describe("createRunEventProjections", () => {
       spawnSession: vi.fn(),
       completeSession: vi.fn(),
     };
-    const workflowUpdaters: Array<(wd: WorkflowData) => WorkflowData> = [];
-    const clearSubagentSessions = vi.fn();
     const onAsked = vi.fn();
     const onCleared = vi.fn();
     const onRootToolCallStarted = vi.fn();
@@ -683,8 +670,6 @@ describe("createRunEventProjections", () => {
     const projections = createRunEventProjections({
       display,
       subagents,
-      updateWorkflowData: (u) => workflowUpdaters.push(u),
-      clearSubagentSessions,
       questions: { onAsked, onCleared },
       onRootToolCallStarted,
       onPlanSubmitted,
@@ -698,8 +683,6 @@ describe("createRunEventProjections", () => {
     return {
       display,
       subagents,
-      workflowUpdaters,
-      clearSubagentSessions,
       onAsked,
       onCleared,
       onRootToolCallStarted,
@@ -826,8 +809,6 @@ describe("createRunEventProjections", () => {
 
     expect(s.getMessages()).toHaveLength(0);
     expect(s.subagents.spawnSession).not.toHaveBeenCalled();
-    expect(s.clearSubagentSessions).not.toHaveBeenCalled();
-    expect(s.workflowUpdaters).toHaveLength(0);
     s.unbind();
   });
 
@@ -887,29 +868,17 @@ describe("createRunEventProjections", () => {
     s.unbind();
   });
 
-  it("projects workflow phases and the subagent swarm", () => {
+  it("projects subagent lifecycle events and drops synthetic app nodes", () => {
     const s = setup();
 
-    s.bus.emit("text-delta", { text: "partial" });
-    s.bus.emit("workflow-phase-start", { phase: "discovery", label: "Recon" });
-    expect(s.display.getPartialText()).toBe("");
-    expect(s.clearSubagentSessions).toHaveBeenCalledTimes(1);
-    const discovery = s.workflowUpdaters[0](initialWorkflowData());
-    expect(discovery.currentPhase).toBe("discovery");
-    expect(discovery.discovery.label).toBe("Recon");
-
-    // Non-discovery phase start does not clear sessions again.
-    s.bus.emit("workflow-phase-start", {
-      phase: "pentesting",
-      label: "Exploit",
-    });
-    expect(s.clearSubagentSessions).toHaveBeenCalledTimes(1);
-
-    // Synthetic app: nodes are dropped before any bookkeeping.
     s.bus.emit("subagent-spawn", { subagentId: "app:foo", input: {} });
+    s.bus.emit("subagent-complete", {
+      subagentId: "app:foo",
+      status: "completed",
+    });
     expect(s.subagents.spawnSession).not.toHaveBeenCalled();
+    expect(s.subagents.completeSession).not.toHaveBeenCalled();
 
-    // Swarm agents register in the workflow; other subagents do not.
     s.bus.emit("subagent-spawn", {
       subagentId: "pentest-agent-1",
       name: "A1",
@@ -922,11 +891,6 @@ describe("createRunEventProjections", () => {
       { goal: "Map the API" },
       "call-spawn",
     );
-    const spawned = s.workflowUpdaters.at(-1)?.(initialWorkflowData());
-    expect(spawned?.pentesting.subagents["pentest-agent-1"]).toMatchObject({
-      name: "A1",
-      status: "pending",
-    });
 
     s.bus.emit("subagent-spawn", { subagentId: "discovery-agent", input: {} });
     expect(s.subagents.spawnSession).toHaveBeenCalledWith(
@@ -935,7 +899,6 @@ describe("createRunEventProjections", () => {
       {},
       undefined,
     );
-    expect(s.workflowUpdaters).toHaveLength(3);
 
     s.bus.emit("subagent-complete", {
       subagentId: "pentest-agent-1",
@@ -945,18 +908,6 @@ describe("createRunEventProjections", () => {
       "pentest-agent-1",
       "completed",
     );
-    const completed = s.workflowUpdaters.at(-1)?.(spawned as WorkflowData);
-    expect(completed?.pentesting.subagents["pentest-agent-1"].status).toBe(
-      "completed",
-    );
-
-    s.bus.emit("workflow-phase-complete", {
-      phase: "reporting",
-      summary: { findingsCount: 2 },
-    });
-    const reported = s.workflowUpdaters.at(-1)?.(completed as WorkflowData);
-    expect(reported?.currentPhase).toBe("complete");
-    expect(reported?.reporting.findingsCount).toBe(2);
     s.unbind();
   });
 
@@ -970,6 +921,5 @@ describe("createRunEventProjections", () => {
 
     expect(s.getMessages()).toHaveLength(0);
     expect(s.subagents.spawnSession).not.toHaveBeenCalled();
-    expect(s.workflowUpdaters).toHaveLength(0);
   });
 });

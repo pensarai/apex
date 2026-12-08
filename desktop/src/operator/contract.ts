@@ -3,7 +3,6 @@ import type { CredentialReference } from "../../../src/core/credentials";
 import type { BackgroundJobState } from "../../../src/core/eventBus";
 import type { Goal } from "../../../src/core/goals/types";
 import type { DisplayReasoning } from "../../../src/core/session/persistence";
-import type { WorkflowData } from "../../../src/core/workflows/pentest-progress";
 
 import type {
   BrowserEvent,
@@ -82,7 +81,6 @@ export interface OperatorMessage {
   result?: unknown;
   status?: string;
   logs?: string[];
-  workflowData?: WorkflowData;
 }
 
 export type OperatorActivity =

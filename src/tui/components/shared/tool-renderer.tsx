@@ -11,7 +11,6 @@ import { useTheme } from "../../theme";
 import type { DisplayMessage } from "../agent-display";
 import { ShiningText } from "../loaders";
 import { CompactingIcon } from "./compacting-icon";
-import { PentestWorkflowDisplay } from "./pentest-workflow-display";
 import { getResultSummary, type ResultSummary } from "./result-registry";
 import { getToolDisplayLabel } from "./tool-registry";
 import { isToolMessage } from "./type-guards";
@@ -22,7 +21,6 @@ const TOOLS_WITH_LOG_WINDOW = new Set([
   "spawn_coding_agent",
   "spawn_pentest_swarm",
   "spawn_pentest_agent",
-  "run_pentest_workflow",
   "delegate_to_auth_subagent",
   "create_file",
   "update_file",
@@ -54,19 +52,6 @@ export const ToolRenderer = memo(function ToolRenderer({
   // Type guard ensures we have a tool message
   if (!isToolMessage(message)) {
     return null;
-  }
-
-  // Pentest workflow gets its own unified display component
-  if (message.workflowData) {
-    const wfPending =
-      message.status === "pending" || message.status === "streaming";
-    return (
-      <PentestWorkflowDisplay
-        workflowData={message.workflowData}
-        isPending={wfPending}
-        expandedLogs={expandedLogs}
-      />
-    );
   }
 
   const isStreaming = message.status === "streaming";

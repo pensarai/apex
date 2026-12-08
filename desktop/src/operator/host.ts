@@ -99,7 +99,6 @@ import {
   loadSubagentSessionsFromDisk,
   markSubagentsInterrupted,
 } from "../../../src/tui/components/operator-dashboard/subagent-state";
-import { updateWorkflowDataMessage } from "../../../src/tui/components/operator-dashboard/workflow-data";
 import type { BrowserEvent, BrowserInput } from "../browser/contract";
 import { SessionBrowser } from "../browser/host";
 import type { NativeBrowserBridge } from "../browser/native";
@@ -632,16 +631,11 @@ class OperatorHost {
     const projections = createRunEventProjections({
       display,
       subagents: this.agentHelpers,
-      updateWorkflowData: (fn) => {
-        this.messages = updateWorkflowDataMessage(this.messages, fn);
-        this.publish();
-      },
       onModelLoading: (event) => {
         this.modelLoading =
           event.status === "loading" ? event.model : undefined;
         this.publish();
       },
-      clearSubagentSessions: () => this.agents.setState(new Map()),
       questions: {
         onAsked: (id, questions) => {
           this.questions = { toolCallId: id, questions };
@@ -866,7 +860,6 @@ class OperatorHost {
         reasoning,
         promptInjectionLibrarySource:
           session.config?.promptInjectionLibrarySource,
-        surfaceIntegrationEnabled: cfg.surfaceIntegrationEnabled,
         onStepFinish: (event) => {
           if (!current()) return;
           const step = normalizeStepUsage(event);

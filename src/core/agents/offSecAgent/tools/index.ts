@@ -136,7 +136,6 @@ export { createResponseTool, RESPONSE_TOOL_NAME } from "./response";
 // Orchestration tools
 export { runAttackSurface } from "./runAttackSurface";
 export { runCodeQuery } from "./runCodeQuery";
-export { runPentestWorkflow } from "./runPentestWorkflow";
 export { runWhiteboxScan } from "./runWhiteboxScan";
 export type {
   SandboxExecuteOptions,
@@ -288,7 +287,6 @@ import { readFile } from "./readFile";
 import { readSkill } from "./readSkill";
 import { runAttackSurface } from "./runAttackSurface";
 import { runCodeQuery } from "./runCodeQuery";
-import { runPentestWorkflow } from "./runPentestWorkflow";
 import { runWhiteboxScan } from "./runWhiteboxScan";
 import { smsListMessages } from "./smsListMessages";
 import { spawnCodingAgent } from "./spawnCodingAgent";
@@ -430,7 +428,6 @@ const TOOL_REGISTRY = [
   { name: "spawn_pentest_agent", factory: spawnPentestAgent },
   { name: "spawn_coding_agent", factory: spawnCodingAgent },
   { name: "spawn_recon_agent", factory: spawnReconAgent },
-  { name: "run_pentest_workflow", factory: runPentestWorkflow },
   { name: "run_whitebox_scan", factory: runWhiteboxScan },
   { name: "create_whitebox_candidate", factory: createWhiteboxCandidate },
   { name: "update_whitebox_candidate", factory: updateWhiteboxCandidate },
@@ -714,7 +711,6 @@ export const ALL_TOOL_NAMES: ToolName[] = [
   "spawn_pentest_agent",
   "spawn_coding_agent",
   "spawn_recon_agent",
-  "run_pentest_workflow",
   "run_whitebox_scan",
   "create_whitebox_candidate",
   "update_whitebox_candidate",

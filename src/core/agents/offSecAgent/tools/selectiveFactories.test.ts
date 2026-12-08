@@ -1,13 +1,4 @@
-// Selective tool-factory construction contracts, measured by a passthrough
-// spy on the ai package's `tool` constructor — the real count invariant,
-// call-path-agnostic (direct imports, group-internal nested calls, and
-// duplicates all count). Selection must construct exactly the requested
-// tools with zero unselected siblings. Baseline (8c5b46c8) built 78
-// constructions for 74 retained keys (four email duplicates constructed then
-// discarded); the registry design constructs 76 (88 with the callback
-// helper and topology documentation tools). Agent-path counts include
-// conditional tools (traceWriter is always provided) — see
-// selectiveConstruction.test.ts.
+// Count every tool construction so discarded duplicates and unselected siblings fail the contract.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -137,9 +128,9 @@ describe("createAllTools (full construction)", () => {
   it("constructs one tool per retained key — no discarded duplicates", () => {
     reset();
     const tools = createAllTools(makeCtx());
-    expect(Object.keys(tools)).toHaveLength(88);
+    expect(Object.keys(tools)).toHaveLength(87);
     // One construction per retained key — no discarded duplicates.
-    expect(counts.toolCtor).toBe(88);
+    expect(counts.toolCtor).toBe(87);
     expect(counts.browserGroupRouter).toBe(1);
     expect(counts.sharedBrowserFactories).toBe(1);
     expect(counts.emailGroup).toBe(0);
@@ -157,8 +148,8 @@ describe("createAllTools (full construction)", () => {
         tasksDir: "/tmp/apex-selective-factories-tasks",
       }),
     );
-    expect(Object.keys(tools)).toHaveLength(93);
-    expect(counts.toolCtor).toBe(93);
+    expect(Object.keys(tools)).toHaveLength(92);
+    expect(counts.toolCtor).toBe(92);
   });
 });
 

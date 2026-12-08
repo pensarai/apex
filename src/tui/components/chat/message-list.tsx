@@ -26,7 +26,6 @@ import {
 
 /** Tools that spawn subagents — show "Waiting for agents" instead of "Executing" */
 const SUBAGENT_TOOLS = new Set([
-  "run_pentest_workflow",
   "spawn_pentest_swarm",
   "spawn_pentest_agent",
   "run_attack_surface",

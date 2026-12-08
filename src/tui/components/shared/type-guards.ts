@@ -9,7 +9,6 @@ import type {
   DisplayMessage,
   SubagentLogEntry,
   ToolStatus,
-  WorkflowData,
 } from "../agent-display";
 
 export interface ToolDisplayMessage {
@@ -23,7 +22,6 @@ export interface ToolDisplayMessage {
   status: ToolStatus;
   logs?: string[];
   subagentLogs?: Record<string, SubagentLogEntry>;
-  workflowData?: WorkflowData;
 }
 
 /**
