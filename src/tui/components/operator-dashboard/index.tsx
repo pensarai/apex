@@ -99,6 +99,7 @@ import {
 import { useAgent } from "../../context/agent";
 import { useCommand } from "../../context/command";
 import { useConfig } from "../../context/config";
+import { useConnectorTools } from "../../context/connectors";
 import { useDialog } from "../../context/dialog";
 import { useFocus } from "../../context/focus";
 import { useHerdr } from "../../context/herdr";
@@ -191,6 +192,7 @@ export default function OperatorDashboard({
   );
   const route = useRoute();
   const config = useConfig();
+  const connectorTools = useConnectorTools();
   const {
     model,
     setModel,
@@ -985,6 +987,7 @@ export default function OperatorDashboard({
         mode: agentMode,
         authConfig: buildAuthConfig(config.data),
         approvalGate: approvalGateRef.current,
+        ...(connectorTools ? { connectorTools } : {}),
         commandCancelHandle: cancelHandleRef.current,
         skillsRegistry,
         reasoning,
@@ -1230,6 +1233,7 @@ export default function OperatorDashboard({
       session,
       model.id,
       config.data,
+      connectorTools,
       operatorState,
       operatorMode,
       agentMode,

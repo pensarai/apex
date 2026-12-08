@@ -60,12 +60,18 @@ tools in all.
 | `--mcp-config <file>` | Read this file instead of `~/.pensar/mcp.json`          |
 | `--no-mcp`            | Use no MCP servers, even if `~/.pensar/mcp.json` exists |
 
-They work with `pentest`, `targeted-pentest` and `-p`, after the command name.
+They work with `pentest`, `targeted-pentest` and `-p`, after the command name,
+and when starting the TUI: `pensar --no-mcp` or `pensar --resume <id> --mcp-config <file>`.
 
 ## What runs get
 
 Headless commands (`pentest`, `targeted-pentest`, `-p`) have no approval gate,
 so their agents get only the tools marked `"readOnly": true`.
+
+The TUI operator has an approval gate, so it also gets the other allowlisted
+tools. With approvals on, each call waits for you to approve it; switching to
+auto-approve covers them too. Plan mode gets only read-only tools. In the TUI,
+server warnings go to `~/.pensar/error.log`.
 
 ## Failures
 

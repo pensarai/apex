@@ -34,3 +34,21 @@ export function parseMcpFlags(args: readonly string[]): McpFlags {
   }
   return { disabled, configPath: paths[0] };
 }
+
+/** `args` without the MCP flags and the --mcp-config value. */
+export function withoutMcpFlags(args: readonly string[]): string[] {
+  const rest: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--no-mcp") continue;
+    if (args[i] === "--mcp-config") {
+      i++;
+      continue;
+    }
+    rest.push(args[i]!);
+  }
+  return rest;
+}
+
+export function hasMcpFlags(args: readonly string[]): boolean {
+  return args.includes("--no-mcp") || args.includes("--mcp-config");
+}
