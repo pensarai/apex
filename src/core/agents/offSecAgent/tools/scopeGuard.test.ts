@@ -536,6 +536,26 @@ describe("extractHostsFromCommand", () => {
         "snmpget -v2c -c public 'device.example.test' 1.3.6.1",
       ),
     ).toEqual(["device.example.test"]);
+    expect(
+      extractHostsFromCommand(
+        "snmpwalk -Cc -DALL -v2c -c public device.example.test 1.3.6.1",
+      ),
+    ).toEqual(["device.example.test"]);
+    expect(
+      extractHostsFromCommand(
+        "snmpget -v3 -n '' -u tester device.example.test 1.3.6.1",
+      ),
+    ).toEqual(["device.example.test"]);
+    expect(
+      extractHostsFromCommand(
+        "snmpget -v2c -c 'public $`\\' device.example.test 1.3.6.1",
+      ),
+    ).toEqual(["device.example.test"]);
+    expect(
+      extractHostsFromCommand(
+        "snmpset -v2c -c private device.example.test 1.3.6.1 s 'a;b|c&d'",
+      ),
+    ).toEqual(["device.example.test"]);
   });
 
   it("fails closed when an SNMP command has no identifiable destination", () => {
@@ -545,6 +565,24 @@ describe("extractHostsFromCommand", () => {
     );
     expect(() =>
       assertCommandInScope("snmpget -R 18.215.69.208 203.0.113.2 1.3.6.1", ctx),
+    ).toThrow(ScopeViolationError);
+    expect(() =>
+      assertCommandInScope(
+        'snmpget -v2c -c "public 18.215.69.208 extra" 203.0.113.2 1.3.6.1',
+        ctx,
+      ),
+    ).toThrow(ScopeViolationError);
+    expect(() =>
+      assertCommandInScope(
+        "snmpget -v2c -c public $(echo 18.215.69.208) 1.3.6.1",
+        ctx,
+      ),
+    ).toThrow(ScopeViolationError);
+    expect(() =>
+      assertCommandInScope(
+        "snmpset -v2c -c private 18.215.69.208 1.3.6.1 s 'a;b'; snmpget -v2c -c public 203.0.113.2 1.3.6.1",
+        ctx,
+      ),
     ).toThrow(ScopeViolationError);
   });
 
@@ -556,6 +594,18 @@ describe("extractHostsFromCommand", () => {
         ctx,
       ),
     ).not.toThrow();
+    expect(() =>
+      assertCommandInScope(
+        "snmpwalk -Cc -v2c -c public device.example.test 1.3.6.1",
+        ctx,
+      ),
+    ).not.toThrow();
+    expect(() =>
+      assertCommandInScope(
+        "snmpwalk -Cc -v2c -c public other.example.test 1.3.6.1",
+        ctx,
+      ),
+    ).toThrow(ScopeViolationError);
   });
   it("extracts http URLs from commands", () => {
     const hosts = extractHostsFromCommand(

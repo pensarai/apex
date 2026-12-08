@@ -242,7 +242,7 @@ export function extractHostsFromCommand(command: string): string[] {
   const toolPattern = new RegExp(
     `(?:^|[;&|]|\\$\\()\\s*(?:sudo\\s+)?(?:timeout\\s+\\S+\\s+)?` +
       `(${networkTools.join("|")})\\s+` +
-      `([^;&|]+)`,
+      `((?:'[^']*'|"[^"]*"|[^;&|])+)`,
     "gi",
   );
 
@@ -311,16 +311,47 @@ export function extractHostsFromCommand(command: string): string[] {
     "-M",
     "-n",
     "-Z",
+    "-D",
   ]);
-  const snmpSwitchFlags = new Set(["-d", "-h", "-H", "-V"]);
+  const snmpSwitchFlags = new Set(["-d", "-h", "-H", "-V", "-Cc"]);
+
+  function literalShellWords(args: string): string[] | null {
+    const words: string[] = [];
+    let word = "";
+    let quote: "'" | '"' | null = null;
+    let started = false;
+    for (const char of args) {
+      if (quote !== "'" && (char === "$" || char === "`" || char === "\\")) {
+        return null;
+      }
+      if (quote) {
+        if (char === quote) quote = null;
+        else word += char;
+      } else if (char === "'" || char === '"') {
+        quote = char;
+        started = true;
+      } else if (/\s/.test(char)) {
+        if (started) words.push(word);
+        word = "";
+        started = false;
+      } else {
+        word += char;
+        started = true;
+      }
+    }
+    if (quote) return null;
+    if (started) words.push(word);
+    return words;
+  }
 
   function snmpDestination(args: string): string | null {
-    const tokens = args.trim().split(/\s+/);
+    const tokens = literalShellWords(args);
+    if (!tokens) return null;
     for (let i = 0; i < tokens.length; i++) {
       const token = tokens[i];
       if (token === "--") continue;
       if (snmpValueFlags.has(token)) {
-        if (!tokens[++i]) return null;
+        if (tokens[++i] === undefined) return null;
         continue;
       }
       if (snmpSwitchFlags.has(token) || /^-O[A-Za-z]+$/.test(token)) {
@@ -337,12 +368,7 @@ export function extractHostsFromCommand(command: string): string[] {
         return null;
       }
 
-      const unquoted =
-        (token.startsWith("'") && token.endsWith("'")) ||
-        (token.startsWith('"') && token.endsWith('"'))
-          ? token.slice(1, -1)
-          : token;
-      const destination = unquoted.replace(/^udp:/i, "");
+      const destination = token.replace(/^udp:/i, "");
       if (/^snmp:\/\//i.test(destination)) {
         return extractHostname(destination);
       }
