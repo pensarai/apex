@@ -257,11 +257,21 @@ describe("obfuscation engine", () => {
     expect(out).toContain("[MAC_1]");
   });
 
-  it("redacts compressed IPv6 addresses", () => {
-    const out = obfuscate("Bound to fe80::1 and 2001:db8::8a2e:370:7334");
-    expect(out).toContain("[IPV6_1]");
-    expect(out).toContain("[IPV6_2]");
+  it("redacts compressed, loopback, trailing-::, and IPv4-mapped IPv6 addresses without suffix leaks", () => {
+    const out = obfuscate(
+      "Bound to fe80::1, ::1, [::1]:8080, 2001:db8::, 2001:db8:85a3::8a2e:370:7334, and ::ffff:192.0.2.1",
+    );
     expect(out).not.toContain("fe80::1");
+    expect(out).not.toContain("::1");
+    expect(out).not.toContain("2001:db8");
+    expect(out).not.toContain("7334");
+    expect(out).not.toContain("192.0.2.1");
+    expect(out).toContain("[[IPV6_2]]:8080");
+  });
+
+  it("does not corrupt HH:MM:SS timestamps or namespace :: paths as IPv6", () => {
+    const text = "Log at 14:30:05 and 2026-04-28 12:34:56.789 in std::beef";
+    expect(obfuscate(text)).toBe(text);
   });
 
   it("redacts a credit card number that passes Luhn", () => {
@@ -304,6 +314,16 @@ describe("obfuscation engine", () => {
   it("deobfuscate is a no-op when nothing has been obfuscated", () => {
     resetObfuscation();
     expect(deobfuscate("plain text [HOST_1]")).toBe("plain text [HOST_1]");
+  });
+
+  it("deobfuscate restores nested placeholders folded into paths", () => {
+    const original =
+      "Check /core/documents/550e8400-e29b-41d4-a716-446655440000 and /nodes/10.0.0.5/status";
+    const redacted = obfuscate(original, { aliases: false });
+    expect(redacted).toContain("[PATH_1]");
+    expect(redacted).not.toContain("550e8400");
+    expect(redacted).not.toContain("10.0.0.5");
+    expect(deobfuscate(redacted)).toBe(original);
   });
 
   it("deobfuscate works even when obfuscation is disabled", () => {

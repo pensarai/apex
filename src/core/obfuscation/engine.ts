@@ -257,10 +257,26 @@ const IPV4_REGEX =
 const IPV4_DASHED_REGEX =
   /(?<![0-9])(?<!\d-)(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(?:-(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}(?![0-9])(?!-\d)/g;
 
-// Match both full and compressed (`fe80::1`, `2001:db8::8a2e`) IPv6 forms.
-// Compressed: contains `::`. Full: has 7 colons separating 8 hex groups.
+// Match full 8-group, compressed (`::1`, `fe80::1`, `2001:db8::`,
+// `2001:db8:85a3::8a2e:370:7334`), and IPv4-mapped (`::ffff:192.0.2.1`) IPv6
+// addresses. Uses `[A-Za-z0-9_:]` lookarounds instead of `\b` because `:` is a
+// non-word char (which prevented `\b` from matching `::1` or `2001:db8::`) and
+// prevents matching C++/Rust paths like `std::beef` or `HH:MM:SS` timestamps.
 const IPV6_REGEX =
-  /\b(?:(?:[0-9a-fA-F]{1,4}:){1,7}:[0-9a-fA-F]{0,4}|(?:[0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F]{1,4}|::(?:[0-9a-fA-F]{1,4})|[0-9a-fA-F]{1,4}::(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4})*)?)\b/g;
+  /(?<![A-Za-z0-9_:])(?:(?:(?:[0-9a-fA-F]{1,4}:){1,6}|::(?:[0-9a-fA-F]{1,4}:){0,5})(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}|(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|(?:[0-9a-fA-F]{1,4}:){1,7}:(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6})?|::[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6})(?![A-Za-z0-9_:])/g;
+
+function isValidIpv6Candidate(candidate: string): boolean {
+  if (candidate.includes(":::")) return false;
+  const doubleColons = candidate.split("::").length - 1;
+  if (doubleColons > 1) return false;
+  if (doubleColons === 0) return true;
+  const [left, right] = candidate.split("::");
+  const leftGroups = left ? left.split(":").length : 0;
+  const rightParts = right ? right.split(":") : [];
+  const hasIpv4Tail = rightParts[rightParts.length - 1]?.includes(".") ?? false;
+  const rightGroups = hasIpv4Tail ? rightParts.length + 1 : rightParts.length;
+  return leftGroups + rightGroups <= 7;
+}
 
 const MAC_REGEX = /\b(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}\b/g;
 
@@ -376,7 +392,11 @@ const PATTERNS: Pattern[] = [
   { category: "TOKEN", regex: TOKEN_REGEX },
   { category: "UUID", regex: UUID_REGEX },
   { category: "MAC", regex: MAC_REGEX },
-  { category: "IPV6", regex: IPV6_REGEX },
+  {
+    category: "IPV6",
+    regex: IPV6_REGEX,
+    pick: (m) => (isValidIpv6Candidate(m[0]) ? m[0] : null),
+  },
   { category: "IPV4", regex: IPV4_REGEX },
   { category: "IPV4", regex: IPV4_DASHED_REGEX },
   {
@@ -628,20 +648,27 @@ export function obfuscate(
  * disabled, so a value that was redacted before obfuscation was toggled
  * off still resolves cleanly.
  */
+const MAX_DEOBFUSCATE_PASSES = 8;
+
 export function deobfuscate(input: string): string {
   if (!input || STATE.mapping.size === 0) return input;
-  // Sort by descending index per category so longer placeholders
-  // (`[HOST_10]`) are tried before their prefixes (`[HOST_1]`). Both are
-  // unique strings, but ordering keeps the regex shape simple if we
-  // ever switch to a single combined pass.
-  const entries = Array.from(STATE.mapping.entries()).sort(
-    ([, a], [, b]) => b.index - a.index,
-  );
+  // Reverse insertion order so outer placeholders (like `[PATH_1]` containing
+  // `[UUID_1]`) expand before the inner placeholders they absorbed; repeat up
+  // to a fixed cap in case an earlier placeholder reused an inner one.
+  const entries = Array.from(STATE.mapping.entries()).reverse();
   let output = input;
-  for (const [original, { category, index }] of entries) {
-    const placeholder = `[${category}_${index}]`;
-    if (!output.includes(placeholder)) continue;
-    output = output.split(placeholder).join(original);
+  for (let pass = 0; pass < MAX_DEOBFUSCATE_PASSES; pass++) {
+    let changed = false;
+    for (const [original, { category, index }] of entries) {
+      const placeholder = `[${category}_${index}]`;
+      if (!output.includes(placeholder)) continue;
+      const next = output.split(placeholder).join(original);
+      if (next !== output) {
+        output = next;
+        changed = true;
+      }
+    }
+    if (!changed) break;
   }
   return output;
 }
