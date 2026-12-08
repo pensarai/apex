@@ -17,6 +17,8 @@ let baseUrl: string;
 let files: Record<string, Buffer>;
 let genuine: Buffer;
 
+const script = (version: string) => `#!/bin/sh\necho v${version}\n`;
+
 function buildArchive(content: string): Buffer {
   const dir = fs.mkdtempSync(path.join(tmp, "build-"));
   fs.writeFileSync(path.join(dir, "pensar"), content);
@@ -27,7 +29,7 @@ function buildArchive(content: string): Buffer {
 
 beforeAll(async () => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), "binary-upgrade-test-"));
-  genuine = buildArchive("new binary");
+  genuine = buildArchive(script("9.9.9"));
   server = createServer((req, res) => {
     const body = files[req.url ?? ""];
     res.statusCode = body ? 200 : 404;
@@ -68,13 +70,13 @@ const leftovers = () =>
 describe("upgradeBinary", () => {
   it("replaces the binary with the release asset that matches checksums.txt", async () => {
     await expect(run()).resolves.toBe("verified");
-    expect(fs.readFileSync(target, "utf-8")).toBe("new binary");
+    expect(fs.readFileSync(target, "utf-8")).toBe(script("9.9.9"));
     expect(fs.statSync(target).mode & 0o111).not.toBe(0);
     expect(leftovers()).toEqual([]);
   });
 
   it("rejects a tampered asset before anything is written", async () => {
-    files[`/v9.9.9/${ASSET}`] = buildArchive("tampered binary");
+    files[`/v9.9.9/${ASSET}`] = buildArchive(script("6.6.6"));
     let attestationChecked = false;
     await expect(
       run(async () => {
@@ -83,6 +85,17 @@ describe("upgradeBinary", () => {
       }),
     ).rejects.toThrow(/sha256 mismatch/);
     expect(attestationChecked).toBe(false);
+    expect(fs.readFileSync(target, "utf-8")).toBe("old binary");
+    expect(leftovers()).toEqual([]);
+  });
+
+  it("rejects a genuine asset of another version listed in checksums.txt", async () => {
+    const older = buildArchive(script("9.9.8"));
+    files[`/v9.9.9/${ASSET}`] = older;
+    files["/v9.9.9/checksums.txt"] = Buffer.from(
+      `${sha256(older)}  ${ASSET}\n`,
+    );
+    await expect(run()).rejects.toThrow(/reports v9\.9\.8, not v9\.9\.9/);
     expect(fs.readFileSync(target, "utf-8")).toBe("old binary");
     expect(leftovers()).toEqual([]);
   });

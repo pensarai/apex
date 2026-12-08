@@ -41,6 +41,15 @@ export async function getLatestVersion(): Promise<string> {
   return String(data.version);
 }
 
+function isInterpreter(execPath: string): boolean {
+  const execName =
+    execPath
+      .split("/")
+      .pop()
+      ?.replace(/\.exe$/, "") ?? "";
+  return execName === "bun" || execName === "node" || execName === "bun-debug";
+}
+
 export function detectInstallMethod(): InstallMethod {
   const execPath = process.execPath;
   const argv1 = process.argv[1] ?? "";
@@ -67,15 +76,7 @@ export function detectInstallMethod(): InstallMethod {
   // Compiled Bun binaries have process.execPath pointing to the binary itself
   // (e.g. ~/.local/bin/pensar), while interpreted scripts have it pointing to
   // the runtime (e.g. ~/.bun/bin/bun or /usr/local/bin/node).
-  const execName =
-    execPath
-      .split("/")
-      .pop()
-      ?.replace(/\.exe$/, "") ?? "";
-  const isInterpreter =
-    execName === "bun" || execName === "node" || execName === "bun-debug";
-
-  if (!isInterpreter) {
+  if (!isInterpreter(execPath)) {
     return "binary";
   }
 
@@ -226,6 +227,16 @@ async function runBinaryUpgrade(
   latestVersion: string,
   options?: { interactive?: boolean },
 ): Promise<UpgradeResult> {
+  // Running from source: process.execPath is the runtime, not a pensar binary.
+  if (isInterpreter(process.execPath)) {
+    return {
+      success: false,
+      message:
+        "pensar is running from source, not as an installed binary or package. Update your checkout instead.",
+      fromVersion: currentVersion,
+      toVersion: currentVersion,
+    };
+  }
   try {
     await upgradeBinary({
       version: latestVersion,

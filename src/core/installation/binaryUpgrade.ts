@@ -65,20 +65,28 @@ async function download(url: string): Promise<Buffer> {
 }
 
 /**
- * Checks the asset's build provenance with `gh attestation verify` when `gh` is
- * installed and signed in. Without it the sha256 check is the only one.
+ * Checks the asset's build provenance with `gh attestation verify` when `gh`
+ * supports it and is signed in to github.com. Without it the sha256 check is
+ * the only one.
  */
 export async function verifyAttestationWithGh(
   file: string,
 ): Promise<AttestationResult> {
+  // Attestations live on github.com; a GH_HOST for Enterprise Server would send
+  // the check elsewhere.
+  const gh = (args: string[], timeout: number) =>
+    execFileAsync("gh", args, {
+      timeout,
+      env: { ...process.env, GH_HOST: "github.com" },
+    });
   try {
-    await execFileAsync("gh", ["auth", "status"], { timeout: 15_000 });
+    await gh(["attestation", "verify", "--help"], 15_000);
+    await gh(["auth", "status", "--hostname", "github.com"], 15_000);
   } catch {
     return "skipped";
   }
   try {
-    await execFileAsync(
-      "gh",
+    await gh(
       [
         "attestation",
         "verify",
@@ -88,7 +96,7 @@ export async function verifyAttestationWithGh(
         "--signer-workflow",
         SIGNER_WORKFLOW,
       ],
-      { timeout: 120_000 },
+      120_000,
     );
   } catch (err) {
     const stderr = (err as { stderr?: string }).stderr?.trim();
@@ -132,7 +140,8 @@ export async function upgradeBinary(
   log("sha256 matches checksums.txt.");
 
   const workDir = await fs.mkdtemp(path.join(os.tmpdir(), "pensar-upgrade-"));
-  const staged = `${opts.targetPath}.new-${process.pid}`;
+  // Windows runs only an .exe, and the staged binary runs once (--version below).
+  const staged = `${opts.targetPath}.new-${process.pid}${platform === "win32" ? ".exe" : ""}`;
   try {
     const archivePath = path.join(workDir, asset);
     await fs.writeFile(archivePath, archive);
@@ -143,7 +152,7 @@ export async function upgradeBinary(
     log(
       attestation === "verified"
         ? "Build attestation verified with gh."
-        : "Skipped the build attestation check: gh is not installed or not signed in.",
+        : "Skipped the build attestation check: gh is not installed, too old, or not signed in to github.com.",
     );
 
     const extractDir = path.join(workDir, "extract");
@@ -155,6 +164,15 @@ export async function upgradeBinary(
     // Staged beside the target so the final rename stays on one filesystem.
     await fs.copyFile(path.join(extractDir, binaryName), staged);
     await fs.chmod(staged, 0o755);
+    // A signed asset from an older release would pass both checks above.
+    const { stdout } = await execFileAsync(staged, ["--version"], {
+      timeout: 30_000,
+    });
+    if (stdout.trim() !== `v${opts.version}`) {
+      throw new Error(
+        `The downloaded binary reports ${stdout.trim() || "no version"}, not v${opts.version}. Nothing was installed.`,
+      );
+    }
     if (platform === "win32") {
       // Windows can rename a running executable but not overwrite it.
       const old = `${opts.targetPath}.old`;
