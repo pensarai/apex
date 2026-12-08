@@ -682,6 +682,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       // Spawn seam + durable hooks inherited by any sub-agent this agent spawns.
       // Resolve the default once here so every tool sees a guaranteed spawner.
       subagentSpawner: input.subagentSpawner ?? inProcessSubagentSpawner,
+      spawnableAgents: input.spawnableAgents,
       // Owned-listener cleanup seam: drained by finalizeRun/abortAndDrain.
       callbackListeners: this.callbackListeners,
       smsInbox: input.smsInbox,

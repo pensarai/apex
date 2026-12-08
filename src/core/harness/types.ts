@@ -33,6 +33,7 @@ import type { AttackSurfaceRegistry } from "../findings/attackSurfaceRegistry";
 import type { FindingsRegistry } from "../findings/registry";
 import type { ApprovalGate } from "../operator";
 import type { PromptInjectionLibrary } from "../prompt-injections";
+import type { AnyAgentConfig } from "../registry/agentConfig";
 import type { RunContextRecorder } from "../runtime/runContext";
 import type { ToolExecutionRecorder } from "../runtime/runToolStore";
 import type { SessionConfig, SessionInfo } from "../session";
@@ -347,6 +348,9 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
    * {@link ToolContext}; unset → tools use the in-process spawner.
    */
   subagentSpawner?: SubagentSpawner;
+
+  /** Agents this one may spawn by name with `spawn_agent`; empty or unset → no `spawn_agent`. */
+  spawnableAgents?: readonly AnyAgentConfig[];
 
   /**
    * Transport for inbound SMS reads. Forwarded into the {@link ToolContext};
@@ -696,6 +700,9 @@ export interface SpecializedAgentInput extends AgentHooks {
 
   /** Harness operating mode forwarded to {@link OffensiveSecurityAgentInput}. */
   mode?: AgentMode;
+
+  /** Children spawnable by name, forwarded to {@link OffensiveSecurityAgentInput}. */
+  spawnableAgents?: readonly AnyAgentConfig[];
 }
 
 /**

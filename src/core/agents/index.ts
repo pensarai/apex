@@ -1,3 +1,4 @@
+import { z } from "zod";
 import {
   type AnyAgentConfig,
   legacyAgentConfig,
@@ -42,6 +43,7 @@ export const APEX_AGENTS = {
     {
       description:
         "Logs in to a target through its real auth flow and exports the resulting cookies and headers.",
+      connectors: "none",
     },
   ),
   "benchmark-comparison": legacyAgentConfig(
@@ -56,6 +58,7 @@ export const APEX_AGENTS = {
     {
       description:
         "Maps a target's apps and endpoints from the outside and writes an attack-surface report.",
+      connectors: "inherit",
     },
   ),
   "code-agent": legacyAgentConfig(
@@ -63,6 +66,15 @@ export const APEX_AGENTS = {
     {
       description:
         "Works one objective inside a codebase with read, search and whitebox analysis tools.",
+      connectors: "none",
+      input: z.object({
+        codebasePath: z.string().describe("Root directory to work in"),
+      }),
+      toSpec: (task, input) => ({
+        type: "code",
+        codebasePath: input.codebasePath,
+        objective: task,
+      }),
     },
   ),
   "environment-agent": legacyAgentConfig(
@@ -77,6 +89,7 @@ export const APEX_AGENTS = {
     {
       description:
         "Independently re-checks a claimed vulnerability and its proof of concept before it is filed.",
+      connectors: "none",
     },
   ),
   "generalized-attack-surface": legacyAgentConfig(
@@ -98,6 +111,20 @@ export const APEX_AGENTS = {
     {
       description:
         "Pursues one scoped reconnaissance goal for the attack-surface orchestrator.",
+      connectors: "inherit",
+      input: z.object({
+        target: z.string().optional().describe("Origin the goal concerns"),
+        codebasePath: z
+          .string()
+          .optional()
+          .describe("Cloned-repo path the goal concerns"),
+      }),
+      toSpec: (task, input) => ({
+        type: "recon-worker",
+        goal: task,
+        target: input.target,
+        codebasePath: input.codebasePath,
+      }),
     },
   ),
   "siem-triage": legacyAgentConfig(
@@ -112,6 +139,21 @@ export const APEX_AGENTS = {
     {
       description:
         "Tests a target against a list of objectives, as the lead that delegates or as a worker.",
+      connectors: "inherit",
+      input: z.object({
+        target: z.string().describe("Full URL of the endpoint to test"),
+        context: z
+          .string()
+          .optional()
+          .describe("Grounding context, treated as guidance"),
+      }),
+      toSpec: (task, input) => ({
+        type: "pentest",
+        target: input.target,
+        objectives: [task],
+        context: input.context,
+        role: "worker",
+      }),
     },
   ),
   "vulnerability-reproduction": legacyAgentConfig(
@@ -126,6 +168,7 @@ export const APEX_AGENTS = {
     {
       description:
         "Maps the apps, endpoints and cloud resources defined in a codebase.",
+      connectors: "inherit",
     },
   ),
 } satisfies Record<ApexAgentName, AnyAgentConfig>;
