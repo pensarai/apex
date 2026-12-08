@@ -391,6 +391,8 @@
     "daytona-benchmark": "bun run scripts/daytona-benchmark.ts",
     "dev": "bun run scripts/watch.ts",
     "dev:debug": "SHOW_CONSOLE=true bun run scripts/watch.ts",
+    "embed:markdown": "bun scripts/embed-markdown.ts",
+    "embed:markdown:check": "bun scripts/embed-markdown.ts --check",
     "format": "biome check --write && prettier --write \"**/*.{md,yml,yaml}\"",
     "format:check": "biome check && prettier --check \"**/*.{md,yml,yaml}\"",
     "generate:ascii": "bun run scripts/generate-ascii-art.ts",

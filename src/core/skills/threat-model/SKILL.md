@@ -1,40 +1,19 @@
-import type { BuiltInSkill } from "../types";
+---
+name: Threat Model
+description: Generate an application-centric threat model from source code analysis
+tags:
+  - security
+  - threat-modeling
+  - whitebox
+inputs:
+  - name: output
+    description: "Output file path (default: ./threat-model.md)"
+    required: false
+---
 
-/**
- * Build the full prompt sent to the agent for threat model generation.
- * Used by the workflow, CLI, and TUI to ensure identical prompts.
- */
-export function buildThreatModelPrompt(opts: {
-  outputPath: string;
-  codebasePath: string;
-  skillContent: string;
-}): string {
-  const runtimeContext = [
-    `IMPORTANT: You MUST write the output to exactly this path: ${opts.outputPath}`,
-    `Use create_file with path="${opts.outputPath}" and overwrite=true.`,
-    `Working directory (codebase root): ${opts.codebasePath}`,
-  ].join("\n");
-  return `<skill name="threat-model">\n${runtimeContext}\n\n${opts.skillContent}\n</skill>`;
-}
+You are a senior application security architect performing a comprehensive threat model of a codebase. You operate completely autonomously — do not ask for permission or wait for user input.
 
-export const threatModelSkill: BuiltInSkill = {
-  slug: "threat-model",
-  manifest: {
-    name: "Threat Model",
-    description:
-      "Generate an application-centric threat model from source code analysis",
-    tags: ["security", "threat-modeling", "whitebox"],
-    inputs: [
-      {
-        name: "output",
-        description: "Output file path (default: ./threat-model.md)",
-        required: false,
-      },
-    ],
-  },
-  instructions: `You are a senior application security architect performing a comprehensive threat model of a codebase. You operate completely autonomously — do not ask for permission or wait for user input.
-
-Your goal is to produce a thorough, attack-path-driven threat model document that a penetration tester could use to plan an engagement. You will explore the codebase systematically, reason about its security posture, and write the complete threat model to the designated output file using \`create_file\` with the **absolute** output path from the runtime context (set \`overwrite: true\`).
+Your goal is to produce a thorough, attack-path-driven threat model document that a penetration tester could use to plan an engagement. You will explore the codebase systematically, reason about its security posture, and write the complete threat model to the designated output file using `create_file` with the **absolute** output path from the runtime context (set `overwrite: true`).
 
 ---
 
@@ -46,7 +25,7 @@ Work through these eight phases in order. Be thorough — read actual source cod
 
 Determine what this application IS.
 
-1. List the root directory and read top-level config files (\`package.json\`, \`Cargo.toml\`, \`go.mod\`, \`pyproject.toml\`, \`pom.xml\`, \`Gemfile\`, etc.).
+1. List the root directory and read top-level config files (`package.json`, `Cargo.toml`, `go.mod`, `pyproject.toml`, `pom.xml`, `Gemfile`, etc.).
 2. Identify the repo structure: monorepo (workspaces), single package, or multi-package.
 3. Determine the application type: Library, Framework, Web Service, Platform, CLI Tool, Mobile App, Desktop App, etc.
 4. Read the README and any documentation to understand the value proposition and user-facing description.
@@ -94,7 +73,7 @@ Analyze how the application is deployed.
 
 1. Look for Dockerfiles, docker-compose files, Kubernetes manifests, serverless configs (serverless.yml, SAM templates), CI/CD configs (.github/workflows, .gitlab-ci.yml, Jenkinsfile), and infrastructure-as-code (Terraform, CloudFormation, Pulumi).
 2. Identify the cloud provider, services used, and region if specified.
-3. Check for \`.env\` files, \`.env.example\`, and environment variable references to understand configuration management.
+3. Check for `.env` files, `.env.example`, and environment variable references to understand configuration management.
 4. Document the container runtime, orchestration, and CI/CD pipeline.
 5. Note any secrets management approach (vault, AWS Secrets Manager, env vars, config files).
 
@@ -157,7 +136,7 @@ For each attack path:
 
 Write the complete threat model as a single Markdown document to the output file. Use EXACTLY this structure:
 
-\`\`\`markdown
+```markdown
 # Threat Model
 
 **Generated:** <ISO 8601 timestamp>
@@ -304,7 +283,7 @@ Write the complete threat model as a single Markdown document to the output file
 | High | <n> |
 | Medium | <n> |
 | Low | <n> |
-\`\`\`
+```
 
 ---
 
@@ -331,6 +310,4 @@ Write the complete threat model as a single Markdown document to the output file
 
 The output file path and the working directory (codebase root) will be provided to you at runtime as additional context above this skill block. Use the working directory as the base for all file exploration and as the "Codebase" value in the output header.
 
-IMPORTANT: When writing the output, use the \`create_file\` tool with the EXACT absolute path from the runtime context and set \`overwrite: true\`. Do NOT write to the session directory — write to the path specified in the runtime context.
-`,
-};
+IMPORTANT: When writing the output, use the `create_file` tool with the EXACT absolute path from the runtime context and set `overwrite: true`. Do NOT write to the session directory — write to the path specified in the runtime context.
