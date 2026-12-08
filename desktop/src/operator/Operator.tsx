@@ -1,4 +1,3 @@
-import { PensarMark } from "@pensarai/design-system/logos";
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -25,6 +24,7 @@ import {
   ArrowUp,
   File as FileIcon,
   Globe,
+  KeyRound,
   Network,
   Paperclip,
   ShieldAlert,
@@ -45,9 +45,11 @@ import { NativeViews } from "../browser/NativeViews";
 import { runAppearanceCommand } from "../settings/appearance";
 import type { SettingsSnapshot, SettingsTab } from "../settings/contract";
 import { api } from "../view/bridge";
+import { IntroStage } from "../view/intro/IntroStage";
 import { AttackSurface } from "./AttackSurface";
 import { encodeAttachments, validateAttachmentSizes } from "./attachments";
 import { CommandInput } from "./CommandInput";
+import { Credentials } from "./Credentials";
 import type { OperatorClient } from "./client";
 import type {
   OperatorAction,
@@ -162,6 +164,8 @@ export default function OperatorSessionView({
   const [browserViewport, setBrowserViewport] = useState<HTMLDivElement | null>(
     null,
   );
+  const [credentialsOpen, setCredentialsOpen] = useState(false);
+  const credentialsTrigger = useRef<HTMLButtonElement>(null);
   const [browserOpen, setBrowserOpen] = useState(false);
   const browserTrigger = useRef<HTMLButtonElement>(null);
   const [surfaceOpen, setSurfaceOpen] = useState(false);
@@ -173,7 +177,12 @@ export default function OperatorSessionView({
   const runningProcesses = processes.filter(
     (job) => job.status === "running",
   ).length;
-  const sidebarOpen = surfaceOpen || processesOpen || issuesOpen || browserOpen;
+  const sidebarOpen =
+    surfaceOpen ||
+    processesOpen ||
+    issuesOpen ||
+    browserOpen ||
+    credentialsOpen;
   const surfaceActivity = hasSurfaceToolCall(state);
   useEffect(() => {
     if (
@@ -181,10 +190,13 @@ export default function OperatorSessionView({
       surfaceActivity &&
       surfaceReveal.claim(state.sessionId)
     )
-      setSurfaceOpen(!processesOpen && !issuesOpen && !browserOpen);
+      setSurfaceOpen(
+        !processesOpen && !issuesOpen && !browserOpen && !credentialsOpen,
+      );
   }, [
     state.sessionId,
     surfaceActivity,
+    credentialsOpen,
     processesOpen,
     issuesOpen,
     browserOpen,
@@ -552,6 +564,7 @@ export default function OperatorSessionView({
       setSurfaceOpen(false);
       setIssuesOpen(false);
       setProcessesOpen(false);
+      setCredentialsOpen(false);
       setBrowserOpen(true);
       await client.operatorBrowserInput({ input: link });
     },
@@ -577,26 +590,40 @@ export default function OperatorSessionView({
             <div className="actions">
               <Button
                 size="sm"
-                ref={browserTrigger}
+                ref={credentialsTrigger}
                 disabled={busy}
-                aria-expanded={browserOpen}
-                aria-controls={browserOpen ? surfaceId : undefined}
-                onClick={() =>
-                  void (async () => {
-                    if (
-                      !state.sessionId &&
-                      !(await perform(() => client.operatorStart({ mode })))
-                    )
-                      return;
+                aria-expanded={credentialsOpen}
+                aria-controls={credentialsOpen ? surfaceId : undefined}
+                onClick={() => {
+                  setSurfaceOpen(false);
+                  setIssuesOpen(false);
+                  setProcessesOpen(false);
+                  setBrowserOpen(false);
+                  setCredentialsOpen((open) => !open);
+                }}
+              >
+                <KeyRound size={14} aria-hidden="true" /> Credentials
+                {!!state.credentials?.length &&
+                  ` (${state.credentials.length})`}
+              </Button>
+              {state.sessionId && (
+                <Button
+                  size="sm"
+                  ref={browserTrigger}
+                  disabled={busy}
+                  aria-expanded={browserOpen}
+                  aria-controls={browserOpen ? surfaceId : undefined}
+                  onClick={() => {
                     setSurfaceOpen(false);
                     setIssuesOpen(false);
                     setProcessesOpen(false);
+                    setCredentialsOpen(false);
                     setBrowserOpen((open) => !open);
-                  })()
-                }
-              >
-                <Globe size={14} aria-hidden="true" /> Browser
-              </Button>
+                  }}
+                >
+                  <Globe size={14} aria-hidden="true" /> Browser
+                </Button>
+              )}
               {state.sessionId && (
                 <Button
                   size="sm"
@@ -608,6 +635,7 @@ export default function OperatorSessionView({
                       surfaceReveal.markShown(state.sessionId);
                     setProcessesOpen(false);
                     setIssuesOpen(false);
+                    setCredentialsOpen(false);
                     setBrowserOpen(false);
                     setSurfaceOpen((open) => !open);
                   }}
@@ -625,6 +653,7 @@ export default function OperatorSessionView({
                   onClick={() => {
                     setSurfaceOpen(false);
                     setProcessesOpen(false);
+                    setCredentialsOpen(false);
                     setBrowserOpen(false);
                     setIssuesOpen((open) => !open);
                   }}
@@ -633,13 +662,15 @@ export default function OperatorSessionView({
                   Issues
                 </Button>
               )}
-              <Button
-                size="sm"
-                aria-pressed={inspecting}
-                onClick={() => setInspecting(!inspecting)}
-              >
-                {inspecting ? "Hide details" : "Details"}
-              </Button>
+              {state.sessionId && (
+                <Button
+                  size="sm"
+                  aria-pressed={inspecting}
+                  onClick={() => setInspecting(!inspecting)}
+                >
+                  {inspecting ? "Hide details" : "Details"}
+                </Button>
+              )}
             </div>
           </header>
         )}
@@ -780,8 +811,11 @@ export default function OperatorSessionView({
                       </>
                     ) : (
                       <div className="op-welcome">
-                        <PensarMark size={80} fill="currentColor" />
-                        <h1>Apex</h1>
+                        <IntroStage
+                          compact
+                          variant="particle-crosswind"
+                          title="Pensar logo animation"
+                        />
                       </div>
                     )}
                     {state.error && <p role="alert">{state.error}</p>}
@@ -863,6 +897,7 @@ export default function OperatorSessionView({
                           onClick={() => {
                             setSurfaceOpen(false);
                             setIssuesOpen(false);
+                            setCredentialsOpen(false);
                             setBrowserOpen(false);
                             setProcessesOpen((open) => !open);
                           }}
@@ -1408,18 +1443,20 @@ export default function OperatorSessionView({
                   )}
                 </div>
               </ResizablePanel>
-              {sidebarOpen && state.sessionId && (
+              {sidebarOpen && (credentialsOpen || state.sessionId) && (
                 <>
                   <ResizableHandle
                     className="op-surface-resize"
                     aria-label={
-                      browserOpen
-                        ? "Resize browser sidebar"
-                        : issuesOpen
-                          ? "Resize issues sidebar"
-                          : processesOpen
-                            ? "Resize processes sidebar"
-                            : "Resize attack surface sidebar"
+                      credentialsOpen
+                        ? "Resize credentials sidebar"
+                        : browserOpen
+                          ? "Resize browser sidebar"
+                          : issuesOpen
+                            ? "Resize issues sidebar"
+                            : processesOpen
+                              ? "Resize processes sidebar"
+                              : "Resize attack surface sidebar"
                     }
                   />
                   <ResizablePanel
@@ -1429,51 +1466,71 @@ export default function OperatorSessionView({
                     maxSize="75%"
                     className="op-surface-panel"
                   >
-                    {browserOpen ? (
-                      <Browser
-                        onViewport={setBrowserViewport}
-                        key={state.sessionId}
-                        client={client}
-                        active={visible}
-                        onClose={() => {
-                          setBrowserOpen(false);
-                          browserTrigger.current?.focus();
-                        }}
-                      />
-                    ) : issuesOpen ? (
-                      <Issues
-                        key={state.sessionId}
-                        sessionId={state.sessionId}
-                        active={visible}
-                        onClose={() => {
-                          setIssuesOpen(false);
-                          issuesTrigger.current?.focus();
-                        }}
-                      />
-                    ) : processesOpen ? (
-                      <Processes
-                        processes={processes}
+                    {credentialsOpen ? (
+                      <Credentials
+                        credentials={state.credentials ?? []}
+                        started={!!state.sessionId}
                         busy={busy}
-                        onCancel={(jobId) =>
-                          void action({ type: "cancel-process", jobId })
+                        onChange={(change) =>
+                          perform(() =>
+                            client.operatorCredentials({
+                              sessionId: state.sessionId,
+                              change,
+                            }),
+                          )
                         }
                         onClose={() => {
-                          setProcessesOpen(false);
-                          (processTrigger.current ?? input.current)?.focus();
+                          setCredentialsOpen(false);
+                          credentialsTrigger.current?.focus();
                         }}
                       />
-                    ) : (
-                      <AttackSurface
-                        key={state.sessionId}
-                        client={client}
-                        sessionId={state.sessionId}
-                        active={visible}
-                        onClose={() => {
-                          setSurfaceOpen(false);
-                          surfaceTrigger.current?.focus();
-                        }}
-                      />
-                    )}
+                    ) : state.sessionId ? (
+                      browserOpen ? (
+                        <Browser
+                          onViewport={setBrowserViewport}
+                          key={state.sessionId}
+                          client={client}
+                          active={visible}
+                          onClose={() => {
+                            setBrowserOpen(false);
+                            browserTrigger.current?.focus();
+                          }}
+                        />
+                      ) : issuesOpen ? (
+                        <Issues
+                          key={state.sessionId}
+                          sessionId={state.sessionId}
+                          active={visible}
+                          onClose={() => {
+                            setIssuesOpen(false);
+                            issuesTrigger.current?.focus();
+                          }}
+                        />
+                      ) : processesOpen ? (
+                        <Processes
+                          processes={processes}
+                          busy={busy}
+                          onCancel={(jobId) =>
+                            void action({ type: "cancel-process", jobId })
+                          }
+                          onClose={() => {
+                            setProcessesOpen(false);
+                            (processTrigger.current ?? input.current)?.focus();
+                          }}
+                        />
+                      ) : (
+                        <AttackSurface
+                          key={state.sessionId}
+                          client={client}
+                          sessionId={state.sessionId}
+                          active={visible}
+                          onClose={() => {
+                            setSurfaceOpen(false);
+                            surfaceTrigger.current?.focus();
+                          }}
+                        />
+                      )
+                    ) : null}
                   </ResizablePanel>
                 </>
               )}

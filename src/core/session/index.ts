@@ -1073,6 +1073,16 @@ export async function updateSessionHeaders(
   });
 }
 
+async function updateSessionCredentials(
+  sessionId: string,
+  credentials: AuthCredentials[],
+): Promise<SessionInfo> {
+  return update(sessionId, (session) => {
+    session.config ??= {};
+    session.config.authCredentials = credentials;
+  });
+}
+
 // ============================================================================
 // Toolset State Management
 // ============================================================================
@@ -1128,6 +1138,7 @@ export const sessions = {
   adoptOperatorWorkflow,
   updateOperatorSettings,
   updateSessionHeaders,
+  updateSessionCredentials,
   updateModelReasoning,
   toggleTool,
 };

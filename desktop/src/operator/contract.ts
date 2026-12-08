@@ -1,4 +1,5 @@
 import type { LoadedTopology } from "../../../src/core/agents/offSecAgent/tools/topologyRecords";
+import type { CredentialReference } from "../../../src/core/credentials";
 import type { BackgroundJobState } from "../../../src/core/eventBus";
 import type { Goal } from "../../../src/core/goals/types";
 import type { DisplayReasoning } from "../../../src/core/session/persistence";
@@ -54,6 +55,13 @@ export interface OperatorLaunch {
   promptInjectionLibrarySource?: string;
 }
 
+export type OperatorCredentialChange =
+  | {
+      type: "add";
+      credential: NonNullable<OperatorLaunch["authCredentials"]>[number];
+    }
+  | { type: "remove"; id: string };
+
 export interface Question {
   id: string;
   header: string;
@@ -88,6 +96,7 @@ export interface OperatorSnapshot {
   goalsEnabled?: boolean;
   goalPaused?: boolean;
   processes?: BackgroundJobState[];
+  credentials?: CredentialReference[];
   revision: number;
   activity?: OperatorActivity;
   sessionId?: string;
@@ -158,6 +167,10 @@ export type OperatorAction =
   | { type: "open-folder" };
 type Call<P, R> = { params: P; response: R };
 export type OperatorSessionRequests = {
+  operatorCredentials: Call<
+    { sessionId?: string; change: OperatorCredentialChange },
+    OperatorSnapshot
+  >;
   operatorBrowserAttach: Call<{ id: string; viewId: number }, void>;
   operatorBrowserWatch: Call<{ key: string }, BrowserState>;
   operatorBrowserUnwatch: Call<{ key: string }, void>;

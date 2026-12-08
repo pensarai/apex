@@ -57,6 +57,7 @@ import {
   getSavedModelForConfig,
 } from "../../../src/core/providers/utils";
 import {
+  type AuthCredentials,
   normalizeMessages,
   type SessionInfo,
   sessions,
@@ -107,6 +108,7 @@ import { attachFilesToPrompt, decodeAttachments } from "./attachments-host";
 import type {
   OperatorAction,
   OperatorAttachment,
+  OperatorCredentialChange,
   OperatorLaunch,
   OperatorMessage,
   OperatorMode,
@@ -167,6 +169,7 @@ class OperatorHost {
   private readonly agentHelpers = createSubagentSessionHelpers(
     this.agents.setState,
   );
+  private readonly draftCredentials = new CredentialManager();
   private readonly skills = createSkillsRegistry();
   private readonly gate = new ApprovalGate({ requireApproval: true });
   private readonly processes = new Map<string, BackgroundJobState>();
@@ -212,6 +215,9 @@ class OperatorHost {
       goalPaused: this.goalPaused,
       goalsEnabled: this.goalsEnabled,
       processes: [...this.processes.values()],
+      credentials: (
+        s?.credentialManager ?? this.draftCredentials
+      ).listReferences(),
       sessionId: s?.id,
       name: s?.name,
       target: s?.targets[0],
@@ -337,6 +343,7 @@ class OperatorHost {
   private reset(session: SessionInfo, mode: OperatorMode, model?: string) {
     this.ensureOpen();
     this.session = session;
+    this.draftCredentials.clear();
     this.goal = readGoalFile(session.rootPath);
     this.goalPaused = false;
     this.mode = mode;
@@ -432,10 +439,17 @@ class OperatorHost {
           authenticationInstructions: input.authenticationInstructions,
           enumerateSubdomains: input.enumerateSubdomains,
           prompt: input.guidance,
-          authCredentials: input.authCredentials?.map((credential) => ({
-            ...credential,
-            id: crypto.randomUUID(),
-          })),
+          authCredentials: [
+            ...this.draftCredentials.listReferences().map((ref) => ({
+              ...this.draftCredentials.toAuthCredentials(ref.id),
+              role: ref.role,
+              context: ref.context,
+            })),
+            ...(input.authCredentials ?? []).map((credential) => ({
+              ...credential,
+              id: crypto.randomUUID(),
+            })),
+          ],
           headers,
           promptInjectionLibrarySource: input.promptInjectionLibrarySource,
         },
@@ -522,11 +536,18 @@ class OperatorHost {
         throw new Error("Invalid session ID");
       const session = await sessions.get(id);
       const credentials = session.config?.authCredentials;
+      session.credentialManager = new CredentialManager();
       if (credentials) {
-        session.credentialManager = new CredentialManager();
-        for (const entry of Array.isArray(credentials)
-          ? credentials
-          : [credentials])
+        const saved = Array.isArray(credentials) ? credentials : [credentials];
+        const entries = saved.map((entry) => ({
+          ...entry,
+          id: entry.id ?? crypto.randomUUID(),
+        }));
+        if (saved.some((entry) => !entry.id)) {
+          const updated = await sessions.updateSessionCredentials(id, entries);
+          session.config = updated.config;
+        }
+        for (const entry of entries)
           session.credentialManager.addFromAuthCredentials(entry);
       }
       const state = await sessions.loadOperatorState(id);
@@ -783,6 +804,8 @@ class OperatorHost {
       if (session.config?.agentCwd)
         system +=
           "\n\nYour browser tools control the same persistent browser shown in the desktop Browser sidebar. The user can navigate and sign in there between your actions. Inspect the current page before navigating away; preserve their tabs and login state. Your browser actions are visible to the user.";
+      const credentialContext = session.credentialManager?.formatForPrompt();
+      if (credentialContext) system += `\n\n${credentialContext}`;
       if (turnGoal) system = `${system}\n\n${goalPromptSection(turnGoal)}`;
       if (prompt !== null) {
         this.history = normalizeMessages([
@@ -1401,7 +1424,69 @@ class OperatorHost {
       throw new Error("The screenshot is outside the session folder.");
     return `data:image/png;base64,${(await readFile(file)).toString("base64")}`;
   }
+  private async changeCredentials({
+    sessionId,
+    change,
+  }: {
+    sessionId?: string;
+    change: OperatorCredentialChange;
+  }) {
+    this.options.requireAcceptance();
+    this.ensureOpen();
+    if (this.changing || this.session?.id !== sessionId)
+      throw new Error("The active operator session changed.");
+    const session = this.session;
+    const manager = session?.credentialManager ?? this.draftCredentials;
+    let credential: AuthCredentials | undefined;
+    if (change.type === "add") {
+      const input = change.credential;
+      if (!input.password && !input.apiKey)
+        throw new Error("Enter a password or API key.");
+      credential = {
+        id: crypto.randomUUID(),
+        username: input.username?.trim() || undefined,
+        password: input.password || undefined,
+        apiKey: input.apiKey || undefined,
+        loginUrl: input.loginUrl?.trim() || undefined,
+        role: input.role?.trim() || undefined,
+        context: input.context?.trim() || undefined,
+      };
+    } else if (!manager.resolve(change.id)) {
+      throw new Error("This credential is no longer available.");
+    }
+    if (session) {
+      const saved = session.config?.authCredentials;
+      const credentials = saved ? (Array.isArray(saved) ? saved : [saved]) : [];
+      const updated = await sessions.updateSessionCredentials(
+        session.id,
+        credential
+          ? [...credentials, credential]
+          : credentials.filter(
+              (entry) => change.type !== "remove" || entry.id !== change.id,
+            ),
+      );
+      this.ensureOpen();
+      session.config = updated.config;
+    }
+    if (credential) manager.addFromAuthCredentials(credential);
+    else if (change.type === "remove") manager.remove(change.id);
+    this.publish();
+    return this.snapshot();
+  }
   requests = {
+    operatorCredentials: async (input: {
+      sessionId?: string;
+      change: OperatorCredentialChange;
+    }) => {
+      if (this.applyingAction)
+        throw new Error("Another operator action is still pending.");
+      this.applyingAction = true;
+      try {
+        return await this.changeCredentials(input);
+      } finally {
+        this.applyingAction = false;
+      }
+    },
     operatorSkills: async () => {
       this.options.requireAcceptance();
       await this.skills.load({ projectRoot: this.cwd });

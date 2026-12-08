@@ -72,6 +72,33 @@ describe("desktop session workspace", () => {
     ).toBe(next.tabId);
     expect(await workspace.requests.operatorTabs()).toHaveLength(2);
   });
+  it("keeps sidebar credentials isolated between session tabs", async () => {
+    const first = await workspace.requests.operatorOpen({});
+    const second = await workspace.requests.operatorOpen({});
+    const draft = await workspace.requests.operatorCredentials({
+      tabId: first.tabId,
+      change: { type: "add", credential: { apiKey: "first-tab-secret" } },
+    });
+    expect(draft.credentials).toHaveLength(1);
+    expect(
+      workspace.requests.operatorState({ tabId: second.tabId }).credentials,
+    ).toEqual([]);
+    const started = await workspace.requests.operatorStart({
+      tabId: first.tabId,
+    });
+    expect(started.credentials).toEqual(draft.credentials);
+    const other = await workspace.requests.operatorStart({
+      tabId: second.tabId,
+    });
+    expect(other.credentials).toEqual([]);
+    await expect(
+      workspace.requests.operatorCredentials({
+        tabId: first.tabId,
+        sessionId: other.sessionId,
+        change: { type: "add", credential: { apiKey: "wrong-session" } },
+      }),
+    ).rejects.toThrow("session changed");
+  });
   it("does not reuse an empty tab while it is starting a session", async () => {
     const first = await workspace.requests.operatorOpen({});
     const starting = workspace.requests.operatorStart({

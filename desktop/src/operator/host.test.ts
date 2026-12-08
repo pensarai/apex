@@ -739,6 +739,217 @@ describe("desktop operator", () => {
       restored.dispose();
     }
   });
+  it("keeps draft credentials private and supplies them on the first turn alongside launch credentials", async () => {
+    sdk.run.mockImplementation(async (input) => ({
+      session: input.session,
+      streamResult: { response: { messages: [] } },
+    }));
+    const draft = await host.requests.operatorCredentials({
+      change: {
+        type: "add",
+        credential: {
+          username: "admin",
+          password: "draft-password",
+          apiKey: "draft-api-key",
+          role: "admin",
+          context: "Staging only",
+          loginUrl: "https://example.com/login",
+        },
+      },
+    });
+    expect(draft.sessionId).toBeUndefined();
+    expect(draft.credentials).toMatchObject([
+      {
+        username: "admin",
+        role: "admin",
+        context: "Staging only",
+        type: "composite",
+      },
+    ]);
+    expect(JSON.stringify(draft)).not.toContain("draft-password");
+    expect(JSON.stringify(draft)).not.toContain("draft-api-key");
+    expect(sdk.run).not.toHaveBeenCalled();
+    const started = await host.start({
+      prompt: "Inspect",
+      authCredentials: [{ apiKey: "launch-api-key" }],
+    });
+    await vi.waitFor(() =>
+      expect(host.requests.operatorState().status).toBe("idle"),
+    );
+    const manager = sdk.run.mock.calls[0][0].session.credentialManager;
+    expect(manager.listReferences()).toHaveLength(2);
+    const id = draft.credentials?.[0]?.id;
+    expect(manager.resolve(id)).toMatchObject({
+      password: "draft-password",
+      apiKey: "draft-api-key",
+      role: "admin",
+    });
+    expect(started.credentials?.[0]?.id).toBe(id);
+    const system = sdk.run.mock.calls[0][0].system;
+    expect(system).toContain(id);
+    expect(system).toContain("Staging only");
+    expect(system).not.toContain("draft-password");
+    expect(system).not.toContain("draft-api-key");
+    const saved = await sessions.get(started.sessionId);
+    expect(saved.config?.authCredentials).toMatchObject([
+      { id, role: "admin", context: "Staging only" },
+      { apiKey: "launch-api-key" },
+    ]);
+  });
+  it("removes draft credentials before starting a session", async () => {
+    const added = await host.requests.operatorCredentials({
+      change: { type: "add", credential: { apiKey: "unused-key" } },
+    });
+    const removed = await host.requests.operatorCredentials({
+      change: { type: "remove", id: added.credentials?.[0]?.id ?? "missing" },
+    });
+    expect(removed.credentials).toEqual([]);
+    const started = await host.start({ name: "Empty credentials" });
+    expect(
+      (await sessions.get(started.sessionId)).config?.authCredentials,
+    ).toEqual([]);
+  });
+  it("updates the shared credential manager while a turn is running", async () => {
+    let release = () => {};
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    sdk.abort.mockImplementation(release);
+    sdk.run.mockImplementation(async (input) => {
+      await pending;
+      return {
+        session: input.session,
+        streamResult: { response: { messages: [] } },
+      };
+    });
+    const started = await host.start({ prompt: "Inspect" });
+    await vi.waitFor(() => expect(sdk.run).toHaveBeenCalledOnce());
+    const manager = sdk.run.mock.calls[0][0].session.credentialManager;
+    try {
+      expect(manager.listReferences()).toEqual([]);
+      const added = await host.requests.operatorCredentials({
+        sessionId: started.sessionId,
+        change: { type: "add", credential: { password: "live-secret" } },
+      });
+      const id = added.credentials?.[0]?.id;
+      expect(manager.resolve(id)?.password).toBe("live-secret");
+      expect(JSON.stringify(added)).not.toContain("live-secret");
+    } finally {
+      release();
+      await vi.waitFor(() =>
+        expect(host.requests.operatorState().status).toBe("idle"),
+      );
+    }
+  });
+  it("persists added credentials and removals across resumed sessions", async () => {
+    const started = await host.start({
+      authCredentials: [{ username: "existing", password: "existing-secret" }],
+    });
+    const added = await host.requests.operatorCredentials({
+      sessionId: started.sessionId,
+      change: {
+        type: "add",
+        credential: {
+          apiKey: "added-secret",
+          role: "reader",
+          context: "API requests",
+        },
+      },
+    });
+    const id = added.credentials?.find((ref) => ref.role === "reader")?.id;
+    expect(id).toBeDefined();
+    expect(JSON.stringify(added)).not.toContain("added-secret");
+    await host.close();
+    host = createOperatorHost({
+      cwd: () => dir,
+      requireAcceptance() {},
+      emit() {},
+    });
+    const resumed = await host.requests.operatorResume({
+      id: started.sessionId,
+    });
+    expect(resumed.credentials).toEqual(added.credentials);
+    sdk.run.mockImplementation(async (input) => ({
+      session: input.session,
+      streamResult: { response: { messages: [] } },
+    }));
+    await host.requests.operatorAction({
+      sessionId: started.sessionId,
+      action: { type: "send", text: "Inspect" },
+    });
+    await vi.waitFor(() =>
+      expect(host.requests.operatorState().status).toBe("idle"),
+    );
+    const manager = sdk.run.mock.calls[0][0].session.credentialManager;
+    expect(manager.resolve(id)?.apiKey).toBe("added-secret");
+    await host.requests.operatorCredentials({
+      sessionId: started.sessionId,
+      change: { type: "remove", id: id ?? "missing" },
+    });
+    expect(manager.resolve(id)).toBeUndefined();
+    await host.close();
+    host = createOperatorHost({
+      cwd: () => dir,
+      requireAcceptance() {},
+      emit() {},
+    });
+    const afterRemoval = await host.requests.operatorResume({
+      id: started.sessionId,
+    });
+    expect(afterRemoval.credentials).toEqual(started.credentials);
+    expect(
+      JSON.stringify(
+        (await sessions.get(started.sessionId)).config?.authCredentials,
+      ),
+    ).not.toContain("added-secret");
+  });
+  it("removes legacy saved credentials without restoring them on the next resume", async () => {
+    const saved = await sessions.create({
+      name: "Legacy",
+      targets: [],
+      config: {
+        authCredentials: { username: "legacy", password: "legacy-secret" },
+      },
+    });
+    const resumed = await host.requests.operatorResume({ id: saved.id });
+    await host.requests.operatorCredentials({
+      sessionId: saved.id,
+      change: { type: "remove", id: resumed.credentials?.[0]?.id ?? "missing" },
+    });
+    await host.close();
+    host = createOperatorHost({
+      cwd: () => dir,
+      requireAcceptance() {},
+      emit() {},
+    });
+    expect(
+      (await host.requests.operatorResume({ id: saved.id })).credentials,
+    ).toEqual([]);
+  });
+  it("rejects empty or stale credential changes and leaves credentials unchanged when saving fails", async () => {
+    await expect(
+      host.requests.operatorCredentials({
+        change: { type: "add", credential: { username: "missing-secret" } },
+      }),
+    ).rejects.toThrow("Enter a password or API key");
+    const started = await host.start({ name: "Credentials" });
+    await expect(
+      host.requests.operatorCredentials({
+        change: { type: "add", credential: { apiKey: "stale" } },
+      }),
+    ).rejects.toThrow("session changed");
+    const save = vi
+      .spyOn(sessions, "updateSessionCredentials")
+      .mockRejectedValue(new Error("Disk unavailable"));
+    await expect(
+      host.requests.operatorCredentials({
+        sessionId: started.sessionId,
+        change: { type: "add", credential: { password: "unsaved-secret" } },
+      }),
+    ).rejects.toThrow("Disk unavailable");
+    expect(host.requests.operatorState().credentials).toEqual([]);
+    save.mockRestore();
+  });
   it("drains running work before restart and drops queued messages on cancellation", async () => {
     let release: () => void = () => {};
     const pending = new Promise<void>((r) => {

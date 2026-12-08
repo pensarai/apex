@@ -328,3 +328,33 @@
     aspect-ratio: 1.7;
   }
 }
+
+.intro-viewer[data-compact] {
+  position: relative;
+  width: min(320px, 100%);
+  height: 180px;
+}
+
+.intro-viewer[data-compact] .intro-stage {
+  background: transparent;
+}
+
+.intro-viewer[data-compact] .intro-stage::before {
+  content: none;
+}
+
+.intro-viewer[data-compact] .intro-playback {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  border: 0;
+  min-height: 0;
+  padding: 0;
+  opacity: 0;
+  transition: opacity 100ms;
+}
+
+.intro-viewer[data-compact]:hover .intro-playback,
+.intro-viewer[data-compact]:focus-within .intro-playback {
+  opacity: 1;
+}

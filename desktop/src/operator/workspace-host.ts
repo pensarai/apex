@@ -227,6 +227,10 @@ export function createOperatorWorkspace(options: Options) {
         entry.host.requests.operatorBrowserInput({ input }),
       );
     },
+    operatorCredentials: ({ tabId, ...input }) => {
+      const entry = entryFor(tabId);
+      return track(entry, () => entry.host.requests.operatorCredentials(input));
+    },
     operatorSkills: ({ tabId }) =>
       entryFor(tabId).host.requests.operatorSkills(),
     operatorGoal: ({ tabId, ...input }) => {

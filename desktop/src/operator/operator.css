@@ -704,14 +704,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 20px;
   flex-shrink: 0;
-  margin-bottom: 40px;
-  color: var(--color-border-strong);
-}
-.op-welcome h1 {
-  font-size: 24px;
-  font-weight: 600;
+  margin-bottom: 24px;
 }
 .op-chat-empty .op-compose {
   margin-bottom: 0;

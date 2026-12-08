@@ -14,6 +14,8 @@ export type OperatorClient = {
 
 export function createOperatorClient(tabId: string): OperatorClient {
   return {
+    operatorCredentials: (params) =>
+      api.operatorCredentials({ ...params, tabId }),
     operatorBrowserAttach: (params) =>
       api.operatorBrowserAttach({ ...params, tabId }),
     operatorBrowserWatch: (params) =>

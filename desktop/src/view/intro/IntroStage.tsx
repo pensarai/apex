@@ -8,20 +8,37 @@ import {
   particleSpinEnd,
   stillSeconds,
 } from "./fixtures";
+import "./intro.css";
 
 const idleFrameInterval = 1000 / 60;
 
 export function IntroStage({
   variant,
   title,
-  reducedMotion,
+  reducedMotion: reducedMotionOverride,
   onIntroReady,
+  compact = false,
 }: {
   variant: IntroVariant;
   title: string;
-  reducedMotion: boolean;
+  reducedMotion?: boolean;
   onIntroReady?: () => void;
+  compact?: boolean;
 }) {
+  const [systemReducedMotion, setSystemReducedMotion] = useState(
+    () =>
+      typeof matchMedia === "function" &&
+      matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+  useEffect(() => {
+    if (reducedMotionOverride !== undefined) return;
+    const query = matchMedia("(prefers-reduced-motion: reduce)");
+    const change = (event: MediaQueryListEvent) =>
+      setSystemReducedMotion(event.matches);
+    query.addEventListener("change", change);
+    return () => query.removeEventListener("change", change);
+  }, [reducedMotionOverride]);
+  const reducedMotion = reducedMotionOverride ?? systemReducedMotion;
   const [choice, setChoice] = useState<boolean>();
   const playing = choice ?? !reducedMotion;
   const showStill = reducedMotion && choice === undefined;
@@ -56,13 +73,13 @@ export function IntroStage({
     void import("./intro-scene")
       .then(({ createIntroScene }) => {
         if (disposed) return;
-        const scene = createIntroScene(canvas, variant, !welcome);
+        const scene = createIntroScene(canvas, variant, !welcome && !compact);
         let animation = 0;
         let previous: number | undefined;
         const still = isParticleVariant(variant)
           ? particleSpinEnd
           : stillSeconds;
-        let seconds = playingRef.current ? 0 : still;
+        let seconds = playingRef.current && !compact ? 0 : still;
         let inView = true;
         let contextLost = false;
         let painted = false;
@@ -229,10 +246,10 @@ export function IntroStage({
       disposed = true;
       cleanup?.();
     };
-  }, [variant, welcome, onIntroReady]);
+  }, [variant, welcome, onIntroReady, compact]);
 
   return (
-    <div className="intro-viewer">
+    <div className="intro-viewer" data-compact={compact || undefined}>
       <div
         className="intro-stage"
         data-variant={variant}
@@ -256,7 +273,7 @@ export function IntroStage({
             >
               {playing ? <Pause /> : <Play />}
             </Button>
-            {!welcome && (
+            {!welcome && !compact && (
               <Button
                 variant="ghost"
                 size="icon-sm"
@@ -273,9 +290,10 @@ export function IntroStage({
             )}
           </>
         ) : (
-          !welcome && <span className="intro-muted">3D unavailable</span>
+          !welcome &&
+          !compact && <span className="intro-muted">3D unavailable</span>
         )}
-        {!welcome && (
+        {!welcome && !compact && (
           <div
             className="intro-progress"
             hidden={!available}
