@@ -30,15 +30,21 @@ export type Result<T, E> = { ok: true; value: T } | { ok: false; error: E };
 const NAME_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const NAME_CHAR = /[!#$%&'*+\-.^_`|~0-9A-Za-z]/;
 
+// RFC 7230 §3.2.3 OWS is SP / HTAB only — never strip CR or LF, or
+// trailing/leading CRLF escapes the header-injection check below.
+function trimOws(input: string): string {
+  return input.replace(/^[ \t]+|[ \t]+$/g, "");
+}
+
 // Strip a leading `-H`/`--header` (with or without `=`) so curl-paste
 // input like `-H 'X-API-Key: abc'` parses without pre-trimming.
 function stripCurlPrefix(input: string): string {
-  let s = input.trim();
+  let s = trimOws(input);
   if (s.startsWith("-H=")) s = s.slice(3);
   else if (s.startsWith("--header=")) s = s.slice(9);
   else if (s.startsWith("-H ")) s = s.slice(3);
   else if (s.startsWith("--header ")) s = s.slice(9);
-  s = s.trim();
+  s = trimOws(s);
   if (
     (s.startsWith('"') && s.endsWith('"')) ||
     (s.startsWith("'") && s.endsWith("'"))
@@ -48,22 +54,13 @@ function stripCurlPrefix(input: string): string {
   return s;
 }
 
-// Empty values are RFC-legal and accepted. CRLF in the value is rejected
-// (header injection). Whitespace in the name is rejected.
-export function parseHeaderLine(
+function validateHeaderEntry(
+  rawName: string,
+  rawValue: string,
   input: string,
+  trimName: boolean,
 ): Result<HeaderEntry, ParseError> {
-  const raw = stripCurlPrefix(input);
-
-  const colonIdx = raw.indexOf(":");
-  if (colonIdx === -1) {
-    return { ok: false, error: { kind: "missing-colon", input } };
-  }
-
-  const rawName = raw.slice(0, colonIdx);
-  const rawValue = raw.slice(colonIdx + 1);
-
-  const name = rawName.trim();
+  const name = trimName ? trimOws(rawName) : rawName;
   if (name.length === 0) {
     return { ok: false, error: { kind: "empty-name", input } };
   }
@@ -72,22 +69,22 @@ export function parseHeaderLine(
   }
   if (!NAME_TOKEN.test(name)) {
     for (let i = 0; i < name.length; i++) {
-      if (!NAME_CHAR.test(name[i]!)) {
+      const ch = name[i];
+      if (ch !== undefined && !NAME_CHAR.test(ch)) {
         return {
           ok: false,
           error: {
             kind: "invalid-name-char",
             input,
             position: i,
-            char: name[i]!,
+            char: ch,
           },
         };
       }
     }
   }
 
-  // RFC 7230 allows trimming OWS from both ends of the value.
-  const value = rawValue.replace(/^\s+/, "").replace(/\s+$/, "");
+  const value = trimOws(rawValue);
 
   for (let i = 0; i < value.length; i++) {
     const code = value.charCodeAt(i);
@@ -110,6 +107,26 @@ export function parseHeaderLine(
     ok: true,
     value: { name, value },
   };
+}
+
+// Empty values are RFC-legal and accepted. CRLF in the value is rejected
+// (header injection). Whitespace in the name is rejected.
+export function parseHeaderLine(
+  input: string,
+): Result<HeaderEntry, ParseError> {
+  const raw = stripCurlPrefix(input);
+
+  const colonIdx = raw.indexOf(":");
+  if (colonIdx === -1) {
+    return { ok: false, error: { kind: "missing-colon", input } };
+  }
+
+  return validateHeaderEntry(
+    raw.slice(0, colonIdx),
+    raw.slice(colonIdx + 1),
+    input,
+    true,
+  );
 }
 
 // Bulk parse newline-separated input. Returns ALL errors (with line
@@ -152,11 +169,46 @@ function parseHeaderList(input: string): Result<HeaderEntry[], ParseError[]> {
   return { ok: true, value: entries };
 }
 
+// Validate JSON entries directly — joining into newline text and routing
+// through `parseHeaderList` would split CRLF values into injected headers,
+// drop `#`-prefixed RFC 7230 names, and strip `-H` prefixes from keys.
 function parseHeaderRecord(
   record: HeaderRecord,
 ): Result<HeaderEntry[], ParseError[]> {
-  const lines = Object.entries(record).map(([k, v]) => `${k}: ${v}`);
-  return parseHeaderList(lines.join("\n"));
+  const entries: HeaderEntry[] = [];
+  const errors: ParseError[] = [];
+  const seenKeys = new Map<string, number>();
+
+  for (const [i, [rawName, rawValue]] of Object.entries(record).entries()) {
+    const parsed = validateHeaderEntry(
+      rawName,
+      rawValue,
+      `${rawName}: ${rawValue}`,
+      false,
+    );
+    if (!parsed.ok) {
+      errors.push(parsed.error);
+      continue;
+    }
+    const canonical = parsed.value.name.toLowerCase();
+    const firstAt = seenKeys.get(canonical);
+    if (firstAt !== undefined) {
+      errors.push({
+        kind: "duplicate-key-in-bulk",
+        key: parsed.value.name,
+        firstAt,
+        secondAt: i,
+      });
+      continue;
+    }
+    seenKeys.set(canonical, i);
+    entries.push(parsed.value);
+  }
+
+  if (errors.length > 0) {
+    return { ok: false, error: errors };
+  }
+  return { ok: true, value: entries };
 }
 
 // Format auto-detection: leading `{` → JSON object; otherwise

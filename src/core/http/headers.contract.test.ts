@@ -68,9 +68,16 @@ describe("parseHeaderLine", () => {
   });
 
   it("rejects CRLF in the value (injection guard)", () => {
-    const r = parseHeaderLine("X: a\r\nInjected: 1");
-    expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.error.kind).toBe("crlf-in-value");
+    for (const input of [
+      "X: a\r\nInjected: 1",
+      "X: a\r\n",
+      "X: \r\na",
+      "X: a\n",
+    ]) {
+      const r = parseHeaderLine(input);
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.error.kind).toBe("crlf-in-value");
+    }
   });
 
   it("never throws — totality", () => {
@@ -132,6 +139,50 @@ describe("parseHeadersFromFile", () => {
     const r = await parseHeadersFromFile(file);
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.error[0].kind).toBe("invalid-json");
+  });
+
+  it("rejects CRLF in JSON header values instead of splitting into injected headers", async () => {
+    for (const payload of [
+      { "X-API-Key": "abc\r\nX-Injected: evil" },
+      { "X-API-Key": "abc\nX-Injected: evil" },
+      { "X-API-Key": "abc\r\n" },
+      { "X-API-Key": "\r\nabc" },
+    ]) {
+      const file = join(tmp, "crlf.json");
+      await writeFile(file, JSON.stringify(payload));
+      const r = await parseHeadersFromFile(file);
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.error[0].kind).toBe("crlf-in-value");
+    }
+  });
+
+  it("validates JSON header names directly without comment-stripping or curl-prefix rewriting", async () => {
+    const hashFile = join(tmp, "hash.json");
+    await writeFile(hashFile, JSON.stringify({ "#Custom": "1" }));
+    const hashRes = await parseHeadersFromFile(hashFile);
+    expect(hashRes.ok).toBe(true);
+    if (hashRes.ok) {
+      expect(hashRes.value).toEqual([{ name: "#Custom", value: "1" }]);
+    }
+
+    const prefixFile = join(tmp, "prefix.json");
+    await writeFile(prefixFile, JSON.stringify({ "-H X-Key": "abc" }));
+    const prefixRes = await parseHeadersFromFile(prefixFile);
+    expect(prefixRes.ok).toBe(false);
+    if (!prefixRes.ok)
+      expect(prefixRes.error[0].kind).toBe("name-has-whitespace");
+
+    const colonFile = join(tmp, "colon.json");
+    await writeFile(colonFile, JSON.stringify({ "X-Key:bad": "abc" }));
+    const colonRes = await parseHeadersFromFile(colonFile);
+    expect(colonRes.ok).toBe(false);
+    if (!colonRes.ok) expect(colonRes.error[0].kind).toBe("invalid-name-char");
+
+    const dupFile = join(tmp, "dup.json");
+    await writeFile(dupFile, JSON.stringify({ "X-Key": "1", "x-key": "2" }));
+    const dupRes = await parseHeadersFromFile(dupFile);
+    expect(dupRes.ok).toBe(false);
+    if (!dupRes.ok) expect(dupRes.error[0].kind).toBe("duplicate-key-in-bulk");
   });
 });
 
