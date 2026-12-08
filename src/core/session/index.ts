@@ -386,7 +386,7 @@ export interface CreateExecutionInput {
  * Get the base Pensar directory path
  */
 function getPensarDir(): string {
-  return path.join(os.homedir(), ".pensar");
+  return process.env.PENSAR_DATA_DIR ?? path.join(os.homedir(), ".pensar");
 }
 
 /**
