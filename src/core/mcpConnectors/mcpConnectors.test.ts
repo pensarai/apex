@@ -494,6 +494,36 @@ describe("createLocalMcpProvider over stateful Streamable HTTP", () => {
       await new Promise((resolve) => http.close(resolve));
     }
   });
+
+  it("still disconnects when the server never answers the session DELETE", async () => {
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: () => randomUUID(),
+    });
+    await createFakeMcpServer().connect(transport);
+    let deleteAborted = false;
+    const http = createServer((req, res) => {
+      if (req.method === "DELETE") {
+        res.on("close", () => {
+          deleteAborted = true;
+        });
+        return;
+      }
+      void transport.handleRequest(req, res);
+    });
+    await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+    try {
+      const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`;
+      const p = provider(config({ web: { url, tools: { echo: READ_ONLY } } }));
+      expect(await p.list()).toHaveLength(1);
+      const started = Date.now();
+      await p.close();
+      expect(Date.now() - started).toBeLessThan(2_000);
+      await vi.waitFor(() => expect(deleteAborted).toBe(true));
+    } finally {
+      http.closeAllConnections();
+      await new Promise((resolve) => http.close(resolve));
+    }
+  });
 });
 
 /** The stdio child the provider started, found by its command line. */

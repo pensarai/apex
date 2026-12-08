@@ -1,4 +1,5 @@
 import { type ChildProcess, execFileSync, spawnSync } from "node:child_process";
+import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -25,6 +26,12 @@ export const DEFAULT_CALL_TIMEOUT_MS = 120_000;
 export const DEFAULT_CLOSE_TIMEOUT_MS = 2_000;
 const MAX_TOOL_PAGES = 20;
 const STDERR_TAIL_BYTES = 2_048;
+// Absolute, so a binary of the same name in the working directory never runs.
+const TASKKILL = join(
+  process.env.SystemRoot ?? "C:\\Windows",
+  "System32",
+  "taskkill.exe",
+);
 
 export interface LocalMcpProviderOptions {
   connectTimeoutMs?: number;
@@ -223,16 +230,24 @@ async function closeConnection(
   conn.alive = false;
   // Listed first: a launcher that exits during the close orphans its children.
   const tree = processTree(conn.child);
+  const deadline = Date.now() + timeoutMs;
+  await settleBy(endSession(conn), deadline);
+  // Always runs: closing aborts a session request the server never answered.
+  await settleBy(conn.client.close(), deadline);
+  killProcesses(conn.child, tree);
+}
+
+/** Waits for `promise` until `deadline` at the latest, ignoring how it settles. */
+async function settleBy(promise: Promise<unknown>, deadline: number) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([
-    endSession(conn).then(() => conn.client.close().catch(() => {})),
+    promise.catch(() => {}),
     new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, timeoutMs);
+      timer = setTimeout(resolve, Math.max(0, deadline - Date.now()));
       timer.unref?.();
     }),
   ]);
   clearTimeout(timer);
-  killProcesses(conn.child, tree);
 }
 
 /** Tells a stateful HTTP server the session is over; `close` alone doesn't. */
@@ -252,7 +267,7 @@ function processTree(child: ChildProcess | undefined): number[] {
   if (process.platform === "win32") return [];
   let table: string;
   try {
-    table = execFileSync("ps", ["-A", "-o", "pid=,ppid="], {
+    table = execFileSync("/bin/ps", ["-A", "-o", "pid=,ppid="], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     });
@@ -278,7 +293,7 @@ function processTree(child: ChildProcess | undefined): number[] {
 
 function killProcesses(child: ChildProcess | undefined, descendants: number[]) {
   if (process.platform === "win32" && isRunning(child) && child.pid) {
-    spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+    spawnSync(TASKKILL, ["/pid", String(child.pid), "/T", "/F"], {
       stdio: "ignore",
     });
     return;
