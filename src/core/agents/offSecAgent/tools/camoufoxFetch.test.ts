@@ -13,6 +13,7 @@ import {
   CAMOUFOX_PINS,
   type CamoufoxPins,
   camoufoxFetchScript,
+  UBLOCK_MARKER,
 } from "./camoufoxFetch";
 
 const execFileAsync = promisify(execFile);
@@ -40,7 +41,9 @@ function zipOf(files: Record<string, string>): Buffer {
 
 const browserZip = zipOf({
   "Camoufox.app/Contents/Resources/README": "mac build",
+  "Camoufox.app/Contents/MacOS/camoufox": "mac build",
   "camoufox-bin": "linux build",
+  "camoufox.exe": "windows build",
 });
 const xpi = zipOf({ "manifest.json": '{"name":"uBlock Origin"}' });
 
@@ -82,7 +85,7 @@ function localPins(): CamoufoxPins {
   };
 }
 
-const runFetch = () =>
+const runFetch = (env: Record<string, string> = {}) =>
   execFileAsync(
     process.execPath,
     [
@@ -91,7 +94,7 @@ const runFetch = () =>
       camoufoxFetchScript(camoufoxJsDir, localPins()),
     ],
     {
-      env: { ...process.env, CAMOUFOX_INSTALL_DIR: installDir },
+      env: { ...process.env, CAMOUFOX_INSTALL_DIR: installDir, ...env },
       timeout: 60_000,
     },
   );
@@ -115,6 +118,36 @@ describe("camoufoxFetchScript", () => {
     });
     expect(findAll("manifest.json")).toHaveLength(1);
     expect(findAll("manifest.json")[0]).toContain(path.join("addons", "UBO"));
+  });
+
+  it("replaces an add-on that was not unpacked from the pinned .xpi", async () => {
+    await runFetch();
+    const [manifest] = findAll("manifest.json");
+    const addonDir = path.dirname(manifest as string);
+    fs.writeFileSync(manifest as string, '{"name":"older uBlock"}');
+    fs.rmSync(path.join(addonDir, UBLOCK_MARKER));
+
+    await runFetch();
+    expect(fs.readFileSync(manifest as string, "utf-8")).toBe(
+      '{"name":"uBlock Origin"}',
+    );
+    expect(fs.readFileSync(path.join(addonDir, UBLOCK_MARKER), "utf-8")).toBe(
+      sha256(xpi),
+    );
+  });
+
+  it("downloads nothing with PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD set", async () => {
+    await expect(
+      runFetch({ PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1" }),
+    ).rejects.toThrow(/no Camoufox build is installed/);
+
+    await runFetch();
+    fs.rmSync(path.dirname(findAll("manifest.json")[0] as string), {
+      recursive: true,
+    });
+    served = {};
+    await runFetch({ PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1" });
+    expect(findAll("manifest.json")).toEqual([]);
   });
 
   it("rejects a tampered browser build before installing it", async () => {

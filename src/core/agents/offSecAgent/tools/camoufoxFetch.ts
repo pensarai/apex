@@ -60,6 +60,9 @@ export const CAMOUFOX_PINS: CamoufoxPins = {
   },
 };
 
+/** Holds the sha256 of the verified .xpi an add-on directory was unpacked from. */
+export const UBLOCK_MARKER = ".apex-sha256";
+
 /**
  * A self-contained ESM script for `node --input-type=module -e`, so the same
  * install runs on the host and inside a sandbox. camoufox-js's own installer
@@ -80,7 +83,7 @@ import { pathToFileURL } from "node:url";
 const pins = ${JSON.stringify(pins)};
 const dist = path.join(${JSON.stringify(camoufoxJsDir)}, "dist");
 const load = (f) => import(pathToFileURL(path.join(dist, f)).href);
-const { CamoufoxFetcher, Version, OS_NAME, getPath, unzip } = await load("pkgman.js");
+const { CamoufoxFetcher, Version, OS_NAME, getPath, launchPath, unzip } = await load("pkgman.js");
 const { loadPin } = await load("browser-pin.js");
 
 const libraryPin = loadPin();
@@ -91,6 +94,18 @@ const key = \`\${OS_NAME}.\${CamoufoxFetcher.getPlatformArch()}\`;
 const browser = pins.browsers[key];
 if (!browser) throw new Error(\`No pinned Camoufox build for \${key}.\`);
 
+// camoufox-js's own fetch honours this; its launch would still download a
+// missing browser, unpinned, so a missing one is an error here.
+const skip = process.env.PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD;
+if (skip && skip !== "false" && skip !== "0") {
+  try {
+    launchPath();
+  } catch {
+    throw new Error("PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD is set and no Camoufox build is installed.");
+  }
+  process.exit(0);
+}
+
 class PinnedFetcher extends CamoufoxFetcher {
   async init() {
     this._version_obj = new Version(pins.build, pins.version);
@@ -100,8 +115,12 @@ class PinnedFetcher extends CamoufoxFetcher {
 }
 await new PinnedFetcher().install();
 
+// The marker records which verified .xpi a directory came from, so an add-on
+// from an earlier install, or from another pin, is replaced.
 const addonDir = getPath(path.join("addons", "UBO"));
-if (!fs.existsSync(addonDir)) {
+const marker = path.join(addonDir, ${JSON.stringify(UBLOCK_MARKER)});
+const installed = fs.existsSync(marker) ? fs.readFileSync(marker, "utf-8").trim() : null;
+if (installed !== pins.ublock.sha256) {
   const res = await fetch(pins.ublock.url);
   if (!res.ok) throw new Error(\`Download failed: \${pins.ublock.url} (\${res.status})\`);
   const xpi = Buffer.from(await res.arrayBuffer());
@@ -112,6 +131,8 @@ if (!fs.existsSync(addonDir)) {
   const staging = \`\${addonDir}.staging-\${process.pid}\`;
   try {
     await unzip(xpi, staging, "", false);
+    fs.writeFileSync(path.join(staging, ${JSON.stringify(UBLOCK_MARKER)}), actual);
+    fs.rmSync(addonDir, { recursive: true, force: true });
     fs.renameSync(staging, addonDir);
   } finally {
     fs.rmSync(staging, { recursive: true, force: true });
