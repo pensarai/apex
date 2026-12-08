@@ -423,7 +423,17 @@ describe("scanAndCompare", () => {
       };
     };
 
-  const pair = [{ base: "/base/bun.lock", head: "/head/bun.lock" }];
+  // lockedPackages reads these; the fake scanner reads only the paths.
+  const LOCK =
+    '{ "packages": { "left-pad": ["left-pad@1.3.0", "", {}, "sha512-a"], }, }';
+  const EMPTY_LOCK = '{ "lockfileVersion": 1, "packages": {}, }';
+  const pairOf = (
+    base: string | null,
+    head: string,
+    baseText: string | null = base && LOCK,
+    headText = LOCK,
+  ) => ({ base, head, baseText, headText });
+  const pair = [pairOf("/base/bun.lock", "/head/bun.lock")];
 
   it("scans both lockfiles in one run, with the config and one database download", () => {
     const calls: ScanCall[] = [];
@@ -486,8 +496,8 @@ describe("scanAndCompare", () => {
     const calls: ScanCall[] = [];
     const gated = scanAndCompare(
       [
-        { base: "/base/bun.lock", head: "/head/bun.lock" },
-        { base: "/base/x/bun.lock", head: "/head/x/bun.lock" },
+        pairOf("/base/bun.lock", "/head/bun.lock"),
+        pairOf("/base/x/bun.lock", "/head/x/bun.lock"),
       ],
       "osv-scanner.toml",
       fakeScanner(calls, {
@@ -517,13 +527,36 @@ describe("scanAndCompare", () => {
   it("treats every advisory in a lockfile the PR adds as introduced", () => {
     const calls: ScanCall[] = [];
     const [gated] = scanAndCompare(
-      [{ base: null, head: "/head/new/bun.lock" }],
+      [pairOf(null, "/head/new/bun.lock")],
       "osv-scanner.toml",
       fakeScanner(calls, { "/head/new/bun.lock": [qs("2.0.0")] }),
     );
     expect(calls.map((c) => c.lockfiles)).toEqual([["/head/new/bun.lock"]]);
     expect(gated!.base).toEqual({ results: [] });
     expect(gated!.result.blocking.map((f) => f.id)).toEqual(["GHSA-qs"]);
+  });
+
+  it("passes a PR that adds the first package to an empty lockfile", () => {
+    const calls: ScanCall[] = [];
+    const [gated] = scanAndCompare(
+      [pairOf("/base/bun.lock", "/head/bun.lock", EMPTY_LOCK)],
+      "osv-scanner.toml",
+      fakeScanner(calls, { "/head/bun.lock": [pkg("left-pad", "1.3.0")] }),
+    );
+    expect(calls.map((c) => c.lockfiles)).toEqual([["/head/bun.lock"]]);
+    expect(gated!.base).toEqual({ results: [] });
+    expect(gated!.result.blocking).toEqual([]);
+  });
+
+  it("does not run the scanner when every lockfile is empty", () => {
+    const calls: ScanCall[] = [];
+    const [gated] = scanAndCompare(
+      [pairOf("/base/bun.lock", "/head/bun.lock", EMPTY_LOCK, EMPTY_LOCK)],
+      "osv-scanner.toml",
+      fakeScanner(calls, {}),
+    );
+    expect(calls).toEqual([]);
+    expect(gated!.result.blocking).toEqual([]);
   });
 
   it("passes on the packages the run's exceptions left out", () => {
@@ -536,7 +569,7 @@ describe("scanAndCompare", () => {
       ignoredPackages,
     });
     const [gated] = scanAndCompare(
-      [{ base: null, head: "/head/bun.lock" }],
+      [pairOf(null, "/head/bun.lock")],
       "osv-scanner.toml",
       scanner,
     );

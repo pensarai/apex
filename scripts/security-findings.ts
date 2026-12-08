@@ -141,7 +141,14 @@ export function zizmorFindings(findings: ZizmorFinding[]): Finding[] {
         "",
       );
       const row = primary.concrete?.location?.start_point?.row;
-      const uses = /uses:\s*(\S+)/.exec(primary.concrete?.feature ?? "")?.[1];
+      // ref-version-mismatch's primary is the version comment; the action is
+      // the Related location's feature, a bare `owner/repo@ref`.
+      const related = f.locations
+        .find((l) => l.symbolic.kind === "Related")
+        ?.concrete?.feature?.trim();
+      const uses =
+        /uses:\s*(\S+)/.exec(primary.concrete?.feature ?? "")?.[1] ??
+        (related && /^[^\s@]+@\S+$/.test(related) ? related : undefined);
       const vulnerable = f.ident === "known-vulnerable-actions";
       return {
         scanner: "zizmor",
@@ -624,6 +631,19 @@ function git(args: string[]): string {
   return res.stdout.trim();
 }
 
+/**
+ * The zizmor command line `--local` runs, as security-scan.yml does.
+ * `--strict-collection` fails on a workflow zizmor cannot parse, which it
+ * otherwise skips while exiting 0.
+ */
+export const ZIZMOR_ARGS = [
+  "--pedantic",
+  "--strict-collection",
+  "--format",
+  "json",
+  ".",
+];
+
 /** zizmor exits 0 when clean and 10-14 with findings; anything else is a failed run. */
 export const zizmorCompleted = (status: number | null) =>
   status === 0 || (status !== null && status >= 10 && status <= 14);
@@ -653,16 +673,12 @@ function local(out: string | undefined): void {
       ],
       { cwd: root, stdio: ["ignore", "ignore", "inherit"] },
     );
-    const zizmor = spawnSync(
-      "zizmor",
-      ["--pedantic", "--format", "json", "."],
-      {
-        cwd: root,
-        encoding: "utf8",
-        maxBuffer: 256 * 1024 * 1024,
-        stdio: ["ignore", "pipe", "inherit"],
-      },
-    );
+    const zizmor = spawnSync("zizmor", ZIZMOR_ARGS, {
+      cwd: root,
+      encoding: "utf8",
+      maxBuffer: 256 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "inherit"],
+    });
     if (zizmor.error)
       console.error(`zizmor could not run: ${zizmor.error.message}`);
     if (zizmorCompleted(zizmor.status))

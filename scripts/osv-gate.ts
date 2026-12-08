@@ -668,7 +668,8 @@ export function renderSummary(
       "| Package | License |",
       "| --- | --- |",
       ...result.addedPackages.map(
-        (p) => `| \`${p}\` | ${tableCell(licenses.get(p) ?? "not looked up")} |`,
+        (p) =>
+          `| \`${p}\` | ${tableCell(licenses.get(p) ?? "not looked up")} |`,
       ),
       "",
     );
@@ -856,10 +857,15 @@ export function splitBySource(
   });
 }
 
-/** A gated lockfile's copies; `base` is null for a lockfile the PR adds. */
+/**
+ * A gated lockfile's copies and their contents; `base` and `baseText` are
+ * null for a lockfile the PR adds.
+ */
 export interface LockfilePair {
   base: string | null;
   head: string;
+  baseText: string | null;
+  headText: string;
 }
 
 export interface GatedScan {
@@ -883,11 +889,27 @@ export function scanAndCompare(
   // One run over every lockfile: all sides honor the exceptions (a finding
   // hidden only on the head would read as a version the PR removed), match
   // against one database snapshot, and load every ecosystem any one uses.
-  const lockfiles = pairs.flatMap((p) =>
-    p.base ? [p.base, p.head] : [p.head],
+  const copies = pairs.flatMap((p) =>
+    p.base
+      ? [
+          { path: p.base, text: p.baseText! },
+          { path: p.head, text: p.headText },
+        ]
+      : [{ path: p.head, text: p.headText }],
   );
-  const scanned = scanner(lockfiles, { config, download: true });
-  const scans = splitBySource(scanned, lockfiles);
+  const lockfiles = copies.map((c) => c.path);
+  // osv-scanner leaves out a lockfile with no registry packages, and exits
+  // 128 when none it was given holds one.
+  const empty = new Set(
+    copies
+      .filter((c) => lockedPackages(c.path, c.text).registry.size === 0)
+      .map((c) => c.path),
+  );
+  const toScan = lockfiles.filter((l) => !empty.has(l));
+  const scanned: OsvScan = toScan.length
+    ? scanner(toScan, { config, download: true })
+    : { results: [] };
+  const scans = splitBySource(scanned, lockfiles, empty);
   const ignored = scanned.ignoredPackages ?? new Set<string>();
   return pairs.map((p) => {
     const base: OsvScan = p.base ? scans.shift()! : { results: [] };
