@@ -336,7 +336,7 @@ export { ASK_USER_QUESTIONS_TOOL_NAME } from "./askUserQuestions";
  * share one group state per construction call; each member's tool is built
  * individually, so an unselected sibling is never constructed.
  */
-type ToolFactoryEntry = {
+export type ToolFactoryEntry = {
   name: string;
   factory?: (ctx: ToolContext) => unknown;
   /** Group provider for member tools that share construction state. */
@@ -356,7 +356,7 @@ function browserEntry<N extends string & keyof BrowserToolsetFactories>(
   };
 }
 
-const TOOL_REGISTRY = [
+export const TOOL_REGISTRY = [
   // Browser automation tools (8 tools from Playwright MCP)
   browserEntry("browser_navigate"),
   browserEntry("browser_snapshot"),
