@@ -20,6 +20,8 @@
 
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import sandboxPackageJson from "../../../../../scripts/offsec-sandbox/package.json";
+import sandboxPackageLock from "../../../../../scripts/offsec-sandbox/package-lock.json";
 import {
   defaultPolicy,
   type ToolPolicy,
@@ -50,6 +52,11 @@ import {
   MEMORY_FIREFOX_PREFS,
   parseViewportSize,
 } from "./camoufox";
+import {
+  CAMOUFOX_PINS,
+  camoufoxFetchScript,
+  UBLOCK_MARKER,
+} from "./camoufoxFetch";
 import type { SandboxExecutionResult, UnifiedSandbox } from "./sandbox";
 import { resolverSessionFromCtx } from "./scopeGuard";
 import type { ToolContext } from "./types";
@@ -120,6 +127,22 @@ async function detectBakedPlaywright(
   return result.success;
 }
 
+async function writeSandboxFile(
+  sandbox: UnifiedSandbox,
+  path: string,
+  content: string,
+): Promise<void> {
+  const b64 = Buffer.from(content).toString("base64");
+  const result = await sandbox.execute(`echo "${b64}" | base64 -d > ${path}`, {
+    timeout: 30,
+  });
+  if (!result.success) {
+    throw new Error(
+      `Failed to write ${path} in sandbox: ${result.stderr || result.stdout}`,
+    );
+  }
+}
+
 /**
  * Check whether camoufox-js, playwright-core, **and** the Camoufox browser
  * binary are all present inside the sandbox. Without the binary check,
@@ -136,7 +159,11 @@ export async function checkSandboxPlaywright(
   // so probe it with dynamic import() (works on every Node version).
   // launchPath() returns the Camoufox binary path; existsSync confirms the
   // actual file was fetched (not just the npm package installed).
-  const script = `(async()=>{try{const{launchPath}=await import("camoufox-js/dist/pkgman.js");require("playwright-core");if(!require("fs").existsSync(launchPath()))process.exit(1);console.log("OK")}catch(e){process.exit(1)}})()`;
+  // The add-on marker must match the pin, or a run whose add-on check failed
+  // would pass and camoufox-js would load (or fetch) an unchecked add-on.
+  const marker = JSON.stringify(`addons/UBO/${UBLOCK_MARKER}`);
+  const ublockSha = JSON.stringify(CAMOUFOX_PINS.ublock.sha256);
+  const script = `(async()=>{try{const fs=require("fs");const{launchPath,getPath}=await import("camoufox-js/dist/pkgman.js");require("playwright-core");if(!fs.existsSync(launchPath()))process.exit(1);if(fs.readFileSync(getPath(${marker}),"utf8").trim()!==${ublockSha})process.exit(1);console.log("OK")}catch(e){process.exit(1)}})()`;
   const b64 = Buffer.from(script).toString("base64");
   await sandbox.execute(
     `mkdir -p ${SANDBOX_PW_DIR} && echo "${b64}" | base64 -d > ${SANDBOX_PW_DIR}/pw_check.js`,
@@ -186,22 +213,20 @@ export async function installSandboxPlaywright(
     );
   }
 
-  const initResult = await sandbox.execute(
-    `cd ${SANDBOX_PW_DIR} && npm init -y --silent 2>/dev/null`,
-    { timeout: 30 },
+  // The packages the offsec images bake, from the same committed lockfile, so
+  // the osv gate scans them and transitive versions never float.
+  await writeSandboxFile(
+    sandbox,
+    `${SANDBOX_PW_DIR}/package.json`,
+    JSON.stringify(sandboxPackageJson),
   );
-  if (!initResult.success) {
-    throw new Error(
-      `Failed to init npm project in sandbox: ${initResult.stderr || initResult.stdout}`,
-    );
-  }
-
-  // One install covers the launcher and the Playwright API the generated scripts
-  // use. playwright-core stays below 1.61: from 1.61 camoufox-js requires a newer
-  // Camoufox build than the one images bake. The fingerprint suite is pinned so its
-  // header data stays matched to that build.
+  await writeSandboxFile(
+    sandbox,
+    `${SANDBOX_PW_DIR}/package-lock.json`,
+    JSON.stringify(sandboxPackageLock),
+  );
   const installResult = await sandbox.execute(
-    `cd ${SANDBOX_PW_DIR} && npm install --save-exact camoufox-js@0.13.0 playwright-core@1.53.1 fingerprint-generator@2.1.90 header-generator@2.1.90 generative-bayesian-network@2.1.90 2>&1`,
+    `cd ${SANDBOX_PW_DIR} && npm ci --no-audit --no-fund 2>&1`,
     { timeout: 300 },
   );
   if (!installResult.success) {
@@ -219,7 +244,7 @@ export async function installSandboxPlaywright(
   // one or the other. We run as root in the sandbox (apt needs it anyway), so
   // plain rm suffices.
   const depsResult = await sandbox.execute(
-    `rm -f /etc/apt/sources.list.d/yarn.list /etc/apt/sources.list.d/yarn.sources 2>/dev/null; cd ${SANDBOX_PW_DIR} && npx playwright@1.53.1 install-deps firefox 2>&1`,
+    `rm -f /etc/apt/sources.list.d/yarn.list /etc/apt/sources.list.d/yarn.sources 2>/dev/null; cd ${SANDBOX_PW_DIR} && npx --no-install playwright-core install-deps firefox 2>&1`,
     { timeout: 300 },
   );
   if (!depsResult.success) {
@@ -231,13 +256,17 @@ export async function installSandboxPlaywright(
     );
   }
 
-  // Download the Camoufox browser build (cached under CAMOUFOX_INSTALL_DIR /
-  // ~/.cache). Uses the locally-installed binary so the fetched build matches
-  // the pinned camoufox-js version (npx could pull a different one).
+  // Download the pinned Camoufox build and uBlock Origin, checked against their
+  // committed sha256 (cached under CAMOUFOX_INSTALL_DIR / ~/.cache).
+  await writeSandboxFile(
+    sandbox,
+    `${SANDBOX_PW_DIR}/pw_fetch.mjs`,
+    camoufoxFetchScript(`${SANDBOX_PW_DIR}/node_modules/camoufox-js`),
+  );
   let fetchResult: SandboxExecutionResult | undefined;
   for (let attempt = 1; attempt <= 3; attempt++) {
     fetchResult = await sandbox.execute(
-      `cd ${SANDBOX_PW_DIR} && node ./node_modules/camoufox-js/dist/__main__.js fetch 2>&1`,
+      `cd ${SANDBOX_PW_DIR} && node pw_fetch.mjs 2>&1`,
       { timeout: 300 },
     );
     if (fetchResult.success) break;
