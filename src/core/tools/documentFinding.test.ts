@@ -13,7 +13,6 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { inProcessSubagentSpawner } from "../agents/offSecAgent/subagentSpawner";
 import { scoreFindingWithCVSS } from "../agents/specialized/cvssScorer";
 import {
   type FindingJudgeResult,
@@ -21,6 +20,7 @@ import {
 } from "../agents/specialized/findingJudge";
 import { CredentialManager } from "../credentials";
 import { AgentEventBus, type AgentEventMap } from "../eventBus";
+import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
 import { setLogSink } from "../logger/structured";
 import { LocalBackends } from "./backends/local";
 import * as artifactBackends from "./backends/resolve";

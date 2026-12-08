@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { inProcessSubagentSpawner } from "../agents/offSecAgent/subagentSpawner";
+import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
 import type { SessionInfo } from "../session";
 import type {
   CommandBackend,

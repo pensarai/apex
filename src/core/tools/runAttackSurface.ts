@@ -1,6 +1,5 @@
 import { tool } from "ai";
 import { z } from "zod";
-import { inheritRuntime } from "../agents/offSecAgent/inheritRuntime";
 import type { AttackSurfaceResult } from "../agents/specialized/attackSurface/blackboxAgent";
 import {
   grpcAuthorityTarget,
@@ -8,6 +7,7 @@ import {
 } from "../agents/specialized/attackSurface/grpcSchema";
 import type { WhiteboxAttackSurfaceResult } from "../agents/specialized/whiteboxAttackSurface";
 import { getModelSettings } from "../ai";
+import { inheritRuntime } from "../harness/inheritRuntime";
 import { createLogger } from "../logger/structured";
 import { scopedLogger } from "../util/lazyLogger";
 import type { ToolContext } from "./types";

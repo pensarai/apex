@@ -23,8 +23,8 @@ import {
   type SandboxExecutionResult,
   type ToolContext,
   type UnifiedSandbox,
-} from "../src/core/agents/offSecAgent";
-import { inProcessSubagentSpawner } from "../src/core/agents/offSecAgent/subagentSpawner";
+} from "../src/core/harness";
+import { inProcessSubagentSpawner } from "../src/core/harness/subagentSpawner";
 
 // ---------------------------------------------------------------------------
 // Daytona REST API helpers

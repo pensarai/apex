@@ -1,4 +1,3 @@
-import type { AgentHooks, Finding } from "../agents/offSecAgent";
 import {
   AttackSurfaceRegistry,
   type AttackSurfaceRegistryOps,
@@ -7,6 +6,7 @@ import {
   FindingsRegistry,
   type FindingsRegistryOps,
 } from "../findings/registry";
+import type { AgentHooks, Finding } from "../harness";
 import { newSessionId } from "../id/id";
 import type { PlaywrightMcpSession } from "../tools";
 import { runWithBoundedConcurrency } from "../utils/concurrency";

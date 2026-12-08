@@ -1,10 +1,10 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { hasToolCall, stepCountIs } from "ai";
+import type { SpecializedAgentInput } from "../../../harness";
+import { AgentRuntime } from "../../../harness/agentRuntime";
+import { defineAgent } from "../../../harness/defineAgent";
 import type { SessionInfo } from "../../../session";
-import { AgentRuntime } from "../../agentRuntime";
-import { defineAgent } from "../../defineAgent";
-import type { SpecializedAgentInput } from "../../offSecAgent";
 import { MOBILE_OTP_PROMPT_GUIDANCE } from "../mobileOtpPrompt";
 import { SYSTEM as ATTACK_SURFACE_SYSTEM_PROMPT } from "./prompts";
 import type { AttackSurfaceAnalysisResults, PentestTarget } from "./types";

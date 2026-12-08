@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import type { TraceRecord } from "../../../core/agents/offSecAgent";
 import { AgentEventBus } from "../../../core/eventBus";
+import type { TraceRecord } from "../../../core/harness";
 import type { SessionInfo } from "../../../core/session";
 import { RunTraceSession } from "./run-tracing";
 

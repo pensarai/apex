@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { inheritRuntime } from "../../offSecAgent/inheritRuntime";
+import { inheritRuntime } from "../../../harness/inheritRuntime";
 import type { FindingJudgeInput } from "./types";
 
 const mocks = vi.hoisted(() => ({

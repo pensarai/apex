@@ -8,8 +8,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { type StepRecord, StepTraceWriter } from "../agents/offSecAgent/trace";
 import { AgentEventBus } from "../eventBus";
+import { type StepRecord, StepTraceWriter } from "../harness/trace";
 import { createLogger, setLogSink } from "../logger/structured";
 import { getApexTracer } from "../observability";
 import {

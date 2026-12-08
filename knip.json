@@ -19,7 +19,7 @@
     "src/core/agents/specialized/patching/index.ts",
     "src/core/agents/specialized/codeAgent/schemas.ts",
     "src/core/agents/specialized/attackSurface/schemas.ts",
-    "src/core/agents/offSecAgent/index.ts",
+    "src/core/harness/index.ts",
     "src/core/tools/index.ts",
     "src/lib/cvss/index.ts",
     "src/core/ai/index.ts",

@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { PATCHING_ACTIVE_TOOLS } from "../core/agents/specialized/patching";
 import {
   BASE_SYSTEM_PROMPT,
   buildBaseSystemPrompt,
   buildSessionWorkspaceSection,
-} from "../core/agents/offSecAgent";
-import { PATCHING_ACTIVE_TOOLS } from "../core/agents/specialized/patching";
+} from "../core/harness";
 import { parseWebFlags } from "../tui/utils/command-flags";
 
 // =============================================================================

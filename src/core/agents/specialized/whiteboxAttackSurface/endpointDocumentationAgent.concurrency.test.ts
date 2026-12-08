@@ -1,12 +1,12 @@
 import pLimit from "p-limit";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { ConsolidatedEndpoint } from "../../../integrations/surface/types";
-import type { SessionInfo } from "../../../session";
-import { runWithBoundedConcurrency } from "../../../utils/concurrency";
 import {
   type SubagentSpawner,
   spawnBatch,
-} from "../../offSecAgent/subagentSpawner";
+} from "../../../harness/subagentSpawner";
+import type { ConsolidatedEndpoint } from "../../../integrations/surface/types";
+import type { SessionInfo } from "../../../session";
+import { runWithBoundedConcurrency } from "../../../utils/concurrency";
 import type { AppInfo } from "./types";
 
 // Tracks how many mocked CodeAgent runs are executing at once so we can assert

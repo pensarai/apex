@@ -1,8 +1,8 @@
 import { stepCountIs, tool } from "ai";
 import { z } from "zod";
-import { AgentRuntime } from "../../agentRuntime";
-import { defineAgent } from "../../defineAgent";
-import type { SpecializedAgentInput } from "../../offSecAgent";
+import type { SpecializedAgentInput } from "../../../harness";
+import { AgentRuntime } from "../../../harness/agentRuntime";
+import { defineAgent } from "../../../harness/defineAgent";
 
 import { AwsInvestigationQuery, type SiemAwsInvestigation } from "./aws";
 

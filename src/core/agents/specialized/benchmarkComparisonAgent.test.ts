@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const constructorCalls = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 
-vi.mock("../offSecAgent/offensiveSecurityAgent", () => ({
+vi.mock("../../harness/offensiveSecurityAgent", () => ({
   OffensiveSecurityAgent: class {
     constructor(input: Record<string, unknown>) {
       constructorCalls.push(input);

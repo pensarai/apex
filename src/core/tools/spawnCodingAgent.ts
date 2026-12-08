@@ -1,12 +1,9 @@
 import { tool } from "ai";
 import { z } from "zod";
-import { inheritRuntime } from "../agents/offSecAgent/inheritRuntime";
-import {
-  type SpawnOptions,
-  spawnBatch,
-} from "../agents/offSecAgent/subagentSpawner";
 import { getModelSettings } from "../ai";
 import type { AssetRecord } from "../findings/attackSurfaceRegistry";
+import { inheritRuntime } from "../harness/inheritRuntime";
+import { type SpawnOptions, spawnBatch } from "../harness/subagentSpawner";
 import {
   resolvePathWithinCodebaseRoot,
   resolveWhiteboxCodebaseRoot,

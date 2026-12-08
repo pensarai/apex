@@ -1,9 +1,9 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { hasToolCall, stepCountIs } from "ai";
-import { AgentRuntime } from "../agentRuntime";
-import { defineAgent } from "../defineAgent";
-import type { SpecializedAgentInput } from "../offSecAgent";
+import type { SpecializedAgentInput } from "../../harness";
+import { AgentRuntime } from "../../harness/agentRuntime";
+import { defineAgent } from "../../harness/defineAgent";
 import type { ComparisonResult } from "./benchmark";
 
 // ---------------------------------------------------------------------------

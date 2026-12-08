@@ -3,7 +3,7 @@ import {
   type CreateAgentInput,
   OffensiveSecurityAgent,
   type OffensiveSecurityAgentInput,
-} from "../agents/offSecAgent";
+} from "../harness";
 import { startAgentExecution } from "../runtime/agentExecution";
 import type { SessionInfo } from "../session";
 import {

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { SubagentSpawner } from "../agents/offSecAgent/subagentSpawner";
+import type { SubagentSpawner } from "../harness/subagentSpawner";
 import { LocalBackends } from "./backends/local";
 import { spawnCodingAgent } from "./spawnCodingAgent";
 import { testEndpointVariations } from "./testEndpointVariations";

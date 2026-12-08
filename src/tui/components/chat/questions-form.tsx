@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import type {
   AskUserQuestion,
   AskUserQuestionAnswer,
-} from "../../../core/agents/offSecAgent";
+} from "../../../core/harness";
 import { useDialog } from "../../context/dialog";
 import { useDimensions } from "../../context/dimensions";
 import { useTheme } from "../../theme";

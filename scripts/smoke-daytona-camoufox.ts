@@ -22,7 +22,7 @@
 
 import path from "node:path";
 import { Daytona, Image } from "@daytona/sdk";
-import { inProcessSubagentSpawner } from "../src/core/agents/offSecAgent/subagentSpawner";
+import { inProcessSubagentSpawner } from "../src/core/harness/subagentSpawner";
 import { sessions } from "../src/core/session";
 import type { UnifiedSandbox } from "../src/core/tools/sandbox";
 import {

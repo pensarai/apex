@@ -1,7 +1,7 @@
 import type { LanguageModelMiddleware } from "ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Finding } from "../agents/offSecAgent/types";
 import { generateObjectResponse } from "../ai";
+import type { Finding } from "../harness/types";
 import {
   classifyFromContent,
   extractTitleStem,

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { SpecializedAgentInput } from "../../offSecAgent";
+import type { SpecializedAgentInput } from "../../../harness";
 
 /**
  * Structured result returned by the patching agent via the `response` tool.

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, expect, it, vi } from "vitest";
-import { inProcessSubagentSpawner } from "../agents/offSecAgent/subagentSpawner";
+import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
 import { LocalBackends } from "./backends/local";
 import type { HttpResponse } from "./backends/types";
 import { detectAuthScheme } from "./detectAuthScheme";

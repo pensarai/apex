@@ -11,14 +11,6 @@ import { join } from "node:path";
 import type { StreamTextOnStepFinishCallback, ToolSet } from "ai";
 import pLimit from "p-limit";
 import { z } from "zod";
-import type { AgentHooks } from "../agents/offSecAgent";
-import { inheritRuntime } from "../agents/offSecAgent/inheritRuntime";
-import {
-  inProcessSubagentSpawner,
-  type SpawnOptions,
-  type SubagentSpawner,
-  spawnBatch,
-} from "../agents/offSecAgent/subagentSpawner";
 import type { DocumentedEndpointRecord } from "../agents/specialized/attackSurface/schemas";
 import { CodeAgent } from "../agents/specialized/codeAgent/agent";
 import {
@@ -48,6 +40,14 @@ import type {
   ThinkingEffort,
 } from "../ai";
 import type { AgentEventBus } from "../eventBus";
+import type { AgentHooks } from "../harness";
+import { inheritRuntime } from "../harness/inheritRuntime";
+import {
+  inProcessSubagentSpawner,
+  type SpawnOptions,
+  type SubagentSpawner,
+  spawnBatch,
+} from "../harness/subagentSpawner";
 import { mapAppWithSurface } from "../integrations/surface";
 import { createLogger } from "../logger/structured";
 import type { SessionInfo } from "../session";

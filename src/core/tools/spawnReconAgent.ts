@@ -1,13 +1,10 @@
 import { tool } from "ai";
 import { z } from "zod";
 import { parseTargetUrl, withHttpScheme } from "../../util/url";
-import { inheritRuntime } from "../agents/offSecAgent/inheritRuntime";
-import {
-  type SpawnOptions,
-  spawnBatch,
-} from "../agents/offSecAgent/subagentSpawner";
 import { RECON_WORKER_TOOLS } from "../agents/specialized/attackSurface/reconToolset";
 import { getModelSettings } from "../ai";
+import { inheritRuntime } from "../harness/inheritRuntime";
+import { type SpawnOptions, spawnBatch } from "../harness/subagentSpawner";
 import { describeMapForWorker } from "./documentTopology";
 import { assertUrlInScope, ScopeViolationError } from "./scopeGuard";
 import type { ToolContext } from "./types";

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inProcessSubagentSpawner } from "../agents/offSecAgent/subagentSpawner";
+import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
 import type { SessionConfig, SessionInfo } from "../session";
 import {
   assertCommandActionAllowed,

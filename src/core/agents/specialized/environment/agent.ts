@@ -1,5 +1,5 @@
-import { AgentRuntime } from "../../agentRuntime";
-import { defineAgent } from "../../defineAgent";
+import { AgentRuntime } from "../../../harness/agentRuntime";
+import { defineAgent } from "../../../harness/defineAgent";
 import {
   buildEnvironmentPrompt,
   buildEnvironmentSystemPrompt,
