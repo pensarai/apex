@@ -2420,6 +2420,28 @@ describe("background vulnerability validation", () => {
     expect(onDocumented).not.toHaveBeenCalled();
   });
 
+  it("collects the title of a documented vulnerability but not an informational note", async () => {
+    for (const [findingType, expected] of [
+      ["vulnerability", ["Collected title"]],
+      ["informational", []],
+    ] as const) {
+      mockedJudgeFinding.mockResolvedValue({
+        ...verdict,
+        valid: true,
+        findingType,
+      });
+      const documentedFindingTitles = new Set<string>();
+      const ctx = { ...context(), documentedFindingTitles };
+      const receipt = await launch(ctx, {
+        ...makeDocumentInput(),
+        title: " Collected title ",
+      });
+      await jobs.notifications(true, ctx);
+      expect(jobs.status(receipt.jobId)).toMatchObject({ success: true });
+      expect([...documentedFindingTitles]).toEqual(expected);
+    }
+  });
+
   it("does not turn cancelled scoring into an accepted fallback finding", async () => {
     mockedJudgeFinding.mockResolvedValue({ ...verdict, valid: true });
     let scoringSignal: AbortSignal | undefined;
