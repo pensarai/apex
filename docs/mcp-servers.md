@@ -73,6 +73,16 @@ tools. With approvals on, each call waits for you to approve it; switching to
 auto-approve covers them too. Plan mode gets only read-only tools. In the TUI,
 server warnings go to `~/.pensar/error.log`.
 
+Each TUI session opens its own connections to the servers, so one session never
+sees another's server state.
+
+A session keeps the config it started with. When you resume it, with
+`pensar --resume <id>` or a Herdr restore, it gets MCP tools only if Apex
+loaded that same config file; otherwise, or if it started with `--no-mcp` or
+without a config, it runs without them and says so. A session started by a
+headless command keeps only its read-only tools in the TUI, even with
+auto-approve on.
+
 ## Failures
 
 An invalid config stops the command before the run starts. A server that fails

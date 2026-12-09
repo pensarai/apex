@@ -1,0 +1,83 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+import { parseMcpConfig } from "../core/mcpConnectors";
+import { createSessionMcpServers } from "./session-mcp";
+
+const FAKE_SERVER = fileURLToPath(
+  new URL(
+    "../core/mcpConnectors/testfixtures/fakeMcpServer.ts",
+    import.meta.url,
+  ),
+);
+const CONFIG_PATH = join(tmpdir(), "mcp.json");
+const config = parseMcpConfig(
+  {
+    mcpServers: {
+      docs: {
+        command: process.execPath,
+        args: [FAKE_SERVER, "ok"],
+        tools: { pid: { readOnly: true }, write_note: { readOnly: false } },
+      },
+    },
+  },
+  CONFIG_PATH,
+);
+
+const servers = createSessionMcpServers(config, { disabled: false });
+afterEach(() => servers.closeAll());
+
+const pid = async (provider: ReturnType<typeof servers.openForNewSession>) =>
+  (
+    await provider!.invoke({
+      connectionId: "docs",
+      tool: "pid",
+      input: {},
+      toolCallId: "c1",
+    })
+  ).output;
+
+describe("createSessionMcpServers", () => {
+  it("never shares a live MCP connection between two Apex sessions", async () => {
+    const sessionA = servers.openForNewSession();
+    const sessionB = servers.openForRestoredSession({
+      configPath: CONFIG_PATH,
+    }).provider;
+    await Promise.all([sessionA!.list(), sessionB!.list()]);
+    expect(await pid(sessionA)).not.toBe(await pid(sessionB));
+
+    await sessionA!.close();
+    const sessionC = servers.openForNewSession();
+    await sessionC!.list();
+    expect(await pid(sessionC)).not.toBe(await pid(sessionB));
+    expect(await pid(sessionB)).toBeTruthy();
+  });
+
+  it("gives a session restored from a headless start only the read-only tools", async () => {
+    const { provider } = servers.openForRestoredSession({
+      configPath: CONFIG_PATH,
+      readOnlyOnly: true,
+    });
+    expect((await provider!.list()).map((spec) => spec.name)).toEqual(["pid"]);
+    await expect(
+      provider!.invoke({
+        connectionId: "docs",
+        tool: "write_note",
+        input: {},
+        toolCallId: "c1",
+      }),
+    ).rejects.toThrow(/not available/);
+  });
+
+  it("records the MCP choice on new sessions only when MCP is in use", () => {
+    expect(servers.newSessionRecord).toEqual({ configPath: CONFIG_PATH });
+    const none = createSessionMcpServers(undefined, { disabled: false });
+    expect(none.newSessionRecord).toBeUndefined();
+    expect(none.openForNewSession()).toBeUndefined();
+    expect(none.launchArgs).toEqual([]);
+    expect(
+      createSessionMcpServers(undefined, { disabled: true }).newSessionRecord,
+    ).toEqual({ disabled: true });
+  });
+});

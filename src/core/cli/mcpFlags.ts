@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { optionValueIndexes } from "./optionValues";
 
 export interface McpFlags {
@@ -53,4 +54,10 @@ export function withoutMcpFlags(args: readonly string[]): string[] {
 
 export function hasMcpFlags(args: readonly string[]): boolean {
   return withoutMcpFlags(args).length !== args.length;
+}
+
+/** The flags that make a restart read the same MCP config. */
+export function mcpLaunchArgs(flags: McpFlags): string[] {
+  if (flags.disabled) return ["--no-mcp"];
+  return flags.configPath ? ["--mcp-config", resolve(flags.configPath)] : [];
 }

@@ -40,6 +40,7 @@ import {
   createOffensiveSecurityAgentClient,
   type RunAgentResult,
 } from "../../../core/api";
+import type { ConnectorToolProvider } from "../../../core/connectors";
 import {
   continuationMessage,
   createFileGoalHost,
@@ -66,6 +67,7 @@ import {
   isSensitiveHeaderName,
   renderHeaderValue,
 } from "../../../core/http/types";
+import type { LocalMcpProvider } from "../../../core/mcpConnectors";
 import type { OperatorMode, PendingApproval } from "../../../core/operator";
 import {
   ApprovalGate,
@@ -99,7 +101,7 @@ import {
 import { useAgent } from "../../context/agent";
 import { useCommand } from "../../context/command";
 import { useConfig } from "../../context/config";
-import { useConnectorTools } from "../../context/connectors";
+import { useSessionMcpServers } from "../../context/connectors";
 import { useDialog } from "../../context/dialog";
 import { useFocus } from "../../context/focus";
 import { useHerdr } from "../../context/herdr";
@@ -192,8 +194,12 @@ export default function OperatorDashboard({
   );
   const route = useRoute();
   const config = useConfig();
-  const { provider: connectorTools, launchArgs: mcpLaunchArgs } =
-    useConnectorTools();
+  const mcpServers = useSessionMcpServers();
+  const mcpLaunchArgs = mcpServers.launchArgs;
+  // This session's own MCP provider, opened when the session loads.
+  const connectorToolsRef = useRef<ConnectorToolProvider | undefined>(
+    undefined,
+  );
   const {
     model,
     setModel,
@@ -458,10 +464,24 @@ export default function OperatorDashboard({
   // Load existing session or initialise operator state for a new one.
   // New sessions are created lazily by the agent on the first runAgent call.
   useEffect(() => {
+    let cancelled = false;
+    let mcpProvider: LocalMcpProvider | undefined;
+    const adoptMcpProvider = (provider: LocalMcpProvider | undefined) => {
+      if (cancelled) {
+        void provider?.close();
+        return;
+      }
+      mcpProvider = provider;
+      connectorToolsRef.current = provider;
+    };
     async function loadSession() {
       try {
+        let mcpNotice: string | undefined;
         if (sessionId) {
           const s = await sessions.get(sessionId);
+          const mcp = mcpServers.openForRestoredSession(s.config?.mcp);
+          adoptMcpProvider(mcp.provider);
+          mcpNotice = mcp.notice;
           setSession(s);
           goalRef.current = readGoalFile(s.rootPath);
           const resumeAction = getOperatorResumeAction(goalRef.current, s);
@@ -554,6 +574,13 @@ export default function OperatorDashboard({
             setOperatorState(initialState);
             approvalGateRef.current.updateConfig({ requireApproval });
           }
+          if (mcpNotice) {
+            const content = mcpNotice;
+            setMessages((prev) => [
+              ...prev,
+              { role: "system", content, createdAt: new Date() },
+            ]);
+          }
           if (resumeAction === "retired-workflow") {
             setMessages((prev) => [
               ...prev,
@@ -568,6 +595,7 @@ export default function OperatorDashboard({
         } else {
           // New session — just set up operator config; the agent creates the
           // session on the first runAgent call.
+          adoptMcpProvider(mcpServers.openForNewSession());
           const newMode = initialConfig?.operatorMode ?? "manual";
           setOperatorMode(newMode);
           const requireApproval = newMode === "manual";
@@ -582,7 +610,15 @@ export default function OperatorDashboard({
       }
     }
     loadSession();
+    return () => {
+      cancelled = true;
+      if (connectorToolsRef.current === mcpProvider) {
+        connectorToolsRef.current = undefined;
+      }
+      void mcpProvider?.close();
+    };
   }, [
+    mcpServers,
     sessionId,
     subagentStore.setState,
     initialConfig?.operatorMode,
@@ -990,7 +1026,9 @@ export default function OperatorDashboard({
         mode: agentMode,
         authConfig: buildAuthConfig(config.data),
         approvalGate: approvalGateRef.current,
-        ...(connectorTools ? { connectorTools } : {}),
+        ...(connectorToolsRef.current
+          ? { connectorTools: connectorToolsRef.current }
+          : {}),
         commandCancelHandle: cancelHandleRef.current,
         skillsRegistry,
         reasoning,
@@ -1072,6 +1110,9 @@ export default function OperatorDashboard({
             taskDriven: initialConfig?.taskDriven,
             ...(initialConfig?.headers !== undefined
               ? { headers: { ...initialConfig.headers } }
+              : {}),
+            ...(mcpServers.newSessionRecord
+              ? { mcp: mcpServers.newSessionRecord }
               : {}),
             promptInjectionLibrarySource:
               initialConfig?.promptInjectionLibrarySource ??
@@ -1236,7 +1277,7 @@ export default function OperatorDashboard({
       session,
       model.id,
       config.data,
-      connectorTools,
+      mcpServers,
       operatorState,
       operatorMode,
       agentMode,

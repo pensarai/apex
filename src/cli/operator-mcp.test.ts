@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -26,11 +26,14 @@ afterEach(async () => {
 async function startOperator(
   mcpServers: Record<string, unknown>,
   agentWaits: boolean,
-): Promise<{ child: ChildProcess; output: () => string }> {
-  const started = await spawnOperator(mcpServers, agentWaits, (config) => [
-    "--mcp-config",
-    config,
-  ]);
+  options: { herdrPane?: boolean } = {},
+): Promise<Operator> {
+  const started = await spawnOperator(
+    mcpServers,
+    agentWaits,
+    (config) => ["--mcp-config", config],
+    options,
+  );
   await waitFor(
     () => started.output().includes("MCP_READY"),
     () => started.output(),
@@ -38,12 +41,20 @@ async function startOperator(
   return started;
 }
 
+interface Operator {
+  child: ChildProcess;
+  output: () => string;
+  root: string;
+  config: string;
+}
+
 /** Spawns `pensar -p hello` plus `extraArgs(configPath)` with a fixture home. */
 async function spawnOperator(
   mcpServers: Record<string, unknown>,
   agentWaits: boolean,
   extraArgs: (config: string) => string[],
-): Promise<{ child: ChildProcess; output: () => string }> {
+  { herdrPane = false } = {},
+): Promise<Operator> {
   const root = await mkdtemp(join(tmpdir(), "apex-operator-mcp-"));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
   const config = join(root, "mcp.json");
@@ -57,7 +68,19 @@ const fixtureOs = { ...os, homedir: () => ${JSON.stringify(root)} };
 for (const name of ["os", "node:os"]) {
   mock.module(name, () => ({ ...fixtureOs, default: fixtureOs }));
 }
-mock.module(${JSON.stringify(herdr)}, () => ({ createHerdrReporter: () => null }));
+${
+  herdrPane
+    ? `process.stdin.isTTY = true;
+process.stdout.isTTY = true;
+process.stdin.setRawMode = () => process.stdin;
+mock.module(${JSON.stringify(herdr)}, () => ({
+  createHerdrReporter: () => ({
+    report: (report) => console.log("HERDR " + JSON.stringify(report)),
+    release: async () => {},
+  }),
+}));`
+    : `mock.module(${JSON.stringify(herdr)}, () => ({ createHerdrReporter: () => null }));`
+}
 mock.module(${JSON.stringify(agent)}, () => ({
   runOffensiveSecurityAgent: async ({ connectorTools }) => {
     await connectorTools.list();
@@ -98,7 +121,7 @@ mock.module(${JSON.stringify(agent)}, () => ({
   cleanups.push(async () => {
     if (child.exitCode === null) child.kill("SIGKILL");
   });
-  return { child, output: () => output };
+  return { child, output: () => output, root, config };
 }
 
 /** The exit code, or "still running" after 15 s. */
@@ -182,5 +205,41 @@ describe("pensar -p with MCP servers", () => {
     expect(await exited(child), output()).toBe(1);
     expect(output()).toContain("--model requires a value, not --mcp-config.");
     expect(output()).not.toContain("MCP config");
+  });
+
+  it("records the MCP config on the session and keeps it in the Herdr restart command", async () => {
+    const { child, output, root, config } = await startOperator(
+      {
+        docs: {
+          command: process.execPath,
+          args: [fakeServer, "ok"],
+          tools: { echo: { readOnly: true } },
+        },
+      },
+      true,
+      { herdrPane: true },
+    );
+    const report = output()
+      .split("\n")
+      .filter((line) => line.startsWith("HERDR "))
+      .map((line) => JSON.parse(line.slice("HERDR ".length)))
+      .at(-1);
+    const sessionId = report.session.id;
+    expect(report.session.resumeArgv.slice(-2)).toEqual([
+      "--mcp-config",
+      config,
+    ]);
+    const saved = JSON.parse(
+      await readFile(
+        join(root, ".pensar", "sessions", sessionId, "session.json"),
+        "utf8",
+      ),
+    );
+    expect(saved.config.mcp).toEqual({
+      configPath: config,
+      readOnlyOnly: true,
+    });
+    child.kill("SIGINT");
+    await exited(child);
   });
 });

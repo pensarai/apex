@@ -1,8 +1,7 @@
-import { resolve } from "node:path";
 import { createCliRenderer, FrameBufferRenderable, RGBA } from "@opentui/core";
 import { createRoot, extend } from "@opentui/react";
 import { useEffect, useState } from "react";
-import { openCliMcpConnectors } from "../core/cli/mcp";
+import { loadCliMcpConfig } from "../core/cli/mcp";
 import { parseTuiArgs, type TuiOptions } from "../core/cli/tuiArgs";
 import { config } from "../core/config";
 import type { Config } from "../core/config/config";
@@ -49,7 +48,7 @@ import {
 import { AgentProvider } from "./context/agent";
 import { CommandProvider } from "./context/command";
 import { ConfigProvider, useConfig } from "./context/config";
-import { ConnectorToolsProvider } from "./context/connectors";
+import { SessionMcpServersProvider } from "./context/connectors";
 import { DialogProvider, useDialog } from "./context/dialog";
 import { TerminalDimensionsProvider } from "./context/dimensions";
 import { FocusProvider, useFocus } from "./context/focus";
@@ -66,6 +65,7 @@ import {
 import { SessionProvider } from "./context/session";
 import { ToastProvider, useToast } from "./context/toast";
 import { installObfuscationTextPatch } from "./obfuscation/patch";
+import { createSessionMcpServers } from "./session-mcp";
 import { cleanupTerminalFocusMode } from "./terminal-focus";
 import {
   type ColorMode,
@@ -720,7 +720,11 @@ export async function startTui(options: TuiOptions = {}) {
   }
 
   // Before the TUI takes the screen, so a config error prints plainly.
-  const mcp = await openCliMcpConnectors(options.mcp ?? { disabled: false });
+  const mcpFlags = options.mcp ?? { disabled: false };
+  const mcpServers = createSessionMcpServers(
+    await loadCliMcpConfig(mcpFlags),
+    mcpFlags,
+  );
 
   registerBuiltinThemes();
 
@@ -763,7 +767,7 @@ export async function startTui(options: TuiOptions = {}) {
         const [result] = await Promise.all([
           observabilityRuntime.shutdown().catch(() => "completed" as const),
           herdr.release(),
-          mcp?.provider.close(),
+          mcpServers.closeAll(),
         ]);
         return result;
       },
@@ -793,12 +797,7 @@ export async function startTui(options: TuiOptions = {}) {
     if (model) resumeArgv.push("--model", model.id);
   }
   if (obfuscateEnabled) resumeArgv.push("--obfuscate");
-  const mcpLaunchArgs = options.mcp?.disabled
-    ? ["--no-mcp"]
-    : options.mcp?.configPath
-      ? ["--mcp-config", resolve(options.mcp.configPath)]
-      : [];
-  resumeArgv.push(...mcpLaunchArgs);
+  resumeArgv.push(...mcpServers.launchArgs);
   herdr.report({
     state: options.sessionId ? "working" : "idle",
     session: { id: options.sessionId, resumeArgv },
@@ -816,15 +815,13 @@ export async function startTui(options: TuiOptions = {}) {
           <ToastProvider>
             <ErrorBoundary>
               <HerdrProvider reporter={herdr}>
-                <ConnectorToolsProvider
-                  value={{ provider: mcp?.provider, launchArgs: mcpLaunchArgs }}
-                >
+                <SessionMcpServersProvider value={mcpServers}>
                   <App
                     appConfig={appConfig}
                     onExit={cleanup}
                     initialSessionId={options.sessionId}
                   />
-                </ConnectorToolsProvider>
+                </SessionMcpServersProvider>
               </HerdrProvider>
             </ErrorBoundary>
             <ToastContainer />

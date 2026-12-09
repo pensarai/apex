@@ -330,6 +330,20 @@ const SessionConfigObject = z.object({
   disableSubagents: z.boolean().optional(),
   /** Local filesystem path for prompt-injection payload library */
   promptInjectionLibrarySource: z.string().optional(),
+  /**
+   * The MCP servers the session started with; a restore gives it no others.
+   * Absent when no MCP config was in use. `readOnlyOnly` marks a headless
+   * start, where no write tool was offered.
+   */
+  mcp: z
+    .union([
+      z.strictObject({ disabled: z.literal(true) }),
+      z.strictObject({
+        configPath: z.string(),
+        readOnlyOnly: z.literal(true).optional(),
+      }),
+    ])
+    .optional(),
 });
 
 export type SessionConfig = z.infer<typeof SessionConfigObject>;

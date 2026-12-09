@@ -2,23 +2,98 @@ import {
   createLocalMcpProvider,
   type LocalMcpProvider,
   loadMcpConfig,
+  type McpConfig,
 } from "../mcpConnectors";
+import type { SessionConfig } from "../session";
 import type { McpFlags } from "./mcpFlags";
 
 /**
- * The run's MCP connector provider: from `--mcp-config`, else
+ * The MCP config a command uses: from `--mcp-config`, else
  * `~/.pensar/mcp.json`, never the working directory. Undefined with
  * `--no-mcp` or no config. An invalid config throws before the run starts.
  */
-export async function openCliMcpConnectors(
+export async function loadCliMcpConfig(
   flags: McpFlags,
-): Promise<{ provider: LocalMcpProvider; summary: string } | undefined> {
+): Promise<McpConfig | undefined> {
   if (flags.disabled) return undefined;
   const config = await loadMcpConfig(flags.configPath);
   if (!config || config.servers.length === 0) return undefined;
+  return config;
+}
+
+/** The run's MCP connector provider, from {@link loadCliMcpConfig}. */
+export async function openCliMcpConnectors(
+  flags: McpFlags,
+): Promise<
+  { provider: LocalMcpProvider; summary: string; config: McpConfig } | undefined
+> {
+  const config = await loadCliMcpConfig(flags);
+  if (!config) return undefined;
   const names = config.servers.map((server) => server.name).join(", ");
   return {
     provider: createLocalMcpProvider(config),
     summary: `${names} (${config.path})`,
+    config,
   };
+}
+
+export type SessionMcp = NonNullable<SessionConfig["mcp"]>;
+
+/**
+ * What a new session records about its MCP servers, so a restore never
+ * gives it others. Nothing when no config was in use, which keeps sessions
+ * without MCP unchanged.
+ */
+export function sessionMcpRecord(
+  flags: McpFlags,
+  config: McpConfig | undefined,
+  readOnlyOnly: boolean,
+): SessionMcp | undefined {
+  if (flags.disabled) return { disabled: true };
+  if (!config) return undefined;
+  return readOnlyOnly
+    ? { configPath: config.path, readOnlyOnly: true }
+    : { configPath: config.path };
+}
+
+export type SessionMcpAccess =
+  | { tools: "all" | "readOnly" }
+  | { tools: "none"; notice?: string };
+
+/**
+ * The MCP tools a restored session gets from the config this process loaded:
+ * only that session's own config, and only its read-only tools when it
+ * started headless, where nothing approved a change.
+ */
+export function restoredSessionMcpAccess(
+  record: SessionMcp | undefined,
+  loaded: McpConfig | undefined,
+): SessionMcpAccess {
+  if (!record || !("configPath" in record)) {
+    return loaded
+      ? {
+          tools: "none",
+          notice:
+            "MCP servers are off for this session: it started without them.",
+        }
+      : { tools: "none" };
+  }
+  if (record.configPath !== loaded?.path) {
+    return {
+      tools: "none",
+      notice: `MCP servers are off for this session: it started with ${record.configPath}. Resume it with --mcp-config ${record.configPath} to use them.`,
+    };
+  }
+  return { tools: record.readOnlyOnly ? "readOnly" : "all" };
+}
+
+/** `config` with only the tools marked read-only, and only the servers that keep one. */
+export function readOnlyMcpConfig(config: McpConfig): McpConfig {
+  const servers = config.servers.flatMap((server) => {
+    const tools = Object.fromEntries(
+      Object.entries(server.tools).filter(([, policy]) => policy.readOnly),
+    );
+    return Object.keys(tools).length > 0 ? [{ ...server, tools }] : [];
+  });
+  return { ...config, servers };
 }
