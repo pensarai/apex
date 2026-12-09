@@ -1,6 +1,4 @@
-import { type ChildProcess, execFileSync, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import type { ChildProcess } from "node:child_process";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -19,6 +17,7 @@ import {
   type McpServerConfig,
   mcpConnectorKey,
 } from "./config";
+import { killProcesses, processTree } from "./processes";
 
 const log = scopedLogger(() => createLogger("mcp-connectors"));
 
@@ -29,13 +28,6 @@ const MAX_TOOL_PAGES = 20;
 const STDERR_TAIL_BYTES = 2_048;
 // Read past the tail so a configured value is redacted whole, not cut in half.
 const STDERR_READ_BYTES = 16_384;
-// Absolute paths, so a binary of the same name in the working directory never runs.
-const PS_PATHS = ["/bin/ps", "/usr/bin/ps", "/run/current-system/sw/bin/ps"];
-const TASKKILL = join(
-  process.env.SystemRoot ?? "C:\\Windows",
-  "System32",
-  "taskkill.exe",
-);
 
 export interface LocalMcpProviderOptions {
   connectTimeoutMs?: number;
@@ -292,64 +284,6 @@ async function endSession(conn: Connection): Promise<void> {
 
 function killChild(conn: Connection) {
   killProcesses(conn.child, processTree(conn.child));
-}
-
-/** The child's descendants, deepest last; empty when it has exited. */
-function processTree(child: ChildProcess | undefined): number[] {
-  if (!isRunning(child) || child.pid === undefined) return [];
-  const ps = PS_PATHS.find((path) => existsSync(path));
-  if (process.platform === "win32" || !ps) return [];
-  let table: string;
-  try {
-    table = execFileSync(ps, ["-A", "-o", "pid=,ppid="], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-  } catch {
-    return [];
-  }
-  const children = new Map<number, number[]>();
-  for (const line of table.split("\n")) {
-    const [pid, ppid] = line.trim().split(/\s+/).map(Number);
-    if (!pid || ppid === undefined) continue;
-    children.set(ppid, [...(children.get(ppid) ?? []), pid]);
-  }
-  const found: number[] = [];
-  const queue = [child.pid];
-  while (queue.length > 0) {
-    for (const pid of children.get(queue.shift()!) ?? []) {
-      found.push(pid);
-      queue.push(pid);
-    }
-  }
-  return found;
-}
-
-function killProcesses(child: ChildProcess | undefined, descendants: number[]) {
-  if (process.platform === "win32" && isRunning(child) && child.pid) {
-    spawnSync(TASKKILL, ["/pid", String(child.pid), "/T", "/F"], {
-      stdio: "ignore",
-    });
-    return;
-  }
-  if (isRunning(child)) {
-    try {
-      child.kill("SIGKILL");
-    } catch {
-      // Already gone.
-    }
-  }
-  for (const pid of descendants) {
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {
-      // Already gone.
-    }
-  }
-}
-
-function isRunning(child: ChildProcess | undefined): child is ChildProcess {
-  return !!child && child.exitCode === null && child.signalCode === null;
 }
 
 type OfferedTool = Awaited<ReturnType<Client["listTools"]>>["tools"][number];
