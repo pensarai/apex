@@ -317,6 +317,32 @@ describe("createLocalMcpProvider over stdio", () => {
     expect(String(result.output)).toMatch(/output schema/);
   });
 
+  it("keeps every field of a structured result whose keys redact alike", async () => {
+    const p = provider(
+      config({
+        docs: stdioServer(
+          "ok",
+          { structured: READ_ONLY },
+          { SOURCE_ENV: "staging", DEST_ENV: "production" },
+        ),
+      }),
+    );
+    await p.list();
+    const result = await p.invoke({
+      connectionId: "docs",
+      tool: "structured",
+      input: {
+        mirror: { staging: 3, production: 9, "[redacted]#2": 1 },
+      },
+      toolCallId: "c1",
+    });
+    expect(result.output).toEqual({
+      "[redacted]": 3,
+      "[redacted]#3": 9,
+      "[redacted]#2": 1,
+    });
+  });
+
   it("refuses a tool outside the allowlist", async () => {
     const p = provider(
       config({ docs: stdioServer("ok", { echo: READ_ONLY }) }),

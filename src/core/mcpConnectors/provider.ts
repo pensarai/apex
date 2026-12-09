@@ -277,12 +277,21 @@ function redactOutput(value: unknown, server: McpServerConfig): unknown {
   if (typeof value === "string") return redactSecrets(value, server);
   if (Array.isArray(value)) return value.map((v) => redactOutput(v, server));
   if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value).map(([key, v]) => [
-        redactSecrets(key, server),
-        redactOutput(v, server),
-      ]),
+    const entries = Object.entries(value).map(
+      ([key, v]) =>
+        [redactSecrets(key, server), redactOutput(v, server)] as const,
     );
+    // Two keys can redact to one name; number the repeats so no field is lost.
+    const taken = new Set(entries.map(([key]) => key));
+    const out = new Map<string, unknown>();
+    for (const [key, v] of entries) {
+      let name = key;
+      for (let n = 2; out.has(name) || (name !== key && taken.has(name)); n++) {
+        name = `${key}#${n}`;
+      }
+      out.set(name, v);
+    }
+    return Object.fromEntries(out);
   }
   return value;
 }

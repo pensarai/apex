@@ -79,7 +79,9 @@ export function createFakeMcpServer({ paged = false } = {}): Server {
       case "structured":
         return {
           content: [{ type: "text", text: "{}" }],
-          structuredContent: { count: 2 },
+          structuredContent: (args.mirror as Record<string, unknown>) ?? {
+            count: 2,
+          },
         };
       case "fail":
         return { content: [{ type: "text", text: "denied" }], isError: true };
