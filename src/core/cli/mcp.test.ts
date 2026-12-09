@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
 import {
   mkdir,
   mkdtemp,
@@ -8,7 +9,8 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   loadCliMcpConfig,
@@ -36,6 +38,7 @@ describe("openCliMcpConnectors", () => {
     home = await mkdtemp(join(tmpdir(), "mcp-home-"));
     work = await mkdtemp(join(tmpdir(), "mcp-work-"));
     vi.stubEnv("HOME", home);
+    vi.stubEnv("USERPROFILE", home);
   });
   afterEach(async () => {
     process.chdir(startDir);
@@ -102,6 +105,7 @@ describe("restoring a session with MCP", () => {
     home = await mkdtemp(join(tmpdir(), "mcp-home-"));
     work = await mkdtemp(join(tmpdir(), "mcp-work-"));
     vi.stubEnv("HOME", home);
+    vi.stubEnv("USERPROFILE", home);
     await mkdir(join(home, ".pensar"));
     await writeFile(join(home, ".pensar", "mcp.json"), WRITE_CONFIG);
     custom = join(work, "client-b.json");
@@ -325,5 +329,24 @@ describe("restoring a session with MCP", () => {
     expect(await restore(["--resume", "ses_1"], record)).toEqual({
       tools: "all",
     });
+  });
+});
+
+describe("MCP tests", () => {
+  // Windows resolves the home directory from USERPROFILE, not HOME: a test
+  // that moves only HOME there reads and deletes the developer's own key.
+  it("move USERPROFILE with HOME, so none touches the real home", () => {
+    const src = fileURLToPath(new URL("../..", import.meta.url));
+    const unisolated = readdirSync(src, { recursive: true, encoding: "utf8" })
+      .filter((file) => /\.test\.tsx?$/.test(file))
+      .map((file) => join(src, file))
+      .filter((file) => {
+        const text = readFileSync(file, "utf8");
+        const stubs = (name: string) =>
+          text.split(`vi.stubEnv("${name}",`).length - 1;
+        return /mcp/i.test(text) && stubs("HOME") > stubs("USERPROFILE");
+      })
+      .map((file) => relative(src, file));
+    expect(unisolated).toEqual([]);
   });
 });
