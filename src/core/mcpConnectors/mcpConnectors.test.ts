@@ -249,6 +249,31 @@ describe("createLocalMcpProvider over stdio", () => {
     expect(await call("fail")).toEqual({ output: "denied", isError: true });
   });
 
+  it("keeps content marked for the user only away from the model", async () => {
+    const p = provider(
+      config({ docs: stdioServer("ok", { audience: READ_ONLY }) }),
+    );
+    await p.list();
+    const call = (input: unknown) =>
+      p.invoke({
+        connectionId: "docs",
+        tool: "audience",
+        input,
+        toolCallId: "c1",
+      });
+    expect(await call({})).toEqual({ output: "for the model" });
+    expect(await call({ mixed: true })).toEqual({
+      output: [
+        "for the model",
+        {
+          type: "image",
+          mimeType: "image/png",
+          note: "binary content omitted",
+        },
+      ],
+    });
+  });
+
   it("refuses a tool outside the allowlist", async () => {
     const p = provider(
       config({ docs: stdioServer("ok", { echo: READ_ONLY }) }),

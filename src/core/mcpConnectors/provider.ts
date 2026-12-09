@@ -382,11 +382,20 @@ function toConnectorResult(result: CallResult): ConnectorToolResult {
   if (result.structuredContent !== undefined) {
     return { output: result.structuredContent, ...isError };
   }
-  const content = (result.content ?? []) as ContentItem[];
+  const content = ((result.content ?? []) as ContentItem[]).filter(
+    isForAssistant,
+  );
   const output = content.every((item) => item.type === "text")
     ? content.map((item) => item.text).join("\n\n")
     : content.map(describeContent);
   return { output, ...isError };
+}
+
+/** MCP marks content meant only for the user with an audience that leaves out "assistant". */
+function isForAssistant(item: ContentItem): boolean {
+  const audience = (item.annotations as { audience?: unknown } | undefined)
+    ?.audience;
+  return !Array.isArray(audience) || audience.includes("assistant");
 }
 
 function describeContent(item: ContentItem): unknown {

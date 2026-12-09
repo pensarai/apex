@@ -35,6 +35,11 @@ const TOOLS = [
   { name: "fail", description: "Always fails", inputSchema: objectSchema },
   { name: "slow", description: "Never answers", inputSchema: objectSchema },
   { name: "env", description: "Lists env names", inputSchema: objectSchema },
+  {
+    name: "audience",
+    description: "Has a user note",
+    inputSchema: objectSchema,
+  },
   { name: "not_allowlisted", description: "Hidden", inputSchema: objectSchema },
 ];
 
@@ -70,6 +75,23 @@ export function createFakeMcpServer(): Server {
             { type: "text", text: Object.keys(process.env).sort().join(",") },
           ],
         };
+      case "audience": {
+        const userNote = {
+          type: "text",
+          text: "user-only note",
+          annotations: { audience: ["user"] },
+        };
+        const forModel = { type: "text", text: "for the model" };
+        return {
+          content: args.mixed
+            ? [
+                forModel,
+                { type: "image", data: "", mimeType: "image/png" },
+                userNote,
+              ]
+            : [forModel, userNote],
+        };
+      }
       default:
         throw new Error(`unknown tool ${request.params.name}`);
     }
