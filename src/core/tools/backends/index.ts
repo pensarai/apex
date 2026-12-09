@@ -38,6 +38,8 @@ export type {
   CallbackHit,
   CallbackHits,
   CallbackHitsUnavailable,
+  CallbackUnstoredPath,
+  CallbackUnstoredReason,
   CommandBackend,
   CommandEvent,
   FilePatchResult,
