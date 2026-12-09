@@ -93,6 +93,20 @@ export function createLocalMcpProvider(
     return conn.released;
   };
 
+  /** Connects, then lists the tools, which also loads their output validators. */
+  const start = async (conn: Connection): Promise<OfferedTool[]> => {
+    await withTimeout(
+      conn.client.connect(conn.transport),
+      connectTimeoutMs,
+      `did not connect within ${connectTimeoutMs} ms`,
+    );
+    return withTimeout(
+      listAllTools(conn.client),
+      connectTimeoutMs,
+      `did not list its tools within ${connectTimeoutMs} ms`,
+    );
+  };
+
   const loadServer = async (
     server: McpServerConfig,
   ): Promise<ConnectorToolSpec[]> => {
@@ -100,16 +114,7 @@ export function createLocalMcpProvider(
     try {
       conn = openConnection(server, secretValues);
       opened.add(conn);
-      await withTimeout(
-        conn.client.connect(conn.transport),
-        connectTimeoutMs,
-        `did not connect within ${connectTimeoutMs} ms`,
-      );
-      const offered = await withTimeout(
-        listAllTools(conn.client),
-        connectTimeoutMs,
-        `did not list its tools within ${connectTimeoutMs} ms`,
-      );
+      const offered = await start(conn);
       if (closed) {
         await release(conn);
         return [];
@@ -186,11 +191,8 @@ export function createLocalMcpProvider(
         const fresh = openConnection(server);
         opened.add(fresh);
         try {
-          await withTimeout(
-            fresh.client.connect(fresh.transport),
-            connectTimeoutMs,
-            `did not reconnect within ${connectTimeoutMs} ms`,
-          );
+          // A replacement validates output like the first connection did.
+          await start(fresh);
         } catch (error) {
           await release(fresh);
           throw new Error(

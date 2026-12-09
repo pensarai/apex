@@ -591,6 +591,29 @@ describe("createLocalMcpProvider over stdio", () => {
     expect(second.output).toBe(first.output);
   });
 
+  it("validates a replacement's output like the first connection's", async () => {
+    const p = provider(
+      config({
+        docs: stdioServer("paged", {
+          typed: READ_ONLY,
+          pid: READ_ONLY,
+          quit: READ_ONLY,
+        }),
+      }),
+    );
+    await p.list();
+    const call = (tool: string) =>
+      p.invoke({ connectionId: "docs", tool, input: {}, toolCallId: "c1" });
+    const before = Number((await call("pid")).output);
+    await call("quit");
+    await vi.waitFor(() => expect(isRunning(before)).toBe(false), {
+      timeout: 10_000,
+    });
+    const result = await call("typed");
+    expect(result.isError).toBe(true);
+    expect(String(result.output)).toMatch(/output schema/);
+  });
+
   it("launches no replacement once close has started", async () => {
     const marker = join(tmpdir(), `mcp-once-${randomUUID()}`);
     const p = provider(
