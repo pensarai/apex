@@ -294,9 +294,24 @@ async function settleBy(promise: Promise<unknown>, deadline: number) {
 
 /** Tells a stateful HTTP server the session is over; `close` alone doesn't. */
 async function endSession(conn: Connection): Promise<void> {
-  if (!(conn.transport instanceof StreamableHTTPClientTransport)) return;
-  if (!conn.transport.sessionId) return;
-  await conn.transport.terminateSession().catch(() => {});
+  const { transport, server } = conn;
+  if (!(transport instanceof StreamableHTTPClientTransport)) return;
+  if (!transport.sessionId) return;
+  // A failed initialize has already closed the transport, which aborts its
+  // requests; the DELETE needs a live signal of its own.
+  const sdk = transport as unknown as { _abortController?: AbortController };
+  if (sdk._abortController?.signal.aborted) {
+    sdk._abortController = new AbortController();
+  }
+  await transport.terminateSession().catch((error: unknown) => {
+    log.warn("MCP server's HTTP session could not be ended", {
+      server: server.name,
+      error: redactSecrets(
+        error instanceof Error ? error.message : String(error),
+        server,
+      ),
+    });
+  });
 }
 
 function killChild(conn: Connection, timeoutMs: number) {

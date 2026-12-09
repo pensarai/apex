@@ -684,6 +684,81 @@ describe("createLocalMcpProvider close", () => {
   });
 });
 
+/** A stateful server that issues a session, then rejects the initialized notification. */
+async function sessionThenRejectServer(deleteStatus: number) {
+  const deleted: (string | undefined)[] = [];
+  const http = createServer(async (req, res) => {
+    if (req.method === "DELETE") {
+      deleted.push(req.headers["mcp-session-id"] as string | undefined);
+      res.writeHead(deleteStatus).end();
+      return;
+    }
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const message = JSON.parse(body || "{}");
+    if (message.method !== "initialize") {
+      res.writeHead(400).end("not now");
+      return;
+    }
+    res
+      .writeHead(200, {
+        "content-type": "application/json",
+        "mcp-session-id": "session-1",
+      })
+      .end(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: message.id,
+          result: {
+            protocolVersion: message.params.protocolVersion,
+            capabilities: { tools: {} },
+            serverInfo: { name: "fake", version: "1.0.0" },
+          },
+        }),
+      );
+  });
+  await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+  return {
+    url: `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`,
+    deleted,
+    stop: async () => {
+      http.closeAllConnections();
+      await new Promise((resolve) => http.close(resolve));
+    },
+  };
+}
+
+describe("createLocalMcpProvider when initialization fails", () => {
+  it("still ends the HTTP session the server issued", async () => {
+    const server = await sessionThenRejectServer(200);
+    try {
+      const p = provider(
+        config({ web: { url: server.url, tools: { echo: READ_ONLY } } }),
+      );
+      expect(await p.list()).toEqual([]);
+      expect(server.deleted).toEqual(["session-1"]);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it("warns when the session can't be ended", async () => {
+    const server = await sessionThenRejectServer(500);
+    const lines: string[] = [];
+    setLogSink((line) => lines.push(line));
+    try {
+      const p = provider(
+        config({ web: { url: server.url, tools: { echo: READ_ONLY } } }),
+      );
+      expect(await p.list()).toEqual([]);
+    } finally {
+      setLogSink(null);
+      await server.stop();
+    }
+    expect(lines.join("\n")).toContain("HTTP session could not be ended");
+  });
+});
+
 /** The stdio child the provider started, found by its command line. */
 async function fakeServerPid(): Promise<number> {
   const out = execFileSync("pgrep", ["-f", `${FAKE_SERVER} stubborn`], {
