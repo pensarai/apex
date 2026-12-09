@@ -669,7 +669,7 @@ describe("createLocalMcpProvider over stdio", () => {
   });
 
   /** A server that went away after serving once; every restart hangs. */
-  async function droppedServer(opts = {}) {
+  async function droppedServer() {
     const marker = join(tmpdir(), `mcp-once-${randomUUID()}`);
     const p = provider(
       config({
@@ -679,7 +679,6 @@ describe("createLocalMcpProvider over stdio", () => {
           tools: { pid: READ_ONLY, quit: READ_ONLY },
         },
       }),
-      opts,
     );
     await p.list();
     const call = (tool: string, abortSignal?: AbortSignal) =>
@@ -735,7 +734,7 @@ describe("createLocalMcpProvider over stdio", () => {
   });
 
   it("starts no reconnect for a call already cancelled", async () => {
-    const { call, marker } = await droppedServer({ connectTimeoutMs: 200 });
+    const { call, marker } = await droppedServer();
     const unhandled: unknown[] = [];
     const onUnhandled = (reason: unknown) => unhandled.push(reason);
     process.on("unhandledRejection", onUnhandled);
@@ -747,7 +746,7 @@ describe("createLocalMcpProvider over stdio", () => {
       await expect(call("pid", cancelled.signal)).rejects.toThrow(
         "cancelled by the user",
       );
-      // Long enough for a reconnect to have started and timed out.
+      // Long enough for a replacement to have started.
       await new Promise((resolve) => setTimeout(resolve, 1_000));
       expect(existsSync(marker)).toBe(false);
       expect(unhandled).toEqual([]);
