@@ -323,7 +323,8 @@ describe("createLocalMcpProvider over stdio", () => {
         docs: stdioServer(
           "ok",
           { structured: READ_ONLY },
-          { SOURCE_ENV: "staging", DEST_ENV: "production" },
+          // The last one appears in any numbered "[redacted]#…" name.
+          { SOURCE_ENV: "staging", DEST_ENV: "production", TAG: "ted]#" },
         ),
       }),
     );
@@ -331,36 +332,14 @@ describe("createLocalMcpProvider over stdio", () => {
     const result = await p.invoke({
       connectionId: "docs",
       tool: "structured",
-      input: {
-        mirror: { staging: 3, production: 9, "[redacted]#2": 1 },
-      },
+      input: { mirror: { staging: 3, production: 9, "[redacted]#2": 1 } },
       toolCallId: "c1",
     });
-    expect(result.output).toEqual({
-      "[redacted]": 3,
-      "[redacted]#3": 9,
-      "[redacted]#2": 1,
-    });
-  });
-
-  it("never numbers a repeated key into a configured value", async () => {
-    const p = provider(
-      config({
-        docs: stdioServer(
-          "ok",
-          { structured: READ_ONLY },
-          { A: "alpha-key", B: "bravo-key", C: "[redacted]#2" },
-        ),
-      }),
-    );
-    await p.list();
-    const result = await p.invoke({
-      connectionId: "docs",
-      tool: "structured",
-      input: { mirror: { "alpha-key": 1, "bravo-key": 2 } },
-      toolCallId: "c1",
-    });
-    expect(result.output).toEqual({ "[redacted]": 1, "[redacted]#3": 2 });
+    expect(result.output).toEqual([
+      ["[redacted]", 3],
+      ["[redacted]", 9],
+      ["[redac[redacted]2", 1],
+    ]);
   });
 
   it("refuses a tool outside the allowlist", async () => {

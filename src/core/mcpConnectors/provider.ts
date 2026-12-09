@@ -272,7 +272,10 @@ function redactSecrets(text: string, server: McpServerConfig): string {
     .reduce((out, value) => out.replaceAll(value, "[redacted]"), text);
 }
 
-/** `redactSecrets` applied to every string in a tool result, keys included. */
+/**
+ * `redactSecrets` applied to every string in a tool result, keys included. An
+ * object whose keys redact alike becomes a list of `[key, value]` pairs.
+ */
 function redactOutput(value: unknown, server: McpServerConfig): unknown {
   if (typeof value === "string") return redactSecrets(value, server);
   if (Array.isArray(value)) return value.map((v) => redactOutput(v, server));
@@ -281,23 +284,9 @@ function redactOutput(value: unknown, server: McpServerConfig): unknown {
       ([key, v]) =>
         [redactSecrets(key, server), redactOutput(v, server)] as const,
     );
-    // Two keys can redact to one name; number the repeats so no field is lost.
-    const taken = new Set(entries.map(([key]) => key));
-    const out = new Map<string, unknown>();
-    for (const [key, v] of entries) {
-      let name = key;
-      for (
-        let n = 2;
-        out.has(name) ||
-        (name !== key &&
-          (taken.has(name) || redactSecrets(name, server) !== name));
-        n++
-      ) {
-        name = `${key}#${n}`;
-      }
-      out.set(name, v);
-    }
-    return Object.fromEntries(out);
+    // Two keys can redact to one name: keep both as pairs rather than drop one.
+    const names = new Set(entries.map(([key]) => key));
+    return names.size < entries.length ? entries : Object.fromEntries(entries);
   }
   return value;
 }
