@@ -360,6 +360,11 @@ async function listAllTools(client: Client): Promise<OfferedTool[]> {
     cursor = result.nextCursor;
     if (!cursor) break;
   }
+  // Each listTools() replaces the SDK's output-schema validators with its own
+  // page's; cache every page's tools so none is left unvalidated.
+  (
+    client as unknown as { cacheToolMetadata(tools: OfferedTool[]): void }
+  ).cacheToolMetadata(tools);
   return tools;
 }
 

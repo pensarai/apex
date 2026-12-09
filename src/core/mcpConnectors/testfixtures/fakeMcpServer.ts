@@ -44,14 +44,29 @@ const TOOLS = [
   { name: "not_allowlisted", description: "Hidden", inputSchema: objectSchema },
 ];
 
-export function createFakeMcpServer(): Server {
+const TYPED = {
+  name: "typed",
+  description: "Has an output schema it breaks",
+  inputSchema: objectSchema,
+  outputSchema: {
+    type: "object",
+    properties: { count: { type: "number" } },
+    required: ["count"],
+  },
+};
+
+/** `paged` lists `typed` alone on a first page, then the rest. */
+export function createFakeMcpServer({ paged = false } = {}): Server {
   const server = new Server(
     { name: "fake", version: "1.0.0" },
     { capabilities: { tools: {} } },
   );
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: TOOLS,
-  }));
+  server.setRequestHandler(ListToolsRequestSchema, async (request) => {
+    if (!paged) return { tools: [...TOOLS, TYPED] };
+    return request.params?.cursor
+      ? { tools: TOOLS }
+      : { tools: [TYPED], nextCursor: "2" };
+  });
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const args = request.params.arguments ?? {};
     switch (request.params.name) {
@@ -75,6 +90,11 @@ export function createFakeMcpServer(): Server {
           content: [
             { type: "text", text: Object.keys(process.env).sort().join(",") },
           ],
+        };
+      case "typed":
+        return {
+          content: [{ type: "text", text: "{}" }],
+          structuredContent: { count: "not a number" },
         };
       case "throws":
         throw new Error(`remote diagnostic ${"x".repeat(40_000)}`);
@@ -132,7 +152,9 @@ async function main() {
     process.stdin.on("end", () => {});
     setInterval(() => {}, 1_000);
   }
-  await createFakeMcpServer().connect(new StdioServerTransport());
+  await createFakeMcpServer({ paged: mode === "paged" }).connect(
+    new StdioServerTransport(),
+  );
 }
 
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1])) {

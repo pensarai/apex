@@ -275,6 +275,23 @@ describe("createLocalMcpProvider over stdio", () => {
     });
   });
 
+  it("validates output for tools from every page of the tool list", async () => {
+    const p = provider(
+      config({
+        docs: stdioServer("paged", { typed: READ_ONLY, echo: READ_ONLY }),
+      }),
+    );
+    expect((await p.list()).map((s) => s.name)).toEqual(["echo", "typed"]);
+    const result = await p.invoke({
+      connectionId: "docs",
+      tool: "typed",
+      input: {},
+      toolCallId: "c1",
+    });
+    expect(result.isError).toBe(true);
+    expect(String(result.output)).toMatch(/output schema/);
+  });
+
   it("refuses a tool outside the allowlist", async () => {
     const p = provider(
       config({ docs: stdioServer("ok", { echo: READ_ONLY }) }),
