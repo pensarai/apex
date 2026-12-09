@@ -936,7 +936,9 @@ describe("createLocalMcpProvider close", () => {
 });
 
 /** A stateful server that issues a session, then rejects the initialized notification. */
-async function sessionThenRejectServer(deleteStatus: number | "stall") {
+async function sessionThenRejectServer(
+  deleteStatus: number | "stall" | "slow",
+) {
   const deleted: (string | undefined)[] = [];
   let deleteAborted = false;
   const http = createServer(async (req, res) => {
@@ -946,6 +948,10 @@ async function sessionThenRejectServer(deleteStatus: number | "stall") {
         res.on("close", () => {
           deleteAborted = true;
         });
+        return;
+      }
+      if (deleteStatus === "slow") {
+        setTimeout(() => res.writeHead(200).end(), 200);
         return;
       }
       res.writeHead(deleteStatus).end();
@@ -1013,6 +1019,27 @@ describe("createLocalMcpProvider when initialization fails", () => {
     } finally {
       await server.stop();
     }
+  });
+
+  it("ends the session once when shutdown arrives during that cleanup", async () => {
+    const server = await sessionThenRejectServer("slow");
+    const lines: string[] = [];
+    setLogSink((line) => lines.push(line));
+    try {
+      const p = provider(
+        config({ web: { url: server.url, tools: { echo: READ_ONLY } } }),
+        { closeTimeoutMs: 2_000 },
+      );
+      const listed = p.list();
+      await vi.waitFor(() => expect(server.deleted).toHaveLength(1));
+      await p.close();
+      expect(await listed).toEqual([]);
+      expect(server.deleted).toEqual(["session-1"]);
+    } finally {
+      setLogSink(null);
+      await server.stop();
+    }
+    expect(lines.join("\n")).not.toContain("could not be ended");
   });
 
   it("warns when the session can't be ended", async () => {

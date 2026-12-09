@@ -53,6 +53,7 @@ interface Connection {
   child?: ChildProcess;
   stderrTail: () => string;
   alive: boolean;
+  released?: Promise<void>;
 }
 
 /**
@@ -75,8 +76,14 @@ export function createLocalMcpProvider(
   const connections = new Map<string, Connection>();
   let specs: Promise<ConnectorToolSpec[]> | undefined;
 
-  const release = (conn: Connection) =>
-    closeConnection(conn, closeTimeoutMs).finally(() => opened.delete(conn));
+  // Once per connection: a shutdown during a failed start's cleanup waits on
+  // it instead of ending the HTTP session a second time.
+  const release = (conn: Connection) => {
+    conn.released ??= closeConnection(conn, closeTimeoutMs).finally(() =>
+      opened.delete(conn),
+    );
+    return conn.released;
+  };
 
   const loadServer = async (
     server: McpServerConfig,
