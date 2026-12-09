@@ -21,7 +21,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - os: macos-14
+          - os: macos-15
             target: bun-darwin-arm64
             name: pensar-darwin-arm64
             ext: ""
