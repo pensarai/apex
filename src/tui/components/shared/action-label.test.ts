@@ -5,6 +5,7 @@ import {
   deriveActionLabel,
   deriveApprovedActionLabel,
   getApprovalSummary,
+  getApprovalTitle,
 } from "./action-label";
 import { getToolSummary } from "./tool-registry";
 
@@ -183,10 +184,100 @@ describe("getApprovalSummary", () => {
     expect(summary).not.toMatch(/sk-approval-secret|hunter2/);
   });
 
+  it('shows destinations whose names merely contain "key"', () => {
+    const summary = (projectKey: string) =>
+      getApprovalSummary(
+        makeApproval({
+          toolName: tool,
+          args: { title: "Rotate keys", projectKey, keyId: "k-1" },
+        }),
+      );
+    expect(summary("OPS")).toBe(
+      `${tool} title="Rotate keys" projectKey="OPS" keyId="k-1"`,
+    );
+    expect(summary("OPS")).not.toBe(summary("SEC"));
+  });
+
+  it("hides every credential-type argument name, in any case or spelling", () => {
+    const names = [
+      "token",
+      "password",
+      "secret",
+      "apiKey",
+      "api_key",
+      "API-KEY",
+      "Authorization",
+      "accessToken",
+      "refresh_token",
+      "clientSecret",
+    ];
+    const summary = getApprovalSummary(
+      makeApproval({
+        toolName: tool,
+        args: Object.fromEntries(names.map((name) => [name, "sk-arg-value"])),
+      }),
+    );
+    for (const name of names) expect(summary).toContain(`${name}=[redacted]`);
+    expect(summary).not.toContain("sk-arg-value");
+  });
+
+  it("redacts configured credentials wherever they appear", () => {
+    const redact = (text: string) =>
+      text.replaceAll("sk-configured-secret", "[redacted]");
+    const summary = getApprovalSummary(
+      makeApproval({
+        toolName: tool,
+        args: {
+          note: "use sk-configured-secret",
+          nested: { header: 'say "sk-configured-secret"' },
+          "sk-configured-secret": 1,
+        },
+      }),
+      redact,
+    );
+    expect(summary).not.toContain("sk-configured-secret");
+    expect(summary).toContain('note="use [redacted]"');
+  });
+
   it("leaves other tools' summaries as they were", () => {
     const approval = makeApproval();
     expect(getApprovalSummary(approval)).toBe(
       getToolSummary(approval.toolName, approval.args),
+    );
+  });
+});
+
+describe("getApprovalTitle", () => {
+  const tool = connectorToolName("mcp:tickets", "create_ticket")!;
+
+  it("never shows a credential the details hide", () => {
+    const approval = makeApproval({
+      toolName: tool,
+      args: { apiToken: "sk-title-secret", project: "SEC" },
+    });
+    expect(getApprovalTitle(approval)).toBe(`${tool} apiToken=[redacted]`);
+    expect(getApprovalSummary(approval)).toContain("apiToken=[redacted]");
+  });
+
+  it("redacts configured credentials from the description", () => {
+    const approval = makeApproval({
+      toolName: tool,
+      args: {
+        toolCallDescription: "File it with sk-configured-secret",
+        project: "SEC",
+      },
+    });
+    expect(
+      getApprovalTitle(approval, (text) =>
+        text.replaceAll("sk-configured-secret", "[redacted]"),
+      ),
+    ).toBe("File it with [redacted]");
+  });
+
+  it("leaves other tools' titles as they were", () => {
+    const approval = makeApproval();
+    expect(getApprovalTitle(approval)).toBe(
+      deriveApprovedActionLabel(approval),
     );
   });
 });

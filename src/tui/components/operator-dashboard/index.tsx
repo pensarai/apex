@@ -114,7 +114,7 @@ import { InputArea } from "../chat/input-area";
 import { MessageList } from "../chat/message-list";
 import { QuestionsForm } from "../chat/questions-form";
 import { collectScreenshotPaths, ScreenshotModal } from "../screenshot-modal";
-import { deriveApprovedActionLabel, isToolMessage } from "../shared";
+import { getApprovalTitle, isToolMessage } from "../shared";
 import {
   recoverAbortedTranscript,
   rewriteToolResultOutput,
@@ -419,7 +419,9 @@ export default function OperatorDashboard({
       const pending = gate.getPendingApprovals();
       setPendingApprovals(pending);
       if (event.decision === "approved") {
-        setLastApprovedAction(deriveApprovedActionLabel(event.approval));
+        setLastApprovedAction(
+          getApprovalTitle(event.approval, mcpServers.redact),
+        );
       }
       if (pending.length === 0) {
         setStatus("running");
@@ -433,7 +435,7 @@ export default function OperatorDashboard({
       gate.off("approval-needed", onApprovalNeeded);
       gate.off("approval-resolved", onApprovalResolved);
     };
-  }, []);
+  }, [mcpServers]);
 
   const restoredReasoningSession = useRef<string | null>(null);
   const savedReasoning = session?.config?.modelReasoning;

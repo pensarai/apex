@@ -340,10 +340,31 @@ function openConnection(
  * inside a JSON string. Values shorter than {@link MIN_SECRET_LENGTH} are left
  * out so they can't mask unrelated text.
  */
-function mcpSecretValues(servers: readonly McpServerConfig[]): string[] {
-  const values = servers.flatMap((server) =>
-    Object.values(server.transport === "http" ? server.headers : server.env),
-  );
+function redactSecrets(
+  text: string,
+  servers: readonly McpServerConfig[],
+): string {
+  return redactCredentials(text, secretForms(servers));
+}
+
+// Built once per config: a large result redacts every key and string in it.
+const formsByServers = new WeakMap<readonly McpServerConfig[], string[]>();
+
+/** What `redactSecrets` matches: `credentialValues`, each as `matchedForms` spells it. */
+function secretForms(servers: readonly McpServerConfig[]): string[] {
+  let forms = formsByServers.get(servers);
+  if (!forms) {
+    forms = matchedForms(credentialValues(servers));
+    formsByServers.set(servers, forms);
+  }
+  return forms;
+}
+
+/**
+ * `values` as written, and as each appears inside a JSON string: a value with
+ * a quotation mark, backslash or control character is escaped there.
+ */
+function matchedForms(values: readonly string[]): string[] {
   return [
     ...new Set(
       values
@@ -351,6 +372,153 @@ function mcpSecretValues(servers: readonly McpServerConfig[]): string[] {
         .flatMap((value) => [value, JSON.stringify(value).slice(1, -1)]),
     ),
   ];
+}
+
+/**
+ * The credentials the config gives `servers`, longest first: env and header
+ * values as sent, trimmed the way fetch trims a header, and a header's
+ * credential also without its scheme ("Bearer …"). Very short values are left.
+ */
+export function credentialValues(
+  servers: readonly McpServerConfig[],
+): string[] {
+  return servers
+    .flatMap((server) =>
+      server.transport === "http"
+        ? Object.values(server.headers).flatMap((value) => {
+            const sent = value.trim();
+            const scheme = sent.search(/\s/);
+            return scheme === -1 ? [sent] : [sent, sent.slice(scheme).trim()];
+          })
+        : Object.values(server.env).map((value) => value.trim()),
+    )
+    .filter((value) => value.length >= 4)
+    .sort((a, b) => b.length - a.length);
+}
+
+/** `text` with each of `credentials` (from `credentialValues`) replaced. */
+export function redactCredentials(
+  text: string,
+  credentials: readonly string[],
+): string {
+  return credentials.reduce(
+    (out, value) => out.replaceAll(value, "[redacted]"),
+    text,
+  );
+}
+
+/**
+ * `redactSecrets` applied to every string and number in a tool result, keys
+ * included. An object whose keys redact alike becomes a list of `[key, value]`
+ * pairs.
+ */
+function redactOutput(
+  value: unknown,
+  servers: readonly McpServerConfig[],
+): unknown {
+  if (typeof value === "string") return redactSecrets(value, servers);
+  if (typeof value === "number") {
+    const text = String(value);
+    const redacted = redactSecrets(text, servers);
+    return redacted === text ? value : redacted;
+  }
+  if (Array.isArray(value)) return value.map((v) => redactOutput(v, servers));
+  if (value && typeof value === "object") {
+    const entries = Object.entries(value).map(
+      ([key, v]) =>
+        [redactSecrets(key, servers), redactOutput(v, servers)] as const,
+    );
+    // Two keys can redact to one name: keep both as pairs rather than drop one.
+    const names = new Set(entries.map(([key]) => key));
+    return names.size < entries.length ? entries : Object.fromEntries(entries);
+  }
+  return value;
+}
+
+// Free text for the model; the server never validates against it.
+const SCHEMA_ANNOTATIONS = new Set(["description", "title", "$comment"]);
+// Keywords whose value maps names (which the model sends back) to schemas.
+const SCHEMA_MAPS = new Set([
+  "properties",
+  "patternProperties",
+  "dependentSchemas",
+  "$defs",
+  "definitions",
+]);
+// Keywords whose value is a schema, or a list of schemas.
+const SUBSCHEMAS = new Set([
+  "items",
+  "prefixItems",
+  "additionalItems",
+  "additionalProperties",
+  "unevaluatedItems",
+  "unevaluatedProperties",
+  "propertyNames",
+  "contains",
+  "not",
+  "if",
+  "then",
+  "else",
+  "allOf",
+  "anyOf",
+  "oneOf",
+]);
+
+/**
+ * `schema` with credentials redacted from its annotations, or undefined when
+ * one is anywhere else: a property name, or literal data such as an enum,
+ * const, default or pattern, at any depth. Literal data is never rewritten:
+ * that would advertise a contract the server rejects.
+ */
+function redactSchema(
+  schema: unknown,
+  servers: readonly McpServerConfig[],
+): unknown | undefined {
+  let usesCredential = false;
+  const literal = (value: unknown): void => {
+    if (typeof value === "string" || typeof value === "number") {
+      const text = String(value);
+      if (redactSecrets(text, servers) !== text) usesCredential = true;
+    } else if (Array.isArray(value)) {
+      value.forEach(literal);
+    } else if (value && typeof value === "object") {
+      for (const [key, inner] of Object.entries(value)) {
+        literal(key);
+        literal(inner);
+      }
+    }
+  };
+  const walk = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(walk);
+    if (!value || typeof value !== "object") {
+      literal(value);
+      return value;
+    }
+    return Object.fromEntries(
+      Object.entries(value).map(([key, inner]) => {
+        literal(key);
+        if (SCHEMA_ANNOTATIONS.has(key)) {
+          return [key, redactOutput(inner, servers)];
+        }
+        if (SCHEMA_MAPS.has(key) && inner && typeof inner === "object") {
+          return [
+            key,
+            Object.fromEntries(
+              Object.entries(inner).map(([name, sub]) => {
+                literal(name);
+                return [name, walk(sub)];
+              }),
+            ),
+          ];
+        }
+        if (SUBSCHEMAS.has(key)) return [key, walk(inner)];
+        literal(inner);
+        return [key, inner];
+      }),
+    );
+  };
+  const redacted = walk(schema);
+  return usesCredential ? undefined : redacted;
 }
 
 /**

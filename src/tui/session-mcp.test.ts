@@ -113,4 +113,33 @@ describe("createSessionMcpServers", () => {
       writeFileSync(mcpSessionKeyPath(), key);
     }
   });
+
+  it("redacts every server's configured credentials as they are sent", () => {
+    const servers = createSessionMcpServers(
+      parseMcpConfig(
+        {
+          mcpServers: {
+            web: {
+              url: "https://mcp.example.test/mcp",
+              headers: { Authorization: " Bearer  sk-header-secret " },
+              tools: { search: { readOnly: true } },
+            },
+            docs: {
+              command: "docs-mcp",
+              env: { DOCS_TOKEN: "sk-env-secret\n" },
+              tools: { read: { readOnly: true } },
+            },
+          },
+        },
+        CONFIG_PATH,
+      ),
+      { disabled: false },
+    );
+    expect(servers.redact("to sk-header-secret and sk-env-secret")).toBe(
+      "to [redacted] and [redacted]",
+    );
+    expect(
+      createSessionMcpServers(undefined, { disabled: false }).redact("as is"),
+    ).toBe("as is");
+  });
 });

@@ -7,8 +7,10 @@ import {
 import { type McpFlags, mcpLaunchArgs } from "../core/cli/mcpFlags";
 import {
   createLocalMcpProvider,
+  credentialValues,
   type LocalMcpProvider,
   type McpConfig,
+  redactCredentials,
 } from "../core/mcpConnectors";
 
 export interface SessionMcpServers {
@@ -28,6 +30,8 @@ export interface SessionMcpServers {
   };
   /** Closes every provider still open, for process exit. */
   closeAll(): Promise<void>;
+  /** `text` without the credentials the config gives any server. */
+  redact(text: string): string;
 }
 
 /**
@@ -40,6 +44,7 @@ export function createSessionMcpServers(
   flags: McpFlags,
 ): SessionMcpServers {
   const open = new Set<LocalMcpProvider>();
+  const credentials = credentialValues(config?.servers ?? []);
   let newRecord: { value: SessionMcp | undefined } | undefined;
   const openProvider = (forSession: McpConfig): LocalMcpProvider => {
     const provider = createLocalMcpProvider(forSession);
@@ -70,5 +75,6 @@ export function createSessionMcpServers(
     closeAll: async () => {
       await Promise.all([...open].map((provider) => provider.close()));
     },
+    redact: (text) => redactCredentials(text, credentials),
   };
 }

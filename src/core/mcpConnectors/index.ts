@@ -7,6 +7,8 @@ export {
 } from "./config";
 export {
   createLocalMcpProvider,
+  credentialValues,
   type LocalMcpProvider,
   type LocalMcpProviderOptions,
+  redactCredentials,
 } from "./provider";

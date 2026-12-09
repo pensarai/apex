@@ -6,8 +6,9 @@
  */
 
 import type { PendingApproval } from "../../../core/operator";
+import { useSessionMcpServers } from "../../context/connectors";
 import { useTheme } from "../../theme";
-import { deriveApprovedActionLabel, getApprovalSummary } from "../shared";
+import { getApprovalSummary, getApprovalTitle } from "../shared";
 
 interface InlineApprovalPromptProps {
   approval: PendingApproval;
@@ -16,8 +17,9 @@ interface InlineApprovalPromptProps {
 export function InlineApprovalPrompt({ approval }: InlineApprovalPromptProps) {
   const { colors } = useTheme();
 
-  const label = deriveApprovedActionLabel(approval);
-  const summary = getApprovalSummary(approval);
+  const { redact } = useSessionMcpServers();
+  const label = getApprovalTitle(approval, redact);
+  const summary = getApprovalSummary(approval, redact);
   const showSummaryLine = summary !== label;
 
   return (
