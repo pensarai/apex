@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { connectorToolName } from "../../../core/connectors";
 import type { PendingApproval } from "../../../core/operator";
-import { deriveActionLabel, deriveApprovedActionLabel } from "./action-label";
+import {
+  deriveActionLabel,
+  deriveApprovedActionLabel,
+  getApprovalSummary,
+} from "./action-label";
+import { getToolSummary } from "./tool-registry";
 
 function makeApproval(
   overrides: Partial<PendingApproval> = {},
@@ -138,5 +144,49 @@ describe("deriveActionLabel", () => {
 
   it("handles empty args gracefully (returns the tool name itself)", () => {
     expect(deriveActionLabel("custom_tool", {})).toBe("custom_tool");
+  });
+});
+
+describe("getApprovalSummary", () => {
+  const tool = connectorToolName("mcp:tickets", "create_ticket")!;
+
+  it("tells apart connector writes that differ past the first argument", () => {
+    const summary = (project: string) =>
+      getApprovalSummary(
+        makeApproval({
+          toolName: tool,
+          args: { title: "Rotate keys", project, priority: 2 },
+        }),
+      );
+    expect(summary("SEC")).toBe(
+      `${tool} title="Rotate keys" project="SEC" priority=2`,
+    );
+    expect(summary("SEC")).not.toBe(summary("OPS"));
+  });
+
+  it("hides secret-looking values and cuts long ones, keeping every name", () => {
+    const summary = getApprovalSummary(
+      makeApproval({
+        toolName: tool,
+        args: {
+          body: "x".repeat(500),
+          apiToken: "sk-approval-secret",
+          target: { url: "https://a.example", password: "hunter2" },
+        },
+      }),
+    );
+    expect(summary).toContain(`body="${"x".repeat(78)}…`);
+    expect(summary).toContain("apiToken=[redacted]");
+    expect(summary).toContain(
+      'target={"url":"https://a.example","password":"[redacted]"}',
+    );
+    expect(summary).not.toMatch(/sk-approval-secret|hunter2/);
+  });
+
+  it("leaves other tools' summaries as they were", () => {
+    const approval = makeApproval();
+    expect(getApprovalSummary(approval)).toBe(
+      getToolSummary(approval.toolName, approval.args),
+    );
   });
 });

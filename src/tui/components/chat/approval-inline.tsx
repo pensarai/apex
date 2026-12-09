@@ -7,7 +7,7 @@
 
 import type { PendingApproval } from "../../../core/operator";
 import { useTheme } from "../../theme";
-import { deriveApprovedActionLabel, getToolSummary } from "../shared";
+import { deriveApprovedActionLabel, getApprovalSummary } from "../shared";
 
 interface InlineApprovalPromptProps {
   approval: PendingApproval;
@@ -17,7 +17,7 @@ export function InlineApprovalPrompt({ approval }: InlineApprovalPromptProps) {
   const { colors } = useTheme();
 
   const label = deriveApprovedActionLabel(approval);
-  const summary = getToolSummary(approval.toolName, approval.args || {});
+  const summary = getApprovalSummary(approval);
   const showSummaryLine = summary !== label;
 
   return (
