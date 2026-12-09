@@ -159,6 +159,8 @@ export function createLocalMcpProvider(
       throw new Error(`MCP server ${conn.server.name} is no longer connected`);
     }
     if (!conn.alive) {
+      // Checked first: a cancelled call must not start a reconnect it won't wait for.
+      call.abortSignal?.throwIfAborted();
       try {
         conn = await untilAborted(reconnect(conn), call.abortSignal);
       } catch (error) {
@@ -218,6 +220,9 @@ export function createLocalMcpProvider(
         connections.set(server.name, fresh);
         return fresh;
       })().finally(() => reconnecting.delete(server.name));
+      // Callers that stopped waiting leave it unobserved; a failure must not
+      // reach the process's unhandled-rejection handler.
+      pending.catch(() => {});
       reconnecting.set(server.name, pending);
     }
     return pending;
@@ -476,7 +481,6 @@ function allowlistedSpecs(
 
 type CallResult = Awaited<ReturnType<Client["callTool"]>>;
 
-/** Returned, not thrown, so the remote's text is framed and capped like any result. */
 /** Returned, not thrown, so the remote's text is framed and capped like any result. */
 function errorResult(
   error: unknown,
