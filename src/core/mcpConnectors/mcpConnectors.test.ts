@@ -560,6 +560,35 @@ describe("createLocalMcpProvider over Streamable HTTP", () => {
     expect(lastAuth).toBe("Bearer token-1");
   });
 
+  it("redacts configured header values from a failed server's error", async () => {
+    const echo = createServer((req, res) => {
+      res.writeHead(500).end(`rejected ${req.headers.authorization}`);
+    });
+    await new Promise<void>((resolve) => echo.listen(0, "127.0.0.1", resolve));
+    const lines: string[] = [];
+    setLogSink((line) => lines.push(line));
+    try {
+      const port = (echo.address() as AddressInfo).port;
+      const p = provider(
+        config({
+          web: {
+            url: `http://127.0.0.1:${port}/mcp`,
+            headers: { Authorization: "Bearer sk-http-secret" },
+            tools: { echo: READ_ONLY },
+          },
+        }),
+      );
+      expect(await p.list()).toEqual([]);
+    } finally {
+      setLogSink(null);
+      echo.closeAllConnections();
+      await new Promise((resolve) => echo.close(resolve));
+    }
+    const warning = lines.join("\n");
+    expect(warning).toContain("rejected [redacted]");
+    expect(warning).not.toContain("sk-http-secret");
+  });
+
   it("warns and continues when the endpoint is unreachable", async () => {
     const p = provider(
       config({

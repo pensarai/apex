@@ -102,7 +102,10 @@ export function createLocalMcpProvider(
       const tail = conn?.stderrTail();
       log.warn("MCP server unavailable; continuing without its tools", {
         server: server.name,
-        error: error instanceof Error ? error.message : String(error),
+        error: redactSecrets(
+          error instanceof Error ? error.message : String(error),
+          server,
+        ),
         ...(tail ? { stderr: tail } : {}),
       });
       return [];
@@ -219,9 +222,7 @@ function openConnection(server: McpServerConfig): Connection {
     client,
     transport,
     stderrTail: () =>
-      redact(recent, Object.values(server.env))
-        .slice(-STDERR_TAIL_BYTES)
-        .trim(),
+      redactSecrets(recent, server).slice(-STDERR_TAIL_BYTES).trim(),
     alive: true,
   };
   const start = transport.start.bind(transport);
@@ -235,8 +236,19 @@ function openConnection(server: McpServerConfig): Connection {
   return conn;
 }
 
-/** `text` with every configured value (env vars hold tokens) replaced; very short values are left. */
-function redact(text: string, values: readonly string[]): string {
+/**
+ * `text` with every value the config gives the server replaced: env vars and
+ * headers hold its credentials. A header's credential is also redacted
+ * without its scheme ("Bearer …"). Very short values are left.
+ */
+function redactSecrets(text: string, server: McpServerConfig): string {
+  const values =
+    server.transport === "http"
+      ? Object.values(server.headers).flatMap((value) => [
+          value,
+          value.slice(value.indexOf(" ") + 1),
+        ])
+      : Object.values(server.env);
   return values
     .filter((value) => value.length >= 4)
     .sort((a, b) => b.length - a.length)
