@@ -151,7 +151,7 @@ export function createLocalMcpProvider(
   // Exit handlers can't await, so a process exiting before `close` still
   // takes every stdio child with it.
   const killOnExit = () => {
-    for (const conn of opened) killChild(conn);
+    for (const conn of opened) killChild(conn, closeTimeoutMs);
   };
   process.once("exit", killOnExit);
 
@@ -254,12 +254,12 @@ async function closeConnection(
 ): Promise<void> {
   conn.alive = false;
   // Listed first: a launcher that exits during the close orphans its children.
-  const tree = processTree(conn.child);
   const deadline = Date.now() + timeoutMs;
+  const tree = processTree(conn.child, timeoutMs);
   await settleBy(endSession(conn), deadline);
   // Always runs: closing aborts a session request the server never answered.
   await settleBy(conn.client.close(), deadline);
-  killProcesses(conn.child, tree);
+  killProcesses(conn.child, tree, timeoutMs);
 }
 
 /** Waits for `promise` until `deadline` at the latest, ignoring how it settles. */
@@ -282,8 +282,8 @@ async function endSession(conn: Connection): Promise<void> {
   await conn.transport.terminateSession().catch(() => {});
 }
 
-function killChild(conn: Connection) {
-  killProcesses(conn.child, processTree(conn.child));
+function killChild(conn: Connection, timeoutMs: number) {
+  killProcesses(conn.child, processTree(conn.child, timeoutMs), timeoutMs);
 }
 
 type OfferedTool = Awaited<ReturnType<Client["listTools"]>>["tools"][number];

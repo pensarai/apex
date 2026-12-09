@@ -13,15 +13,28 @@ const POWERSHELL = join(
   "powershell.exe",
 );
 
-/** The child's descendants, deepest last; empty when it has exited. */
-export function processTree(child: ChildProcess | undefined): number[] {
+/**
+ * The child's descendants, deepest last; empty when it has exited or the
+ * process table can't be read within `timeoutMs`.
+ */
+export function processTree(
+  child: ChildProcess | undefined,
+  timeoutMs: number,
+): number[] {
   if (!isRunning(child) || child.pid === undefined) return [];
-  const table = processTable();
+  const table = processTable(timeoutMs);
   if (!table) return [];
+  const rows = table.split("\n").flatMap((line) => {
+    const [pid, ppid, started] = line.trim().split(/\s+/).map(Number);
+    return pid && ppid !== undefined ? [{ pid, ppid, started }] : [];
+  });
+  const startedAt = new Map(rows.map((row) => [row.pid, row.started]));
   const children = new Map<number, number[]>();
-  for (const line of table.split("\n")) {
-    const [pid, ppid] = line.trim().split(/\s+/).map(Number);
-    if (!pid || ppid === undefined) continue;
+  for (const { pid, ppid, started } of rows) {
+    // Windows keeps a dead parent's id on its children, and may give that id
+    // to a newer process: a parent can't have started after its child.
+    const parentStarted = startedAt.get(ppid);
+    if (started && parentStarted && parentStarted > started) continue;
     children.set(ppid, [...(children.get(ppid) ?? []), pid]);
   }
   const found: number[] = [];
@@ -35,8 +48,8 @@ export function processTree(child: ChildProcess | undefined): number[] {
   return found;
 }
 
-/** Lines of "pid ppid" for every process, or undefined when they can't be read. */
-function processTable(): string | undefined {
+/** Lines of "pid ppid [start time]" for every process, or undefined when they can't be read. */
+function processTable(timeoutMs: number): string | undefined {
   const [command, args] =
     process.platform === "win32"
       ? [
@@ -45,7 +58,7 @@ function processTable(): string | undefined {
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            "Get-CimInstance Win32_Process | ForEach-Object { '{0} {1}' -f $_.ProcessId, $_.ParentProcessId }",
+            "Get-CimInstance Win32_Process | ForEach-Object { '{0} {1} {2}' -f $_.ProcessId, $_.ParentProcessId, $(if ($_.CreationDate) { $_.CreationDate.ToFileTimeUtc() } else { 0 }) }",
           ],
         ]
       : [PS_PATHS.find((path) => existsSync(path)), ["-A", "-o", "pid=,ppid="]];
@@ -54,6 +67,7 @@ function processTable(): string | undefined {
     return execFileSync(command, args, {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
+      timeout: timeoutMs,
       windowsHide: true,
     });
   } catch {
@@ -68,11 +82,13 @@ function processTable(): string | undefined {
 export function killProcesses(
   child: ChildProcess | undefined,
   descendants: number[],
+  timeoutMs: number,
 ) {
   if (isRunning(child)) {
     if (process.platform === "win32" && child.pid) {
       spawnSync(TASKKILL, ["/pid", String(child.pid), "/T", "/F"], {
         stdio: "ignore",
+        timeout: timeoutMs,
         windowsHide: true,
       });
     } else {
