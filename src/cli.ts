@@ -16,6 +16,7 @@ import { type AIModel, buildAuthConfig } from "./core/ai";
 import { setCurrentCommand } from "./core/api/clientIdentity";
 import { resolveCliLogLevel } from "./core/cli/logLevelArgs";
 import { resolveExplicitCliModel } from "./core/cli/model";
+import { stripObfuscateFlags } from "./core/cli/obfuscateArgs";
 import {
   assertSupportedPentestOptions,
   resolvePentestMode,
@@ -46,13 +47,8 @@ const version = packageJson.version;
 // Detect global --obfuscate flag and propagate to the TUI via env so the
 // flag works regardless of where it appears in argv. The flag is stripped
 // before any per-command parsing so it never collides with subcommand args.
-const OBFUSCATE_FLAGS = new Set(["--obfuscate", "--redact", "-O"]);
-const obfuscateRequested = args.some((a) => OBFUSCATE_FLAGS.has(a));
-if (obfuscateRequested) {
+if (stripObfuscateFlags(args)) {
   process.env.PENSAR_OBFUSCATE = "1";
-  for (let i = args.length - 1; i >= 0; i--) {
-    if (OBFUSCATE_FLAGS.has(args[i]!)) args.splice(i, 1);
-  }
 }
 
 // Resolve diagnostic log level from CLI flags early, before any subsystem logs.

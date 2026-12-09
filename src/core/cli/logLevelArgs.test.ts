@@ -80,4 +80,33 @@ describe("resolveCliLogLevel", () => {
     expect(r.level).toBe("DEBUG");
     expect(r.invalid).toBe("bogus");
   });
+
+  it("leaves another option's value alone", () => {
+    const prompt = ["-p", "--quiet", "--no-mcp"];
+    expect(resolveCliLogLevel(prompt).level).toBeUndefined();
+    expect(prompt).toEqual(["-p", "--quiet", "--no-mcp"]);
+
+    const model = ["pentest", "--model", "--verbose", "--quiet"];
+    expect(resolveCliLogLevel(model).level).toBe("WARN");
+    expect(model).toEqual(["pentest", "--model", "--verbose"]);
+
+    const level = ["-p", "--log-level", "error"];
+    expect(resolveCliLogLevel(level)).toEqual({
+      level: undefined,
+      invalid: undefined,
+    });
+    expect(level).toEqual(["-p", "--log-level", "error"]);
+  });
+
+  it.each([
+    [["--quiet", "pentest", "--target", "x"], "WARN"],
+    [["pentest", "--verbose", "--target", "x"], "DEBUG"],
+    [["pentest", "--target", "x", "--log-level", "error"], "ERROR"],
+    [["-p", "hi", "--quiet"], "WARN"],
+    [["--model", "m", "--log-level", "info", "-p", "hi"], "INFO"],
+  ])("still reads a real flag in %j", (argv, level) => {
+    const before = argv.length;
+    expect(resolveCliLogLevel(argv).level).toBe(level);
+    expect(argv.length).toBeLessThan(before);
+  });
 });
