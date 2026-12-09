@@ -96,14 +96,14 @@ export async function init() {
     .then(() => true)
     .catch(() => false);
   if (!dirExists) {
-    await fs.mkdir(folder, { recursive: true });
+    await fs.mkdir(folder, { recursive: true, mode: 0o700 });
   }
   const fileExists = await fs
     .access(file)
     .then(() => true)
     .catch(() => false);
   if (!fileExists) {
-    await fs.writeFile(file, JSON.stringify(DEFAULT_CONFIG));
+    await fs.writeFile(file, JSON.stringify(DEFAULT_CONFIG), { mode: 0o600 });
   }
 
   const version = getCurrentVersion();
@@ -235,6 +235,6 @@ export async function update(config: Partial<Config>) {
   delete newConfig.hoonifyModels;
   delete newConfig.hoonifyCatalogError;
   delete newConfig.basetenCatalogError;
-  await fs.mkdir(folder, { recursive: true });
-  await fs.writeFile(file, JSON.stringify(newConfig));
+  await fs.mkdir(folder, { recursive: true, mode: 0o700 });
+  await fs.writeFile(file, JSON.stringify(newConfig), { mode: 0o600 });
 }
