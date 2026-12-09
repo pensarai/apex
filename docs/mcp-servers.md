@@ -80,6 +80,8 @@ A session keeps the config it started with. When you resume it, with
 `pensar --resume <id>` or a Herdr restore, it gets MCP tools only if Apex
 loaded that same config file and the file still has the same servers,
 endpoints or commands, allowlists, read-only marks, and header and env values.
+Headers compare as they are sent: a header name's case doesn't matter, and the
+order of a repeated header's values does.
 Otherwise, or if it started with `--no-mcp` or without a config, it runs without
 them and says so. So changing only a token also turns MCP off for the sessions
 that started with the old one.

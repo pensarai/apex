@@ -80,14 +80,23 @@ function mcpConfigFingerprint(config: McpConfig, key: Buffer): string {
     secrets: createHmac("sha256", key)
       .update(
         JSON.stringify(
-          Object.entries(
-            server.transport === "http" ? server.headers : server.env,
-          ).sort(([a], [b]) => (a < b ? -1 : 1)),
+          server.transport === "http"
+            ? sentHeaders(server.headers)
+            : Object.entries(server.env).sort(([a], [b]) => (a < b ? -1 : 1)),
         ),
       )
       .digest("hex"),
   }));
   return createHash("sha256").update(JSON.stringify(servers)).digest("hex");
+}
+
+/** Headers as fetch sends them: names lowercased, a repeated name's values joined in order. */
+function sentHeaders(headers: Record<string, string>): [string, string][] {
+  const sent: [string, string][] = [];
+  new Headers(headers).forEach((value, name) => {
+    sent.push([name, value]);
+  });
+  return sent;
 }
 
 const SESSION_KEY_BYTES = 32;

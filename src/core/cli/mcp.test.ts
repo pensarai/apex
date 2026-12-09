@@ -275,6 +275,17 @@ describe("restoring a session with MCP", () => {
       });
     });
 
+    it("follows the headers as sent: names in any case, repeated values in order", async () => {
+      await write({ "X-Tenant": "client-a", "x-tenant": "client-b" }, {});
+      const record = await newRecord();
+      await write({ "x-tenant": "client-b", "X-Tenant": "client-a" }, {});
+      expect(await restore(["--resume", "ses_1"], record)).toEqual(changed);
+      await write({ "X-TENANT": "client-a", "X-Tenant": "client-b" }, {});
+      expect(await restore(["--resume", "ses_1"], record)).toEqual({
+        tools: "all",
+      });
+    });
+
     it("records no secret, nor an unkeyed hash of one", async () => {
       const secrets = ["Bearer token-a", "token-a", "key-a"];
       await write({ Authorization: secrets[0]! }, { API_KEY: secrets[2]! });
