@@ -212,6 +212,14 @@ describe("getApprovalSummary", () => {
       "clientSecret",
       "Proxy-Authorization",
       "Set-Cookie",
+      "X-Auth-Token",
+      "x_auth_token",
+      "PRIVATE-TOKEN",
+      "sessionId",
+      "credentials",
+      "db_passwd",
+      "authHeader",
+      "Cookie",
     ];
     const summary = getApprovalSummary(
       makeApproval({
@@ -221,6 +229,22 @@ describe("getApprovalSummary", () => {
     );
     for (const name of names) expect(summary).toContain(`${name}=[redacted]`);
     expect(summary).not.toContain("sk-arg-value");
+  });
+
+  it("hides a credential header nested in an argument", () => {
+    const summary = getApprovalSummary(
+      makeApproval({
+        toolName: tool,
+        args: {
+          url: "https://a.example/hook",
+          headers: { "X-Auth-Token": "sk-nested-token", Accept: "text/plain" },
+        },
+      }),
+    );
+    expect(summary).toContain(
+      'headers={"X-Auth-Token":"[redacted]","Accept":"text/plain"}',
+    );
+    expect(summary).not.toContain("sk-nested-token");
   });
 
   it("redacts a configured credential sent as a number", () => {

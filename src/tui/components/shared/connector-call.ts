@@ -4,32 +4,13 @@ export const unchanged: Redact = (text) => text;
 
 const VALUE_CHARS = 80;
 
-// Exact names, compared without case, "-" or "_": a name that merely
-// contains "key" (projectKey) is a destination the user must see.
-const CREDENTIAL_NAMES = new Set([
-  "token",
-  "accesstoken",
-  "refreshtoken",
-  "idtoken",
-  "authtoken",
-  "apitoken",
-  "bearertoken",
-  "sessiontoken",
-  "password",
-  "passwd",
-  "secret",
-  "clientsecret",
-  "apikey",
-  "xapikey",
-  "privatekey",
-  "authorization",
-  "proxyauthorization",
-  "cookie",
-  "setcookie",
-]);
+// Compared without case, "-" or "_". "key" alone never matches, so a
+// destination such as projectKey stays visible.
+const CREDENTIAL_NAME =
+  /token|secret|password|passwd|credential|auth|cookie|session|apikey/;
 
 function isCredentialName(name: string): boolean {
-  return CREDENTIAL_NAMES.has(name.toLowerCase().replace(/[-_]/g, ""));
+  return CREDENTIAL_NAME.test(name.toLowerCase().replace(/[-_]/g, ""));
 }
 
 /**
