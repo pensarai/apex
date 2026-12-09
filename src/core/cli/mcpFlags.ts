@@ -39,15 +39,16 @@ export function parseMcpFlags(args: readonly string[]): McpFlags {
 /** `args` without the MCP flags and the --mcp-config value. */
 export function withoutMcpFlags(args: readonly string[]): string[] {
   const rest: string[] = [];
+  const optionValues = optionValueIndexes(args);
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === "--no-mcp" || args[i]!.startsWith("--mcp-config=")) {
-      continue;
-    }
-    if (args[i] === "--mcp-config") {
+    const arg = args[i]!;
+    if (optionValues.has(i)) {
+      rest.push(arg);
+    } else if (arg === "--mcp-config") {
       i++;
-      continue;
+    } else if (arg !== "--no-mcp" && !arg.startsWith("--mcp-config=")) {
+      rest.push(arg);
     }
-    rest.push(args[i]!);
   }
   return rest;
 }

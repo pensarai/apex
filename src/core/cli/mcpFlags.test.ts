@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { resolveCliLogLevel } from "./logLevelArgs";
-import { parseMcpFlags, withoutMcpFlags } from "./mcpFlags";
+import { hasMcpFlags, parseMcpFlags, withoutMcpFlags } from "./mcpFlags";
 import { stripObfuscateFlags } from "./obfuscateArgs";
 
 describe("parseMcpFlags", () => {
@@ -73,5 +73,11 @@ describe("withoutMcpFlags", () => {
     expect(
       withoutMcpFlags(["--mcp-config=a.json", "--resume", "ses_1"]),
     ).toEqual(["--resume", "ses_1"]);
+  });
+
+  it("keeps an option value that looks like an MCP flag", () => {
+    const args = ["-p", "--no-mcp", "--target", "--mcp-config=x.json"];
+    expect(withoutMcpFlags(args)).toEqual(args);
+    expect(hasMcpFlags(args)).toBe(false);
   });
 });
