@@ -7,7 +7,6 @@ const OPTIONS_WITH_VALUES = new Set([
   "--system",
   "--target",
   "--cwd",
-  "--mode",
   "--threat-model",
   "--objective",
   "--header",
@@ -20,6 +19,7 @@ const OPTIONS_WITH_VALUES = new Set([
 // Options whose value is an ID or a level, which never starts with "-": an
 // argument there that does is a flag, as their own parsers read it.
 const OPTIONS_WITH_PLAIN_VALUES = new Set([
+  "--mode",
   "--model",
   "--model-provider",
   "--effort",

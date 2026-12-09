@@ -98,6 +98,12 @@ describe("resolveCliLogLevel", () => {
     expect(level).toEqual(["-p", "--log-level", "error"]);
   });
 
+  it("reads a flag after --mode as a flag", () => {
+    const argv = ["pentest", "--mode", "--quiet", "exfil"];
+    expect(resolveCliLogLevel(argv).level).toBe("WARN");
+    expect(argv).toEqual(["pentest", "--mode", "exfil"]);
+  });
+
   it.each([
     [["--quiet", "pentest", "--target", "x"], "WARN"],
     [["pentest", "--verbose", "--target", "x"], "DEBUG"],

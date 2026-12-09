@@ -20,6 +20,7 @@ describe("optionValueIndexes", () => {
   });
 
   it.each([
+    "--mode",
     "--model",
     "--model-provider",
     "--effort",
