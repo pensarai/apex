@@ -18,7 +18,7 @@ exports[`standalone tool roster and prompt bytes > approvalGate is unchanged 1`]
     "execute_command": "3d2a22894af6e6512b52e58a77dafaddbedca0ca16b3f48aef7a06c4e9657def",
     "http_request": "219cf4f2d01ac281d0eb8c5b1162e744f85ed58e21e3a4f476623bd86d8b1f8a",
     "read_file": "5c5bc637b750061d13a1dda9c83bf78077cbb85604711f92ff6ceb2120488a06",
-    "spawn_pentest_agent": "9f2b89193447e836a69f23a5a5052c053f6281f7acd6f17b56f2432fe9ccfc32",
+    "spawn_pentest_agent": "7674e64b4566e36c2cb6874d43137e87c9acc9f3c30c1f6953214a2110797144",
     "web_search": "a58ff6950ac56b8ef1d9a972fdb992231f6b005af6102478b30e1b65ac329b4c",
   },
 }
@@ -45,7 +45,7 @@ exports[`standalone tool roster and prompt bytes > codeMode is unchanged 1`] = `
     "execute_command": "3d2a22894af6e6512b52e58a77dafaddbedca0ca16b3f48aef7a06c4e9657def",
     "http_request": "219cf4f2d01ac281d0eb8c5b1162e744f85ed58e21e3a4f476623bd86d8b1f8a",
     "read_file": "5c5bc637b750061d13a1dda9c83bf78077cbb85604711f92ff6ceb2120488a06",
-    "spawn_pentest_agent": "9f2b89193447e836a69f23a5a5052c053f6281f7acd6f17b56f2432fe9ccfc32",
+    "spawn_pentest_agent": "7674e64b4566e36c2cb6874d43137e87c9acc9f3c30c1f6953214a2110797144",
     "wait": "679f19f04583026e9452561d7ffd4b730a6f9414c010aa2a9e4179d0c6e98c2d",
     "web_search": "a58ff6950ac56b8ef1d9a972fdb992231f6b005af6102478b30e1b65ac329b4c",
   },
@@ -70,7 +70,7 @@ exports[`standalone tool roster and prompt bytes > direct is unchanged 1`] = `
     "execute_command": "3d2a22894af6e6512b52e58a77dafaddbedca0ca16b3f48aef7a06c4e9657def",
     "http_request": "219cf4f2d01ac281d0eb8c5b1162e744f85ed58e21e3a4f476623bd86d8b1f8a",
     "read_file": "5c5bc637b750061d13a1dda9c83bf78077cbb85604711f92ff6ceb2120488a06",
-    "spawn_pentest_agent": "9f2b89193447e836a69f23a5a5052c053f6281f7acd6f17b56f2432fe9ccfc32",
+    "spawn_pentest_agent": "7674e64b4566e36c2cb6874d43137e87c9acc9f3c30c1f6953214a2110797144",
     "web_search": "a58ff6950ac56b8ef1d9a972fdb992231f6b005af6102478b30e1b65ac329b4c",
   },
 }
@@ -96,7 +96,7 @@ exports[`standalone tool roster and prompt bytes > extraTools is unchanged 1`] =
     "execute_command": "3d2a22894af6e6512b52e58a77dafaddbedca0ca16b3f48aef7a06c4e9657def",
     "http_request": "219cf4f2d01ac281d0eb8c5b1162e744f85ed58e21e3a4f476623bd86d8b1f8a",
     "read_file": "5c5bc637b750061d13a1dda9c83bf78077cbb85604711f92ff6ceb2120488a06",
-    "spawn_pentest_agent": "9f2b89193447e836a69f23a5a5052c053f6281f7acd6f17b56f2432fe9ccfc32",
+    "spawn_pentest_agent": "7674e64b4566e36c2cb6874d43137e87c9acc9f3c30c1f6953214a2110797144",
     "web_search": "a58ff6950ac56b8ef1d9a972fdb992231f6b005af6102478b30e1b65ac329b4c",
   },
 }

@@ -654,6 +654,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       sandbox: input.sandbox,
       backends: input.backends,
       findingsRegistry: input.findingsRegistry,
+      documentedFindingTitles: input.documentedFindingTitles,
       attackSurfaceRegistry: input.attackSurfaceRegistry,
       credentialManager,
       secretValues: input.secretValues,
