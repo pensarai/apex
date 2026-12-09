@@ -27,6 +27,23 @@ async function startOperator(
   mcpServers: Record<string, unknown>,
   agentWaits: boolean,
 ): Promise<{ child: ChildProcess; output: () => string }> {
+  const started = await spawnOperator(mcpServers, agentWaits, (config) => [
+    "--mcp-config",
+    config,
+  ]);
+  await waitFor(
+    () => started.output().includes("MCP_READY"),
+    () => started.output(),
+  );
+  return started;
+}
+
+/** Spawns `pensar -p hello` plus `extraArgs(configPath)` with a fixture home. */
+async function spawnOperator(
+  mcpServers: Record<string, unknown>,
+  agentWaits: boolean,
+  extraArgs: (config: string) => string[],
+): Promise<{ child: ChildProcess; output: () => string }> {
   const root = await mkdtemp(join(tmpdir(), "apex-operator-mcp-"));
   cleanups.push(() => rm(root, { recursive: true, force: true }));
   const config = join(root, "mcp.json");
@@ -59,8 +76,7 @@ mock.module(${JSON.stringify(agent)}, () => ({
       rootCli,
       "-p",
       "hello",
-      "--mcp-config",
-      config,
+      ...extraArgs(config),
     ],
     {
       cwd: root,
@@ -82,10 +98,6 @@ mock.module(${JSON.stringify(agent)}, () => ({
   cleanups.push(async () => {
     if (child.exitCode === null) child.kill("SIGKILL");
   });
-  await waitFor(
-    () => output.includes("MCP_READY"),
-    () => output,
-  );
   return { child, output: () => output };
 }
 
@@ -159,5 +171,16 @@ describe("pensar -p with MCP servers", () => {
     );
     child.stdin?.end();
     expect(await exited(child), output()).toBe(0);
+  });
+
+  it("never reads --model's missing value as an MCP flag", async () => {
+    const { child, output } = await spawnOperator({}, false, (config) => [
+      "--model",
+      "--mcp-config",
+      `${config}.missing`,
+    ]);
+    expect(await exited(child), output()).toBe(1);
+    expect(output()).toContain("--model requires a value, not --mcp-config.");
+    expect(output()).not.toContain("MCP config");
   });
 });
