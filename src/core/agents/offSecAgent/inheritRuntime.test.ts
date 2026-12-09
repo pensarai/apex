@@ -97,6 +97,7 @@ const INHERITED_KEYS = Object.keys(inheritRuntime({})) as InheritedRuntimeKey[];
 function sentinels(backends?: ToolBackends): InheritedRuntime {
   return {
     backends: backends ?? ({ __sentinel: "backends" } as never),
+    display: ":12",
     languageModelMiddleware: {
       __sentinel: "mw",
     } as unknown as LanguageModelMiddleware,
@@ -383,13 +384,21 @@ describe("child runners pass the inherited runtime to every child type", () => {
 
   it.each(Object.values(specs))("$type", async (spec) => {
     const inherited = sentinels();
+    const sandbox = { type: "linux", execute: vi.fn() } as const;
     await inProcessSubagentSpawner.spawn({
       spec,
-      runtime: { session, model: "test-model" as AIModel, ...inherited },
+      runtime: {
+        session,
+        model: "test-model" as AIModel,
+        sandbox,
+        ...inherited,
+      },
       subagentId: `${spec.type}-child`,
       connectorTools: "inherit",
     });
-    expectInherited(mocks.childInputs[spec.type], inherited);
+    const child = mocks.childInputs[spec.type];
+    expectInherited(child, inherited);
+    expect(child?.sandbox).toBe(sandbox);
   });
 
   const inheritsByDefault: { [T in SubagentType]: boolean } = {

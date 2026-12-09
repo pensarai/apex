@@ -54,6 +54,27 @@ Open the Apex TUI:
 pensar
 ```
 
+### Desktop computer use
+
+Set `APEX_COMPUTER_USE=1` in the environment that launches Apex to let a
+vision-capable agent see the desktop and use the mouse and keyboard. This works
+in local runs and in self-hosted VMs where Apex runs inside the interactive
+desktop session. Operator, pentest, recon, authentication, and vulnerability
+reproduction can use it for native dialogs such as file choosers.
+
+| Host    | Desktop requirements                                                                                                    |
+| ------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Linux   | X11 or Xvfb with the intended local `DISPLAY`, `xdotool`, and ImageMagick's `import` command                            |
+| macOS   | A logged-in session, Xcode Command Line Tools, and Screen Recording and Accessibility permissions for the launching app |
+| Windows | An unlocked interactive Windows session with Windows PowerShell                                                         |
+
+Apex uses the configured X display on Linux and the primary display of the
+logged-in session on macOS and Windows. Use `APEX_COMPUTER_USE=isolated` for
+a scoped engagement after provisioning a dedicated desktop with network access
+limited to the authorized engagement. Desktop input goes to the focused app
+and screenshots go to the configured model provider. SDK hosts with an external
+tool sandbox must supply a desktop backend confined to that execution session.
+
 ### Herdr
 
 Apex automatically reports its state when launched inside

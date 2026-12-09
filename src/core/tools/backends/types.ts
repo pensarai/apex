@@ -11,6 +11,7 @@ import type {
   BrowserScreenshotResult,
 } from "../../agents/offSecAgent/tools/playwrightMcp";
 import type { SmsInbox } from "../../agents/offSecAgent/tools/smsInbox";
+import type { DesktopBackend } from "./desktop";
 
 export type {
   ApplyPatchResult,
@@ -342,6 +343,8 @@ export interface ToolBackends {
   http: HttpBackend;
   browser: BrowserBackend;
   inbox: InboxBackend;
+  /** Desktop capture and input for the current execution session, when enabled by its host. */
+  desktop?: DesktopBackend;
   /** Requests to the session's test domains. Only a host that owns them supplies it. */
   callbacks?: CallbackBackend;
   /**

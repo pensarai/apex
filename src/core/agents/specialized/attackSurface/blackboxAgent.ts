@@ -90,6 +90,7 @@ export const blackboxAttackSurfaceDefinition = defineAgent<
     "browser_navigate",
     "browser_snapshot",
     "browser_screenshot",
+    "computer_use",
     "browser_click",
     "browser_fill",
     "browser_evaluate",

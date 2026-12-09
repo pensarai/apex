@@ -20,7 +20,13 @@ import {
 } from "../../agents/offSecAgent/tools/scopeGuard";
 import type { ToolContext } from "../../agents/offSecAgent/tools/types";
 
-export type BackendName = "fs" | "command" | "http" | "browser" | "inbox";
+export type BackendName =
+  | "fs"
+  | "command"
+  | "http"
+  | "browser"
+  | "inbox"
+  | "desktop";
 
 export type PolicyDecision = { allow: true } | { allow: false; reason: string };
 

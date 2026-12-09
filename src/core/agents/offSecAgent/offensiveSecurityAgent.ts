@@ -39,6 +39,7 @@ import type { ApprovalGate } from "../../operator";
 import { ApprovalDeniedError } from "../../operator";
 import type { RunContextRecorder } from "../../runtime/runContext";
 import { create as createSession, type SessionInfo } from "../../session";
+import { nativeDesktopBrowserHeadless } from "../../tools/backends/desktop";
 import { scopedLogger } from "../../util/lazyLogger";
 import { basetenStartup } from "./basetenStartup";
 import {
@@ -550,6 +551,10 @@ export class OffensiveSecurityAgent<TResult = void> {
         new PlaywrightMcpSession({
           headerPolicy: resolveBrowserHeaderPolicy(input.session, input.target),
           display: input.display,
+          headless:
+            input.mode === "plan"
+              ? undefined
+              : nativeDesktopBrowserHeadless(input),
           engine: input.browserEngine,
         });
       // Owned sessions aren't wired through createBrowserTools' abort path

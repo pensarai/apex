@@ -236,6 +236,7 @@ import {
 import { checkpointState } from "./checkpointState";
 import { cloneRepository } from "./cloneRepository";
 import { completeAuthentication } from "./completeAuthentication";
+import { computerUse, hasDesktop } from "./computerUse";
 import { crawlAuthenticated } from "./crawlAuthenticated";
 import { createAttackSurfaceReport } from "./createAttackSurfaceReport";
 import { createFile } from "./createFile";
@@ -365,6 +366,7 @@ const TOOL_REGISTRY = [
   browserEntry("browser_evaluate"),
   browserEntry("browser_console"),
   browserEntry("browser_get_cookies"),
+  { name: "computer_use", factory: computerUse, available: hasDesktop },
 
   // Core pentest tools
   { name: "execute_command", factory: executeCommand },
@@ -674,6 +676,7 @@ export const ALL_TOOL_NAMES: ToolName[] = [
   "browser_evaluate",
   "browser_console",
   "browser_get_cookies",
+  "computer_use",
   // Core pentest
   "execute_command",
   "command_job",
