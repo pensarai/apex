@@ -743,11 +743,21 @@ ${sep}\n`);
         output: process.stdout,
       });
 
+      // Closing stdin never calls a pending question's callback; treat it as exit.
+      let inputClosed = false;
+      rl.once("close", () => {
+        inputClosed = true;
+      });
+
       const askFollowUp = (): Promise<string | null> =>
         new Promise((resolve) => {
           reportHerdrState("idle");
           process.stdout.write(`\n${sep}\n`);
+          if (inputClosed) return resolve(null);
+          const onClose = () => resolve(null);
+          rl.once("close", onClose);
           rl.question("follow-up (empty to exit): ", (answer) => {
+            rl.off("close", onClose);
             const trimmed = answer.trim();
             resolve(trimmed || null);
           });

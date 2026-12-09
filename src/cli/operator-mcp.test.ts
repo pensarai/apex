@@ -141,4 +141,23 @@ describe("pensar -p with MCP servers", () => {
     expect(await exited(child), output()).toBe(130);
     expect(web.methods).toContain("DELETE");
   });
+
+  it("exits when stdin closes at the follow-up prompt", async () => {
+    const { child, output } = await startOperator(
+      {
+        docs: {
+          command: process.execPath,
+          args: [fakeServer, "ok"],
+          tools: { echo: { readOnly: true } },
+        },
+      },
+      false,
+    );
+    await waitFor(
+      () => output().includes("follow-up"),
+      () => output(),
+    );
+    child.stdin?.end();
+    expect(await exited(child), output()).toBe(0);
+  });
 });
