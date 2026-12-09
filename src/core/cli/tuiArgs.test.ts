@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { resolveCliLogLevel } from "./logLevelArgs";
+import { stripObfuscateFlags } from "./obfuscateArgs";
 import { parseTuiArgs } from "./tuiArgs";
 
 describe("parseTuiArgs", () => {
@@ -54,5 +56,17 @@ describe("parseTuiArgs", () => {
     ["pentest", "--resume", "ses_abc"],
   ])("rejects malformed or conflicting resume options: %j", (...args) => {
     expect(() => parseTuiArgs(args)).toThrow("Use pensar --resume");
+  });
+});
+
+describe("parseTuiArgs after the global flag scans", () => {
+  it.each([
+    ["--resume", "--quiet", "ses_1", "--model", "-O", "m"],
+    ["--verbose", "--resume", "ses_1", "--obfuscate", "--model", "m"],
+    ["--resume", "ses_1", "--model", "m", "--log-level", "warn"],
+  ])("resumes with a global flag anywhere in %j", (...argv) => {
+    stripObfuscateFlags(argv);
+    resolveCliLogLevel(argv);
+    expect(parseTuiArgs(argv)).toEqual({ sessionId: "ses_1", modelId: "m" });
   });
 });
