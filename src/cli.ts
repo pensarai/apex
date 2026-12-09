@@ -80,8 +80,9 @@ loadEnv({ quiet: true });
 // Helpers
 // ---------------------------------------------------------------------------
 
+// An empty value is still a value: `--output ""` must never select the default.
 function getArg(flag: string, argv = args): string | undefined {
-  return getAllArgs(flag, argv)[0];
+  return readOptions(flag, argv)[0];
 }
 
 function getArgRequired(flag: string, argv = args): string {
@@ -98,8 +99,12 @@ function hasFlag(flag: string, argv = args): boolean {
 }
 
 function getAllArgs(flag: string, argv = args): string[] {
+  return readOptions(flag, argv).filter(Boolean);
+}
+
+function readOptions(flag: string, argv: readonly string[]): string[] {
   try {
-    return readOptionValues(argv, flag).filter(Boolean);
+    return readOptionValues(argv, flag);
   } catch (error) {
     console.error(`Error: ${(error as Error).message}`);
     process.exit(1);
