@@ -69,7 +69,7 @@ try {
   const titles = frame.split(`${toolName} apiToken=[redacted]`).length - 1;
   // The tool row and the approval title show the same label.
   assert.ok(titles >= 2, frame);
-  assert.ok(frame.includes('project="[redacted]"'), frame);
+  assert.ok(frame.includes('project="[redacted:X-Tenant]"'), frame);
   assert.ok(!frame.includes("sk-row-secret"), frame);
   assert.ok(!frame.includes("tenant-configured-value"), frame);
 } finally {

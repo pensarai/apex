@@ -165,7 +165,7 @@ describe("getApprovalSummary", () => {
     expect(summary("SEC")).not.toBe(summary("OPS"));
   });
 
-  it("hides secret-looking values and cuts long ones, keeping every name", () => {
+  it("hides secret-looking values and shortens long ones, keeping every name", () => {
     const summary = getApprovalSummary(
       makeApproval({
         toolName: tool,
@@ -176,7 +176,7 @@ describe("getApprovalSummary", () => {
         },
       }),
     );
-    expect(summary).toContain(`body="${"x".repeat(78)}…`);
+    expect(summary).toMatch(/body="x{47}…x{15}" \(502 chars, #[0-9a-f]{8}\)/);
     expect(summary).toContain("apiToken=[redacted]");
     expect(summary).toContain(
       'target={"url":"https://a.example","password":"[redacted]"}',
@@ -245,6 +245,19 @@ describe("getApprovalSummary", () => {
       'headers={"X-Auth-Token":"[redacted]","Accept":"text/plain"}',
     );
     expect(summary).not.toContain("sk-nested-token");
+  });
+
+  it("tells apart long values that differ only past where they are shortened", () => {
+    const root = `/srv/exports/${"nested/".repeat(12)}`;
+    const show = (path: string) => {
+      const approval = makeApproval({ toolName: tool, args: { path } });
+      return [getApprovalTitle(approval), getApprovalSummary(approval)];
+    };
+    const [titleA, detailsA] = show(`${root}customers.csv`);
+    const [titleB, detailsB] = show(`${root}customers.csv.bak`);
+    expect(titleA).not.toBe(titleB);
+    expect(detailsA).not.toBe(detailsB);
+    expect(detailsA).toContain("customers.csv");
   });
 
   it("redacts a configured credential sent as a number", () => {

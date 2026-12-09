@@ -136,10 +136,39 @@ describe("createSessionMcpServers", () => {
       { disabled: false },
     );
     expect(servers.redact("to sk-header-secret and sk-env-secret")).toBe(
-      "to [redacted] and [redacted]",
+      "to [redacted:Authorization] and [redacted:DOCS_TOKEN]",
     );
     expect(
       createSessionMcpServers(undefined, { disabled: false }).redact("as is"),
     ).toBe("as is");
+  });
+
+  it("marks each configured value with its name, so different values stay apart", () => {
+    const servers = createSessionMcpServers(
+      parseMcpConfig(
+        {
+          mcpServers: {
+            staging: {
+              command: "files-mcp",
+              env: { ENVIRONMENT: "staging", STAGE_ROOT: "/srv/data" },
+              tools: { write: { readOnly: false } },
+            },
+            production: {
+              command: "files-mcp",
+              env: { ENVIRONMENT: "production" },
+              tools: { write: { readOnly: false } },
+            },
+          },
+        },
+        CONFIG_PATH,
+      ),
+      { disabled: false },
+    );
+    expect(servers.redact("/srv/data/staging/out.csv")).toBe(
+      "[redacted:STAGE_ROOT]/[redacted:staging.ENVIRONMENT]/out.csv",
+    );
+    expect(servers.redact("/srv/data/production/out.csv")).toBe(
+      "[redacted:STAGE_ROOT]/[redacted:production.ENVIRONMENT]/out.csv",
+    );
   });
 });

@@ -1,8 +1,11 @@
+import { createHash } from "node:crypto";
+
 /** Removes configured credentials from display text. */
 export type Redact = (text: string) => string;
 export const unchanged: Redact = (text) => text;
 
-const VALUE_CHARS = 80;
+const VALUE_HEAD_CHARS = 48;
+const VALUE_TAIL_CHARS = 16;
 
 // Compared without case, "-" or "_". "key" alone never matches, so a
 // destination such as projectKey stays visible.
@@ -59,7 +62,15 @@ function argValue(name: string, value: unknown, redact: Redact): string {
             : inner,
     ) ?? String(value),
   );
-  return text.length > VALUE_CHARS
-    ? `${text.slice(0, VALUE_CHARS - 1)}…`
-    : text;
+  return elide(text);
+}
+
+/**
+ * A long value keeps its start and end, its length and a hash of the whole
+ * (redacted) text, so two values that differ only in the middle still differ.
+ */
+function elide(text: string): string {
+  if (text.length <= VALUE_HEAD_CHARS + VALUE_TAIL_CHARS + 1) return text;
+  const hash = createHash("sha256").update(text).digest("hex").slice(0, 8);
+  return `${text.slice(0, VALUE_HEAD_CHARS)}…${text.slice(-VALUE_TAIL_CHARS)} (${text.length} chars, #${hash})`;
 }

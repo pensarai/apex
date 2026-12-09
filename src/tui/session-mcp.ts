@@ -6,6 +6,7 @@ import {
 } from "../core/cli/mcp";
 import { type McpFlags, mcpLaunchArgs } from "../core/cli/mcpFlags";
 import {
+  type Credential,
   createLocalMcpProvider,
   credentialValues,
   type LocalMcpProvider,
@@ -30,7 +31,10 @@ export interface SessionMcpServers {
   };
   /** Closes every provider still open, for process exit. */
   closeAll(): Promise<void>;
-  /** `text` without the credentials the config gives any server. */
+  /**
+   * `text` without the credentials the config gives any server, each marked
+   * with the header or env name it is configured under.
+   */
   redact(text: string): string;
 }
 
@@ -45,6 +49,18 @@ export function createSessionMcpServers(
 ): SessionMcpServers {
   const open = new Set<LocalMcpProvider>();
   const credentials = credentialValues(config?.servers ?? []);
+  // A name configured with different values on two servers also names its
+  // server. Longest first, so each server's first value is the one it sends.
+  const sentByName = new Map<string, Map<string, string>>();
+  for (const { server, name, value } of credentials) {
+    const sent = sentByName.get(name) ?? new Map<string, string>();
+    if (!sent.has(server)) sent.set(server, value);
+    sentByName.set(name, sent);
+  }
+  const markOf = ({ server, name }: Credential) =>
+    new Set(sentByName.get(name)?.values()).size > 1
+      ? `[redacted:${server}.${name}]`
+      : `[redacted:${name}]`;
   let newRecord: { value: SessionMcp | undefined } | undefined;
   const openProvider = (forSession: McpConfig): LocalMcpProvider => {
     const provider = createLocalMcpProvider(forSession);
@@ -75,6 +91,6 @@ export function createSessionMcpServers(
     closeAll: async () => {
       await Promise.all([...open].map((provider) => provider.close()));
     },
-    redact: (text) => redactCredentials(text, credentials),
+    redact: (text) => redactCredentials(text, credentials, markOf),
   };
 }

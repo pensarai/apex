@@ -374,6 +374,13 @@ function matchedForms(values: readonly string[]): string[] {
   ];
 }
 
+/** A configured header or env value, with where it is configured. */
+export interface Credential {
+  server: string;
+  name: string;
+  value: string;
+}
+
 /**
  * The credentials the config gives `servers`, longest first: env and header
  * values as sent, trimmed the way fetch trims a header, and a header's
@@ -381,28 +388,42 @@ function matchedForms(values: readonly string[]): string[] {
  */
 export function credentialValues(
   servers: readonly McpServerConfig[],
-): string[] {
+): Credential[] {
   return servers
     .flatMap((server) =>
       server.transport === "http"
-        ? Object.values(server.headers).flatMap((value) => {
+        ? Object.entries(server.headers).flatMap(([name, value]) => {
             const sent = value.trim();
             const scheme = sent.search(/\s/);
-            return scheme === -1 ? [sent] : [sent, sent.slice(scheme).trim()];
+            return (
+              scheme === -1 ? [sent] : [sent, sent.slice(scheme).trim()]
+            ).map((credential) => ({
+              server: server.name,
+              name,
+              value: credential,
+            }));
           })
-        : Object.values(server.env).map((value) => value.trim()),
+        : Object.entries(server.env).map(([name, value]) => ({
+            server: server.name,
+            name,
+            value: value.trim(),
+          })),
     )
-    .filter((value) => value.length >= 4)
-    .sort((a, b) => b.length - a.length);
+    .filter(({ value }) => value.length >= 4)
+    .sort((a, b) => b.value.length - a.value.length);
 }
 
-/** `text` with each of `credentials` (from `credentialValues`) replaced. */
+/**
+ * `text` with each of `credentials` (from `credentialValues`) replaced by
+ * `mark`'s text for it.
+ */
 export function redactCredentials(
   text: string,
-  credentials: readonly string[],
+  credentials: readonly Credential[],
+  mark: (credential: Credential) => string = () => "[redacted]",
 ): string {
   return credentials.reduce(
-    (out, value) => out.replaceAll(value, "[redacted]"),
+    (out, credential) => out.replaceAll(credential.value, mark(credential)),
     text,
   );
 }
