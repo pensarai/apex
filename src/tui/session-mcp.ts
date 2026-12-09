@@ -12,8 +12,11 @@ import {
 } from "../core/mcpConnectors";
 
 export interface SessionMcpServers {
-  /** What a session the TUI creates records; undefined without MCP. */
-  newSessionRecord: SessionMcp | undefined;
+  /**
+   * What a session the TUI creates records; undefined without MCP. Made on
+   * first call, so a resume never needs the session key to be writable.
+   */
+  newSessionRecord(): SessionMcp | undefined;
   /** The MCP flags a Herdr restart keeps. */
   launchArgs: readonly string[];
   /** A provider of the new session's own; undefined without MCP. */
@@ -37,6 +40,7 @@ export function createSessionMcpServers(
   flags: McpFlags,
 ): SessionMcpServers {
   const open = new Set<LocalMcpProvider>();
+  let newRecord: { value: SessionMcp | undefined } | undefined;
   const openProvider = (forSession: McpConfig): LocalMcpProvider => {
     const provider = createLocalMcpProvider(forSession);
     open.add(provider);
@@ -46,7 +50,10 @@ export function createSessionMcpServers(
     };
   };
   return {
-    newSessionRecord: sessionMcpRecord(flags, config, false),
+    newSessionRecord() {
+      newRecord ??= { value: sessionMcpRecord(flags, config, false) };
+      return newRecord.value;
+    },
     launchArgs: mcpLaunchArgs(flags),
     openForNewSession: () => (config ? openProvider(config) : undefined),
     openForRestoredSession(record) {

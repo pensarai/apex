@@ -1,8 +1,9 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { mcpSessionKeyPath } from "../core/cli/mcp";
 import { parseMcpConfig } from "../core/mcpConnectors";
 import { createSessionMcpServers } from "./session-mcp";
 
@@ -38,7 +39,7 @@ afterAll(() => {
 const servers = createSessionMcpServers(config, { disabled: false });
 afterEach(() => servers.closeAll());
 
-const fingerprintOf = (record: typeof servers.newSessionRecord) =>
+const fingerprintOf = (record: ReturnType<typeof servers.newSessionRecord>) =>
   record && "fingerprint" in record ? record.fingerprint : "";
 
 const pid = async (provider: ReturnType<typeof servers.openForNewSession>) =>
@@ -55,7 +56,7 @@ describe("createSessionMcpServers", () => {
   it("never shares a live MCP connection between two Apex sessions", async () => {
     const sessionA = servers.openForNewSession();
     const sessionB = servers.openForRestoredSession(
-      servers.newSessionRecord,
+      servers.newSessionRecord(),
     ).provider;
     await Promise.all([sessionA!.list(), sessionB!.list()]);
     expect(await pid(sessionA)).not.toBe(await pid(sessionB));
@@ -70,7 +71,7 @@ describe("createSessionMcpServers", () => {
   it("gives a session restored from a headless start only the read-only tools", async () => {
     const { provider } = servers.openForRestoredSession({
       configPath: CONFIG_PATH,
-      fingerprint: fingerprintOf(servers.newSessionRecord),
+      fingerprint: fingerprintOf(servers.newSessionRecord()),
       readOnlyOnly: true,
     });
     expect((await provider!.list()).map((spec) => spec.name)).toEqual(["pid"]);
@@ -85,16 +86,31 @@ describe("createSessionMcpServers", () => {
   });
 
   it("records the MCP choice on new sessions only when MCP is in use", () => {
-    expect(servers.newSessionRecord).toEqual({
+    expect(servers.newSessionRecord()).toEqual({
       configPath: CONFIG_PATH,
       fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
     });
     const none = createSessionMcpServers(undefined, { disabled: false });
-    expect(none.newSessionRecord).toBeUndefined();
+    expect(none.newSessionRecord()).toBeUndefined();
     expect(none.openForNewSession()).toBeUndefined();
     expect(none.launchArgs).toEqual([]);
     expect(
-      createSessionMcpServers(undefined, { disabled: true }).newSessionRecord,
+      createSessionMcpServers(undefined, { disabled: true }).newSessionRecord(),
     ).toEqual({ disabled: true });
+  });
+
+  it("resumes without MCP when the session key is unreadable", () => {
+    const record = servers.newSessionRecord();
+    const key = readFileSync(mcpSessionKeyPath(), "utf8");
+    writeFileSync(mcpSessionKeyPath(), "not a key");
+    try {
+      const resumed = createSessionMcpServers(config, { disabled: false });
+      expect(resumed.openForRestoredSession(record)).toEqual({
+        notice: expect.stringContaining("has changed since it started"),
+      });
+      expect(() => resumed.newSessionRecord()).toThrow(/session key/);
+    } finally {
+      writeFileSync(mcpSessionKeyPath(), key);
+    }
   });
 });

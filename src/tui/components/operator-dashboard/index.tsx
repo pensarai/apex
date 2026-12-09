@@ -1097,6 +1097,7 @@ export default function OperatorDashboard({
           });
         } else {
           // First call — let the agent factory create the session
+          const mcpRecord = mcpServers.newSessionRecord();
           const sessionConfig: SessionConfig = {
             sessionType: "web-app",
             mode: "operator",
@@ -1111,9 +1112,7 @@ export default function OperatorDashboard({
             ...(initialConfig?.headers !== undefined
               ? { headers: { ...initialConfig.headers } }
               : {}),
-            ...(mcpServers.newSessionRecord
-              ? { mcp: mcpServers.newSessionRecord }
-              : {}),
+            ...(mcpRecord ? { mcp: mcpRecord } : {}),
             promptInjectionLibrarySource:
               initialConfig?.promptInjectionLibrarySource ??
               (route.data.type === "operator"
