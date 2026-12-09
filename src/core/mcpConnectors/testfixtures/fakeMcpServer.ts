@@ -108,6 +108,10 @@ async function main() {
     process.stderr.write("fake server failed to start\n");
     process.exit(1);
   }
+  if (mode === "leak") {
+    process.stderr.write(`bad token ${process.env.DOCS_TOKEN}\n`);
+    process.exit(1);
+  }
   if (mode === "hang") {
     // Never answers initialize, ignores stdin closing and SIGTERM.
     process.on("SIGTERM", () => {});

@@ -16,6 +16,7 @@ import {
   vi,
 } from "vitest";
 import { buildConnectorTools } from "../connectors";
+import { setLogSink } from "../logger/structured";
 import {
   createLocalMcpProvider,
   type LocalMcpProvider,
@@ -327,6 +328,28 @@ describe("createLocalMcpProvider over stdio", () => {
     );
     const specs = await p.list();
     expect(specs.map((s) => s.connectionId)).toEqual(["docs"]);
+  });
+
+  it("redacts configured env values from a failed server's stderr", async () => {
+    const lines: string[] = [];
+    setLogSink((line) => lines.push(line));
+    try {
+      const p = provider(
+        config({
+          docs: stdioServer(
+            "leak",
+            { echo: READ_ONLY },
+            { DOCS_TOKEN: "sk-secret-123" },
+          ),
+        }),
+      );
+      expect(await p.list()).toEqual([]);
+    } finally {
+      setLogSink(null);
+    }
+    const warning = lines.join("\n");
+    expect(warning).toContain("bad token [redacted]");
+    expect(warning).not.toContain("sk-secret-123");
   });
 
   it("skips an allowlisted tool the server does not offer", async () => {

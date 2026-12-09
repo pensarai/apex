@@ -27,6 +27,8 @@ export const DEFAULT_CALL_TIMEOUT_MS = 120_000;
 export const DEFAULT_CLOSE_TIMEOUT_MS = 2_000;
 const MAX_TOOL_PAGES = 20;
 const STDERR_TAIL_BYTES = 2_048;
+// Read past the tail so a configured value is redacted whole, not cut in half.
+const STDERR_READ_BYTES = 16_384;
 // Absolute paths, so a binary of the same name in the working directory never runs.
 const PS_PATHS = ["/bin/ps", "/usr/bin/ps", "/run/current-system/sw/bin/ps"];
 const TASKKILL = join(
@@ -207,16 +209,24 @@ function openConnection(server: McpServerConfig): Connection {
     cwd: server.cwd,
     stderr: "pipe",
   });
-  let tail = "";
+  let recent = "";
   // Drained so a chatty server can't fill the pipe and stall; kept for the warning.
   transport.stderr?.on("data", (chunk: Buffer) => {
-    tail = (tail + chunk.toString("utf8")).slice(-STDERR_TAIL_BYTES);
+    recent += chunk.toString("utf8");
+    if (recent.length > STDERR_READ_BYTES) {
+      // Restart at a line, so no value is left cut at the front.
+      const kept = recent.slice(-STDERR_READ_BYTES);
+      recent = kept.slice(kept.indexOf("\n") + 1 || kept.length);
+    }
   });
   const conn: Connection = {
     server,
     client,
     transport,
-    stderrTail: () => tail.trim(),
+    stderrTail: () =>
+      redact(recent, Object.values(server.env))
+        .slice(-STDERR_TAIL_BYTES)
+        .trim(),
     alive: true,
   };
   const start = transport.start.bind(transport);
@@ -228,6 +238,14 @@ function openConnection(server: McpServerConfig): Connection {
     conn.alive = false;
   };
   return conn;
+}
+
+/** `text` with every configured value (env vars hold tokens) replaced; very short values are left. */
+function redact(text: string, values: readonly string[]): string {
+  return values
+    .filter((value) => value.length >= 4)
+    .sort((a, b) => b.length - a.length)
+    .reduce((out, value) => out.replaceAll(value, "[redacted]"), text);
 }
 
 /**
