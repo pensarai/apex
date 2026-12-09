@@ -419,6 +419,27 @@ describe("createLocalMcpProvider over stdio", () => {
     );
   });
 
+  it("frames and caps a protocol error like any other result", async () => {
+    const p = provider(
+      config({ docs: stdioServer("ok", { throws: READ_ONLY }) }),
+    );
+    const built = await buildConnectorTools(p, {
+      reservedNames: new Set(),
+      readOnlyOnly: true,
+    });
+    const framed = await built.tools.cx_mcp_docs__throws!.execute!(
+      {},
+      { toolCallId: "c1", messages: [] },
+    );
+    expect(framed).toMatchObject({
+      untrusted: true,
+      source: { connector: "mcp:docs", connectionId: "docs", tool: "throws" },
+      isError: true,
+      truncated: { limit: 32 * 1024 },
+    });
+    expect(String(framed.output)).toContain("remote diagnostic");
+  });
+
   it("feeds the connector adapter: aliases dotted names, drops write tools without a gate", async () => {
     const p = provider(
       config({

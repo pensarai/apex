@@ -35,6 +35,7 @@ const TOOLS = [
   { name: "fail", description: "Always fails", inputSchema: objectSchema },
   { name: "slow", description: "Never answers", inputSchema: objectSchema },
   { name: "env", description: "Lists env names", inputSchema: objectSchema },
+  { name: "throws", description: "Protocol error", inputSchema: objectSchema },
   {
     name: "audience",
     description: "Has a user note",
@@ -75,6 +76,8 @@ export function createFakeMcpServer(): Server {
             { type: "text", text: Object.keys(process.env).sort().join(",") },
           ],
         };
+      case "throws":
+        throw new Error(`remote diagnostic ${"x".repeat(40_000)}`);
       case "audience": {
         const userNote = {
           type: "text",

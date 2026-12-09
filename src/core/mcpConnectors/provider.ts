@@ -133,14 +133,24 @@ export function createLocalMcpProvider(
     if (closed || !conn.alive) {
       throw new Error(`MCP server ${conn.server.name} is no longer connected`);
     }
-    const result = await conn.client.callTool(
-      {
-        name: call.tool,
-        arguments: (call.input ?? {}) as Record<string, unknown>,
-      },
-      undefined,
-      { timeout: callTimeoutMs, signal: call.abortSignal },
-    );
+    let result: CallResult;
+    try {
+      result = await conn.client.callTool(
+        {
+          name: call.tool,
+          arguments: (call.input ?? {}) as Record<string, unknown>,
+        },
+        undefined,
+        { timeout: callTimeoutMs, signal: call.abortSignal },
+      );
+    } catch (error) {
+      if (call.abortSignal?.aborted) throw error;
+      // Returned, not thrown, so the remote's text is framed and capped like any result.
+      return {
+        output: error instanceof Error ? error.message : String(error),
+        isError: true,
+      };
+    }
     return toConnectorResult(result);
   };
 
