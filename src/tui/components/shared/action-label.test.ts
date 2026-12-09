@@ -383,6 +383,37 @@ describe("getApprovalTitle", () => {
     ).toBe("Call with [redacted]");
   });
 
+  it("hides the call's own credential where it overlaps a configured one", () => {
+    const redact = (text: string) =>
+      text.replaceAll("tenant-42", "[redacted:X-Tenant]");
+    expect(
+      title(
+        {
+          toolCallDescription: "Log in with pw-tenant-42-suffix",
+          password: "pw-tenant-42-suffix",
+        },
+        redact,
+      ),
+    ).toBe("Log in with [redacted]");
+  });
+
+  it("hides the call's own bearer token without its scheme", () => {
+    expect(
+      title({
+        toolCallDescription: "Use token sk-bare-token-value",
+        headers: [
+          { name: "Authorization", value: "Bearer sk-bare-token-value" },
+        ],
+      }),
+    ).toBe("Use token [redacted]");
+    expect(
+      title({
+        toolCallDescription: "Use token sk-bare-token-value",
+        headers: { Authorization: "Bearer sk-bare-token-value" },
+      }),
+    ).toBe("Use token [redacted]");
+  });
+
   it("is the label the tool row and the live status show", () => {
     const redact = (text: string) =>
       text.replaceAll("sk-configured-secret", "[redacted:X-Key]");

@@ -59,7 +59,10 @@ export function connectorCallSnapshot(
   redact: Redact,
   { streaming = false }: { streaming?: boolean } = {},
 ): ConnectorCallSnapshot {
-  const own = ownCredentials(args);
+  // Each value also as configured redaction leaves it, in case the two overlap.
+  const own = ownCredentials(args)
+    .flatMap((value) => [value, redact(value)])
+    .sort((a, b) => b.length - a.length);
   const hide: Redact = (text) =>
     own.reduce(
       (out, value) => out.replaceAll(value, () => HIDDEN),
@@ -88,12 +91,16 @@ export function connectorCallSnapshot(
   return snapshot;
 }
 
-/** Values sent under a credential name anywhere in `args`, longest first. */
+/** Values sent under a credential name anywhere in `args`. */
 function ownCredentials(args: Record<string, unknown>): string[] {
   const found = new Set<string>();
   const collect = (value: unknown): void => {
     if (typeof value === "string" || typeof value === "number") {
-      found.add(String(value));
+      const text = String(value).trim();
+      found.add(text);
+      // A header such as "Bearer …" also without its scheme.
+      const scheme = text.search(/\s/);
+      if (scheme !== -1) found.add(text.slice(scheme).trim());
     } else if (value && typeof value === "object") {
       for (const inner of Object.values(value)) collect(inner);
     }
@@ -107,9 +114,7 @@ function ownCredentials(args: Record<string, unknown>): string[] {
     }
   };
   walk(args);
-  return [...found]
-    .filter((value) => value.length >= OWN_CREDENTIAL_MIN_CHARS)
-    .sort((a, b) => b.length - a.length);
+  return [...found].filter((value) => value.length >= OWN_CREDENTIAL_MIN_CHARS);
 }
 
 function argValue(name: string, value: unknown, hide: Redact): string {
