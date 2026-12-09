@@ -69,10 +69,11 @@ reproduction can use it for native dialogs such as file choosers.
 | Windows | An unlocked interactive Windows session with Windows PowerShell                                                         |
 
 Apex uses the configured X display on Linux and the primary display of the
-logged-in session on macOS and Windows. Use a dedicated session for unattended
-runs because desktop input goes to the focused app and screenshots are sent to
-the configured model provider. SDK hosts with an external tool sandbox must
-provide a desktop backend for that execution session.
+logged-in session on macOS and Windows. Use `APEX_COMPUTER_USE=isolated` for
+a scoped engagement after provisioning a dedicated desktop with network access
+limited to the authorized engagement. Desktop input goes to the focused app
+and screenshots go to the configured model provider. SDK hosts with an external
+tool sandbox must supply a desktop backend confined to that execution session.
 
 ### Herdr
 

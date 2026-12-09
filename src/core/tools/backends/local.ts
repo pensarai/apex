@@ -41,7 +41,11 @@ import { verifyLocalResearchFetchToken } from "../../http/researchFetchToken";
 import { resolveEffectiveHeaders, targetFetch } from "../../http/targetHeaders";
 import type { HeaderRecord } from "../../http/types";
 import { collectCommand } from "./collectCommand";
-import { createLocalDesktop } from "./desktop";
+import {
+  allowsLocalDesktop,
+  createLocalDesktop,
+  nativeDesktopBrowserHeadless,
+} from "./desktop";
 import {
   CAPS,
   normalizeExecuteCommandTimeout,
@@ -323,7 +327,7 @@ export function LocalBackends(
           join(ctx.session.rootPath, "evidence"),
           undefined,
           ctx.abortSignal,
-          undefined,
+          nativeDesktopBrowserHeadless(ctx),
           undefined,
           undefined,
           ctx.browserSession,
@@ -400,7 +404,9 @@ export function LocalBackends(
     },
   };
 
-  const desktop = ctx.sandbox ? undefined : createLocalDesktop(ctx.display);
+  const desktop = allowsLocalDesktop(ctx)
+    ? createLocalDesktop(ctx.display)
+    : undefined;
   return {
     fs,
     command,
@@ -411,6 +417,11 @@ export function LocalBackends(
     ...(desktop && {
       desktop: {
         async perform(action, signal) {
+          if (!allowsLocalDesktop(ctx)) {
+            throw new Error(
+              "Scoped computer use requires a dedicated desktop with restricted egress.",
+            );
+          }
           await checkPolicy("desktop", action.action, action);
           return desktop.perform(action, signal);
         },

@@ -4,7 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
-import { MAC_DESKTOP_SCRIPT, WINDOWS_DESKTOP_SCRIPT } from "./desktopNative";
+import type { ToolContext } from "../../agents/offSecAgent/tools/types";
+import {
+  MAC_DESKTOP_SCRIPT,
+  MAX_SCREENSHOT_EDGE,
+  WINDOWS_DESKTOP_SCRIPT,
+} from "./desktopNative";
 
 const coordinate = z.number().int().min(0).max(1000);
 const button = z.enum(["left", "middle", "right"]);
@@ -86,7 +91,9 @@ export interface DesktopBackend {
 }
 
 const runFile = promisify(execFile);
-const MAX_CAPTURE_BYTES = 32 * 1024 * 1024;
+const MAX_PNG_BYTES = 5 * 1024 * 1024;
+const MAX_CAPTURE_BYTES = Math.ceil(MAX_PNG_BYTES / 3) * 4;
+const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 const pendingActions = new Map<string, Promise<void>>();
 const X_BUTTON = { left: "1", middle: "2", right: "3" };
 const X_KEYS: Record<string, string> = {
@@ -152,7 +159,18 @@ async function onLinux(
   const input = (args: string[]) => run("xdotool", args, env, signal);
   switch (action.action) {
     case "screenshot":
-      return run("import", ["-window", "root", "png:-"], env, signal);
+      return run(
+        "import",
+        [
+          "-window",
+          "root",
+          "-resize",
+          `${MAX_SCREENSHOT_EDGE}x${MAX_SCREENSHOT_EDGE}>`,
+          "png:-",
+        ],
+        env,
+        signal,
+      );
     case "click": {
       const geometry = (await input(["getdisplaygeometry"])).toString().trim();
       const match = /^(\d+) (\d+)$/.exec(geometry);
@@ -214,6 +232,12 @@ async function onMac(
       process.env,
       signal,
     );
+    await run(
+      "/usr/bin/sips",
+      ["-Z", String(MAX_SCREENSHOT_EDGE), file],
+      process.env,
+      signal,
+    );
     return await readFile(file);
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -242,10 +266,35 @@ async function onWindows(
     return Buffer.from(output.toString().trim(), "base64");
 }
 
+/** Scoped sessions need a host-configured dedicated desktop and restricted egress. */
+export function allowsLocalDesktop(
+  ctx: Pick<ToolContext, "sandbox" | "backends" | "target" | "session">,
+): boolean {
+  if (ctx.sandbox || ctx.backends) return false;
+  const mode = process.env.APEX_COMPUTER_USE;
+  if (mode === "isolated") return true;
+  const scoped = Boolean(
+    ctx.target ||
+      ctx.session.targets?.length ||
+      ctx.session.config?.scopeConstraints,
+  );
+  return mode === "1" && !scoped;
+}
+
+export function nativeDesktopBrowserHeadless(
+  ctx: Parameters<typeof allowsLocalDesktop>[0],
+  platform = process.platform,
+): false | undefined {
+  if (
+    (platform === "darwin" || platform === "win32") &&
+    allowsLocalDesktop(ctx)
+  )
+    return false;
+}
+
 export function createLocalDesktop(
   display?: string,
 ): DesktopBackend | undefined {
-  if (process.env.APEX_COMPUTER_USE !== "1") return;
   const platform = process.platform;
   if (platform !== "linux" && platform !== "darwin" && platform !== "win32")
     return;
@@ -283,26 +332,25 @@ export function createLocalDesktop(
   };
 }
 
-async function desktopResult(
-  action: DesktopAction,
-  capture?: Buffer,
-): Promise<DesktopResult> {
+function desktopResult(action: DesktopAction, capture?: Buffer): DesktopResult {
   if (action.action !== "screenshot") return { action: action.action };
-  if (!capture?.length) throw new Error("Desktop capture returned no image.");
-  const { default: sharp } = await import("sharp");
-  const { data, info } = await sharp(capture, { limitInputPixels: 40_000_000 })
-    .resize({
-      width: 1600,
-      height: 1600,
-      fit: "inside",
-      withoutEnlargement: true,
-    })
-    .png({ palette: true })
-    .toBuffer({ resolveWithObject: true });
-  return {
-    action: "screenshot",
-    image: data,
-    width: info.width,
-    height: info.height,
-  };
+  if (
+    !capture ||
+    capture.length < 33 ||
+    capture.length > MAX_PNG_BYTES ||
+    !capture.subarray(0, 8).equals(PNG_SIGNATURE) ||
+    capture.readUInt32BE(8) !== 13 ||
+    capture.toString("ascii", 12, 16) !== "IHDR"
+  ) {
+    throw new Error("Desktop capture must return a PNG under 5 MiB.");
+  }
+  const width = capture.readUInt32BE(16);
+  const height = capture.readUInt32BE(20);
+  if (
+    Math.min(width, height) === 0 ||
+    Math.max(width, height) > MAX_SCREENSHOT_EDGE
+  ) {
+    throw new Error("Desktop capture returned invalid dimensions.");
+  }
+  return { action: "screenshot", image: capture, width, height };
 }

@@ -1,3 +1,5 @@
+export const MAX_SCREENSHOT_EDGE = 1120;
+
 // Actions are passed as JSON data. These scripts never evaluate action strings.
 export const MAC_DESKTOP_SCRIPT = `
 import CoreGraphics
@@ -201,7 +203,15 @@ switch ($action.action) {
     $stream = [IO.MemoryStream]::new()
     try {
       $graphics.CopyFromScreen($bounds.X, $bounds.Y, 0, 0, $bitmap.Size)
-      $bitmap.Save($stream, [Drawing.Imaging.ImageFormat]::Png)
+      $scale = [Math]::Min(1, ${MAX_SCREENSHOT_EDGE} / [Math]::Max($bounds.Width, $bounds.Height))
+      $width = [Math]::Max(1, [Math]::Round($bounds.Width * $scale))
+      $height = [Math]::Max(1, [Math]::Round($bounds.Height * $scale))
+      $image = [Drawing.Bitmap]::new($bitmap, [int]$width, [int]$height)
+      try {
+        $image.Save($stream, [Drawing.Imaging.ImageFormat]::Png)
+      } finally {
+        $image.Dispose()
+      }
       [Console]::Write([Convert]::ToBase64String($stream.ToArray()))
     } finally {
       $stream.Dispose()

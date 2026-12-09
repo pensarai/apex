@@ -8,7 +8,12 @@ import {
 } from "../../agents/offSecAgent/tools/index";
 import type { ToolContext } from "../../agents/offSecAgent/tools/types";
 import { CODE_MODE_DIRECT_TOOL_NAMES } from "../../code-mode/tools";
-import { MAC_DESKTOP_SCRIPT, WINDOWS_DESKTOP_INTEROP } from "./desktopNative";
+import { nativeDesktopBrowserHeadless } from "./desktop";
+import {
+  MAC_DESKTOP_SCRIPT,
+  WINDOWS_DESKTOP_INTEROP,
+  WINDOWS_DESKTOP_SCRIPT,
+} from "./desktopNative";
 import { LocalBackends } from "./local";
 
 const run = promisify(execFile);
@@ -39,6 +44,36 @@ describe("desktop tool routing", () => {
     expect(createToolsForNames(context({ sandbox }), ["computer_use"])).toEqual(
       {},
     );
+  });
+
+  it.each([
+    "darwin",
+    "win32",
+  ] as const)("uses a headed managed browser for the enabled %s desktop", (platform) => {
+    const scoped = context({ target: "https://example.test" });
+    vi.stubEnv("APEX_COMPUTER_USE", "0");
+    expect(nativeDesktopBrowserHeadless(context(), platform)).toBeUndefined();
+    vi.stubEnv("APEX_COMPUTER_USE", "1");
+    expect(nativeDesktopBrowserHeadless(context(), platform)).toBe(false);
+    expect(nativeDesktopBrowserHeadless(scoped, platform)).toBeUndefined();
+    vi.stubEnv("APEX_COMPUTER_USE", "isolated");
+    expect(nativeDesktopBrowserHeadless(scoped, platform)).toBe(false);
+    expect(
+      nativeDesktopBrowserHeadless(
+        context({ sandbox: { type: "linux", execute: vi.fn() } }),
+        platform,
+      ),
+    ).toBeUndefined();
+  });
+
+  it("requires a dedicated desktop for local runs with an engagement scope", () => {
+    const scoped = { target: "https://example.test" };
+    vi.stubEnv("APEX_COMPUTER_USE", "1");
+    expect(createToolsForNames(context(scoped), ["computer_use"])).toEqual({});
+    vi.stubEnv("APEX_COMPUTER_USE", "isolated");
+    expect(
+      createToolsForNames(context(scoped), ["computer_use"]),
+    ).toHaveProperty("computer_use");
   });
 
   it("validates the action and only gives screenshot bytes to the model output", async () => {
@@ -122,6 +157,9 @@ it.skipIf(process.platform !== "win32")(
   async () => {
     const script = `
 $ErrorActionPreference = 'Stop'
+$parseErrors = $null
+[void][System.Management.Automation.Language.Parser]::ParseInput($env:APEX_TEST_DESKTOP_SCRIPT, [ref]$null, [ref]$parseErrors)
+if ($parseErrors.Count) { throw ($parseErrors | Out-String) }
 ${WINDOWS_DESKTOP_INTEROP}
 $inputType = [ApexDesktop].GetNestedType("Input", [Reflection.BindingFlags]::NonPublic)
 $size = [Runtime.InteropServices.Marshal]::SizeOf([type]$inputType)
@@ -129,12 +167,21 @@ if ($size -ne $(if ([IntPtr]::Size -eq 8) { 40 } else { 28 })) {
   throw "Unexpected INPUT size: $size"
 }
 `;
-    await run("powershell.exe", [
-      "-NoProfile",
-      "-NonInteractive",
-      "-EncodedCommand",
-      Buffer.from(script, "utf16le").toString("base64"),
-    ]);
+    await run(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-EncodedCommand",
+        Buffer.from(script, "utf16le").toString("base64"),
+      ],
+      {
+        env: {
+          ...process.env,
+          APEX_TEST_DESKTOP_SCRIPT: WINDOWS_DESKTOP_SCRIPT,
+        },
+      },
+    );
   },
   30_000,
 );
