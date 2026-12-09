@@ -255,17 +255,19 @@ function openConnection(server: McpServerConfig): Connection {
 
 /**
  * `text` with every value the config gives the server replaced: env vars and
- * headers hold its credentials. A header's credential is also redacted
- * without its scheme ("Bearer …"). Very short values are left.
+ * headers hold its credentials. Values are matched as sent, trimmed the way
+ * fetch trims a header, and a header's credential also without its scheme
+ * ("Bearer …"). Very short values are left.
  */
 function redactSecrets(text: string, server: McpServerConfig): string {
   const values =
     server.transport === "http"
-      ? Object.values(server.headers).flatMap((value) => [
-          value,
-          value.slice(value.indexOf(" ") + 1),
-        ])
-      : Object.values(server.env);
+      ? Object.values(server.headers).flatMap((value) => {
+          const sent = value.trim();
+          const scheme = sent.search(/\s/);
+          return scheme === -1 ? [sent] : [sent, sent.slice(scheme).trim()];
+        })
+      : Object.values(server.env).map((value) => value.trim());
   return values
     .filter((value) => value.length >= 4)
     .sort((a, b) => b.length - a.length)

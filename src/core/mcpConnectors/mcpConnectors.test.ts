@@ -710,6 +710,61 @@ describe("createLocalMcpProvider over Streamable HTTP", () => {
     }
   });
 
+  it("redacts a header credential as fetch sends it, trimmed", async () => {
+    const gate = createServer(async (req, res) => {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      const message = body ? JSON.parse(body) : undefined;
+      if (message?.method === "tools/call") {
+        res
+          .writeHead(403)
+          .end(
+            `denied ${req.headers.authorization} ${req.headers["x-api-key"]}`,
+          );
+        return;
+      }
+      const transport = new StreamableHTTPServerTransport({
+        sessionIdGenerator: undefined,
+      });
+      const server = createFakeMcpServer();
+      res.on("close", () => {
+        void transport.close();
+        void server.close();
+      });
+      await server.connect(transport);
+      await transport.handleRequest(req, res, message);
+    });
+    await new Promise<void>((resolve) => gate.listen(0, "127.0.0.1", resolve));
+    try {
+      const port = (gate.address() as AddressInfo).port;
+      const p = provider(
+        config({
+          web: {
+            url: `http://127.0.0.1:${port}/mcp`,
+            headers: {
+              Authorization: "\tBearer  sk-padded-token  ",
+              "X-Api-Key": "sk-trailing-key \t",
+            },
+            tools: { echo: READ_ONLY },
+          },
+        }),
+      );
+      expect(await p.list()).toHaveLength(1);
+      const denied = await p.invoke({
+        connectionId: "web",
+        tool: "echo",
+        input: { text: "hi" },
+        toolCallId: "c1",
+      });
+      expect(String(denied.output)).toContain("denied [redacted] [redacted]");
+      expect(JSON.stringify(denied)).not.toContain("sk-padded-token");
+      expect(JSON.stringify(denied)).not.toContain("sk-trailing-key");
+    } finally {
+      gate.closeAllConnections();
+      await new Promise((resolve) => gate.close(resolve));
+    }
+  });
+
   it("warns and continues when the endpoint is unreachable", async () => {
     const p = provider(
       config({
