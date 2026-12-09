@@ -687,7 +687,8 @@ export class DestructiveActionError extends Error {
     super(
       `Destructive action blocked: ${subject} — ${classification.reason}. ` +
         `Destructive testing (financial mutations, DB deletes/drops, API write-deletes, catastrophic host operations) is NOT authorized for this engagement. ` +
-        `Prove the flaw without completing the destructive step (e.g. demonstrate the authorization boundary is crossed with a read or a reversible action), or ask the operator to enable destructive testing.`,
+        `Prove the flaw without completing the destructive step (e.g. demonstrate the authorization boundary is crossed with a read or a reversible action), or ask the operator to enable destructive testing. ` +
+        `If this was teardown of a resource you created, report it in your final response as left behind: what it is, where it lives, and how to remove it.`,
     );
     this.name = "DestructiveActionError";
   }
