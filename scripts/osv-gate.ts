@@ -720,7 +720,7 @@ export async function lookupLicenses(
 export const GATED_LOCKFILES = [
   "bun.lock",
   // Installed with `npm ci` into the offsec Camoufox sandbox images.
-  "scripts/offsec-sandbox/package-lock.json",
+  "src/core/agents/offSecAgent/tools/offsec-sandbox/package-lock.json",
 ];
 
 function git(args: string[]): string {

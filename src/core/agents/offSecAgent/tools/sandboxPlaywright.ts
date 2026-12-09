@@ -20,8 +20,6 @@
 
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import sandboxPackageJson from "../../../../../scripts/offsec-sandbox/package.json";
-import sandboxPackageLock from "../../../../../scripts/offsec-sandbox/package-lock.json";
 import {
   defaultPolicy,
   type ToolPolicy,
@@ -57,6 +55,8 @@ import {
   camoufoxFetchScript,
   UBLOCK_MARKER,
 } from "./camoufoxFetch";
+import sandboxPackageJson from "./offsec-sandbox/package.json";
+import sandboxPackageLock from "./offsec-sandbox/package-lock.json";
 import type { SandboxExecutionResult, UnifiedSandbox } from "./sandbox";
 import { resolverSessionFromCtx } from "./scopeGuard";
 import type { ToolContext } from "./types";

@@ -66,7 +66,10 @@ const daytona = new Daytona({
 // Build the prod-style image from the Dockerfile (browser + deps baked in).
 // Daytona caches the built snapshot by content hash, so only the FIRST run pays
 // the build cost; later runs boot in seconds — exactly the production model.
-const dockerfile = path.resolve(import.meta.dir, "offsec-camoufox.Dockerfile");
+const dockerfile = path.resolve(
+  import.meta.dir,
+  "../src/core/agents/offSecAgent/tools/offsec-sandbox/offsec-camoufox.Dockerfile",
+);
 console.log(
   "🚀 Building image from offsec-camoufox.Dockerfile + creating sandbox…",
 );

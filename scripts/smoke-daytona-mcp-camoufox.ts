@@ -78,7 +78,7 @@ const daytona = new Daytona({
 
 const dockerfile = path.resolve(
   import.meta.dir,
-  "offsec-mcp-camoufox.Dockerfile",
+  "../src/core/agents/offSecAgent/tools/offsec-sandbox/offsec-mcp-camoufox.Dockerfile",
 );
 console.log(
   "🚀 Building image from offsec-mcp-camoufox.Dockerfile + creating sandbox…",

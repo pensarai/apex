@@ -7,7 +7,7 @@ temp
 # lockfiles (using bun, not npm)
 package-lock.json
 # Installed with npm ci into the offsec sandbox images; gated by scripts/osv-gate.ts.
-!scripts/offsec-sandbox/package-lock.json
+!src/core/agents/offSecAgent/tools/offsec-sandbox/package-lock.json
 yarn.lock
 
 # output
