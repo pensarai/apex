@@ -10,7 +10,7 @@ const VALUE_TAIL_CHARS = 16;
 // Compared without case, "-" or "_". "key" alone never matches, so a
 // destination such as projectKey stays visible.
 const CREDENTIAL_NAME =
-  /token|secret|password|passwd|credential|auth|cookie|session|apikey/;
+  /token|secret|password|passwd|credential|auth|cookie|session|apikey|privatekey/;
 
 function isCredentialName(name: string): boolean {
   return CREDENTIAL_NAME.test(name.toLowerCase().replace(/[-_]/g, ""));

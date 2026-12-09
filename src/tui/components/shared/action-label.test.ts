@@ -220,6 +220,8 @@ describe("getApprovalSummary", () => {
       "db_passwd",
       "authHeader",
       "Cookie",
+      "privateKey",
+      "private_key",
     ];
     const summary = getApprovalSummary(
       makeApproval({
