@@ -614,13 +614,14 @@ describe("createLocalMcpProvider over stdio", () => {
     expect(String(result.output)).toMatch(/output schema/);
   });
 
-  it("frames and caps a replacement's initialization error", async () => {
+  it("frames, caps and redacts a replacement's initialization error", async () => {
     const marker = join(tmpdir(), `mcp-once-${randomUUID()}`);
     const p = provider(
       config({
         docs: {
           command: process.execPath,
           args: [FAKE_SERVER, "once-noisy", marker],
+          env: { DOCS_TOKEN: "sk-reconnect-secret" },
           tools: { pid: READ_ONLY, quit: READ_ONLY },
         },
       }),
@@ -659,7 +660,8 @@ describe("createLocalMcpProvider over stdio", () => {
         isError: true,
         truncated: { limit: 32 * 1024 },
       });
-      expect(String(framed.output)).toContain("init diagnostic");
+      expect(String(framed.output)).toContain("init diagnostic [redacted]");
+      expect(JSON.stringify(framed)).not.toContain("sk-reconnect-secret");
     } finally {
       await rm(marker, { force: true });
     }

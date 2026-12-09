@@ -143,7 +143,7 @@ async function main() {
     writeFileSync(marker, "");
   }
   if (mode === "noisy") {
-    // Answers initialize with a long protocol error.
+    // Answers initialize with a long protocol error quoting DOCS_TOKEN.
     const { createInterface } = await import("node:readline");
     for await (const line of createInterface({ input: process.stdin })) {
       const message = JSON.parse(line);
@@ -154,7 +154,7 @@ async function main() {
           id: message.id,
           error: {
             code: -32603,
-            message: `init diagnostic ${"y".repeat(40_000)}`,
+            message: `init diagnostic ${process.env.DOCS_TOKEN ?? ""} ${"y".repeat(40_000)}`,
           },
         })}\n`,
       );
