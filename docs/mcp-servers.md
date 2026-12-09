@@ -73,7 +73,8 @@ is a warning: the run continues with the other servers' tools. Apex closes every
 server when the run ends, and kills a stdio server that doesn't exit in time.
 
 Configured header and `env` values are replaced with `[redacted]` in tool
-results and errors, and in logs.
+descriptions and input schemas, tool results and errors, and in logs. A tool
+whose input schema names a configured value is left out, with a warning.
 
 Tool results are framed as untrusted data from an external system. A server you
 connect can still return content written to mislead the agent, so connect only

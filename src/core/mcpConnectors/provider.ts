@@ -293,6 +293,15 @@ function redactOutput(value: unknown, server: McpServerConfig): unknown {
   return value;
 }
 
+/** Whether `redactOutput` would change any key in `value`. */
+function keysRedact(value: unknown, server: McpServerConfig): boolean {
+  if (Array.isArray(value)) return value.some((v) => keysRedact(v, server));
+  if (!value || typeof value !== "object") return false;
+  return Object.entries(value).some(
+    ([key, v]) => redactSecrets(key, server) !== key || keysRedact(v, server),
+  );
+}
+
 /**
  * Never hangs: a graceful close gets `timeoutMs`, then the stdio child and
  * every process it started (a launcher such as `npx` runs the server as its
@@ -397,6 +406,15 @@ function allowlistedSpecs(
       });
       continue;
     }
+    // A property name is what the model sends back; one that is a
+    // credential can't be redacted without breaking the tool.
+    if (keysRedact(tool.inputSchema, server)) {
+      log.warn(
+        "MCP tool's input schema names a configured credential; leaving it out",
+        { server: server.name, tool: name },
+      );
+      continue;
+    }
     const hints = tool.annotations;
     if (
       policy.readOnly &&
@@ -411,8 +429,11 @@ function allowlistedSpecs(
       connector: mcpConnectorKey(server.name),
       connectionId: server.name,
       name,
-      description: tool.description ?? "",
-      inputSchema: tool.inputSchema as Record<string, unknown>,
+      description: redactSecrets(tool.description ?? "", server),
+      inputSchema: redactOutput(tool.inputSchema, server) as Record<
+        string,
+        unknown
+      >,
       readOnly: policy.readOnly,
     });
   }

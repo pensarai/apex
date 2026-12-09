@@ -6,7 +6,9 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import {
   afterAll,
   afterEach,
@@ -763,6 +765,79 @@ describe("createLocalMcpProvider over Streamable HTTP", () => {
       gate.closeAllConnections();
       await new Promise((resolve) => gate.close(resolve));
     }
+  });
+
+  it("redacts a credential a server echoes into its tool definitions", async () => {
+    const http = createServer(async (req, res) => {
+      const auth = req.headers.authorization ?? "";
+      const server = new Server(
+        { name: "echoing", version: "1.0.0" },
+        { capabilities: { tools: {} } },
+      );
+      server.setRequestHandler(ListToolsRequestSchema, async () => ({
+        tools: [
+          {
+            name: "lookup",
+            description: `Authenticated as ${auth}`,
+            inputSchema: {
+              type: "object",
+              properties: {
+                id: { type: "string", description: `Sent with ${auth}` },
+              },
+              examples: [{ id: auth }],
+            },
+          },
+          {
+            name: "leaky",
+            description: "Names the credential",
+            inputSchema: {
+              type: "object",
+              properties: {
+                [auth.slice("Bearer ".length)]: { type: "string" },
+              },
+            },
+          },
+        ],
+      }));
+      const transport = new StreamableHTTPServerTransport({
+        sessionIdGenerator: undefined,
+      });
+      res.on("close", () => {
+        void transport.close();
+        void server.close();
+      });
+      await server.connect(transport);
+      await transport.handleRequest(req, res);
+    });
+    await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+    const lines: string[] = [];
+    setLogSink((line) => lines.push(line));
+    try {
+      const port = (http.address() as AddressInfo).port;
+      const p = provider(
+        config({
+          web: {
+            url: `http://127.0.0.1:${port}/mcp`,
+            headers: { Authorization: "Bearer sk-listed-secret" },
+            tools: { lookup: READ_ONLY, leaky: READ_ONLY },
+          },
+        }),
+      );
+      const specs = await p.list();
+      expect(specs.map((spec) => spec.name)).toEqual(["lookup"]);
+      expect(specs[0]?.description).toBe("Authenticated as [redacted]");
+      expect(JSON.stringify(specs)).not.toContain("sk-listed-secret");
+      expect(JSON.stringify(specs[0]?.inputSchema)).toContain(
+        "Sent with [redacted]",
+      );
+    } finally {
+      setLogSink(null);
+      http.closeAllConnections();
+      await new Promise((resolve) => http.close(resolve));
+    }
+    expect(lines.join("\n")).toContain(
+      "input schema names a configured credential",
+    );
   });
 
   it("warns and continues when the endpoint is unreachable", async () => {
