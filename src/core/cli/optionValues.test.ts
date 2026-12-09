@@ -4,11 +4,11 @@ import { describe, expect, it } from "vitest";
 import { optionValueIndexes } from "./optionValues";
 
 describe("optionValueIndexes", () => {
-  it("marks the argument after an option that takes a value", () => {
+  it("marks the argument after an option that takes any value", () => {
     expect(optionValueIndexes(["-p", "--quiet", "--verbose"])).toEqual(
       new Set([1]),
     );
-    expect(optionValueIndexes(["pentest", "--model", "--verbose"])).toEqual(
+    expect(optionValueIndexes(["pentest", "--objective", "-O"])).toEqual(
       new Set([2]),
     );
   });
@@ -19,11 +19,15 @@ describe("optionValueIndexes", () => {
     );
   });
 
-  it("gives --log-level no value that starts with -", () => {
-    expect(optionValueIndexes(["--log-level", "--obfuscate"])).toEqual(
-      new Set(),
-    );
-    expect(optionValueIndexes(["--log-level", "warn"])).toEqual(new Set([1]));
+  it.each([
+    "--model",
+    "--model-provider",
+    "--effort",
+    "--log-level",
+    "--resume",
+  ])("gives %s, an ID or level, no value that starts with -", (option) => {
+    expect(optionValueIndexes([option, "--verbose"])).toEqual(new Set());
+    expect(optionValueIndexes([option, "x"])).toEqual(new Set([1]));
   });
 
   it("marks nothing for a trailing option or flags alone", () => {
@@ -42,7 +46,7 @@ describe("optionValueIndexes", () => {
     ].map((match) => match[1]!);
     expect(options).toEqual(expect.arrayContaining(["-p", "--objective"]));
     for (const option of new Set(options)) {
-      expect(optionValueIndexes([option, "--quiet"]), option).toEqual(
+      expect(optionValueIndexes([option, "value"]), option).toEqual(
         new Set([1]),
       );
     }
