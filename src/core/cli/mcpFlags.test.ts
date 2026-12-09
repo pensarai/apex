@@ -1,7 +1,7 @@
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { resolveCliLogLevel } from "./logLevelArgs";
 import { parseMcpFlags } from "./mcpFlags";
+import { stripObfuscateFlags } from "./obfuscateArgs";
 
 describe("parseMcpFlags", () => {
   it("reads --mcp-config and --no-mcp", () => {
@@ -48,20 +48,13 @@ describe("parseMcpFlags and option values", () => {
     });
   });
 
-  it("skips the value of every option the CLI reads one for", () => {
-    const source = readFileSync(
-      fileURLToPath(new URL("../../cli.ts", import.meta.url)),
-      "utf8",
-    );
-    const options = [
-      ...source.matchAll(/\bget(?:Arg|ArgRequired|AllArgs)\("([^"]+)"/g),
-    ].map((match) => match[1]!);
-    expect(options).toEqual(expect.arrayContaining(["-p", "--objective"]));
-    for (const option of new Set(options)) {
-      expect(
-        parseMcpFlags([option, "--mcp-config=other.json"]),
-        option,
-      ).toEqual({ disabled: false });
+  it("keeps --no-mcp after a prompt that looks like a global flag", () => {
+    for (const prompt of ["--quiet", "--verbose", "--obfuscate"]) {
+      const argv = ["-p", prompt, "--no-mcp"];
+      stripObfuscateFlags(argv);
+      resolveCliLogLevel(argv);
+      expect(argv, prompt).toEqual(["-p", prompt, "--no-mcp"]);
+      expect(parseMcpFlags(argv), prompt).toEqual({ disabled: true });
     }
   });
 });

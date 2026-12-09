@@ -1,40 +1,18 @@
+import { optionValueIndexes } from "./optionValues";
+
 export interface McpFlags {
   disabled: boolean;
   configPath?: string;
 }
 
-// The CLI's options that take the next argument as their value. That argument
-// (a prompt, say) is data, never an MCP flag.
-const OPTIONS_WITH_VALUES = new Set([
-  "-p",
-  "--prompt",
-  "-s",
-  "--system",
-  "--target",
-  "--cwd",
-  "--mode",
-  "--threat-model",
-  "--objective",
-  "--header",
-  "--headers-from",
-  "--model",
-  "--model-provider",
-  "--effort",
-  "--log-level",
-  "--output",
-  "-o",
-  "--native-rollout-evidence",
-  "--resume",
-]);
-
 export function parseMcpFlags(args: readonly string[]): McpFlags {
   let disabled = false;
   const paths: string[] = [];
+  const optionValues = optionValueIndexes(args);
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
-    if (OPTIONS_WITH_VALUES.has(arg)) {
-      i++;
-    } else if (arg === "--no-mcp") {
+    if (optionValues.has(i)) continue;
+    if (arg === "--no-mcp") {
       disabled = true;
     } else if (arg === "--mcp-config") {
       const value = args[i + 1];
