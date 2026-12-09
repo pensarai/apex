@@ -278,7 +278,7 @@ async function closeConnection(
   // Listed first: a launcher that exits during the close orphans its children.
   const deadline = Date.now() + timeoutMs;
   const tree = await descendantsForClose(conn.child, timeoutMs);
-  await settleBy(endSession(conn), deadline);
+  await endSession(conn, deadline);
   // Always runs: closing aborts a session request the server never answered.
   await settleBy(conn.client.close(), deadline);
   await killProcessesAfterClose(conn.child, tree, timeoutMs);
@@ -298,7 +298,7 @@ async function settleBy(promise: Promise<unknown>, deadline: number) {
 }
 
 /** Tells a stateful HTTP server the session is over; `close` alone doesn't. */
-async function endSession(conn: Connection): Promise<void> {
+async function endSession(conn: Connection, deadline: number): Promise<void> {
   const { transport, server } = conn;
   if (!(transport instanceof StreamableHTTPClientTransport)) return;
   if (!transport.sessionId) return;
@@ -308,15 +308,22 @@ async function endSession(conn: Connection): Promise<void> {
   if (sdk._abortController?.signal.aborted) {
     sdk._abortController = new AbortController();
   }
-  await transport.terminateSession().catch((error: unknown) => {
-    log.warn("MCP server's HTTP session could not be ended", {
-      server: server.name,
-      error: redactSecrets(
-        error instanceof Error ? error.message : String(error),
-        server,
-      ),
-    });
-  });
+  const requests = sdk._abortController;
+  await settleBy(
+    transport.terminateSession().catch((error: unknown) => {
+      log.warn("MCP server's HTTP session could not be ended", {
+        server: server.name,
+        error: redactSecrets(
+          error instanceof Error ? error.message : String(error),
+          server,
+        ),
+      });
+    }),
+    deadline,
+  );
+  // After a failed initialize the SDK has detached the transport, so
+  // `client.close()` never reaches it: stop a stalled DELETE here.
+  requests?.abort();
 }
 
 function killChild(conn: Connection, timeoutMs: number) {

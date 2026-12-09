@@ -709,11 +709,18 @@ describe("createLocalMcpProvider close", () => {
 });
 
 /** A stateful server that issues a session, then rejects the initialized notification. */
-async function sessionThenRejectServer(deleteStatus: number) {
+async function sessionThenRejectServer(deleteStatus: number | "stall") {
   const deleted: (string | undefined)[] = [];
+  let deleteAborted = false;
   const http = createServer(async (req, res) => {
     if (req.method === "DELETE") {
       deleted.push(req.headers["mcp-session-id"] as string | undefined);
+      if (deleteStatus === "stall") {
+        res.on("close", () => {
+          deleteAborted = true;
+        });
+        return;
+      }
       res.writeHead(deleteStatus).end();
       return;
     }
@@ -745,6 +752,7 @@ async function sessionThenRejectServer(deleteStatus: number) {
   return {
     url: `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`,
     deleted,
+    deleteAborted: () => deleteAborted,
     stop: async () => {
       http.closeAllConnections();
       await new Promise((resolve) => http.close(resolve));
@@ -761,6 +769,20 @@ describe("createLocalMcpProvider when initialization fails", () => {
       );
       expect(await p.list()).toEqual([]);
       expect(server.deleted).toEqual(["session-1"]);
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it("aborts a stalled session DELETE at the close deadline", async () => {
+    const server = await sessionThenRejectServer("stall");
+    try {
+      const p = provider(
+        config({ web: { url: server.url, tools: { echo: READ_ONLY } } }),
+      );
+      expect(await p.list()).toEqual([]);
+      expect(server.deleted).toEqual(["session-1"]);
+      await vi.waitFor(() => expect(server.deleteAborted()).toBe(true));
     } finally {
       await server.stop();
     }
