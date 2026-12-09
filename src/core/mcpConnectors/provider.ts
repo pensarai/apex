@@ -179,6 +179,10 @@ export function createLocalMcpProvider(
     if (!pending) {
       pending = (async () => {
         await release(dead);
+        // close() may have listed the open connections while this waited.
+        if (closed) {
+          throw new Error(`MCP server ${server.name} is no longer connected`);
+        }
         const fresh = openConnection(server);
         opened.add(fresh);
         try {

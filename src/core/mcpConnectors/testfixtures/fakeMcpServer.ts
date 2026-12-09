@@ -132,7 +132,14 @@ export function createFakeMcpServer({ paged = false } = {}): Server {
 }
 
 async function main() {
-  const mode = process.argv[2] ?? "ok";
+  let mode = process.argv[2] ?? "ok";
+  if (mode === "once") {
+    // Serves on its first start; every later start hangs.
+    const { existsSync, writeFileSync } = await import("node:fs");
+    const marker = process.argv[3]!;
+    mode = existsSync(marker) ? "hang" : "ok";
+    writeFileSync(marker, "");
+  }
   if (mode === "crash") {
     process.stderr.write("fake server failed to start\n");
     process.exit(1);

@@ -591,6 +591,38 @@ describe("createLocalMcpProvider over stdio", () => {
     expect(second.output).toBe(first.output);
   });
 
+  it("launches no replacement once close has started", async () => {
+    const marker = join(tmpdir(), `mcp-once-${randomUUID()}`);
+    const p = provider(
+      config({
+        docs: {
+          command: process.execPath,
+          args: [FAKE_SERVER, "once", marker],
+          tools: { pid: READ_ONLY, quit: READ_ONLY },
+        },
+      }),
+    );
+    await p.list();
+    const call = (tool: string) =>
+      p.invoke({ connectionId: "docs", tool, input: {}, toolCallId: "c1" });
+    const before = Number((await call("pid")).output);
+    await call("quit");
+    await vi.waitFor(() => expect(isRunning(before)).toBe(false), {
+      timeout: 10_000,
+    });
+    const reconnecting = call("pid").catch((error: unknown) => error);
+    await p.close();
+    await vi.waitFor(
+      () =>
+        expect(() =>
+          execFileSync("pgrep", ["-f", `${FAKE_SERVER} once ${marker}`]),
+        ).toThrow(),
+      { timeout: 2_000 },
+    );
+    expect(await reconnecting).toBeInstanceOf(Error);
+    await rm(marker, { force: true });
+  });
+
   it("closes a server still connecting, and refuses calls after close", async () => {
     const p = provider(
       config({ hung: stdioServer("hang", { echo: READ_ONLY }) }),
