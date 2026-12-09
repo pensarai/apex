@@ -28,6 +28,9 @@ const config = parseMcpConfig(
 const servers = createSessionMcpServers(config, { disabled: false });
 afterEach(() => servers.closeAll());
 
+const fingerprintOf = (record: typeof servers.newSessionRecord) =>
+  record && "fingerprint" in record ? record.fingerprint : "";
+
 const pid = async (provider: ReturnType<typeof servers.openForNewSession>) =>
   (
     await provider!.invoke({
@@ -41,9 +44,9 @@ const pid = async (provider: ReturnType<typeof servers.openForNewSession>) =>
 describe("createSessionMcpServers", () => {
   it("never shares a live MCP connection between two Apex sessions", async () => {
     const sessionA = servers.openForNewSession();
-    const sessionB = servers.openForRestoredSession({
-      configPath: CONFIG_PATH,
-    }).provider;
+    const sessionB = servers.openForRestoredSession(
+      servers.newSessionRecord,
+    ).provider;
     await Promise.all([sessionA!.list(), sessionB!.list()]);
     expect(await pid(sessionA)).not.toBe(await pid(sessionB));
 
@@ -57,6 +60,7 @@ describe("createSessionMcpServers", () => {
   it("gives a session restored from a headless start only the read-only tools", async () => {
     const { provider } = servers.openForRestoredSession({
       configPath: CONFIG_PATH,
+      fingerprint: fingerprintOf(servers.newSessionRecord),
       readOnlyOnly: true,
     });
     expect((await provider!.list()).map((spec) => spec.name)).toEqual(["pid"]);
@@ -71,7 +75,10 @@ describe("createSessionMcpServers", () => {
   });
 
   it("records the MCP choice on new sessions only when MCP is in use", () => {
-    expect(servers.newSessionRecord).toEqual({ configPath: CONFIG_PATH });
+    expect(servers.newSessionRecord).toEqual({
+      configPath: CONFIG_PATH,
+      fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
+    });
     const none = createSessionMcpServers(undefined, { disabled: false });
     expect(none.newSessionRecord).toBeUndefined();
     expect(none.openForNewSession()).toBeUndefined();

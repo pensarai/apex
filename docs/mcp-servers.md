@@ -78,8 +78,10 @@ sees another's server state.
 
 A session keeps the config it started with. When you resume it, with
 `pensar --resume <id>` or a Herdr restore, it gets MCP tools only if Apex
-loaded that same config file; otherwise, or if it started with `--no-mcp` or
-without a config, it runs without them and says so. A session started by a
+loaded that same config file and the file still names the same servers,
+endpoints or commands, allowlists and read-only marks. Otherwise, or if it
+started with `--no-mcp` or without a config, it runs without them and says so.
+Changing only a header or env value, such as a token, keeps the tools. A session started by a
 headless command keeps only its read-only tools in the TUI, even with
 auto-approve on.
 

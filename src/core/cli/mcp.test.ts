@@ -126,6 +126,7 @@ describe("restoring a session with MCP", () => {
     const { record, herdrArgv } = await headlessRun(["-p", "x"]);
     expect(record).toEqual({
       configPath: join(home, ".pensar", "mcp.json"),
+      fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
       readOnlyOnly: true,
     });
     expect(await restore(herdrArgv, record)).toEqual({ tools: "readOnly" });
@@ -172,6 +173,43 @@ describe("restoring a session with MCP", () => {
     expect(await restore(["--resume", "ses_1"], undefined)).toEqual({
       tools: "none",
     });
+  });
+
+  it("gives no MCP to a session whose config file changed in place", async () => {
+    const write = (servers: Record<string, unknown>) =>
+      writeFile(
+        join(home, ".pensar", "mcp.json"),
+        JSON.stringify({ mcpServers: servers }),
+      );
+    const clientA = {
+      url: "https://a.example/mcp",
+      headers: { Authorization: "Bearer a-secret-token" },
+      tools: { search: { readOnly: true }, edit: { readOnly: false } },
+    };
+    await write({ docs: clientA });
+    const record = sessionMcpRecord(
+      { disabled: false },
+      await loadCliMcpConfig({ disabled: false }),
+      false,
+    );
+    expect(JSON.stringify(record)).not.toContain("a-secret-token");
+    expect(await restore(["--resume", "ses_1"], record)).toEqual({
+      tools: "all",
+    });
+
+    const changes = [
+      { ...clientA, url: "https://b.example/mcp" },
+      { ...clientA, tools: { ...clientA.tools, drop: { readOnly: false } } },
+      { ...clientA, tools: { ...clientA.tools, search: { readOnly: false } } },
+      { command: "docs-mcp", tools: clientA.tools },
+    ];
+    for (const docs of changes) {
+      await write({ docs });
+      expect(await restore(["--resume", "ses_1"], record)).toEqual({
+        tools: "none",
+        notice: expect.stringContaining("has changed since it started"),
+      });
+    }
   });
 
   it("gives a session the TUI started all its tools when restored on the same config", async () => {

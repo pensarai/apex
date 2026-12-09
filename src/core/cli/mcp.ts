@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   createLocalMcpProvider,
   type LocalMcpProvider,
@@ -51,9 +52,29 @@ export function sessionMcpRecord(
 ): SessionMcp | undefined {
   if (flags.disabled) return { disabled: true };
   if (!config) return undefined;
-  return readOnlyOnly
-    ? { configPath: config.path, readOnlyOnly: true }
-    : { configPath: config.path };
+  const record = {
+    configPath: config.path,
+    fingerprint: mcpConfigFingerprint(config),
+  };
+  return readOnlyOnly ? { ...record, readOnlyOnly: true } : record;
+}
+
+/**
+ * Identifies what a config resolved to: its servers, their endpoints or
+ * commands, allowlists and read-only marks. Header and env values are left
+ * out, so the session record holds no credential.
+ */
+function mcpConfigFingerprint(config: McpConfig): string {
+  const servers = config.servers.map((server) => ({
+    name: server.name,
+    ...(server.transport === "http"
+      ? { url: server.url }
+      : { command: server.command, args: server.args, cwd: server.cwd }),
+    tools: Object.keys(server.tools)
+      .sort()
+      .map((tool) => [tool, server.tools[tool]!.readOnly]),
+  }));
+  return createHash("sha256").update(JSON.stringify(servers)).digest("hex");
 }
 
 export type SessionMcpAccess =
@@ -82,6 +103,12 @@ export function restoredSessionMcpAccess(
     return {
       tools: "none",
       notice: `MCP servers are off for this session: it started with ${record.configPath}. Resume it with --mcp-config ${record.configPath} to use them.`,
+    };
+  }
+  if (record.fingerprint !== mcpConfigFingerprint(loaded)) {
+    return {
+      tools: "none",
+      notice: `MCP servers are off for this session: ${record.configPath} has changed since it started.`,
     };
   }
   return { tools: record.readOnlyOnly ? "readOnly" : "all" };

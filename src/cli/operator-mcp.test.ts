@@ -237,6 +237,7 @@ describe("pensar -p with MCP servers", () => {
     );
     expect(saved.config.mcp).toEqual({
       configPath: config,
+      fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
       readOnlyOnly: true,
     });
     child.kill("SIGINT");
