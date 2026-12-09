@@ -73,6 +73,13 @@ tools. With approvals on, each call waits for you to approve it; switching to
 auto-approve covers them too. Plan mode gets only read-only tools. In the TUI,
 server warnings go to `~/.pensar/error.log`.
 
+The TUI shows a connector call the same way in its tool row, status line and
+approval prompt. An argument whose name looks like a credential (it contains
+token, secret, password, auth, cookie or session, or spells API key) shows as
+`[redacted]`. A configured header or env value shows as `[redacted:NAME]`, with
+the name it is configured under. A long value shows its start and end, its
+length and a short hash, so two different values never look the same.
+
 Each TUI session opens its own connections to the servers, so one session never
 sees another's server state.
 
