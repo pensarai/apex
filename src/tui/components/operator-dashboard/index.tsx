@@ -1265,7 +1265,10 @@ export default function OperatorDashboard({
         // Detach run-event listeners on all paths (abort, error, success) —
         // post-run stragglers must not mutate display state.
         unbindRunEvents();
-        if (gen === generationRef.current) displayEvents.finish();
+        if (gen === generationRef.current) {
+          displayEvents.finish();
+          connectorCalls.dropUnfinished();
+        }
         // Detach trace listeners and flush the uploader on all paths
         // (abort, error, success).
         await runTrace.cleanupRun();
@@ -1778,6 +1781,7 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
     // Kill the agent
     generationRef.current++;
     displayEvents.finish();
+    connectorCalls.dropUnfinished();
     const recoveryMessages = displayMessagesRef.current;
     agentClientRef.current.abort();
     agentClientRef.current = null;
@@ -1838,6 +1842,7 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
     setIsExecuting,
     subagentStore.setState,
     displayEvents,
+    connectorCalls,
     setMessages,
   ]);
 
@@ -1981,6 +1986,7 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
           setSelectedQueueIndex(-1);
 
           displayEvents.finish();
+          connectorCalls.dropUnfinished();
           setMessages((prev) =>
             prev.map((m) =>
               isToolMessage(m) && m.status === "pending"

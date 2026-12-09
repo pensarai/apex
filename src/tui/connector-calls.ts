@@ -26,6 +26,8 @@ export interface ConnectorCalls {
   get(toolCallId: string | undefined): ConnectorCallSnapshot | undefined;
   /** Loads the session's saved snapshots, and saves new ones there from now on. */
   attach(rootPath: string): void;
+  /** Forgets calls that never completed, when their run ends. */
+  dropUnfinished(): void;
 }
 
 interface Streaming {
@@ -92,6 +94,9 @@ export function createConnectorCalls(redact: Redact): ConnectorCalls {
         if (!done.has(id)) done.set(id, snapshot);
       }
       save();
+    },
+    dropUnfinished() {
+      streaming.clear();
     },
   };
 }

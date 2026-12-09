@@ -43,6 +43,18 @@ describe("createConnectorCalls", () => {
     });
   });
 
+  it("forgets a call that never completed when its run ends", () => {
+    const calls = createConnectorCalls(configured);
+    calls.complete("call-done", tool, { path: "/a.csv" });
+    calls.start("call-cut", tool);
+    calls.delta("call-cut", '{"path":"/b.csv","content":"partial');
+    expect(calls.get("call-cut")).toBeDefined();
+    calls.dropUnfinished();
+    expect(calls.get("call-cut")).toBeUndefined();
+    expect(connectorCallTitle(tool, calls.get("call-cut"))).toBe(tool);
+    expect(calls.get("call-done")).toBeDefined();
+  });
+
   it("restores a saved snapshot as made, whatever the config is now", () => {
     const dir = sessionDir();
     const before = createConnectorCalls(configured);
