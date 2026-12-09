@@ -65,10 +65,13 @@ describe("IMAGES", () => {
 describe("copiedSources", () => {
   it("finds the lockfile the offsec images copy in", () => {
     expect(
-      copiedSources("scripts/offsec-camoufox.Dockerfile", "scripts"),
+      copiedSources(
+        "src/core/agents/offSecAgent/tools/offsec-sandbox/offsec-camoufox.Dockerfile",
+        "src/core/agents/offSecAgent/tools/offsec-sandbox",
+      ),
     ).toEqual([
-      "scripts/offsec-sandbox/package.json",
-      "scripts/offsec-sandbox/package-lock.json",
+      "src/core/agents/offSecAgent/tools/offsec-sandbox/package.json",
+      "src/core/agents/offSecAgent/tools/offsec-sandbox/package-lock.json",
     ]);
   });
 });
@@ -78,10 +81,11 @@ describe("selectImages", () => {
 
   it("selects the images whose inputs changed", () => {
     expect(names(["container/Dockerfile"])).toEqual(["kali"]);
-    expect(names(["scripts/offsec-sandbox/package-lock.json"])).toEqual([
-      "offsec-camoufox",
-      "offsec-mcp-camoufox",
-    ]);
+    expect(
+      names([
+        "src/core/agents/offSecAgent/tools/offsec-sandbox/package-lock.json",
+      ]),
+    ).toEqual(["offsec-camoufox", "offsec-mcp-camoufox"]);
   });
 
   it("selects nothing for unrelated changes", () => {

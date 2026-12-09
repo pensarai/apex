@@ -6,7 +6,12 @@
 // docs/agents/dependencies.md, "Upgrades — Renovate".
 {
   $schema: 'https://docs.renovatebot.com/renovate-schema.json',
-  extends: ['github>pensarai/renovate-config:default.json5'],
+  // public.json5 keeps copied advisory text out of security PR bodies, because
+  // apex is public.
+  extends: [
+    'github>pensarai/renovate-config:default.json5',
+    'github>pensarai/renovate-config:public.json5',
+  ],
 
   customManagers: [
     {

@@ -317,7 +317,7 @@ describe("installSandboxPlaywright Node runtime", () => {
     const committed = (file: string) =>
       JSON.parse(
         readFileSync(
-          join(process.cwd(), "scripts", "offsec-sandbox", file),
+          join(import.meta.dirname, "offsec-sandbox", file),
           "utf-8",
         ),
       );

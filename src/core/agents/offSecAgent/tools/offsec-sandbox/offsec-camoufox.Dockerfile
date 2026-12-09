@@ -8,7 +8,7 @@
 # `installSandboxPlaywright` finds it all present and never apt/npm/fetches at
 # runtime. Daytona builds this into a cached snapshot; sandboxes boot in seconds.
 #
-# Built via the Daytona SDK's Image.fromDockerfile() in smoke-daytona-camoufox.ts.
+# Built via the Daytona SDK's Image.fromDockerfile() in scripts/smoke-daytona-camoufox.ts.
 
 FROM node:22.23.5-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
 
@@ -29,14 +29,14 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
 
 # apex's sandboxPlaywright.ts resolves camoufox-js/playwright-core from
 # SANDBOX_PW_DIR (/opt/sandbox-playwright). Bake them here from the lockfile in
-# scripts/offsec-sandbox, which the osv gate scans:
+# this directory, which the osv gate scans:
 #   - camoufox-js 0.13.0 matches apex's pinned version
 #   - playwright-core 1.53.1 is the version camoufox-js is built against
 #     (its own devDep). The default tree resolves 1.58.0-alpha via
 #     @playwright/mcp, whose newer Juggler protocol the Camoufox build rejects
 #     ("Browser.setDefaultViewport ... isMobile not described in this scheme").
 WORKDIR /opt/sandbox-playwright
-COPY offsec-sandbox/package.json offsec-sandbox/package-lock.json ./
+COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 
 # Analog of prod's `playwright install --with-deps chrome`: install the Firefox

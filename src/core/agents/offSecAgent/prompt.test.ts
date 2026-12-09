@@ -71,6 +71,19 @@ describe("buildBaseSystemPrompt workspace management", () => {
   });
 });
 
+describe("target resource cleanup", () => {
+  it("tells the operator agent to tear down what it creates and report leftovers", () => {
+    for (const findingPolicy of ["native", "external"] as const) {
+      const prompt = buildBaseSystemPrompt({ findingPolicy });
+      expect(prompt).toContain("Clean up what you create on a target.");
+      expect(prompt).toContain("tear it down with the same credentials");
+      expect(prompt).toContain(
+        "tell the user what was left, where, and how to remove it",
+      );
+    }
+  });
+});
+
 describe("finding PoC guidance", () => {
   it("routes PoCs that send URLs as data to HTTP PoCs", () => {
     const prompt = buildBaseSystemPrompt();

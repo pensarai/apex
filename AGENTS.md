@@ -31,6 +31,7 @@ The rules that keep getting re-decided, and where the detail lives. Each is enfo
 | **Every release ships `checksums.txt` and attestations**; npm publishes only from the release workflows, with provenance                      | [Releases](docs/agents/releases.md#releases--verifiable-assets-and-npm-provenance)              |
 | **Module barrels, not folder barrels**; cross-module imports go through the barrel, and Biome's `noRestrictedImports` enforces the list       | [Barrel files](#barrel-files)                                                                   |
 | **A dependent PR stack is linked natively** with `gh stack link <bottom> … <top>`                                                             | [PR stacks](.agent-instructions/skills/pr/stacks.md#link-the-native-stack)                      |
+| **`src/` imports only `src/`, packages and `package.json`**, so a consumer can ship `src/` alone; `check:src-imports` enforces it             | [`check-src-imports.ts`](scripts/check-src-imports.ts)                                          |
 
 ## Topic files
 
