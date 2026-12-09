@@ -343,6 +343,26 @@ describe("createLocalMcpProvider over stdio", () => {
     });
   });
 
+  it("never numbers a repeated key into a configured value", async () => {
+    const p = provider(
+      config({
+        docs: stdioServer(
+          "ok",
+          { structured: READ_ONLY },
+          { A: "alpha-key", B: "bravo-key", C: "[redacted]#2" },
+        ),
+      }),
+    );
+    await p.list();
+    const result = await p.invoke({
+      connectionId: "docs",
+      tool: "structured",
+      input: { mirror: { "alpha-key": 1, "bravo-key": 2 } },
+      toolCallId: "c1",
+    });
+    expect(result.output).toEqual({ "[redacted]": 1, "[redacted]#3": 2 });
+  });
+
   it("refuses a tool outside the allowlist", async () => {
     const p = provider(
       config({ docs: stdioServer("ok", { echo: READ_ONLY }) }),

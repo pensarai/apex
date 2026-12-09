@@ -286,7 +286,13 @@ function redactOutput(value: unknown, server: McpServerConfig): unknown {
     const out = new Map<string, unknown>();
     for (const [key, v] of entries) {
       let name = key;
-      for (let n = 2; out.has(name) || (name !== key && taken.has(name)); n++) {
+      for (
+        let n = 2;
+        out.has(name) ||
+        (name !== key &&
+          (taken.has(name) || redactSecrets(name, server) !== name));
+        n++
+      ) {
         name = `${key}#${n}`;
       }
       out.set(name, v);
