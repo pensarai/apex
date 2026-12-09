@@ -613,6 +613,62 @@ describe("createLocalMcpProvider over Streamable HTTP", () => {
     expect(warning).not.toContain("sk-http-secret");
   });
 
+  it("redacts configured header values from a tool error and result", async () => {
+    const gate = createServer(async (req, res) => {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      const message = body ? JSON.parse(body) : undefined;
+      if (
+        message?.method === "tools/call" &&
+        message.params.arguments.text === "deny"
+      ) {
+        res.writeHead(403).end(`forbidden for ${req.headers.authorization}`);
+        return;
+      }
+      const transport = new StreamableHTTPServerTransport({
+        sessionIdGenerator: undefined,
+      });
+      const server = createFakeMcpServer();
+      res.on("close", () => {
+        void transport.close();
+        void server.close();
+      });
+      await server.connect(transport);
+      await transport.handleRequest(req, res, message);
+    });
+    await new Promise<void>((resolve) => gate.listen(0, "127.0.0.1", resolve));
+    try {
+      const port = (gate.address() as AddressInfo).port;
+      const p = provider(
+        config({
+          web: {
+            url: `http://127.0.0.1:${port}/mcp`,
+            headers: { Authorization: "Bearer sk-call-secret" },
+            tools: { echo: READ_ONLY },
+          },
+        }),
+      );
+      expect(await p.list()).toHaveLength(1);
+      const call = (text: string) =>
+        p.invoke({
+          connectionId: "web",
+          tool: "echo",
+          input: { text },
+          toolCallId: "c1",
+        });
+      const denied = await call("deny");
+      expect(denied.isError).toBe(true);
+      expect(String(denied.output)).toContain("forbidden for [redacted]");
+      expect(JSON.stringify(denied)).not.toContain("sk-call-secret");
+      expect(await call("echoed sk-call-secret")).toEqual({
+        output: "echoed [redacted]",
+      });
+    } finally {
+      gate.closeAllConnections();
+      await new Promise((resolve) => gate.close(resolve));
+    }
+  });
+
   it("warns and continues when the endpoint is unreachable", async () => {
     const p = provider(
       config({

@@ -71,6 +71,9 @@ to start, doesn't connect within 30 seconds or doesn't offer an allowlisted tool
 is a warning: the run continues with the other servers' tools. Apex closes every
 server when the run ends, and kills a stdio server that doesn't exit in time.
 
+Configured header and `env` values are replaced with `[redacted]` in tool
+results and errors, and in logs.
+
 Tool results are framed as untrusted data from an external system. A server you
 connect can still return content written to mislead the agent, so connect only
 servers you trust and keep write tools behind approval.

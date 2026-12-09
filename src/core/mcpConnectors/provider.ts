@@ -149,11 +149,18 @@ export function createLocalMcpProvider(
       if (call.abortSignal?.aborted) throw error;
       // Returned, not thrown, so the remote's text is framed and capped like any result.
       return {
-        output: error instanceof Error ? error.message : String(error),
+        output: redactSecrets(
+          error instanceof Error ? error.message : String(error),
+          conn.server,
+        ),
         isError: true,
       };
     }
-    return toConnectorResult(result);
+    const converted = toConnectorResult(result);
+    return {
+      ...converted,
+      output: redactOutput(converted.output, conn.server),
+    };
   };
 
   // Exit handlers can't await, so a process exiting before `close` still
@@ -263,6 +270,21 @@ function redactSecrets(text: string, server: McpServerConfig): string {
     .filter((value) => value.length >= 4)
     .sort((a, b) => b.length - a.length)
     .reduce((out, value) => out.replaceAll(value, "[redacted]"), text);
+}
+
+/** `redactSecrets` applied to every string in a tool result, keys included. */
+function redactOutput(value: unknown, server: McpServerConfig): unknown {
+  if (typeof value === "string") return redactSecrets(value, server);
+  if (Array.isArray(value)) return value.map((v) => redactOutput(v, server));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, v]) => [
+        redactSecrets(key, server),
+        redactOutput(v, server),
+      ]),
+    );
+  }
+  return value;
 }
 
 /**
