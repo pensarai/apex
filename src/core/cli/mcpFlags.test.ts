@@ -70,5 +70,8 @@ describe("withoutMcpFlags", () => {
         "--no-mcp",
       ]),
     ).toEqual(["--resume", "ses_1"]);
+    expect(
+      withoutMcpFlags(["--mcp-config=a.json", "--resume", "ses_1"]),
+    ).toEqual(["--resume", "ses_1"]);
   });
 });
