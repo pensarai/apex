@@ -144,6 +144,22 @@ describe("parseMcpConfig", () => {
     ).toThrow(/remove the "MCP-Session-Id" header; the MCP session sets it/);
   });
 
+  it.each([
+    "Mcp-Protocol-Version",
+    "mcp-protocol-version",
+    "MCP-PROTOCOL-VERSION",
+  ])("refuses a %s header, which the SDK negotiates", (header) => {
+    expect(() =>
+      config({
+        web: {
+          url: "https://mcp.example.com/mcp",
+          headers: { [header]: "2025-03-26" },
+          tools: { t: READ_ONLY },
+        },
+      }),
+    ).toThrow(`remove the "${header}" header; the MCP session sets it`);
+  });
+
   it("runs stdio servers from the config's directory, never the working directory", () => {
     const cfg = config({
       a: { command: "x", tools: { t: READ_ONLY } },

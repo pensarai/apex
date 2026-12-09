@@ -41,7 +41,8 @@ directory or from a target's source tree.
   variables in `env` plus `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM` and `USER`,
   never the rest of your environment.
 - **`url`** reaches a Streamable HTTP server; `headers` is optional. A header
-  may not set `Mcp-Session-Id`, which the server assigns.
+  may not set `Mcp-Session-Id` or `Mcp-Protocol-Version`, which the MCP session
+  negotiates.
 - **`tools`** is required and lists every tool an agent may use. Each one needs
   `readOnly`. A server's own read-only hint is never trusted; Apex warns when it
   contradicts yours.

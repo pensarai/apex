@@ -11,6 +11,9 @@ export function defaultMcpConfigPath(): string {
 
 const SERVER_NAME = /^[A-Za-z0-9-]+$/;
 
+// The SDK negotiates these; a configured one would be sent alongside its own.
+const SESSION_HEADERS = new Set(["mcp-session-id", "mcp-protocol-version"]);
+
 const toolsSchema = z
   .record(
     z.string().min(1),
@@ -135,8 +138,8 @@ export function parseMcpConfig(raw: unknown, path: string): McpConfig {
           tools: server.tools,
         };
       }
-      const sessionHeader = Object.keys(server.headers ?? {}).find(
-        (header) => header.toLowerCase() === "mcp-session-id",
+      const sessionHeader = Object.keys(server.headers ?? {}).find((header) =>
+        SESSION_HEADERS.has(header.toLowerCase()),
       );
       if (sessionHeader) {
         throw invalid(
