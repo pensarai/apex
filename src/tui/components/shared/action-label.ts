@@ -43,7 +43,9 @@ const CREDENTIAL_NAMES = new Set([
   "xapikey",
   "privatekey",
   "authorization",
+  "proxyauthorization",
   "cookie",
+  "setcookie",
 ]);
 
 function isCredentialName(name: string): boolean {

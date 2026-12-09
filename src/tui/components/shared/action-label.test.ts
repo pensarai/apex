@@ -210,6 +210,8 @@ describe("getApprovalSummary", () => {
       "accessToken",
       "refresh_token",
       "clientSecret",
+      "Proxy-Authorization",
+      "Set-Cookie",
     ];
     const summary = getApprovalSummary(
       makeApproval({
