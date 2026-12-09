@@ -32,6 +32,12 @@ export interface Image {
   distro?: string;
 }
 
+const OFFSEC_SANDBOX = "src/core/agents/offSecAgent/tools/offsec-sandbox";
+const OFFSEC_SANDBOX_LOCK = [
+  `${OFFSEC_SANDBOX}/package.json`,
+  `${OFFSEC_SANDBOX}/package-lock.json`,
+];
+
 export const IMAGES: Image[] = [
   {
     name: "kali",
@@ -50,17 +56,20 @@ export const IMAGES: Image[] = [
   },
   {
     name: "offsec-camoufox",
-    dockerfile: "scripts/offsec-camoufox.Dockerfile",
-    context: "scripts",
-    inputs: ["scripts/offsec-camoufox.Dockerfile", "scripts/offsec-sandbox/"],
+    dockerfile: `${OFFSEC_SANDBOX}/offsec-camoufox.Dockerfile`,
+    context: OFFSEC_SANDBOX,
+    inputs: [
+      `${OFFSEC_SANDBOX}/offsec-camoufox.Dockerfile`,
+      ...OFFSEC_SANDBOX_LOCK,
+    ],
   },
   {
     name: "offsec-mcp-camoufox",
-    dockerfile: "scripts/offsec-mcp-camoufox.Dockerfile",
-    context: "scripts",
+    dockerfile: `${OFFSEC_SANDBOX}/offsec-mcp-camoufox.Dockerfile`,
+    context: OFFSEC_SANDBOX,
     inputs: [
-      "scripts/offsec-mcp-camoufox.Dockerfile",
-      "scripts/offsec-sandbox/",
+      `${OFFSEC_SANDBOX}/offsec-mcp-camoufox.Dockerfile`,
+      ...OFFSEC_SANDBOX_LOCK,
     ],
   },
 ];

@@ -1331,14 +1331,15 @@ describe("GATED_LOCKFILES", () => {
   it("gates bun.lock and the sandbox image lockfile, and each exists", () => {
     expect(GATED_LOCKFILES).toEqual([
       "bun.lock",
-      "scripts/offsec-sandbox/package-lock.json",
+      "src/core/agents/offSecAgent/tools/offsec-sandbox/package-lock.json",
     ]);
     for (const path of GATED_LOCKFILES)
       expect(existsSync(join(import.meta.dirname, "..", path))).toBe(true);
   });
 
   it("reads every entry of the sandbox image lockfile as a registry package", () => {
-    const path = "scripts/offsec-sandbox/package-lock.json";
+    const path =
+      "src/core/agents/offSecAgent/tools/offsec-sandbox/package-lock.json";
     const locked = lockedPackages(
       path,
       readFileSync(join(import.meta.dirname, "..", path), "utf8"),
@@ -1346,7 +1347,11 @@ describe("GATED_LOCKFILES", () => {
     expect(locked.registry.size).toBeGreaterThan(0);
     const manifest = JSON.parse(
       readFileSync(
-        join(import.meta.dirname, "offsec-sandbox", "package.json"),
+        join(
+          import.meta.dirname,
+          "..",
+          path.replace(/package-lock\.json$/, "package.json"),
+        ),
         "utf8",
       ),
     ) as { dependencies: Record<string, string> };
