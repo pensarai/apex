@@ -41,6 +41,7 @@ import { verifyLocalResearchFetchToken } from "../../http/researchFetchToken";
 import { resolveEffectiveHeaders, targetFetch } from "../../http/targetHeaders";
 import type { HeaderRecord } from "../../http/types";
 import { collectCommand } from "./collectCommand";
+import { createLocalDesktop } from "./desktop";
 import {
   CAPS,
   normalizeExecuteCommandTimeout,
@@ -399,6 +400,7 @@ export function LocalBackends(
     },
   };
 
+  const desktop = ctx.sandbox ? undefined : createLocalDesktop(ctx.display);
   return {
     fs,
     command,
@@ -406,6 +408,14 @@ export function LocalBackends(
     http,
     browser,
     inbox,
+    ...(desktop && {
+      desktop: {
+        async perform(action, signal) {
+          await checkPolicy("desktop", action.action, action);
+          return desktop.perform(action, signal);
+        },
+      },
+    }),
     ...(ctx.callbacks ? { callbacks: ctx.callbacks } : {}),
     ...(ctx.sandbox ? { sandboxed: true } : {}),
   };

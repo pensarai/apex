@@ -2,6 +2,7 @@
 
 export type { DaytonaExecutionSandboxOptions } from "../daytonaSandbox";
 export { createDaytonaExecutionSandbox } from "../daytonaSandbox";
+export type { DesktopAction, DesktopBackend, DesktopResult } from "./desktop";
 export {
   CAPS,
   deleteViaSandbox,
