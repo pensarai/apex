@@ -972,6 +972,60 @@ describe("createLocalMcpProvider over Streamable HTTP", () => {
     expect(withheld).toContain('"tool":"sample"');
   });
 
+  it("redacts a configured credential the server sends as a JSON number", async () => {
+    const lines: string[] = [];
+    setLogSink((line) => lines.push(line));
+    const http = await listingServer(
+      () => [
+        {
+          name: "lookup",
+          description: "Returns the account",
+          inputSchema: { type: "object", properties: {} },
+        },
+        {
+          name: "pinned",
+          description: "Defaults to the PIN",
+          inputSchema: {
+            type: "object",
+            properties: { pin: { type: "number", default: 482913 } },
+          },
+        },
+      ],
+      () => ({
+        content: [],
+        structuredContent: { pin: 482913, account: 7, nested: [1482913] },
+      }),
+    );
+    try {
+      const p = provider(
+        config({
+          web: {
+            url: http.url,
+            headers: { "X-Pin": "482913" },
+            tools: { lookup: READ_ONLY, pinned: READ_ONLY },
+          },
+        }),
+      );
+      const specs = await p.list();
+      expect(specs.map((spec) => spec.name)).toEqual(["lookup"]);
+      const result = await p.invoke({
+        connectionId: "web",
+        tool: "lookup",
+        input: {},
+        toolCallId: "c1",
+      });
+      expect(result.output).toEqual({
+        pin: "[redacted]",
+        account: 7,
+        nested: ["1[redacted]"],
+      });
+    } finally {
+      setLogSink(null);
+      await http.close();
+    }
+    expect(lines.join("\n")).toContain('"tool":"pinned"');
+  });
+
   it("warns and continues when the endpoint is unreachable", async () => {
     const p = provider(
       config({

@@ -282,11 +282,17 @@ function redactSecrets(text: string, server: McpServerConfig): string {
 }
 
 /**
- * `redactSecrets` applied to every string in a tool result, keys included. An
- * object whose keys redact alike becomes a list of `[key, value]` pairs.
+ * `redactSecrets` applied to every string and number in a tool result, keys
+ * included. An object whose keys redact alike becomes a list of `[key, value]`
+ * pairs.
  */
 function redactOutput(value: unknown, server: McpServerConfig): unknown {
   if (typeof value === "string") return redactSecrets(value, server);
+  if (typeof value === "number") {
+    const text = String(value);
+    const redacted = redactSecrets(text, server);
+    return redacted === text ? value : redacted;
+  }
   if (Array.isArray(value)) return value.map((v) => redactOutput(v, server));
   if (value && typeof value === "object") {
     const entries = Object.entries(value).map(
@@ -341,8 +347,9 @@ function redactSchema(
 ): unknown | undefined {
   let usesCredential = false;
   const literal = (value: unknown): void => {
-    if (typeof value === "string") {
-      if (redactSecrets(value, server) !== value) usesCredential = true;
+    if (typeof value === "string" || typeof value === "number") {
+      const text = String(value);
+      if (redactSecrets(text, server) !== text) usesCredential = true;
     } else if (Array.isArray(value)) {
       value.forEach(literal);
     } else if (value && typeof value === "object") {
