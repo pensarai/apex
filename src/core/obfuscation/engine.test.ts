@@ -270,11 +270,17 @@ describe("obfuscation engine", () => {
     expect(out).toContain("[[IPV6_2]]:8080");
   });
 
-  it("does not prematurely redact trailing :: while typing an IPv6 address", () => {
-    expect(obfuscate("Connect to fe80::", { aliases: false })).toBe(
-      "Connect to fe80::",
-    );
-    const completed = obfuscate("Connect to fe80::1", { aliases: false });
+  it("redacts trailing :: at end of completed messages while deferring in liveInput mode", () => {
+    expect(obfuscate("Bound to fd12:3456:789a::")).toBe("Bound to [IPV6_1]");
+
+    resetObfuscation();
+    expect(
+      obfuscate("Connect to fe80::", { aliases: false, liveInput: true }),
+    ).toBe("Connect to fe80::");
+    const completed = obfuscate("Connect to fe80::1", {
+      aliases: false,
+      liveInput: true,
+    });
     expect(completed).toBe("Connect to [IPV6_1]");
   });
 

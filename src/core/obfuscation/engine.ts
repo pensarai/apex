@@ -223,6 +223,16 @@ const ORG_STOPWORDS = new Set<string>([
  * pattern can opt out of redacting specific matches (e.g. anything that
  * looks like a source-code filename).
  */
+interface ObfuscateOptions {
+  aliases?: boolean;
+  /**
+   * True when redacting an in-progress editor buffer as the user types.
+   * Defers trailing-`::` IPv6 redaction at end-of-input so typing `fe80::1`
+   * does not redact `fe80::` prematurely and leave `1` visible.
+   */
+  liveInput?: boolean;
+}
+
 interface Pattern {
   category: ObfuscationCategory;
   /** Regex with the global flag set. */
@@ -231,7 +241,7 @@ interface Pattern {
    * Optional filter: return null to keep the original substring,
    * otherwise return the substring to track + replace.
    */
-  pick?: (match: RegExpExecArray) => string | null;
+  pick?: (match: RegExpExecArray, options?: ObfuscateOptions) => string | null;
 }
 
 const URL_REGEX =
@@ -276,7 +286,10 @@ const IPV6_REGEX = new RegExp(
   "g",
 );
 
-function pickIpv6(m: RegExpExecArray): string | null {
+function pickIpv6(
+  m: RegExpExecArray,
+  options?: ObfuscateOptions,
+): string | null {
   const candidate = m[0];
   const input = m.input;
   const start = m.index;
@@ -289,9 +302,9 @@ function pickIpv6(m: RegExpExecArray): string | null {
   if (candidate.endsWith("::") && input[end] === ":") {
     return null;
   }
-  // Wait for a delimiter after trailing `::` so live prompt typing (`fe80::`
-  // before `1` arrives) doesn't prematurely redact the prefix and leak `1`.
-  if (candidate.endsWith("::") && end === input.length) {
+  // In live-edit mode, wait for a delimiter after trailing `::` so typing
+  // `fe80::1` doesn't prematurely redact `fe80::` and leave `1` visible.
+  if (options?.liveInput && candidate.endsWith("::") && end === input.length) {
     return null;
   }
   // Disambiguate globally qualified C++ calls like `::add(1, 2)`.
@@ -639,10 +652,7 @@ export function resetObfuscation(): void {
  * (`acme.com`), corrupting the user's input. Display surfaces
  * (renderer, tool output) keep aliasing on since they never round-trip.
  */
-export function obfuscate(
-  input: string,
-  options?: { aliases?: boolean },
-): string {
+export function obfuscate(input: string, options?: ObfuscateOptions): string {
   if (!STATE.enabled) return input;
   if (!input) return input;
 
@@ -655,7 +665,7 @@ export function obfuscate(
       const arr = [match] as unknown as RegExpExecArray;
       arr.index = offset;
       arr.input = output;
-      const tracked = pattern.pick ? pattern.pick(arr) : match;
+      const tracked = pattern.pick ? pattern.pick(arr, options) : match;
       if (tracked === null) return match;
       return placeholderFor(tracked, pattern.category);
     });
