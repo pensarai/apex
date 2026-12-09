@@ -241,4 +241,13 @@ describe("recent model config", () => {
 
     expect(reloaded.recentModelIds).toEqual(["model-b", "model-a"]);
   });
+
+  it("creates ~/.pensar when update() runs before init() or get()", async () => {
+    await update({ defaultHeaders: { "X-API-Key": "fresh-key" } });
+
+    const persisted = JSON.parse(
+      readFileSync(path.join(homeDirectory, ".pensar", "config.json"), "utf8"),
+    );
+    expect(persisted.defaultHeaders).toEqual({ "X-API-Key": "fresh-key" });
+  });
 });

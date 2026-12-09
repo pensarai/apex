@@ -235,5 +235,6 @@ export async function update(config: Partial<Config>) {
   delete newConfig.hoonifyModels;
   delete newConfig.hoonifyCatalogError;
   delete newConfig.basetenCatalogError;
+  await fs.mkdir(folder, { recursive: true });
   await fs.writeFile(file, JSON.stringify(newConfig));
 }
