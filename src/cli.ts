@@ -103,7 +103,9 @@ function hasFlag(flag: string, argv = args): boolean {
 async function openMcpConnectorsOrExit() {
   const { openCliMcpConnectors } = await import("./core/cli/mcp");
   try {
-    return await openCliMcpConnectors(parseMcpFlags(args));
+    const mcp = await openCliMcpConnectors(parseMcpFlags(args));
+    cliMcpProvider = mcp?.provider;
+    return mcp;
   } catch (error) {
     console.error(`Error: ${(error as Error).message}`);
     process.exit(1);
@@ -830,6 +832,8 @@ const headlessHerdr =
     ? createHerdrReporter()
     : null;
 let headlessHerdrSession: HerdrReport["session"];
+// Closed on a signal too, which exits without reaching the run's finally.
+let cliMcpProvider: { close(): Promise<void> } | undefined;
 
 // Standalone CLI entrypoint: own the optional OTel runtime. No-op unless an
 // OTLP endpoint is configured; the TUI branch below takes over the process
@@ -842,6 +846,7 @@ const standaloneRuntime = observabilityRuntime && {
     const [result] = await Promise.all([
       observabilityRuntime.shutdown().catch(() => "completed" as const),
       headlessHerdr?.release(),
+      cliMcpProvider?.close(),
     ]);
     return result;
   },
