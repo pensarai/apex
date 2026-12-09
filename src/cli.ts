@@ -17,6 +17,7 @@ import { setCurrentCommand } from "./core/api/clientIdentity";
 import { resolveCliLogLevel } from "./core/cli/logLevelArgs";
 import { resolveExplicitCliModel } from "./core/cli/model";
 import { stripObfuscateFlags } from "./core/cli/obfuscateArgs";
+import { readOptionValues } from "./core/cli/optionValues";
 import {
   assertSupportedPentestOptions,
   resolvePentestMode,
@@ -80,8 +81,7 @@ loadEnv({ quiet: true });
 // ---------------------------------------------------------------------------
 
 function getArg(flag: string, argv = args): string | undefined {
-  const idx = argv.indexOf(flag);
-  return idx !== -1 ? argv[idx + 1] : undefined;
+  return getAllArgs(flag, argv)[0];
 }
 
 function getArgRequired(flag: string, argv = args): string {
@@ -98,13 +98,12 @@ function hasFlag(flag: string, argv = args): boolean {
 }
 
 function getAllArgs(flag: string, argv = args): string[] {
-  const values: string[] = [];
-  for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === flag && argv[i + 1]) {
-      values.push(argv[i + 1]!);
-    }
+  try {
+    return readOptionValues(argv, flag).filter(Boolean);
+  } catch (error) {
+    console.error(`Error: ${(error as Error).message}`);
+    process.exit(1);
   }
-  return values;
 }
 
 function nativeRolloutEvidenceOutput(): string | undefined {

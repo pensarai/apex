@@ -45,3 +45,23 @@ export function optionValueIndexes(argv: readonly string[]): Set<number> {
   }
   return values;
 }
+
+/**
+ * Every value given to `option` in `argv`, classified as `optionValueIndexes`
+ * does. Throws when `option` is followed by an argument that is not its value,
+ * such as `--model --quiet`.
+ */
+export function readOptionValues(
+  argv: readonly string[],
+  option: string,
+): string[] {
+  const values = optionValueIndexes(argv);
+  const found: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] !== option || values.has(i)) continue;
+    if (values.has(i + 1)) found.push(argv[i + 1]!);
+    else if (i + 1 < argv.length)
+      throw new Error(`${option} requires a value, not ${argv[i + 1]}.`);
+  }
+  return found;
+}

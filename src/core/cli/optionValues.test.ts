@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { optionValueIndexes } from "./optionValues";
+import { optionValueIndexes, readOptionValues } from "./optionValues";
 
 describe("optionValueIndexes", () => {
   it("marks the argument after an option that takes any value", () => {
@@ -51,5 +51,33 @@ describe("optionValueIndexes", () => {
         new Set([1]),
       );
     }
+  });
+});
+
+describe("readOptionValues", () => {
+  it("reads values where optionValueIndexes puts them", () => {
+    expect(
+      readOptionValues(
+        ["--header", "a: 1", "-p", "--header", "--header", "b: 2"],
+        "--header",
+      ),
+    ).toEqual(["a: 1", "b: 2"]);
+    expect(
+      readOptionValues(["-p", "--model", "--model", "m"], "--model"),
+    ).toEqual(["m"]);
+    expect(readOptionValues(["pentest", "--target", "x"], "--model")).toEqual(
+      [],
+    );
+    expect(readOptionValues(["pentest", "--model"], "--model")).toEqual([]);
+  });
+
+  it.each([
+    ["--model", "--mcp-config"],
+    ["--mode", "--obfuscate"],
+    ["--model-provider", "--quiet"],
+  ])("refuses %s followed by the flag %s", (option, flag) => {
+    expect(() =>
+      readOptionValues(["pentest", option, flag, "cfg.json"], option),
+    ).toThrow(`${option} requires a value, not ${flag}.`);
   });
 });
