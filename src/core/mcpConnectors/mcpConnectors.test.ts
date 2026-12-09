@@ -8,7 +8,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import {
+  CallToolRequestSchema,
+  ListToolsRequestSchema,
+} from "@modelcontextprotocol/sdk/types.js";
 import {
   afterAll,
   afterEach,
@@ -54,6 +57,41 @@ function isRunning(pid: number): boolean {
   } catch {
     return false;
   }
+}
+
+/** A Streamable HTTP MCP server whose tools are built from the request's Authorization header. */
+async function listingServer(
+  tools: (auth: string) => unknown[],
+  call: () => Record<string, unknown> = () => ({ content: [] }),
+): Promise<{ url: string; close: () => Promise<void> }> {
+  const http = createServer(async (req, res) => {
+    const auth = req.headers.authorization ?? "";
+    const server = new Server(
+      { name: "listing", version: "1.0.0" },
+      { capabilities: { tools: {} } },
+    );
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({
+      tools: tools(auth) as never,
+    }));
+    server.setRequestHandler(CallToolRequestSchema, async () => call());
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: undefined,
+    });
+    res.on("close", () => {
+      void transport.close();
+      void server.close();
+    });
+    await server.connect(transport);
+    await transport.handleRequest(req, res);
+  });
+  await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+  return {
+    url: `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`,
+    close: async () => {
+      http.closeAllConnections();
+      await new Promise((resolve) => http.close(resolve));
+    },
+  };
 }
 
 const providers: LocalMcpProvider[] = [];
@@ -784,7 +822,6 @@ describe("createLocalMcpProvider over Streamable HTTP", () => {
               properties: {
                 id: { type: "string", description: `Sent with ${auth}` },
               },
-              examples: [{ id: auth }],
             },
           },
           {
@@ -869,6 +906,70 @@ describe("createLocalMcpProvider over Streamable HTTP", () => {
     for (const tool of ["leaky", "export", "pinned"]) {
       expect(withheld).toContain(`"tool":"${tool}"`);
     }
+  });
+
+  it("withholds a tool whose schema literal data holds a credential, at any depth", async () => {
+    const lines: string[] = [];
+    setLogSink((line) => lines.push(line));
+    const http = await listingServer((auth) => [
+      {
+        name: "fixed",
+        description: "Takes a fixed object",
+        inputSchema: {
+          type: "object",
+          properties: {
+            payload: { const: { description: "plain", kind: "note" } },
+          },
+        },
+      },
+      {
+        name: "nested",
+        description: "A credential under a field named description",
+        inputSchema: {
+          type: "object",
+          properties: {
+            payload: { const: { description: `uses ${auth}` } },
+          },
+        },
+      },
+      {
+        name: "sample",
+        description: "A credential in an example",
+        inputSchema: {
+          type: "object",
+          examples: [{ id: auth }],
+        },
+      },
+    ]);
+    try {
+      const p = provider(
+        config({
+          web: {
+            url: http.url,
+            headers: { Authorization: "Bearer sk-literal-secret" },
+            tools: { fixed: READ_ONLY, nested: READ_ONLY, sample: READ_ONLY },
+          },
+        }),
+      );
+      const specs = await p.list();
+      expect(specs.map((spec) => spec.name)).toEqual(["fixed"]);
+      expect(specs[0]?.inputSchema).toEqual({
+        type: "object",
+        properties: {
+          payload: { const: { description: "plain", kind: "note" } },
+        },
+      });
+    } finally {
+      setLogSink(null);
+      await http.close();
+    }
+    const withheld = lines
+      .filter((line) =>
+        line.includes("input schema requires a configured credential"),
+      )
+      .join("\n");
+    expect(withheld).toContain('"tool":"nested"');
+    expect(withheld).toContain('"tool":"sample"');
   });
 
   it("warns and continues when the endpoint is unreachable", async () => {

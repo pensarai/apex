@@ -301,12 +301,7 @@ function redactOutput(value: unknown, server: McpServerConfig): unknown {
 }
 
 // Free text for the model; the server never validates against it.
-const SCHEMA_ANNOTATIONS = new Set([
-  "description",
-  "title",
-  "$comment",
-  "examples",
-]);
+const SCHEMA_ANNOTATIONS = new Set(["description", "title", "$comment"]);
 // Keywords whose value maps names (which the model sends back) to schemas.
 const SCHEMA_MAPS = new Set([
   "properties",
@@ -315,30 +310,57 @@ const SCHEMA_MAPS = new Set([
   "$defs",
   "definitions",
 ]);
+// Keywords whose value is a schema, or a list of schemas.
+const SUBSCHEMAS = new Set([
+  "items",
+  "prefixItems",
+  "additionalItems",
+  "additionalProperties",
+  "unevaluatedItems",
+  "unevaluatedProperties",
+  "propertyNames",
+  "contains",
+  "not",
+  "if",
+  "then",
+  "else",
+  "allOf",
+  "anyOf",
+  "oneOf",
+]);
 
 /**
  * `schema` with credentials redacted from its annotations, or undefined when
- * one is anywhere else: a property name, an enum or const value, a pattern.
- * Rewriting those would advertise a contract the server rejects.
+ * one is anywhere else: a property name, or literal data such as an enum,
+ * const, default or pattern, at any depth. Literal data is never rewritten:
+ * that would advertise a contract the server rejects.
  */
 function redactSchema(
   schema: unknown,
   server: McpServerConfig,
 ): unknown | undefined {
   let usesCredential = false;
-  const assert = (text: string) => {
-    if (redactSecrets(text, server) !== text) usesCredential = true;
+  const literal = (value: unknown): void => {
+    if (typeof value === "string") {
+      if (redactSecrets(value, server) !== value) usesCredential = true;
+    } else if (Array.isArray(value)) {
+      value.forEach(literal);
+    } else if (value && typeof value === "object") {
+      for (const [key, inner] of Object.entries(value)) {
+        literal(key);
+        literal(inner);
+      }
+    }
   };
   const walk = (value: unknown): unknown => {
-    if (typeof value === "string") {
-      assert(value);
+    if (Array.isArray(value)) return value.map(walk);
+    if (!value || typeof value !== "object") {
+      literal(value);
       return value;
     }
-    if (Array.isArray(value)) return value.map(walk);
-    if (!value || typeof value !== "object") return value;
     return Object.fromEntries(
       Object.entries(value).map(([key, inner]) => {
-        assert(key);
+        literal(key);
         if (SCHEMA_ANNOTATIONS.has(key)) {
           return [key, redactOutput(inner, server)];
         }
@@ -347,13 +369,15 @@ function redactSchema(
             key,
             Object.fromEntries(
               Object.entries(inner).map(([name, sub]) => {
-                assert(name);
+                literal(name);
                 return [name, walk(sub)];
               }),
             ),
           ];
         }
-        return [key, walk(inner)];
+        if (SUBSCHEMAS.has(key)) return [key, walk(inner)];
+        literal(inner);
+        return [key, inner];
       }),
     );
   };
