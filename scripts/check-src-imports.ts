@@ -5,7 +5,7 @@
  * breaks their build. Rule: AGENTS.md, "Non-negotiables".
  */
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import ts from "typescript";
 
@@ -30,9 +30,16 @@ export function escapingImports(path: string, text: string): string[] {
 function main(): void {
   const root = resolve(import.meta.dirname, "..");
   process.chdir(root);
-  const ls = spawnSync("git", ["ls-files", "src"], { encoding: "utf8" });
+  // The working tree, as lint sees it: untracked files in, deleted ones out.
+  const ls = spawnSync(
+    "git",
+    ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "src"],
+    { encoding: "utf8" },
+  );
   if (ls.status !== 0) throw new Error(`git ls-files failed: ${ls.stderr}`);
-  const files = ls.stdout.split("\n").filter((path) => SOURCE.test(path));
+  const files = [...new Set(ls.stdout.split("\0"))].filter(
+    (path) => SOURCE.test(path) && existsSync(join(root, path)),
+  );
   const violations = files.flatMap((path) =>
     escapingImports(path, readFileSync(join(root, path), "utf8")).map(
       (spec) => `${relative(root, path)}: imports "${spec}", outside src/`,
