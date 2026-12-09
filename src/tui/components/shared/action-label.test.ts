@@ -293,6 +293,13 @@ describe("getApprovalSummary", () => {
     }
   });
 
+  it("keeps a destination that matches part of a multiword password", () => {
+    const summary = (word: string) =>
+      summarize({ password: `temporary ${word}`, path: `/${word}/export.csv` });
+    expect(summary("production")).toContain('path="/production/export.csv"');
+    expect(summary("production")).not.toBe(summary("staging"));
+  });
+
   it("redacts a configured credential sent as a number", () => {
     const redact = (text: string) =>
       text.replaceAll("482913", "[redacted:X-Pin]");

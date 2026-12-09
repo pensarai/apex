@@ -25,6 +25,9 @@ const VALUE_TAIL_CHARS = 16;
 // Shorter values of a credential-named argument aren't hunted for elsewhere.
 const OWN_CREDENTIAL_MIN_CHARS = 4;
 const HIDDEN = "[redacted]";
+// An authorization value's scheme; its token is hidden on its own too.
+const AUTH_SCHEME =
+  /^(?:bearer|basic|token|digest|negotiate|ntlm|dpop)\s+(.+)$/i;
 
 // Compared without case, "-" or "_". "key" alone never matches, so a
 // destination such as projectKey stays visible.
@@ -98,9 +101,8 @@ function ownCredentials(args: Record<string, unknown>): string[] {
     if (typeof value === "string" || typeof value === "number") {
       const text = String(value).trim();
       found.add(text);
-      // A header such as "Bearer …" also without its scheme.
-      const scheme = text.search(/\s/);
-      if (scheme !== -1) found.add(text.slice(scheme).trim());
+      const token = AUTH_SCHEME.exec(text)?.[1];
+      if (token) found.add(token);
     } else if (value && typeof value === "object") {
       for (const inner of Object.values(value)) collect(inner);
     }
