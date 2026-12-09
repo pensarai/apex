@@ -11,6 +11,17 @@ describe("parseMcpFlags", () => {
     });
   });
 
+  it("reads the --mcp-config=<file> spelling", () => {
+    expect(parseMcpFlags(["-p", "x", "--mcp-config=client-b.json"])).toEqual({
+      disabled: false,
+      configPath: "client-b.json",
+    });
+    expect(() => parseMcpFlags(["--mcp-config="])).toThrow(/file path/);
+    expect(() =>
+      parseMcpFlags(["--mcp-config=a.json", "--mcp-config", "b.json"]),
+    ).toThrow(/only once/);
+  });
+
   it("refuses a missing path and both flags together", () => {
     expect(() => parseMcpFlags(["--mcp-config"])).toThrow(/file path/);
     expect(() => parseMcpFlags(["--mcp-config", "--no-mcp"])).toThrow(
