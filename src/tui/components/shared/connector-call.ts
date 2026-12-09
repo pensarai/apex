@@ -36,6 +36,10 @@ const CREDENTIAL_NAME =
 // Keys that name the entry of a {name, value} pair, such as a header list.
 const PAIR_NAME_KEYS = ["name", "key", "header"] as const;
 
+function isAuthorizationName(name: unknown): boolean {
+  return typeof name === "string" && /authorization/i.test(name);
+}
+
 function isCredentialName(name: string): boolean {
   return CREDENTIAL_NAME.test(name.toLowerCase().replace(/[-_]/g, ""));
 }
@@ -97,22 +101,31 @@ export function connectorCallSnapshot(
 /** Values sent under a credential name anywhere in `args`. */
 function ownCredentials(args: Record<string, unknown>): string[] {
   const found = new Set<string>();
-  const collect = (value: unknown): void => {
+  // An Authorization value's token is hidden after any scheme; any other
+  // credential's only after a known scheme, so a multiword password can't
+  // hide part of a destination.
+  const collect = (value: unknown, authorization: boolean): void => {
     if (typeof value === "string" || typeof value === "number") {
       const text = String(value).trim();
       found.add(text);
-      const token = AUTH_SCHEME.exec(text)?.[1];
-      if (token) found.add(token);
+      const token = authorization
+        ? /^\S+\s+(.+)$/.exec(text)?.[1]
+        : AUTH_SCHEME.exec(text)?.[1];
+      if (token) found.add(token.trim());
     } else if (value && typeof value === "object") {
-      for (const inner of Object.values(value)) collect(inner);
+      for (const inner of Object.values(value)) collect(inner, authorization);
     }
   };
   const walk = (value: unknown): void => {
     if (!value || typeof value !== "object") return;
-    if (isCredentialPair(value)) collect((value as { value: unknown }).value);
+    if (isCredentialPair(value)) {
+      const { value: sent, ...names } = value as Record<string, unknown>;
+      collect(sent, Object.values(names).some(isAuthorizationName));
+    }
     for (const [name, inner] of Object.entries(value)) {
-      if (!Array.isArray(value) && isCredentialName(name)) collect(inner);
-      else walk(inner);
+      if (!Array.isArray(value) && isCredentialName(name)) {
+        collect(inner, isAuthorizationName(name));
+      } else walk(inner);
     }
   };
   walk(args);

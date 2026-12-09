@@ -419,6 +419,14 @@ describe("getApprovalTitle", () => {
         headers: { Authorization: "Bearer sk-bare-token-value" },
       }),
     ).toBe("Use token [redacted]");
+    expect(
+      title({
+        toolCallDescription: "Use token sk-bare-token-value",
+        headers: [
+          { name: "Authorization", value: "Custom sk-bare-token-value" },
+        ],
+      }),
+    ).toBe("Use token [redacted]");
   });
 
   it("is the label the tool row and the live status show", () => {
