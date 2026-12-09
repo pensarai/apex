@@ -90,10 +90,9 @@ export async function loadMcpConfig(
   let raw: unknown;
   try {
     raw = JSON.parse(text);
-  } catch (error) {
-    throw new Error(
-      `The MCP config ${path} is not valid JSON: ${(error as Error).message}`,
-    );
+  } catch {
+    // The parser's message can quote the file, credentials included.
+    throw new Error(`The MCP config ${path} is not valid JSON.`);
   }
   return parseMcpConfig(raw, path);
 }

@@ -173,8 +173,20 @@ describe("loadMcpConfig", () => {
     await expect(loadMcpConfig(bad)).rejects.toThrow(/not valid JSON/);
   });
 
+  it("never quotes the file in a JSON error", async () => {
+    const bad = join(dir, "secret.json");
+    await writeFile(
+      bad,
+      '{"mcpServers": {"a": {"url": "https://x", "headers": {"Authorization": sk-abc1234}}}}',
+    );
+    const error = await loadMcpConfig(bad).catch((e: Error) => e);
+    expect(String(error)).toContain("not valid JSON");
+    expect(String(error)).not.toContain("sk-abc");
+  });
+
   it("returns no config when the default file is missing", async () => {
     vi.stubEnv("HOME", dir);
+    vi.stubEnv("USERPROFILE", dir);
     try {
       await expect(loadMcpConfig()).resolves.toBeUndefined();
     } finally {
