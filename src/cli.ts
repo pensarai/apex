@@ -17,7 +17,7 @@ import { setCurrentCommand } from "./core/api/clientIdentity";
 import { resolveCliLogLevel } from "./core/cli/logLevelArgs";
 import { resolveExplicitCliModel } from "./core/cli/model";
 import { stripObfuscateFlags } from "./core/cli/obfuscateArgs";
-import { readOptionValues } from "./core/cli/optionValues";
+import { flagIsSet, readOptionValues } from "./core/cli/optionValues";
 import {
   assertSupportedPentestOptions,
   resolvePentestMode,
@@ -94,7 +94,7 @@ function getArgRequired(flag: string, argv = args): string {
 }
 
 function hasFlag(flag: string, argv = args): boolean {
-  return argv.includes(flag);
+  return flagIsSet(argv, flag);
 }
 
 function getAllArgs(flag: string, argv = args): string[] {

@@ -1,7 +1,11 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { optionValueIndexes, readOptionValues } from "./optionValues";
+import {
+  flagIsSet,
+  optionValueIndexes,
+  readOptionValues,
+} from "./optionValues";
 
 describe("optionValueIndexes", () => {
   it("marks the argument after an option that takes any value", () => {
@@ -79,5 +83,50 @@ describe("readOptionValues", () => {
     expect(() =>
       readOptionValues(["pentest", option, flag, "cfg.json"], option),
     ).toThrow(`${option} requires a value, not ${flag}.`);
+  });
+});
+
+describe("flagIsSet", () => {
+  const source = readFileSync(
+    fileURLToPath(new URL("../../cli.ts", import.meta.url)),
+    "utf8",
+  );
+  const flags = [
+    ...new Set(
+      [...source.matchAll(/\bhasFlag\("([^"]+)"/g)].map((match) => match[1]!),
+    ),
+  ];
+
+  it("finds the flags src/cli.ts checks", () => {
+    expect(flags).toEqual(
+      expect.arrayContaining(["--task-driven", "--no-global-headers", "-p"]),
+    );
+  });
+
+  it.each(flags)("reads %s given as a prompt as the prompt", (flag) => {
+    expect(
+      flagIsSet(["pentest", "--prompt", flag, "--target", "x"], flag),
+    ).toBe(false);
+    expect(flagIsSet(["pentest", "--objective", flag], flag)).toBe(false);
+  });
+
+  it.each(flags)("finds %s in every position it is a flag", (flag) => {
+    expect(flagIsSet([flag], flag)).toBe(true);
+    expect(flagIsSet(["pentest", flag, "--target", "x"], flag)).toBe(true);
+    expect(flagIsSet(["pentest", "--target", "x", flag], flag)).toBe(true);
+    expect(flagIsSet(["pentest", "--model", "m", flag], flag)).toBe(true);
+    expect(flagIsSet(["pentest", "--mode", flag, "--target", "x"], flag)).toBe(
+      true,
+    );
+    expect(flagIsSet(["--resume", flag], flag)).toBe(true);
+  });
+
+  it("reads `-p --task-driven` as the prompt --task-driven", () => {
+    expect(flagIsSet(["-p", "--task-driven"], "--task-driven")).toBe(false);
+  });
+
+  it("finds a value-taking option that is not itself a value", () => {
+    expect(flagIsSet(["-p", "-p"], "-p")).toBe(true);
+    expect(flagIsSet(["pentest", "--prompt", "-p"], "-p")).toBe(false);
   });
 });

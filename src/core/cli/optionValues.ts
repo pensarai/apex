@@ -65,3 +65,9 @@ export function readOptionValues(
   }
   return found;
 }
+
+/** Whether `flag` is in `argv` as a flag, not as another option's value. */
+export function flagIsSet(argv: readonly string[], flag: string): boolean {
+  const values = optionValueIndexes(argv);
+  return argv.some((arg, i) => arg === flag && !values.has(i));
+}
