@@ -132,6 +132,18 @@ describe("parseMcpConfig", () => {
     expect(() => config({ a: { command: "x", tools } })).toThrow(/31 tools/);
   });
 
+  it("refuses a header that would set the MCP session ID", () => {
+    expect(() =>
+      config({
+        web: {
+          url: "https://mcp.example.com/mcp",
+          headers: { "MCP-Session-Id": "fixed" },
+          tools: { t: READ_ONLY },
+        },
+      }),
+    ).toThrow(/remove the "MCP-Session-Id" header; the MCP session sets it/);
+  });
+
   it("runs stdio servers from the config's directory, never the working directory", () => {
     const cfg = config({
       a: { command: "x", tools: { t: READ_ONLY } },

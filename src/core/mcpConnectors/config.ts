@@ -135,6 +135,14 @@ export function parseMcpConfig(raw: unknown, path: string): McpConfig {
           tools: server.tools,
         };
       }
+      const sessionHeader = Object.keys(server.headers ?? {}).find(
+        (header) => header.toLowerCase() === "mcp-session-id",
+      );
+      if (sessionHeader) {
+        throw invalid(
+          `server "${name}": remove the "${sessionHeader}" header; the MCP session sets it`,
+        );
+      }
       return {
         name,
         transport: "http",
