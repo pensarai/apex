@@ -90,25 +90,25 @@ describe("PENSAR_DATA_DIR session isolation", () => {
     expect(existsSync(created.rootPath)).toBe(false);
   });
 
-  it("removes legacy ~/.pensar artifacts when deleting a pre-upgrade split session", async () => {
+  it("keeps remove strictly scoped to the active PENSAR_DATA_DIR store", async () => {
     process.env.HOME = fakeHome;
     const sessionId = "ses_0123456789abcdef";
     const metadataDir = join(dataDir, "sessions", sessionId);
-    const legacyRoot = join(homedir(), ".pensar", "sessions", sessionId);
+    const externalRoot = join(homedir(), ".pensar", "sessions", sessionId);
     mkdirSync(metadataDir, { recursive: true });
-    mkdirSync(legacyRoot, { recursive: true });
+    mkdirSync(externalRoot, { recursive: true });
     writeFileSync(
       join(metadataDir, "session.json"),
-      JSON.stringify({ id: sessionId, rootPath: legacyRoot }),
+      JSON.stringify({ id: sessionId, rootPath: externalRoot }),
     );
     writeFileSync(
-      join(legacyRoot, "messages.json"),
-      JSON.stringify([{ role: "user", content: "legacy conversation" }]),
+      join(externalRoot, "messages.json"),
+      JSON.stringify([{ role: "user", content: "shared artifact" }]),
     );
 
     await sessions.remove({ sessionId });
 
     expect(existsSync(metadataDir)).toBe(false);
-    expect(existsSync(legacyRoot)).toBe(false);
+    expect(existsSync(externalRoot)).toBe(true);
   });
 });

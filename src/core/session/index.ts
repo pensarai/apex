@@ -753,40 +753,11 @@ const RemoveInput = z.object({
 
 const remove = async (input: z.output<typeof RemoveInput>) => {
   try {
-    // Remove the entire session directory (metadata + artifacts)
+    // Keep deletion strictly scoped to the active data directory so removing a
+    // copied/isolated store never deletes artifacts outside `PENSAR_DATA_DIR`.
     const sessionDir = getSessionRoot(input.sessionId);
-    const defaultLegacyDir = path.resolve(
-      os.homedir(),
-      ".pensar",
-      "sessions",
-      input.sessionId,
-    );
-    let legacyRootToRemove: string | null = null;
-    if (defaultLegacyDir !== sessionDir) {
-      try {
-        const stored = await Storage.read<Partial<SessionInfo>>([
-          "sessions",
-          input.sessionId,
-          "session",
-        ]);
-        // Pre-upgrade sessions created under PENSAR_DATA_DIR stored metadata
-        // in PENSAR_DATA_DIR while writing conversations/artifacts under
-        // ~/.pensar. Only remove the exact default legacy path for this ID.
-        if (
-          typeof stored?.rootPath === "string" &&
-          path.resolve(stored.rootPath) === defaultLegacyDir
-        ) {
-          legacyRootToRemove = defaultLegacyDir;
-        }
-      } catch {
-        // Missing or unreadable metadata must not prevent directory cleanup.
-      }
-    }
     const fsp = await import("node:fs/promises");
     await fsp.rm(sessionDir, { recursive: true, force: true });
-    if (legacyRootToRemove) {
-      await fsp.rm(legacyRootToRemove, { recursive: true, force: true });
-    }
   } catch (e) {
     console.error(e);
   }
