@@ -72,11 +72,16 @@ describe("recon worker targets", () => {
       expect.anything(),
     );
   });
-  it("returns the final worker summary across a workflow boundary without a shared bus", async () => {
-    const { run } = fixture();
+  it("hands the parent unresolved work along with the final worker summary", async () => {
+    const response =
+      "Inspected the OAuth callback.\n\nFollow-ups for the parent: Verify which tenant owns the queue consumer.";
+    const { run } = fixture(undefined, response);
     expect(await run()).toMatchObject({
       success: true,
-      results: [{ output: "Inspected the OAuth callback." }],
+      message: expect.stringContaining(
+        "delegate unresolved in-scope gaps to focused workers",
+      ),
+      results: [{ output: response }],
     });
   });
   it("reports workers that finish without a summary", async () => {
@@ -84,6 +89,7 @@ describe("recon worker targets", () => {
     expect(await run()).toMatchObject({
       success: false,
       failedTasks: 1,
+      message: expect.stringContaining("Review each worker result"),
       results: [{ error: "Worker returned no final summary." }],
     });
   });
