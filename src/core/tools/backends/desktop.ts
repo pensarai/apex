@@ -270,15 +270,16 @@ async function onWindows(
 export function allowsLocalDesktop(
   ctx: Pick<ToolContext, "sandbox" | "backends" | "target" | "session">,
 ): boolean {
-  if (ctx.sandbox || ctx.backends) return false;
   const mode = process.env.APEX_COMPUTER_USE;
+  if (mode !== "1" && mode !== "isolated") return false;
+  if (ctx.sandbox || ctx.backends || !ctx.session) return false;
   if (mode === "isolated") return true;
   const scoped = Boolean(
     ctx.target ||
       ctx.session.targets?.length ||
       ctx.session.config?.scopeConstraints,
   );
-  return mode === "1" && !scoped;
+  return !scoped;
 }
 
 export function nativeDesktopBrowserHeadless(

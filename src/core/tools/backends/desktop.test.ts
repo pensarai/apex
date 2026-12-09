@@ -66,6 +66,12 @@ describe("desktop tool routing", () => {
     ).toBeUndefined();
   });
 
+  it("keeps standalone file-tool contexts usable without granting desktop access", () => {
+    const fileContext = context({ session: undefined });
+    vi.stubEnv("APEX_COMPUTER_USE", "1");
+    expect(LocalBackends(fileContext).desktop).toBeUndefined();
+  });
+
   it("requires a dedicated desktop for local runs with an engagement scope", () => {
     const scoped = { target: "https://example.test" };
     vi.stubEnv("APEX_COMPUTER_USE", "1");
