@@ -155,7 +155,14 @@ export function createLocalMcpProvider(
     if (closed) {
       throw new Error(`MCP server ${conn.server.name} is no longer connected`);
     }
-    if (!conn.alive) conn = await reconnect(conn);
+    if (!conn.alive) {
+      try {
+        conn = await reconnect(conn);
+      } catch (error) {
+        if (closed) throw error;
+        return errorResult(error, config.servers);
+      }
+    }
     let result: CallResult;
     try {
       result = await conn.client.callTool(
@@ -168,11 +175,7 @@ export function createLocalMcpProvider(
       );
     } catch (error) {
       if (call.abortSignal?.aborted) throw error;
-      // Returned, not thrown, so the remote's text is framed and capped like any result.
-      return {
-        output: error instanceof Error ? error.message : String(error),
-        isError: true,
-      };
+      return errorResult(error, config.servers);
     }
     return toConnectorResult(result);
   };
@@ -188,7 +191,7 @@ export function createLocalMcpProvider(
         if (closed) {
           throw new Error(`MCP server ${server.name} is no longer connected`);
         }
-        const fresh = openConnection(server);
+        const fresh = openConnection(server, config.servers);
         opened.add(fresh);
         try {
           // A replacement validates output like the first connection did.
@@ -456,6 +459,21 @@ function allowlistedSpecs(
 }
 
 type CallResult = Awaited<ReturnType<Client["callTool"]>>;
+
+/** Returned, not thrown, so the remote's text is framed and capped like any result. */
+/** Returned, not thrown, so the remote's text is framed and capped like any result. */
+function errorResult(
+  error: unknown,
+  servers: readonly McpServerConfig[],
+): ConnectorToolResult {
+  return {
+    output: redactSecrets(
+      error instanceof Error ? error.message : String(error),
+      servers,
+    ),
+    isError: true,
+  };
+}
 type ContentItem = { type: string; [key: string]: unknown };
 
 function toConnectorResult(result: CallResult): ConnectorToolResult {

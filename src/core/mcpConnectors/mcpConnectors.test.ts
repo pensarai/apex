@@ -614,6 +614,57 @@ describe("createLocalMcpProvider over stdio", () => {
     expect(String(result.output)).toMatch(/output schema/);
   });
 
+  it("frames and caps a replacement's initialization error", async () => {
+    const marker = join(tmpdir(), `mcp-once-${randomUUID()}`);
+    const p = provider(
+      config({
+        docs: {
+          command: process.execPath,
+          args: [FAKE_SERVER, "once-noisy", marker],
+          tools: { pid: READ_ONLY, quit: READ_ONLY },
+        },
+      }),
+    );
+    try {
+      const built = await buildConnectorTools(p, {
+        reservedNames: new Set(),
+        readOnlyOnly: true,
+      });
+      const before = Number(
+        (
+          await p.invoke({
+            connectionId: "docs",
+            tool: "pid",
+            input: {},
+            toolCallId: "c1",
+          })
+        ).output,
+      );
+      await p.invoke({
+        connectionId: "docs",
+        tool: "quit",
+        input: {},
+        toolCallId: "c2",
+      });
+      await vi.waitFor(() => expect(isRunning(before)).toBe(false), {
+        timeout: 10_000,
+      });
+      const framed = await built.tools.cx_mcp_docs__pid!.execute!(
+        {},
+        { toolCallId: "c3", messages: [] },
+      );
+      expect(framed).toMatchObject({
+        untrusted: true,
+        source: { connector: "mcp:docs", connectionId: "docs", tool: "pid" },
+        isError: true,
+        truncated: { limit: 32 * 1024 },
+      });
+      expect(String(framed.output)).toContain("init diagnostic");
+    } finally {
+      await rm(marker, { force: true });
+    }
+  });
+
   it("launches no replacement once close has started", async () => {
     const marker = join(tmpdir(), `mcp-once-${randomUUID()}`);
     const p = provider(

@@ -133,12 +133,33 @@ export function createFakeMcpServer({ paged = false } = {}): Server {
 
 async function main() {
   let mode = process.argv[2] ?? "ok";
-  if (mode === "once") {
-    // Serves on its first start; every later start hangs.
+  if (mode === "once" || mode === "once-noisy") {
+    // Serves on its first start; every later start hangs, or with
+    // "once-noisy" fails to initialize.
     const { existsSync, writeFileSync } = await import("node:fs");
     const marker = process.argv[3]!;
-    mode = existsSync(marker) ? "hang" : "ok";
+    const later = mode === "once" ? "hang" : "noisy";
+    mode = existsSync(marker) ? later : "ok";
     writeFileSync(marker, "");
+  }
+  if (mode === "noisy") {
+    // Answers initialize with a long protocol error.
+    const { createInterface } = await import("node:readline");
+    for await (const line of createInterface({ input: process.stdin })) {
+      const message = JSON.parse(line);
+      if (message.method !== "initialize") continue;
+      process.stdout.write(
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          id: message.id,
+          error: {
+            code: -32603,
+            message: `init diagnostic ${"y".repeat(40_000)}`,
+          },
+        })}\n`,
+      );
+    }
+    return;
   }
   if (mode === "crash") {
     process.stderr.write("fake server failed to start\n");
