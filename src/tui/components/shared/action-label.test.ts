@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { connectorToolName } from "../../../core/connectors";
+import {
+  resetObfuscation,
+  setObfuscationEnabled,
+} from "../../../core/obfuscation";
 import type { PendingApproval } from "../../../core/operator";
 import {
   deriveActionLabel,
@@ -7,6 +11,12 @@ import {
   getApprovalSummary,
   getApprovalTitle,
 } from "./action-label";
+import {
+  type ConnectorCallSnapshot,
+  connectorCallSnapshot,
+  type Redact,
+  unchanged,
+} from "./connector-call";
 import { getToolDisplayLabel, getToolSummary } from "./tool-registry";
 
 function makeApproval(
@@ -150,15 +160,16 @@ describe("deriveActionLabel", () => {
 
 describe("getApprovalSummary", () => {
   const tool = connectorToolName("mcp:tickets", "create_ticket")!;
+  const summarize = (args: Record<string, unknown>, redact = unchanged) =>
+    getApprovalSummary(
+      makeApproval({ toolName: tool, args }),
+      redact,
+      connectorCallSnapshot(tool, args, redact),
+    );
 
   it("tells apart connector writes that differ past the first argument", () => {
     const summary = (project: string) =>
-      getApprovalSummary(
-        makeApproval({
-          toolName: tool,
-          args: { title: "Rotate keys", project, priority: 2 },
-        }),
-      );
+      summarize({ title: "Rotate keys", project, priority: 2 });
     expect(summary("SEC")).toBe(
       `${tool} title="Rotate keys" project="SEC" priority=2`,
     );
@@ -166,16 +177,11 @@ describe("getApprovalSummary", () => {
   });
 
   it("hides secret-looking values and shortens long ones, keeping every name", () => {
-    const summary = getApprovalSummary(
-      makeApproval({
-        toolName: tool,
-        args: {
-          body: "x".repeat(500),
-          apiToken: "sk-approval-secret",
-          target: { url: "https://a.example", password: "hunter2" },
-        },
-      }),
-    );
+    const summary = summarize({
+      body: "x".repeat(500),
+      apiToken: "sk-approval-secret",
+      target: { url: "https://a.example", password: "hunter2" },
+    });
     expect(summary).toMatch(/body="x{47}…x{15}" \(502 chars, #[0-9a-f]{8}\)/);
     expect(summary).toContain("apiToken=[redacted]");
     expect(summary).toContain(
@@ -186,12 +192,7 @@ describe("getApprovalSummary", () => {
 
   it('shows destinations whose names merely contain "key"', () => {
     const summary = (projectKey: string) =>
-      getApprovalSummary(
-        makeApproval({
-          toolName: tool,
-          args: { title: "Rotate keys", projectKey, keyId: "k-1" },
-        }),
-      );
+      summarize({ title: "Rotate keys", projectKey, keyId: "k-1" });
     expect(summary("OPS")).toBe(
       `${tool} title="Rotate keys" projectKey="OPS" keyId="k-1"`,
     );
@@ -223,37 +224,52 @@ describe("getApprovalSummary", () => {
       "privateKey",
       "private_key",
     ];
-    const summary = getApprovalSummary(
-      makeApproval({
-        toolName: tool,
-        args: Object.fromEntries(names.map((name) => [name, "sk-arg-value"])),
-      }),
+    const summary = summarize(
+      Object.fromEntries(names.map((name) => [name, "sk-arg-value"])),
     );
     for (const name of names) expect(summary).toContain(`${name}=[redacted]`);
     expect(summary).not.toContain("sk-arg-value");
   });
 
   it("hides a credential header nested in an argument", () => {
-    const summary = getApprovalSummary(
-      makeApproval({
-        toolName: tool,
-        args: {
-          url: "https://a.example/hook",
-          headers: { "X-Auth-Token": "sk-nested-token", Accept: "text/plain" },
-        },
-      }),
-    );
+    const summary = summarize({
+      url: "https://a.example/hook",
+      headers: { "X-Auth-Token": "sk-nested-token", Accept: "text/plain" },
+    });
     expect(summary).toContain(
       'headers={"X-Auth-Token":"[redacted]","Accept":"text/plain"}',
     );
     expect(summary).not.toContain("sk-nested-token");
   });
 
+  it("hides a credential header given as a name/value pair", () => {
+    const summary = summarize({
+      url: "https://a.example/hook",
+      headers: [
+        { name: "Authorization", value: "Bearer sk-pair-token" },
+        { name: "Accept", value: "text/plain" },
+      ],
+      fields: [{ key: "session-id", value: "sk-pair-cookie" }],
+    });
+    expect(summary).toContain(
+      'headers=[{"name":"Authorization","value":"[redacted]"},',
+    );
+    expect(summary).toContain(
+      'fields=[{"key":"session-id","value":"[redacted]"}]',
+    );
+    expect(summary).not.toMatch(/sk-pair-token|sk-pair-cookie/);
+  });
+
   it("tells apart long values that differ only past where they are shortened", () => {
     const root = `/srv/exports/${"nested/".repeat(12)}`;
     const show = (path: string) => {
-      const approval = makeApproval({ toolName: tool, args: { path } });
-      return [getApprovalTitle(approval), getApprovalSummary(approval)];
+      const args = { path };
+      const snapshot = connectorCallSnapshot(tool, args, unchanged);
+      const approval = makeApproval({ toolName: tool, args });
+      return [
+        getApprovalTitle(approval, unchanged, snapshot),
+        getApprovalSummary(approval, unchanged, snapshot),
+      ];
     };
     const [titleA, detailsA] = show(`${root}customers.csv`);
     const [titleB, detailsB] = show(`${root}customers.csv.bak`);
@@ -262,32 +278,51 @@ describe("getApprovalSummary", () => {
     expect(detailsA).toContain("customers.csv");
   });
 
+  it("obfuscates a long value before shortening it", () => {
+    setObfuscationEnabled(true);
+    try {
+      const recipient = `${"r".repeat(40)}.recipient@mail.example.com`;
+      const summary = summarize({
+        to: `Send to ${recipient} and archive the copy afterwards`,
+      });
+      expect(summary).toMatch(/to=".*\[EMAIL_\d+\]/);
+      expect(summary).not.toContain("rrrr");
+    } finally {
+      setObfuscationEnabled(false);
+      resetObfuscation();
+    }
+  });
+
   it("redacts a configured credential sent as a number", () => {
     const redact = (text: string) =>
       text.replaceAll("482913", "[redacted:X-Pin]");
-    const summary = getApprovalSummary(
-      makeApproval({ toolName: tool, args: { pin: 482913, count: 2 } }),
-      redact,
+    expect(summarize({ pin: 482913, count: 2 }, redact)).toBe(
+      `${tool} pin="[redacted:X-Pin]" count=2`,
     );
-    expect(summary).toBe(`${tool} pin="[redacted:X-Pin]" count=2`);
   });
 
   it("redacts configured credentials wherever they appear", () => {
     const redact = (text: string) =>
       text.replaceAll("sk-configured-secret", "[redacted]");
-    const summary = getApprovalSummary(
-      makeApproval({
-        toolName: tool,
-        args: {
-          note: "use sk-configured-secret",
-          nested: { header: 'say "sk-configured-secret"' },
-          "sk-configured-secret": 1,
-        },
-      }),
+    const summary = summarize(
+      {
+        note: "use sk-configured-secret",
+        nested: { header: 'say "sk-configured-secret"' },
+        "sk-configured-secret": 1,
+      },
       redact,
     );
     expect(summary).not.toContain("sk-configured-secret");
     expect(summary).toContain('note="use [redacted]"');
+  });
+
+  it("shows only the tool name without a snapshot, never the arguments", () => {
+    const approval = makeApproval({
+      toolName: tool,
+      args: { note: "sk-unsnapshotted-value" },
+    });
+    expect(getApprovalSummary(approval)).toBe(tool);
+    expect(getApprovalTitle(approval)).toBe(tool);
   });
 
   it("leaves other tools' summaries as they were", () => {
@@ -300,29 +335,52 @@ describe("getApprovalSummary", () => {
 
 describe("getApprovalTitle", () => {
   const tool = connectorToolName("mcp:tickets", "create_ticket")!;
+  const title = (args: Record<string, unknown>, redact: Redact = unchanged) =>
+    getApprovalTitle(
+      makeApproval({ toolName: tool, args }),
+      redact,
+      connectorCallSnapshot(tool, args, redact),
+    );
 
   it("never shows a credential the details hide", () => {
-    const approval = makeApproval({
-      toolName: tool,
-      args: { apiToken: "sk-title-secret", project: "SEC" },
-    });
-    expect(getApprovalTitle(approval)).toBe(`${tool} apiToken=[redacted]`);
-    expect(getApprovalSummary(approval)).toContain("apiToken=[redacted]");
+    const args = { apiToken: "sk-title-secret", project: "SEC" };
+    const snapshot = connectorCallSnapshot(tool, args, unchanged);
+    const approval = makeApproval({ toolName: tool, args });
+    expect(getApprovalTitle(approval, unchanged, snapshot)).toBe(
+      `${tool} apiToken=[redacted]`,
+    );
+    expect(getApprovalSummary(approval, unchanged, snapshot)).toContain(
+      "apiToken=[redacted]",
+    );
   });
 
   it("redacts configured credentials from the description", () => {
-    const approval = makeApproval({
-      toolName: tool,
-      args: {
-        toolCallDescription: "File it with sk-configured-secret",
-        project: "SEC",
-      },
-    });
     expect(
-      getApprovalTitle(approval, (text) =>
-        text.replaceAll("sk-configured-secret", "[redacted]"),
+      title(
+        {
+          toolCallDescription: "File it with sk-configured-secret",
+          project: "SEC",
+        },
+        (text) => text.replaceAll("sk-configured-secret", "[redacted]"),
       ),
     ).toBe("File it with [redacted]");
+  });
+
+  it("hides from the description what the call sends under a credential name", () => {
+    expect(
+      title({
+        toolCallDescription: "Reset alice's password to Winter-2026!",
+        user: "alice",
+        newPassword: "Winter-2026!",
+        headers: [{ name: "Authorization", value: "sk-described-pair" }],
+      }),
+    ).toBe("Reset alice's password to [redacted]");
+    expect(
+      title({
+        toolCallDescription: "Call with sk-described-pair",
+        headers: [{ name: "Authorization", value: "sk-described-pair" }],
+      }),
+    ).toBe("Call with [redacted]");
   });
 
   it("is the label the tool row and the live status show", () => {
@@ -332,19 +390,33 @@ describe("getApprovalTitle", () => {
       apiToken: "sk-row-secret",
       note: "sk-configured-secret",
     };
-    const title = getApprovalTitle(
+    const connectorCall = connectorCallSnapshot(tool, args, redact);
+    const shown = getApprovalTitle(
       makeApproval({ toolName: tool, args }),
       redact,
+      connectorCall,
     );
-    expect(title).toBe(`${tool} apiToken=[redacted]`);
-    expect(getToolDisplayLabel(tool, args, { redact })).toBe(title);
+    expect(shown).toBe(`${tool} apiToken=[redacted]`);
+    expect(getToolDisplayLabel(tool, args, { redact, connectorCall })).toBe(
+      shown,
+    );
     expect(
-      getToolDisplayLabel(tool, args, { preferDescription: true, redact }),
-    ).toBe(title);
-    expect(deriveActionLabel(tool, args, redact)).toBe(title);
-    expect(getToolSummary(tool, { note: "sk-configured-secret" }, redact)).toBe(
-      `${tool} note="[redacted:X-Key]"`,
-    );
+      getToolDisplayLabel(tool, args, {
+        preferDescription: true,
+        redact,
+        connectorCall,
+      }),
+    ).toBe(shown);
+    expect(deriveActionLabel(tool, args, redact, connectorCall)).toBe(shown);
+    const note = { note: "sk-configured-secret" };
+    expect(
+      getToolSummary(
+        tool,
+        note,
+        redact,
+        connectorCallSnapshot(tool, note, redact),
+      ),
+    ).toBe(`${tool} note="[redacted:X-Key]"`);
   });
 
   it("leaves other tools' titles as they were", () => {
@@ -352,5 +424,20 @@ describe("getApprovalTitle", () => {
     expect(getApprovalTitle(approval)).toBe(
       deriveApprovedActionLabel(approval),
     );
+  });
+});
+
+describe("connectorCallSnapshot while streaming", () => {
+  const tool = connectorToolName("mcp:files", "write_file")!;
+
+  it("leaves out the argument still arriving and the unfinished line", () => {
+    const snapshot: ConnectorCallSnapshot = connectorCallSnapshot(
+      tool,
+      { path: "/out.csv", content: "line one sk-cfg-value\nline tw" },
+      (text) => text.replaceAll("sk-cfg-value", "[redacted:X-Key]"),
+      { streaming: true },
+    );
+    expect(snapshot.args).toEqual([["path", '"/out.csv"']]);
+    expect(snapshot.preview).toEqual(["line one [redacted:X-Key]"]);
   });
 });

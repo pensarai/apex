@@ -1,4 +1,5 @@
 import type { Dispatch, SetStateAction } from "react";
+import { isConnectorToolName } from "../../../core/connectors";
 import type { PendingModelLoad } from "../../../core/eventBus";
 import { loadSubagents } from "../../../core/session/persistence";
 import type { DisplayMessage } from "../agent-display";
@@ -274,9 +275,6 @@ export function createSubagentSessionHelpers(setState: SetState) {
     const parsed = tryParsePartialJson(accumulated);
     if (!parsed) return;
 
-    const contentText = extractStreamableContent(parsed);
-    const logs = contentText ? contentText.split("\n") : undefined;
-
     setState((prev) => {
       const session = prev.get(id);
       if (!session) return prev;
@@ -285,6 +283,13 @@ export function createSubagentSessionHelpers(setState: SetState) {
         (m) => m.role === "tool" && m.toolCallId === toolCallId,
       );
       if (idx === -1) return prev;
+      // A connector call's preview comes from its snapshot.
+      const contentText = isConnectorToolName(
+        session.messages[idx].toolName ?? "",
+      )
+        ? null
+        : extractStreamableContent(parsed);
+      const logs = contentText ? contentText.split("\n") : undefined;
 
       const messages = [...session.messages];
       messages[idx] = {

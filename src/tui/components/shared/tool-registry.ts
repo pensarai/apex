@@ -8,7 +8,12 @@
  */
 
 import { isConnectorToolName } from "../../../core/connectors";
-import { connectorCallTitle, type Redact, unchanged } from "./connector-call";
+import {
+  type ConnectorCallSnapshot,
+  connectorCallTitle,
+  type Redact,
+  unchanged,
+} from "./connector-call";
 
 type ToolSummaryFn = (args: Record<string, unknown>) => string;
 
@@ -162,15 +167,18 @@ const TOOL_SUMMARY_MAP: Record<string, ToolSummaryFn> = {
  * @param toolName - Name of the tool
  * @param args - Tool arguments
  * @param redact - Removes the session's configured MCP credentials
+ * @param connectorCall - A connector call's snapshot, which it shows in
+ *   place of `args`
  * @returns Human-readable summary string
  */
 export function getToolSummary(
   toolName: string,
   args: Record<string, unknown>,
   redact: Redact = unchanged,
+  connectorCall?: ConnectorCallSnapshot,
 ): string {
   if (isConnectorToolName(toolName)) {
-    return connectorCallTitle(toolName, args, redact);
+    return connectorCallTitle(toolName, connectorCall);
   }
   return redact(builtInToolSummary(toolName, args));
 }
@@ -207,7 +215,11 @@ function builtInToolSummary(
 export function getToolDisplayLabel(
   toolName: string,
   args: Record<string, unknown>,
-  options: { preferDescription?: boolean; redact?: Redact } = {},
+  options: {
+    preferDescription?: boolean;
+    redact?: Redact;
+    connectorCall?: ConnectorCallSnapshot;
+  } = {},
 ): string {
   const redact = options.redact ?? unchanged;
   if (options.preferDescription && toolName === "execute_command") {
@@ -217,7 +229,7 @@ export function getToolDisplayLabel(
     }
   }
 
-  return getToolSummary(toolName, args, redact);
+  return getToolSummary(toolName, args, redact, options.connectorCall);
 }
 
 /**
@@ -248,10 +260,12 @@ function hasToolSummary(name: string): boolean {
  * @returns Compact args preview string
  */
 export function getArgsPreview(
-  _toolName: string,
+  toolName: string,
   args: Record<string, unknown>,
   maxLength: number = 60,
 ): string {
+  // A connector call shows only its snapshot.
+  if (isConnectorToolName(toolName)) return "";
   // Filter out description fields
   const filteredArgs = Object.entries(args).filter(
     ([k]) => !k.toLowerCase().includes("description"),

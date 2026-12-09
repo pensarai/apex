@@ -6,6 +6,8 @@
  */
 
 import { memo, useState } from "react";
+import { isConnectorToolName } from "../../../core/connectors";
+import { useConnectorCalls } from "../../context/connector-calls";
 import { useSessionMcpServers } from "../../context/connectors";
 import { useObfuscation } from "../../context/obfuscation";
 import { useTheme } from "../../theme";
@@ -51,6 +53,7 @@ export const ToolRenderer = memo(function ToolRenderer({
   // TextNodeRenderable patch and don't require this subscription.
   useObfuscation();
   const { redact } = useSessionMcpServers();
+  const connectorCalls = useConnectorCalls();
   const [showOutput, setShowOutput] = useState(false);
 
   // Type guard ensures we have a tool message
@@ -75,8 +78,14 @@ export const ToolRenderer = memo(function ToolRenderer({
   const isPending = message.status === "pending" || isStreaming;
   const isCompleted = message.status === "completed";
   const isError = message.status === "error";
-  const { toolName, result, logs } = message;
-  const args = message.args ?? {};
+  const { toolName, result } = message;
+  // A connector call shows only its snapshot, never its arguments.
+  const isConnector = isConnectorToolName(toolName);
+  const connectorCall = isConnector
+    ? connectorCalls.get(message.toolCallId)
+    : undefined;
+  const args = isConnector ? {} : (message.args ?? {});
+  const logs = isConnector ? connectorCall?.preview : message.logs;
   const isCompacting = toolName === "summarize_conversation";
 
   const summary =
@@ -85,6 +94,7 @@ export const ToolRenderer = memo(function ToolRenderer({
       : getToolDisplayLabel(toolName, args, {
           preferDescription: isPending,
           redact,
+          connectorCall,
         });
 
   // For execute_command, extract both description and command so we can show

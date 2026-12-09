@@ -1,3 +1,4 @@
+import { isConnectorToolName } from "../../../core/connectors";
 import type { DisplayMessage } from "../agent-display";
 import { extractStreamableContent } from "../shared/message-utils";
 import { isToolMessage } from "../shared/type-guards";
@@ -59,13 +60,15 @@ export function applyToolCallDelta(
   toolCallId: string,
   parsed: Record<string, unknown>,
 ): DisplayMessage[] {
-  const contentText = extractStreamableContent(parsed);
-  const logs = contentText ? contentText.split("\n") : undefined;
-
   const idx = messages.findIndex(
     (m) => isToolMessage(m) && m.toolCallId === toolCallId,
   );
   if (idx === -1) return messages as DisplayMessage[];
+  // A connector call's preview comes from its snapshot.
+  const contentText = isConnectorToolName(messages[idx].toolName ?? "")
+    ? null
+    : extractStreamableContent(parsed);
+  const logs = contentText ? contentText.split("\n") : undefined;
   const updated = [...messages];
   updated[idx] = { ...updated[idx], args: parsed, ...(logs && { logs }) };
   return updated;

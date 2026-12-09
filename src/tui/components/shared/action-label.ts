@@ -1,18 +1,29 @@
 import { isConnectorToolName } from "../../../core/connectors";
 import type { PendingApproval } from "../../../core/operator";
-import { connectorCallDetails, type Redact, unchanged } from "./connector-call";
+import {
+  type ConnectorCallSnapshot,
+  connectorCallDetails,
+  connectorCallTitle,
+  type Redact,
+  unchanged,
+} from "./connector-call";
 import { getToolSummary } from "./tool-registry";
 
 /**
  * Derive a human-readable label for a tool call. Prefers
  * `args.toolCallDescription`, falls back to `getToolSummary`; `redact`
- * removes the session's configured MCP credentials.
+ * removes the session's configured MCP credentials. A connector call shows
+ * only its snapshot.
  */
 export function deriveActionLabel(
   toolName: string,
   args: Record<string, unknown> | undefined,
   redact: Redact = unchanged,
+  connectorCall?: ConnectorCallSnapshot,
 ): string {
+  if (isConnectorToolName(toolName)) {
+    return connectorCallTitle(toolName, connectorCall);
+  }
   const description = args?.toolCallDescription;
   if (typeof description === "string" && description.trim().length > 0) {
     return redact(description.trim());
@@ -28,8 +39,14 @@ export function deriveApprovedActionLabel(approval: PendingApproval): string {
 export function getApprovalTitle(
   approval: PendingApproval,
   redact: Redact = unchanged,
+  connectorCall?: ConnectorCallSnapshot,
 ): string {
-  return deriveActionLabel(approval.toolName, approval.args, redact);
+  return deriveActionLabel(
+    approval.toolName,
+    approval.args,
+    redact,
+    connectorCall,
+  );
 }
 
 /**
@@ -40,9 +57,9 @@ export function getApprovalTitle(
 export function getApprovalSummary(
   approval: PendingApproval,
   redact: Redact = unchanged,
+  connectorCall?: ConnectorCallSnapshot,
 ): string {
-  const args = approval.args ?? {};
   return isConnectorToolName(approval.toolName)
-    ? connectorCallDetails(approval.toolName, args, redact)
-    : getToolSummary(approval.toolName, args, redact);
+    ? connectorCallDetails(approval.toolName, connectorCall)
+    : getToolSummary(approval.toolName, approval.args ?? {}, redact);
 }
