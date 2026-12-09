@@ -340,7 +340,7 @@ const SessionConfigObject = z.object({
       z.strictObject({ disabled: z.literal(true) }),
       z.strictObject({
         configPath: z.string(),
-        /** What the config resolved to, without credentials; any change refuses its tools. */
+        /** What the config resolved to, credentials only as a keyed hash; any change refuses its tools. */
         fingerprint: z.string(),
         readOnlyOnly: z.literal(true).optional(),
       }),

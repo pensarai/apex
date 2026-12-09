@@ -1,4 +1,7 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import {
   createLocalMcpProvider,
   type LocalMcpProvider,
@@ -43,7 +46,7 @@ export type SessionMcp = NonNullable<SessionConfig["mcp"]>;
 /**
  * What a new session records about its MCP servers, so a restore never
  * gives it others. Nothing when no config was in use, which keeps sessions
- * without MCP unchanged.
+ * without MCP unchanged. Throws if the machine's session key can't be made.
  */
 export function sessionMcpRecord(
   flags: McpFlags,
@@ -54,17 +57,18 @@ export function sessionMcpRecord(
   if (!config) return undefined;
   const record = {
     configPath: config.path,
-    fingerprint: mcpConfigFingerprint(config),
+    fingerprint: mcpConfigFingerprint(config, sessionKeyForNewSession()),
   };
   return readOnlyOnly ? { ...record, readOnlyOnly: true } : record;
 }
 
 /**
  * Identifies what a config resolved to: its servers, their endpoints or
- * commands, allowlists and read-only marks. Header and env values are left
- * out, so the session record holds no credential.
+ * commands, allowlists, read-only marks, and a keyed hash of their header and
+ * env values. The record holds no credential, nor a hash anyone without the
+ * key could test a guess against.
  */
-function mcpConfigFingerprint(config: McpConfig): string {
+function mcpConfigFingerprint(config: McpConfig, key: Buffer): string {
   const servers = config.servers.map((server) => ({
     name: server.name,
     ...(server.transport === "http"
@@ -73,8 +77,55 @@ function mcpConfigFingerprint(config: McpConfig): string {
     tools: Object.keys(server.tools)
       .sort()
       .map((tool) => [tool, server.tools[tool]!.readOnly]),
+    secrets: createHmac("sha256", key)
+      .update(
+        JSON.stringify(
+          Object.entries(
+            server.transport === "http" ? server.headers : server.env,
+          ).sort(([a], [b]) => (a < b ? -1 : 1)),
+        ),
+      )
+      .digest("hex"),
   }));
   return createHash("sha256").update(JSON.stringify(servers)).digest("hex");
+}
+
+const SESSION_KEY_BYTES = 32;
+
+/** Keys the secrets in session fingerprints; made once per machine, owner-only. */
+export function mcpSessionKeyPath(): string {
+  return join(homedir(), ".pensar", "mcp-session.key");
+}
+
+/** The machine's session key, or undefined when it is missing or unreadable. */
+function readSessionKey(): Buffer | undefined {
+  try {
+    const key = Buffer.from(
+      readFileSync(mcpSessionKeyPath(), "utf8").trim(),
+      "hex",
+    );
+    return key.length === SESSION_KEY_BYTES ? key : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function sessionKeyForNewSession(): Buffer {
+  const existing = readSessionKey();
+  if (existing) return existing;
+  const path = mcpSessionKeyPath();
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  try {
+    writeFileSync(path, randomBytes(SESSION_KEY_BYTES).toString("hex"), {
+      flag: "wx",
+      mode: 0o600,
+    });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+  const key = readSessionKey();
+  if (!key) throw new Error(`Cannot read the MCP session key ${path}`);
+  return key;
 }
 
 export type SessionMcpAccess =
@@ -105,7 +156,8 @@ export function restoredSessionMcpAccess(
       notice: `MCP servers are off for this session: it started with ${record.configPath}. Resume it with --mcp-config ${record.configPath} to use them.`,
     };
   }
-  if (record.fingerprint !== mcpConfigFingerprint(loaded)) {
+  const key = readSessionKey();
+  if (!key || record.fingerprint !== mcpConfigFingerprint(loaded, key)) {
     return {
       tools: "none",
       notice: `MCP servers are off for this session: ${record.configPath} has changed since it started.`,

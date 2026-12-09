@@ -1,9 +1,18 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   loadCliMcpConfig,
+  mcpSessionKeyPath,
   openCliMcpConnectors,
   readOnlyMcpConfig,
   restoredSessionMcpAccess,
@@ -210,6 +219,104 @@ describe("restoring a session with MCP", () => {
         notice: expect.stringContaining("has changed since it started"),
       });
     }
+  });
+
+  describe("with credentials in the config", () => {
+    const write = (
+      headers: Record<string, string>,
+      env: Record<string, string>,
+    ) =>
+      writeFile(
+        join(home, ".pensar", "mcp.json"),
+        JSON.stringify({
+          mcpServers: {
+            docs: {
+              url: "https://a.example/mcp",
+              headers,
+              tools: { search: { readOnly: true } },
+            },
+            notes: {
+              command: "notes-mcp",
+              env,
+              tools: { read: { readOnly: true } },
+            },
+          },
+        }),
+      );
+    const newRecord = async () =>
+      sessionMcpRecord(
+        { disabled: false },
+        await loadCliMcpConfig({ disabled: false }),
+        false,
+      );
+    const changed = {
+      tools: "none",
+      notice: expect.stringContaining("has changed since it started"),
+    };
+
+    it("gives no MCP to a session whose header or env value changed", async () => {
+      await write({ Authorization: "Bearer token-a" }, { API_KEY: "key-a" });
+      const record = await newRecord();
+      expect(await restore(["--resume", "ses_1"], record)).toEqual({
+        tools: "all",
+      });
+
+      await write({ Authorization: "Bearer token-b" }, { API_KEY: "key-a" });
+      expect(await restore(["--resume", "ses_1"], record)).toEqual(changed);
+      await write({ Authorization: "Bearer token-a" }, { API_KEY: "key-b" });
+      expect(await restore(["--resume", "ses_1"], record)).toEqual(changed);
+      await write({ Authorization: "Bearer token-a" }, { API_KEY: "key-a" });
+      expect(await restore(["--resume", "ses_1"], record)).toEqual({
+        tools: "all",
+      });
+    });
+
+    it("records no secret, nor an unkeyed hash of one", async () => {
+      const secrets = ["Bearer token-a", "token-a", "key-a"];
+      await write({ Authorization: secrets[0]! }, { API_KEY: secrets[2]! });
+      const saved = JSON.stringify(await newRecord());
+      for (const secret of secrets) {
+        expect(saved).not.toContain(secret);
+        for (const algorithm of ["sha256", "sha1", "md5", "sha512"]) {
+          for (const encoding of ["hex", "base64"] as const) {
+            const digest = createHash(algorithm)
+              .update(secret)
+              .digest(encoding);
+            expect(saved).not.toContain(digest);
+          }
+        }
+      }
+    });
+
+    it("keeps one owner-only key per machine", async () => {
+      await write({ Authorization: "Bearer token-a" }, {});
+      const first = await newRecord();
+      const key = await readFile(mcpSessionKeyPath(), "utf8");
+      if (process.platform !== "win32") {
+        expect((await stat(mcpSessionKeyPath())).mode & 0o777).toBe(0o600);
+      }
+      expect(await newRecord()).toEqual(first);
+      expect(await readFile(mcpSessionKeyPath(), "utf8")).toBe(key);
+    });
+
+    it("makes no key for a session without MCP", async () => {
+      expect(sessionMcpRecord({ disabled: false }, undefined, false)).toBe(
+        undefined,
+      );
+      expect(sessionMcpRecord({ disabled: true }, undefined, false)).toEqual({
+        disabled: true,
+      });
+      await expect(stat(mcpSessionKeyPath())).rejects.toThrow(/ENOENT/);
+    });
+
+    it("gives no MCP when the key is missing or unreadable", async () => {
+      await write({ Authorization: "Bearer token-a" }, {});
+      const record = await newRecord();
+      await rm(mcpSessionKeyPath());
+      expect(await restore(["--resume", "ses_1"], record)).toEqual(changed);
+      await writeFile(mcpSessionKeyPath(), "not a key");
+      expect(await restore(["--resume", "ses_1"], record)).toEqual(changed);
+    });
   });
 
   it("gives a session the TUI started all its tools when restored on the same config", async () => {

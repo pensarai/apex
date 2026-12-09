@@ -1,7 +1,8 @@
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { parseMcpConfig } from "../core/mcpConnectors";
 import { createSessionMcpServers } from "./session-mcp";
 
@@ -24,6 +25,15 @@ const config = parseMcpConfig(
   },
   CONFIG_PATH,
 );
+
+// The session record's key is made under the home directory.
+const home = mkdtempSync(join(tmpdir(), "session-mcp-home-"));
+vi.stubEnv("HOME", home);
+vi.stubEnv("USERPROFILE", home);
+afterAll(() => {
+  vi.unstubAllEnvs();
+  rmSync(home, { recursive: true, force: true });
+});
 
 const servers = createSessionMcpServers(config, { disabled: false });
 afterEach(() => servers.closeAll());
