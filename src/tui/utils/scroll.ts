@@ -54,16 +54,8 @@ export function scrollToChild(
   const target = findChildById(scrollBox, id);
   if (!target) return;
 
-  const viewportY = scrollBox.viewport.y;
-  const viewportHeight = scrollBox.viewport.height;
-  const targetTop = target.y - viewportY;
-  const targetBottom = targetTop + (target.height || 1);
-
-  if (targetBottom > viewportHeight) {
-    scrollBox.scrollBy(targetBottom - viewportHeight);
-  } else if (targetTop < 0) {
-    scrollBox.scrollBy(targetTop);
-  }
+  // Re-applied after the next layout, so a just-mounted list scrolls correctly.
+  scrollBox.scrollChildIntoView(target, { align: "nearest" });
 }
 
 function findChildById(

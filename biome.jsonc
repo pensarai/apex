@@ -83,6 +83,10 @@
           "options": {
             "patterns": [
               {
+                "group": ["**/core/code-mode/*", "!**/core/code-mode/index"],
+                "message": "Import from the core/code-mode barrel (index), not its internals."
+              },
+              {
                 "group": ["**/core/ai/*", "!**/core/ai/index"],
                 "message": "Import from the core/ai barrel (index), not its internals."
               },
@@ -124,6 +128,10 @@
                   "!**/core/skills/builtins/index"
                 ],
                 "message": "Import from the core/skills/builtins barrel (index), not its internals."
+              },
+              {
+                "group": ["**/core/connectors/*", "!**/core/connectors/index"],
+                "message": "Import from the core/connectors barrel (index), not its internals."
               },
               {
                 "group": ["**/core/report/*", "!**/core/report/index"],
@@ -182,6 +190,19 @@
         "actions": {
           "source": {
             "useSortedKeys": "on"
+          }
+        }
+      }
+    },
+    {
+      // Copies of pensarai/console's scripts, kept line for line with console's
+      // Prettier output so the supply-chain audit reads them as the same logic.
+      "includes": ["scripts/osv-gate.ts", "scripts/security-findings.ts"],
+      "formatter": { "enabled": false },
+      "assist": {
+        "actions": {
+          "source": {
+            "organizeImports": "off"
           }
         }
       }

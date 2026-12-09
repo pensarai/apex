@@ -1,5 +1,6 @@
 import { tool } from "ai";
 import { z } from "zod";
+import { getModelSettings } from "../../../ai";
 import { createLogger } from "../../../logger/structured";
 import { scopedLogger } from "../../../util/lazyLogger";
 import type { AttackSurfaceResult } from "../../specialized/attackSurface/blackboxAgent";
@@ -8,6 +9,7 @@ import {
   toGrpcPentestContext,
 } from "../../specialized/attackSurface/grpcSchema";
 import type { WhiteboxAttackSurfaceResult } from "../../specialized/whiteboxAttackSurface";
+import { inheritRuntime } from "../inheritRuntime";
 import type { ToolContext } from "./types";
 
 const log = scopedLogger(() => createLogger("run_attack_surface"));
@@ -74,14 +76,11 @@ should be passed directly to spawn_pentest_swarm for deep testing.`,
               attackSurfaceRegistry: ctx.attackSurfaceRegistry,
             },
             runtime: {
+              findingPolicy: ctx.findingPolicy,
               session: ctx.session,
-              model: ctx.model,
-              authConfig: ctx.authConfig,
+              ...getModelSettings(ctx),
               abortSignal: ctx.abortSignal,
-              backends: ctx.backends,
-              languageModelMiddleware: ctx.languageModelMiddleware,
-              usageRecorder: ctx.usageRecorder,
-              streamIdFactory: ctx.streamIdFactory,
+              ...inheritRuntime(ctx),
             },
             parentBus: ctx.eventBus,
             subagentName,
@@ -144,14 +143,12 @@ should be passed directly to spawn_pentest_swarm for deep testing.`,
             attackSurfaceRegistry: ctx.attackSurfaceRegistry,
           },
           runtime: {
+            findingPolicy: ctx.findingPolicy,
             session: ctx.session,
-            model: ctx.model,
-            authConfig: ctx.authConfig,
+            ...getModelSettings(ctx),
             abortSignal: ctx.abortSignal,
-            backends: ctx.backends,
-            languageModelMiddleware: ctx.languageModelMiddleware,
-            usageRecorder: ctx.usageRecorder,
-            streamIdFactory: ctx.streamIdFactory,
+            sandbox: ctx.sandbox,
+            ...inheritRuntime(ctx),
           },
           parentBus: ctx.eventBus,
           subagentName,

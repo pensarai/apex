@@ -170,6 +170,15 @@ const ALL_TOOLS: ToolDefinition[] = [
     defaultEnabled: true,
   },
   {
+    id: "computer_use",
+    name: "Computer Use",
+    description: "Operate the assigned desktop",
+    detail:
+      "Capture the screen, click, scroll, type and send keyboard shortcuts when the host provides desktop access.",
+    category: "browser",
+    defaultEnabled: true,
+  },
+  {
     id: "browser_click",
     name: "Browser Click",
     description: "Click elements",

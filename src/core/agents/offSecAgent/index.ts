@@ -8,6 +8,8 @@ export type { AgentEventMap } from "../../eventBus";
 // ---------------------------------------------------------------------------
 export { AgentEventBus } from "../../eventBus";
 export { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
+/** Runtime marker for hosts that require Apex's externally graded finding policy. */
+export const EXTERNAL_FINDING_POLICY_CAPABILITY = "v1" as const;
 // ---------------------------------------------------------------------------
 // System prompts
 // ---------------------------------------------------------------------------
@@ -31,6 +33,9 @@ export type {
   BrowserScreenshotResult,
   BrowserStorageState,
   BrowserToolMode,
+  CreateFileResult,
+  ExecuteCommandResult,
+  ReadFileResult,
   ReportedError,
   SandboxExecuteOptions,
   SandboxExecutionResult,
@@ -82,7 +87,6 @@ export {
   extractHostname,
   extractHostsFromCommand,
   extractJsEndpoints,
-  FAST_STRIKE_EXCLUDED_TOOL_NAMES,
   getAllowedHosts,
   getMemory,
   getPage,
@@ -152,10 +156,12 @@ export { StepTraceWriter } from "./trace";
 export {
   type AgentHooks,
   type AgentMode,
+  AgentModeSchema,
   ApexFindingObject,
   type CommandCancelHandle,
   type CreateAgentInput,
   type Finding,
+  type FindingPolicy,
   type OffensiveSecurityAgentInput,
   type SpecializedAgentInput,
   type SystemPentestScope,

@@ -36,6 +36,17 @@ Classify before editing:
 
 Do not convert a parallel series into a dependent stack, flatten a dependent stack, or PATCH native-stack bases merely to make the UI look tidy.
 
+## Link the native stack
+
+A dependent stack is linked natively, so GitHub shows and merges it as one stack. Push every branch and create each PR per `create-and-update.md`, bottom first: `base` is `canary` for the bottom PR and the branch of the PR below for the rest. Then link them, bottom to top, and check the result:
+
+```
+gh stack link <bottom PR> <next PR> … <top PR>
+gh api repos/OWNER/REPO/pulls/<N> --jq .stack
+```
+
+Pass PR numbers, not branch names: given a branch with no PR, `gh stack link` pushes it and creates the PR itself. Run the same command again after a refresh or after adding, removing or reordering a PR, so the native stack matches the branches. A parallel series is not linked.
+
 ## Body format
 
 Every member gets the same table and a bold current row. Keep this block at the very top:
@@ -73,9 +84,10 @@ If any body has no unambiguous section boundary, stop rather than replacing it h
 
 ## Refresh code without breaking the stack
 
-- Dependent stacks move bottom-to-top. Refresh the first PR from `canary`, then propagate the resulting parent through each child while preserving each PR's isolated delta.
-- Parallel series refresh each branch independently from `canary`.
-- Use `conflicts-and-merge.md` for conflict handling. Do not force-push unless explicitly authorized.
+- A refresh is always a rebase. Never merge `canary` or a parent branch into a PR branch; PR branches keep linear history.
+- Dependent stacks move bottom-to-top. Rebase the first PR onto `canary` and push it, then rebase each child onto its rebased parent with `git rebase --onto`, as `conflicts-and-merge.md` describes, preserving each PR's isolated delta.
+- Parallel series rebase each branch independently onto `canary`.
+- Use `conflicts-and-merge.md` for conflict handling and for the leased force-push that publishes each rebased branch.
 - After each push, verify both the branch ref and PR `headRefOid`. GitHub native stacks can briefly show the old head/base and `UNKNOWN` mergeability after a successful push; wait for metadata to converge instead of trying to retarget the PR.
 
 Before declaring the stack aligned, report the verified order, topology type, base for each PR, and whether all displayed bodies match that topology.

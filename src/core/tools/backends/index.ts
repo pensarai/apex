@@ -2,6 +2,7 @@
 
 export type { DaytonaExecutionSandboxOptions } from "../daytonaSandbox";
 export { createDaytonaExecutionSandbox } from "../daytonaSandbox";
+export type { DesktopAction, DesktopBackend, DesktopResult } from "./desktop";
 export {
   CAPS,
   deleteViaSandbox,
@@ -33,6 +34,10 @@ export type {
   BrowserNavigateResult,
   BrowserScreenshotResult,
   BrowserSnapshotResult,
+  CallbackBackend,
+  CallbackHit,
+  CallbackHits,
+  CallbackHitsUnavailable,
   CommandBackend,
   CommandEvent,
   FilePatchResult,

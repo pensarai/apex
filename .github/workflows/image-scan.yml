@@ -1,0 +1,160 @@
+# Image scan
+# ==========
+# Builds each container image a pull request changes and scans it with Grype.
+# The `plan` job selects the images (scripts/image-scan.ts plan): those whose
+# Dockerfile or copied files changed, or every image when .grype.yaml, the
+# script or this workflow changed. Each selected image is built fresh for
+# linux/amd64, with no build cache, so floating apt and apk packages are judged
+# as they install today.
+#
+# A scan fails on a critical or high finding that has a fix, or when Grype
+# checked none of the image's OS packages; accepted findings are in
+# .grype.yaml. The `image-scan` job passes when every selected scan
+# passed or none was needed, so it can be a required check.
+#
+# Apex is public, so anyone can read this workflow's logs, summaries and
+# artifacts. The scan job sets `REDACT: true`, so Grype runs `--quiet` and
+# writes only its report files, and the verdict runs with `--redact`: the
+# summary counts the findings and gives the command that shows them locally,
+# and no report is kept. A scan cannot tell what a PR added from what its base
+# image already had, so none is named. Rules: docs/agents/docker-images.md.
+
+name: Image scan
+
+on:
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  plan:
+    name: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      images: ${{ steps.plan.outputs.images }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          # The plan diffs the pull request against its merge base.
+          fetch-depth: 0
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+
+      - name: Select the images this pull request changes
+        id: plan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bun scripts/image-scan.ts plan --base "$BASE_SHA"
+
+  scan:
+    name: scan (${{ matrix.image.name }})
+    needs: plan
+    if: needs.plan.outputs.images != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.plan.outputs.images) }}
+    env:
+      IMAGE_NAME: ${{ matrix.image.name }}
+      IMAGE_DOCKERFILE: ${{ matrix.image.dockerfile }}
+      IMAGE_CONTEXT: ${{ matrix.image.context }}
+      IMAGE_DISTRO: ${{ matrix.image.distro }}
+      REDACT: "true"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+
+      # Pinned release, checked against the SHA-256 of its published asset
+      # before it runs.
+      - name: Install Grype
+        env:
+          # renovate: datasource=github-release-attachments depName=anchore/grype
+          GRYPE_VERSION: v0.122.1
+          GRYPE_SHA256: f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/grype-bin"
+          mkdir -p "$bin"
+          curl -fsSL -o "$RUNNER_TEMP/grype.tar.gz" \
+            "https://github.com/anchore/grype/releases/download/${GRYPE_VERSION}/grype_${GRYPE_VERSION#v}_linux_amd64.tar.gz"
+          echo "${GRYPE_SHA256}  $RUNNER_TEMP/grype.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/grype.tar.gz" -C "$bin" grype
+          echo "$bin" >> "$GITHUB_PATH"
+
+      - name: Build
+        run: |
+          docker buildx build --platform linux/amd64 --provenance=false \
+            -f "$IMAGE_DOCKERFILE" -t "image-scan/$IMAGE_NAME:pr" --load "$IMAGE_CONTEXT"
+
+      # The vulnerability database downloads fresh and Grype checks its
+      # checksum.
+      - name: Scan
+        env:
+          GRYPE_CHECK_FOR_APP_UPDATE: "false"
+          GRYPE_DB_CACHE_DIR: ${{ runner.temp }}/grype-db
+        run: |
+          set -euo pipefail
+          # The SBOM lists the OS packages the verdict checks Grype covered;
+          # it is not kept.
+          args=(-c .grype.yaml -o "json=$RUNNER_TEMP/grype.json" -o "cyclonedx-json=$RUNNER_TEMP/sbom.cdx.json")
+          if [ -n "$IMAGE_DISTRO" ]; then args+=(--distro "$IMAGE_DISTRO"); fi
+          if [ "$REDACT" = true ]; then args+=(--quiet); fi
+          # Database downloads fail for reasons a retry clears.
+          for attempt in 1 2 3; do
+            if grype "docker:image-scan/$IMAGE_NAME:pr" "${args[@]}"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error title=Grype failed::Grype could not scan $IMAGE_NAME in 3 attempts. Re-run this job."
+              exit 1
+            fi
+            echo "::warning title=Grype retry::Scan attempt $attempt of $IMAGE_NAME failed."
+            sleep $((attempt * 15))
+          done
+
+      # Asks the database the scan used whether it has data for the image's
+      # distro.
+      - name: Verdict
+        env:
+          GRYPE_CHECK_FOR_APP_UPDATE: "false"
+          GRYPE_DB_CACHE_DIR: ${{ runner.temp }}/grype-db
+        run: bun scripts/image-scan.ts verdict --redact "$RUNNER_TEMP/grype.json" "$RUNNER_TEMP/sbom.cdx.json"
+
+  image-scan:
+    name: image-scan
+    needs: [plan, scan]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every selected image passed
+        env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+          SCAN_RESULT: ${{ needs.scan.result }}
+        run: |
+          echo "plan: $PLAN_RESULT, scan: $SCAN_RESULT"
+          [ "$PLAN_RESULT" = success ] && { [ "$SCAN_RESULT" = success ] || [ "$SCAN_RESULT" = skipped ]; }

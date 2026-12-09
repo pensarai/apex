@@ -48,6 +48,8 @@ const RetryDecisionSchema = z
     authority: z.enum([
       "stream-rate-limit",
       "stream-idle",
+      "stream-incomplete",
+      "stream-transport",
       "object-rate-limit",
       "context-restart",
     ]),

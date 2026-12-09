@@ -54,24 +54,133 @@ export interface IssueSummary {
   url: string;
 }
 
-export interface IssueDetail extends IssueSummary {
-  description?: string;
-  lineRange?: string;
-  cwe?: string;
-  branch?: string;
-  endpoint?: string;
-  poc?: string;
+export interface IssuePoc {
+  fileName: string;
+  language: string | null;
+  contents: string;
+}
+
+export interface IssueDetail {
+  id: string;
+  severity: string;
+  status: string;
+  url: string;
+  label: string | null;
+  title: string | null;
+  description: string | null;
+  severityLevel: number;
+  location: string | null;
+  startLine: number | null;
+  endLine: number | null;
+  cwe: string[];
+  branch: string | null;
+  cvss: {
+    score: number;
+    source: "severity-default" | "ai-override" | "user-override";
+    scored?: boolean;
+    assessment: {
+      score: number;
+      severity: "NONE" | "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+      scoreType: "CVSS-B" | "CVSS-BT" | "CVSS-BE" | "CVSS-BTE";
+      vectorString: string;
+      metrics: Record<string, string>;
+    } | null;
+    vector: string | null;
+    metrics: Record<string, string> | null;
+    reasoning: string | null;
+    severityOverride: {
+      severity: string;
+      reason: string;
+      setBy: string | null;
+      setAt: string | null;
+    } | null;
+  } | null;
+  application: { id: string; name: string } | null;
+  endpoint: { id: string; url: string } | null;
+  repository: {
+    id: string;
+    source: string;
+    owner: string;
+    name: string;
+    url: string | null;
+    defaultBranch: string;
+  } | null;
+  introducedBy: {
+    commit: string | null;
+    author: string | null;
+    email: string | null;
+    confidence: "high" | "medium" | "low" | null;
+    at: string | null;
+  } | null;
+  pentestId: string | null;
+  poc: Pick<IssuePoc, "fileName" | "contents"> | null;
   workspaceId: string;
-  workspaceName: string;
   createdAt: string;
-  /** Close metadata. Absent when talking to a console that predates it. */
-  closedAt?: string | null;
-  closedMethod?: string | null;
-  closedReason?: string | null;
-  closedComments?: string | null;
-  closedDisposition?: ClosedDisposition | null;
-  /** UUID of the original issue when closed as a duplicate. */
-  duplicateOf?: string | null;
+  updatedAt: string;
+  closedAt: string | null;
+  closedMethod: string | null;
+  closedReason: string | null;
+  closedComments: string | null;
+  closedDisposition: ClosedDisposition | null;
+  duplicateOf: string | null;
+}
+
+export interface IssueEvidence {
+  issueId: string;
+  poc: IssuePoc | null;
+  pocOutput: {
+    stdout: string;
+    stderr: string;
+    exitCode: number;
+    executedAt: string;
+    truncated: boolean;
+  } | null;
+  steps: Array<{
+    title: string;
+    description: string;
+    artifactIds?: string[];
+    detail?: string;
+    artifacts?: Array<Record<string, unknown>>;
+  }> | null;
+  artifacts: Array<Record<string, unknown>> | null;
+  evidenceStatus: string | null;
+  attackPath: Array<{
+    application: { id: string; name: string } | null;
+    host: string | null;
+    relationship: string | null;
+    notes: string | null;
+  }> | null;
+  codeSnippet: {
+    repositoryId: string;
+    path: string;
+    startLine: number;
+    endLine: number;
+    commit: string;
+    content: string;
+    truncated: boolean;
+  } | null;
+  codeSnippetReason:
+    | "no_repository"
+    | "no_location"
+    | "no_commit"
+    | "no_access"
+    | "file_not_found"
+    | "unsupported_repository"
+    | "invalid_line_range"
+    | null;
+}
+
+export interface IssueRetest {
+  id: string;
+  status: "queued" | "in-progress" | "fixed" | "still-vulnerable" | "error";
+  stillExists: boolean | null;
+  confidence: "high" | "medium" | "low" | null;
+  evidence: string | null;
+  recommendation: string | null;
+  error: string | null;
+  queuedAt?: string;
+  startedAt?: string;
+  completedAt?: string;
 }
 
 /** Who wrote a comment. Null when the author's user record is gone. */
@@ -257,6 +366,7 @@ export interface DispatchPentestInput {
   branch?: string;
   scanLevel?: "priority" | "full";
   endpointIds?: string[];
+  applicationIds?: string[];
   knowledgeEntryIds?: string[];
 }
 
@@ -287,6 +397,18 @@ export async function getIssue(issueId: string): Promise<IssueDetail> {
   return apiRequest<IssueDetail>("GET", `/issues/${issueId}`);
 }
 
+export async function getIssueEvidence(
+  issueId: string,
+): Promise<IssueEvidence> {
+  return apiRequest<IssueEvidence>("GET", `/issues/${issueId}/evidence`);
+}
+
+export async function listIssueRetests(
+  issueId: string,
+): Promise<IssueRetest[]> {
+  return apiRequest<IssueRetest[]>("GET", `/issues/${issueId}/retests`);
+}
+
 export async function updateIssue(
   issueId: string,
   data: {
@@ -298,9 +420,91 @@ export async function updateIssue(
     closedDisposition?: ClosedDisposition;
     /** UUID or label of the original; sent only with the `duplicate` disposition. */
     duplicateOf?: string;
-  },
+    /** Pensar staff only; other credentials get a 403. */
+    name?: string;
+    /** Pensar staff only; other credentials get a 403. */
+    description?: string;
+  } & StaffIssueFields,
 ): Promise<UpdateIssueResult> {
   return apiRequest<UpdateIssueResult>("PATCH", `/issues/${issueId}`, data);
+}
+
+/**
+ * Technical finding fields only Pensar staff may write; other credentials get
+ * a 403. The Console derives the CVSS score and severity from the metrics.
+ */
+export interface StaffIssueFields {
+  cvss?: { vector: string } | { metrics: Record<string, string> };
+  cweMapping?: string[];
+  location?: string;
+  startLineNumber?: number;
+  endLineNumber?: number;
+  branch?: string;
+  /** Application UUID in the selected workspace. */
+  application?: string;
+  poc?: { fileName: string; contents: string };
+  prTitle?: string;
+  prDescription?: string;
+  /** The evidence envelope: `{ status: "ready", steps: [...], generatedAt }`. */
+  evidenceSteps?: unknown;
+}
+
+export interface CreateIssueInput extends StaffIssueFields {
+  name: string;
+  description: string;
+  /** Turned into a severity-default CVSS when no `cvss` is sent. */
+  severity?: "critical" | "high" | "medium" | "low";
+  status?: "open" | "closed" | "false-positive" | "in-review";
+  /** Endpoint UUID in the selected workspace; also sets the application. */
+  endpointId?: string;
+  /** A retry with the same key returns the finding the first call created. */
+  idempotencyKey?: string;
+}
+
+export interface CreateIssueResult {
+  success: boolean;
+  /** False when a retry returned the finding an earlier call created. */
+  created: boolean;
+  issue: UpdateIssueResult["issue"] & { issueLabel: string | null };
+}
+
+/** Create a finding in the selected workspace. Pensar staff only. */
+export async function createIssue(
+  input: CreateIssueInput,
+): Promise<CreateIssueResult> {
+  return apiRequest<CreateIssueResult>("POST", "/issues", input);
+}
+
+export interface BulkUpdateIssuesInput {
+  /** 1 to 500 UUIDs or labels in the selected workspace. */
+  issueIds: string[];
+  /** Required unless `application` is sent. */
+  status?: "open" | "closed" | "false-positive" | "in-review";
+  /** Application UUID in the selected workspace to link every issue to. */
+  application?: string;
+  closedDisposition?: ClosedDisposition;
+  /** UUID or label of the original; sent only with the `duplicate` disposition. */
+  duplicateOf?: string;
+  closedReason?: string;
+  closedComments?: string;
+  /** Check permissions and report the changes without writing them. */
+  dryRun?: boolean;
+}
+
+export interface BulkUpdateIssuesResult {
+  dryRun: boolean;
+  updated: {
+    id: string;
+    issueLabel: string | null;
+    changes: { field: string; from?: unknown; to?: unknown }[];
+  }[];
+}
+
+/** One status and one shared close record applied to every issue, in a single request. */
+export async function bulkUpdateIssues(
+  input: BulkUpdateIssuesInput,
+): Promise<BulkUpdateIssuesResult> {
+  return apiRequest<BulkUpdateIssuesResult>("PATCH", "/issues", input);
 }
 
 /**

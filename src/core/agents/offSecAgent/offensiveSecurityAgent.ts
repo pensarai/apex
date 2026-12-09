@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { SpanStatusCode } from "@opentelemetry/api";
@@ -8,8 +9,21 @@ import type {
   TextStreamPart,
   ToolSet,
 } from "ai";
-import { hasToolCall } from "ai";
-import { normalizeStepUsage, streamResponse } from "../../ai";
+import {
+  type ContextCompaction,
+  normalizeStepUsage,
+  resolveModelRuntimeProfile,
+  streamResponse,
+} from "../../ai";
+import {
+  buildCodeModeInstructions,
+  CanonicalCapabilityInvoker,
+  CodeModeRuntime,
+  createCodeModeTools,
+  resolveCodeModeToolPresentation,
+} from "../../code-mode";
+import { usesBasetenEndpoint } from "../../config/baseten";
+import { buildConnectorTools, type ConnectorTools } from "../../connectors";
 import { AgentEventBus, type StreamIdContext } from "../../eventBus";
 import { newMessageId, newPartId } from "../../id/id";
 import { createLogger } from "../../logger/structured";
@@ -20,11 +34,14 @@ import {
   unregisterActiveRootSpan,
   withSubagentSessionBaggage,
 } from "../../observability";
+import { prepareOllamaModel } from "../../ollama";
 import type { ApprovalGate } from "../../operator";
 import { ApprovalDeniedError } from "../../operator";
 import type { RunContextRecorder } from "../../runtime/runContext";
 import { create as createSession, type SessionInfo } from "../../session";
+import { nativeDesktopBrowserHeadless } from "../../tools/backends/desktop";
 import { scopedLogger } from "../../util/lazyLogger";
+import { basetenStartup } from "./basetenStartup";
 import {
   createInterruptedStepFinalizer,
   type FinalizeInterruptedStepInput,
@@ -43,18 +60,19 @@ import {
 } from "./runtimeContext";
 import { responseArgBytes, StreamDiagnostics } from "./streamDiagnostics";
 import { inProcessSubagentSpawner } from "./subagentSpawner";
+import { wrapToolExecutionContext } from "./toolExecutionContext";
 import { ToolLifecycleTracker } from "./toolLifecycle";
 import {
   ASK_USER_QUESTIONS_TOOL_NAME,
+  BackgroundJobs,
   CallbackListenerRegistry,
   createResponseTool,
   createToolsForNames,
   EMAIL_TOOL_NAMES_ACTIVE,
-  FAST_STRIKE_EXCLUDED_TOOL_NAMES,
-  listToolRegistryNames,
   PerCommandShell,
   PLAN_MODE_TOOL_NAMES,
   PlaywrightMcpSession,
+  REPORT_ERROR_TOOL_NAME,
   RESPONSE_TOOL_NAME,
   resolveBrowserHeaderPolicy,
   SEND_EMAIL_TOOL_NAME,
@@ -65,11 +83,12 @@ import {
 } from "./tools";
 import type { ToolContext } from "./tools/types";
 import { StepTraceWriter } from "./trace";
-import type {
-  AgentMode,
-  CreateAgentInput,
-  OffensiveSecurityAgentInput,
-  StreamIdFactory,
+import {
+  type AgentMode,
+  AgentModeSchema,
+  type CreateAgentInput,
+  type OffensiveSecurityAgentInput,
+  type StreamIdFactory,
 } from "./types";
 
 function isGenericAbortError(error: unknown): boolean {
@@ -273,12 +292,14 @@ export function filterWorkspaceToolsForRun(
  * ```
  */
 export class OffensiveSecurityAgent<TResult = void> {
+  private codeModeRuntime?: CodeModeRuntime;
   /** The real SDK stream result — created exactly once, with backend-probed facts via {@link streamReady} or settled-or-unknown facts via the sync escape hatch. */
   private _streamResult: StreamTextResult<ToolSet, never> | null = null;
 
   /** Composes the final system prompt, writes the trace init record, and calls `streamResponse`. Invoked at most once; both creation paths guard on `_streamResult`. */
   private readonly createStream: (
     facts: RuntimeExecutionFacts | null,
+    connectors?: ConnectorTools,
   ) => StreamTextResult<ToolSet, never>;
 
   /** Lazy runtime probe, then `createStream`; memoized by {@link streamInit}. */
@@ -286,6 +307,10 @@ export class OffensiveSecurityAgent<TResult = void> {
 
   /** Memoized {@link streamReady} promise; initialization runs at most once. */
   private streamInit: Promise<void> | null = null;
+
+  private readonly usesOllama: boolean;
+
+  private readonly hasConnectorTools: boolean;
 
   /** True when this agent's tool selection can use backend-probed execution facts. */
   private readonly probesRuntime: boolean;
@@ -298,6 +323,7 @@ export class OffensiveSecurityAgent<TResult = void> {
 
   private readonly resolveResult?: (
     streamResult: StreamTextResult<ToolSet, never>,
+    validatedResponse?: unknown,
   ) => TResult | Promise<TResult>;
 
   /** The structured result captured by the `response` tool, or `null` until it fires. */
@@ -305,6 +331,7 @@ export class OffensiveSecurityAgent<TResult = void> {
 
   /** Set synchronously when `response` fires, ahead of any async `resolveResult`, to distinguish a clean finish from an abort. */
   private _responseToolFired = false;
+  private responseValidationError: Error | undefined;
 
   /** Raw structured result submitted to the response tool, retained for root-span output. */
   private _responseToolResult: unknown;
@@ -332,11 +359,15 @@ export class OffensiveSecurityAgent<TResult = void> {
   private readonly subagentName?: string;
   /** Operating mode (tools surface); used for run-span attribution. */
   private readonly agentMode: AgentMode;
+  private readonly requiresResponse: boolean;
   /** The current open assistant message id (`msg_…`); minted on `start-step` in {@link consume}, `null` between steps. */
   private currentMessageId: string | null = null;
 
   /** Per-run stream counters for deterministic id derivation via {@link streamIdFactory}. */
   private streamStepIndex = -1;
+
+  /** Reported on the next step, so only a reset the model continued from is announced. */
+  private pendingCompaction: ContextCompaction | null = null;
 
   private streamTextPartIndex = 0;
 
@@ -379,6 +410,7 @@ export class OffensiveSecurityAgent<TResult = void> {
   private browserDisconnected = false;
   private shellDisposed = false;
 
+  private readonly backgroundJobs?: BackgroundJobs;
   /** Listeners started by this agent's callback helper tools; drained on finalization. */
   private readonly callbackListeners = new CallbackListenerRegistry();
   // Cached dispose barrier — repeat disposeOwnedShell() calls return the
@@ -422,9 +454,19 @@ export class OffensiveSecurityAgent<TResult = void> {
   ): Promise<OffensiveSecurityAgent<TResult>> {
     let session = input.session;
     if (!session) {
+      AgentModeSchema.parse(input.mode ?? "default");
       session = await createSession({
         targets: input.target ? [input.target] : [],
-        config: input.sessionConfig,
+        config:
+          input.reasoning === undefined
+            ? input.sessionConfig
+            : {
+                ...input.sessionConfig,
+                modelReasoning: {
+                  model: input.model,
+                  setting: input.reasoning,
+                },
+              },
         model: input.model,
         authConfig: input.authConfig,
         userMessage: input.prompt,
@@ -445,10 +487,23 @@ export class OffensiveSecurityAgent<TResult = void> {
   }
 
   constructor(input: OffensiveSecurityAgentInput<TResult>) {
+    this.agentMode = AgentModeSchema.parse(input.mode ?? "default");
+    this.usesOllama = input.model.startsWith("ollama:");
+    this.hasConnectorTools = input.connectorTools !== undefined;
+    if (this.usesOllama && input.authConfig?.ollama) {
+      // Loading updates this run's metadata, never the picker or another run.
+      input = {
+        ...input,
+        authConfig: {
+          ...input.authConfig,
+          ollama: structuredClone(input.authConfig.ollama),
+        },
+      };
+    }
     this._session = input.session;
     this.subagentId = input.subagentId;
     this.subagentName = input.subagentName;
-    this.agentMode = input.mode ?? "default";
+    this.requiresResponse = Boolean(input.responseSchema);
     this.abortSignal = input.abortSignal;
     this.streamIdFactory = input.streamIdFactory;
     this.contextRecorder = input.contextRecorder;
@@ -496,6 +551,10 @@ export class OffensiveSecurityAgent<TResult = void> {
         new PlaywrightMcpSession({
           headerPolicy: resolveBrowserHeaderPolicy(input.session, input.target),
           display: input.display,
+          headless:
+            input.mode === "plan"
+              ? undefined
+              : nativeDesktopBrowserHeadless(input),
           engine: input.browserEngine,
         });
       // Owned sessions aren't wired through createBrowserTools' abort path
@@ -551,7 +610,27 @@ export class OffensiveSecurityAgent<TResult = void> {
     const credentialManager =
       input.credentialManager ?? input.session.credentialManager;
 
-    const toolCtx = {
+    if (
+      !input.sandbox &&
+      !input.backends &&
+      !input.contextRecorder &&
+      !input.toolExecutionRecorder
+    ) {
+      this.backgroundJobs = new BackgroundJobs((state) => {
+        this.eventBus.emit("background-job", {
+          ...state,
+          subagentId: this.subagentId,
+        });
+      });
+      if (input.commandCancelHandle) {
+        input.commandCancelHandle.cancelBackground = async (jobId) => {
+          await this.backgroundJobs?.cancel(jobId);
+        };
+      }
+    }
+    const toolCtx: ToolContext = {
+      backgroundJobs: this.backgroundJobs,
+      findingPolicy: input.findingPolicy,
       ...(input.attackSurfaceArtifactsPath
         ? { attackSurfaceArtifactsPath: input.attackSurfaceArtifactsPath }
         : {}),
@@ -564,6 +643,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       abortSignal: input.abortSignal,
       model: input.model,
       authConfig: input.authConfig,
+      toolProtocol: input.toolProtocol,
       eventBus: this.eventBus,
       onStepFinish: input.forwardUsageCallbacksToSpawnedAgents
         ? input.onStepFinish
@@ -589,6 +669,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       enableThinking: input.enableThinking,
       thinkingEffort: input.thinkingEffort,
       openAIReasoningEffort: input.openAIReasoningEffort,
+      reasoning: input.reasoning,
       surfaceIntegrationEnabled: input.surfaceIntegrationEnabled,
       projectThreatModel: input.projectThreatModel,
       planSubagentId: input.planSubagentId,
@@ -605,15 +686,15 @@ export class OffensiveSecurityAgent<TResult = void> {
       callbackListeners: this.callbackListeners,
       smsInbox: input.smsInbox,
       emailAdapterFor: input.emailAdapterFor,
+      callbacks: input.callbacks,
       languageModelMiddleware: input.languageModelMiddleware,
       usageRecorder: input.usageRecorder,
+      toolExecutionContext: input.toolExecutionContext,
       streamIdFactory: input.streamIdFactory,
+      connectorTools: input.connectorTools,
     };
 
     // -- Effective tool selection (names only — factories run below) ---------
-    // Resolved BEFORE construction so inactive factories never run. Fast
-    // strike enumerates the live registry (conditional availability plus
-    // any extra tools) exactly as Object.keys on the merged map did.
     const hasEmail =
       (input.session.config?.emailIntegration?.inboxes?.length ?? 0) > 0;
     const hasSmtp = !!input.session.config?.smtpConfig;
@@ -633,29 +714,12 @@ export class OffensiveSecurityAgent<TResult = void> {
     if (input.mode === "plan") {
       const planSet = new Set<string>(PLAN_MODE_TOOL_NAMES);
       activeTools = activeTools.filter((t) => planSet.has(t));
-    } else if (input.mode === "fast-strike") {
-      const excluded = new Set<string>(FAST_STRIKE_EXCLUDED_TOOL_NAMES);
-      // Mirror Object.keys({...builtins, ...extras}): an own extra replaces
-      // the builtin's value but keeps its insertion position; new extras
-      // append. Object.keys already yields own enumerable keys only.
-      const mergedNames = input.extraTools
-        ? Object.keys({
-            ...Object.fromEntries(
-              listToolRegistryNames(toolCtx).map((n) => [n, null]),
-            ),
-            ...input.extraTools,
-          })
-        : listToolRegistryNames(toolCtx);
-      activeTools = mergedNames.filter((t) => {
-        if (excluded.has(t)) return false;
-        return passesEmailSmsGates(t);
-      });
-      // Baseline enumerated Object.keys(tools) AFTER response injection, so
-      // fast-strike + responseSchema activates the injected response tool
-      // even when the input list omits it. Default mode stays caller-explicit.
-      if (input.responseSchema && !activeTools.includes(RESPONSE_TOOL_NAME)) {
-        activeTools = [...activeTools, RESPONSE_TOOL_NAME];
-      }
+    }
+
+    if (input.findingPolicy === "external") {
+      activeTools = activeTools.filter(
+        (name) => name !== "document_vulnerability",
+      );
     }
 
     activeTools = filterWorkspaceToolsForRun(
@@ -664,10 +728,19 @@ export class OffensiveSecurityAgent<TResult = void> {
       input.approvalGate !== undefined,
     );
 
+    toolCtx.activeToolNames = activeTools;
     const builtinTools = createToolsForNames(toolCtx, activeTools);
 
-    let tools: ToolSet = input.extraTools
-      ? { ...builtinTools, ...input.extraTools }
+    const extraTools =
+      input.findingPolicy === "external" && input.extraTools
+        ? Object.fromEntries(
+            Object.entries(input.extraTools).filter(
+              ([name]) => name !== "document_vulnerability",
+            ),
+          )
+        : input.extraTools;
+    let tools: ToolSet = extraTools
+      ? { ...builtinTools, ...extraTools }
       : { ...builtinTools };
 
     // Only approved calls may reach the execution journal.
@@ -685,12 +758,17 @@ export class OffensiveSecurityAgent<TResult = void> {
     }
 
     // -- Response schema → auto capture / stop / resolve ----------------------
+    let resolveInStreamContext: ReturnType<typeof AsyncLocalStorage.snapshot>;
     if (input.responseSchema) {
       tools = {
         ...tools,
         [RESPONSE_TOOL_NAME]: createResponseTool(
           input.responseSchema,
           (result) => {
+            if (this.backgroundJobs?.hasPending)
+              throw new Error(
+                "Background jobs still have pending results. Continue independent work or end with a brief waiting message; completion notices arrive automatically. Submit your final response after incorporating those results.",
+              );
             this._responseToolFired = true;
             this._responseToolResult = result;
             if (RESPONSE_DEBUG) {
@@ -712,7 +790,7 @@ export class OffensiveSecurityAgent<TResult = void> {
                         Promise.race([sr.response, this._drainRejection]),
                     },
                   });
-                  return customResolve(guarded);
+                  return resolveInStreamContext(customResolve, guarded, result);
                 })
                 .then((resolved) => {
                   this._capturedResponse = resolved;
@@ -726,8 +804,21 @@ export class OffensiveSecurityAgent<TResult = void> {
             this._capturedResponse = result as TResult;
             this._resolveResponseCaptured(result as TResult);
           },
+          input.validateResponse
+            ? (result) => {
+                const feedback = input.validateResponse!(result);
+                this.responseValidationError = feedback
+                  ? new Error(feedback)
+                  : undefined;
+                return feedback;
+              }
+            : undefined,
         ),
       };
+    }
+
+    if (input.toolExecutionContext) {
+      tools = wrapToolExecutionContext(tools, input.toolExecutionContext);
     }
 
     if (input.resolveResult) {
@@ -741,9 +832,8 @@ export class OffensiveSecurityAgent<TResult = void> {
 
     let stopWhen = input.stopWhen;
     if (input.responseSchema) {
-      const responseStop = hasToolCall(
-        RESPONSE_TOOL_NAME,
-      ) as StopCondition<ToolSet>;
+      const responseStop: StopCondition<ToolSet> = () =>
+        this._responseToolFired;
       if (!stopWhen) {
         stopWhen = responseStop;
       } else if (Array.isArray(stopWhen)) {
@@ -752,6 +842,89 @@ export class OffensiveSecurityAgent<TResult = void> {
         stopWhen = [stopWhen, responseStop];
       }
     }
+
+    const canonicalActiveTools = activeTools;
+    const canonicalToolNames = Object.keys(tools);
+    const runtimeProfile = resolveModelRuntimeProfile(
+      input.model,
+      input.toolProtocol,
+    );
+    let codeModeInstructions = "";
+    if (runtimeProfile.protocol !== "direct") {
+      const canonicalTools = tools;
+      const selectedNames = activeTools.filter((name) =>
+        Object.hasOwn(canonicalTools, name),
+      );
+      if (input.responseSchema && !selectedNames.includes(RESPONSE_TOOL_NAME)) {
+        selectedNames.push(RESPONSE_TOOL_NAME);
+      }
+      const { direct, nested } = resolveCodeModeToolPresentation({
+        activeTools: selectedNames,
+        extraTools: Object.keys(input.extraTools ?? {}),
+        directTools: input.directTools,
+        nestedTools: input.nestedTools,
+      });
+      const invoker = new CanonicalCapabilityInvoker({
+        tools: canonicalTools,
+        allowedTools: nested,
+        eventBus: this.eventBus,
+        sessionId: this.busSessionId,
+        subagentId: this.subagentId,
+        getMessageId: () => this.currentMessageId ?? undefined,
+        getToolPartId: (toolCallId) =>
+          input.streamIdFactory?.({ kind: "tool-part", toolCallId }) ??
+          newPartId(),
+      });
+      this.codeModeRuntime = new CodeModeRuntime(
+        invoker,
+        nested,
+        input.onCodeCellComplete,
+      );
+      tools = createCodeModeTools(
+        runtimeProfile.protocol,
+        this.codeModeRuntime,
+        invoker.tools,
+        direct,
+      );
+      if (input.toolExecutionRecorder) {
+        const recorded = wrapRecordedTools(
+          { exec: tools.exec, wait: tools.wait },
+          input.toolExecutionRecorder,
+        );
+        tools = { ...tools, ...recorded };
+      }
+      activeTools = Object.keys(tools);
+      codeModeInstructions = buildCodeModeInstructions(runtimeProfile.protocol);
+    }
+
+    // -- Connector tools ------------------------------------------------------
+    // Listed during async init and added after code mode, so they are always
+    // direct tools. Wrapped in the same order as the built-in tools above.
+    const reservedToolNames = new Set([
+      ...canonicalToolNames,
+      ...Object.keys(tools),
+    ]);
+    const listConnectorTools = async (): Promise<
+      ConnectorTools | undefined
+    > => {
+      if (!input.connectorTools) return undefined;
+      const connectors = await buildConnectorTools(input.connectorTools, {
+        reservedNames: reservedToolNames,
+        // Any gate allows write tools: auto-approve mode is meant to cover connector writes too.
+        readOnlyOnly: this.agentMode === "plan" || !input.approvalGate,
+      });
+      let wrapped = connectors.tools;
+      if (input.toolExecutionRecorder) {
+        wrapped = wrapRecordedTools(wrapped, input.toolExecutionRecorder);
+      }
+      if (input.approvalGate) {
+        wrapped = wrapToolsWithApprovalGate(wrapped, input.approvalGate);
+      }
+      if (input.toolExecutionContext) {
+        wrapped = wrapToolExecutionContext(wrapped, input.toolExecutionContext);
+      }
+      return { ...connectors, tools: wrapped };
+    };
 
     // -- Messages persistence -------------------------------------------------
     if (!existsSync(messagesDir)) {
@@ -816,13 +989,15 @@ export class OffensiveSecurityAgent<TResult = void> {
       input.system ??
       buildBaseSystemPrompt({
         sandboxMode: agentCwd === input.session.rootPath,
+        findingPolicy: input.findingPolicy,
       });
     const commandPlatform = resolveCommandPlatform(toolCtx);
     const workspaceSection = buildSessionWorkspaceSection(
       input.session,
       agentCwd,
-      activeTools,
+      canonicalActiveTools,
       fileWorkspaceRoot,
+      input.findingPolicy,
     );
     // Bundled wordlist paths are host-local: advertise them only when
     // commands execute locally.
@@ -830,21 +1005,29 @@ export class OffensiveSecurityAgent<TResult = void> {
       input.backends || input.sandbox ? null : buildBundledAssetsSection();
     const assembleBaseSystemPrompt = (
       facts: RuntimeExecutionFacts | null,
+      connectorSection: string,
     ): string => {
-      const sections: string[] = [baseSystemPrompt];
+      const sections: string[] = [
+        baseSystemPrompt,
+        codeModeInstructions,
+      ].filter(Boolean);
       if (facts) {
         sections.push(
-          buildRuntimeContextSection(facts, { platform: commandPlatform }),
+          buildRuntimeContextSection(facts, {
+            platform: commandPlatform,
+            codeModeEnabled: runtimeProfile.protocol !== "direct",
+          }),
         );
       }
       if (bundledAssets) sections.push(bundledAssets);
+      if (connectorSection) sections.push(connectorSection);
       return sections.join("\n\n");
     };
     this.toolCtx = toolCtx;
     // Only agents whose tools can execute commands, touch files, or run
     // PoCs get a runtime probe — for anyone else the facts are noise and the
     // probe is a wasted subprocess.
-    this.probesRuntime = activeTools.some((name) =>
+    this.probesRuntime = canonicalActiveTools.some((name) =>
       RUNTIME_CAPABLE_TOOL_NAMES.has(name),
     );
 
@@ -855,29 +1038,82 @@ export class OffensiveSecurityAgent<TResult = void> {
     // backend-probed facts. The synchronous escape hatch calls the same
     // factory with settled-or-unknown facts — never host facts — guarded so
     // exactly one model stream exists either way.
-    this.createStream = (facts) => {
+    let responseCorrections = 0;
+    this.createStream = (facts, connectors) => {
+      // The detached resolver belongs to the stream owner, not its closing response tool.
+      resolveInStreamContext = AsyncLocalStorage.snapshot();
       // Hash only the base system prompt (excluding session workspace paths)
       // so the hash is stable across runs with identical prompt versions. No
       // step record can precede this init line: steps only originate from the
       // stream created below.
-      const baseWithFacts = assembleBaseSystemPrompt(facts);
+      const baseWithFacts = assembleBaseSystemPrompt(
+        facts,
+        connectors?.promptSection ?? "",
+      );
+      const streamTools = connectors
+        ? { ...tools, ...connectors.tools }
+        : tools;
+      const streamActiveTools = connectors
+        ? [...activeTools, ...connectors.names]
+        : activeTools;
       traceWriter.writeInit({
         model: input.model,
         systemPrompt: baseWithFacts,
-        activeTools,
+        activeTools: streamActiveTools,
         sessionId: input.session.id,
         target: input.target,
       });
+      const middleware = input.languageModelMiddleware;
+      const startup = usesBasetenEndpoint(
+        input.model,
+        input.authConfig?.customProviders,
+      )
+        ? basetenStartup(input.model, (event) =>
+            this.eventBus.emit("model-loading", {
+              ...event,
+              sessionId: this.busSessionId,
+              subagentId: this.subagentId,
+            }),
+          )
+        : undefined;
       return streamResponse({
         prompt: input.prompt,
         system: baseWithFacts + workspaceSection,
+        harness: input.harness,
         model: input.model,
         messages: input.messages,
-        tools,
-        activeTools,
+        tools: streamTools,
+        activeTools: streamActiveTools,
         stopWhen,
         toolChoice: "auto",
-        languageModelMiddleware: input.languageModelMiddleware,
+        getFinalResponseMessages:
+          input.recoverIncompleteResponse && input.responseSchema
+            ? (finishReason) => {
+                if (this._responseToolFired || responseCorrections >= 2)
+                  return [];
+                responseCorrections++;
+                rlog.warn("Retrying incomplete structured response", {
+                  sessionId: this.busSessionId,
+                  finishReason,
+                  attempt: responseCorrections,
+                });
+                return [
+                  {
+                    role: "user",
+                    content:
+                      "Your run ended without an accepted response tool result. Continue from the evidence already collected; do not restart the investigation. Submit the required response tool with concise results and every required coverage entry. If a previous response was rejected, correct its validation feedback. Keep limitations explicit; never invent evidence or claim untested work is complete.",
+                  },
+                ];
+              }
+            : undefined,
+        getPendingMessages: this.backgroundJobs
+          ? (wait) =>
+              this.backgroundJobs?.notifications(wait, toolCtx) ??
+              Promise.resolve([])
+          : undefined,
+        languageModelMiddleware: startup
+          ? [...[middleware ?? []].flat(), startup]
+          : middleware,
         usageRecorder: input.usageRecorder,
         contextRecorder: input.contextRecorder,
         inferenceRecorder: input.inferenceRecorder,
@@ -886,13 +1122,14 @@ export class OffensiveSecurityAgent<TResult = void> {
             messages: [...context.messages],
             responseMessageOffset: context.responseMessageOffset,
           };
+          if (this.backgroundJobs) {
+            this.writer.setLatest(persistedMessages(context.messages));
+          }
         },
-        // Per-subagent so the overflow tool-result dumps land next to this
-        // agent's messages.json (`subagents/{id}/tool-results/`) and a host
-        // can reclaim them when the subagent finishes, instead of piling up
-        // at the shared session root for the whole scan (ENOSPC). Falls back
-        // to the session root for the root/operator agent.
-        sessionPath: messagesDir,
+        // Match retained-output ownership even with a custom messagesDir.
+        sessionPath: input.subagentId
+          ? join(input.session.rootPath, "subagents", input.subagentId)
+          : input.session.rootPath,
         sessionId: this.busSessionId,
         onStepFinish: async (event) => {
           const auxiliaryModelEvent =
@@ -924,12 +1161,13 @@ export class OffensiveSecurityAgent<TResult = void> {
           this.currentMessageId = null;
           await input.onStepFinish?.(event);
         },
-        onSummarized: () => {
+        onSummarized: (compaction) => {
           preparedContextRef.current = {
             messages: [],
             responseMessageOffset: 0,
           };
           traceWriter.markSummarized();
+          this.pendingCompaction = compaction;
         },
         onFinish: async (event) => {
           // Flush any pending persistence before finishing
@@ -952,6 +1190,7 @@ export class OffensiveSecurityAgent<TResult = void> {
         enableThinking: input.enableThinking,
         thinkingEffort: input.thinkingEffort,
         openAIReasoningEffort: input.openAIReasoningEffort,
+        reasoning: input.reasoning,
         silent: true,
       });
     };
@@ -959,6 +1198,19 @@ export class OffensiveSecurityAgent<TResult = void> {
       // The sync escape hatch may have created the stream while discovery was
       // pending — never a second model stream.
       if (this._streamResult !== null) return;
+      if (this.usesOllama) {
+        await prepareOllamaModel(
+          input.model,
+          input.authConfig?.ollama,
+          this.abortSignal,
+          (event) =>
+            this.eventBus.emit("model-loading", {
+              ...event,
+              sessionId: this.busSessionId,
+              subagentId: this.subagentId,
+            }),
+        );
+      }
       // Abort-before-start skips the probe but still creates the stream so the
       // SDK surfaces the abort normally; a probe failure degrades the prompt
       // to unknown facts rather than failing the stream.
@@ -968,9 +1220,12 @@ export class OffensiveSecurityAgent<TResult = void> {
               (): RuntimeExecutionFacts => UNKNOWN_FACTS,
             )
           : null;
+      const connectors = this.abortSignal?.aborted
+        ? undefined
+        : await listConnectorTools();
       // Re-check after the await: the escape hatch may have raced the probe.
       if (this._streamResult !== null) return;
-      this._streamResult = this.createStream(facts);
+      this._streamResult = this.createStream(facts, connectors);
     };
   }
 
@@ -992,7 +1247,8 @@ export class OffensiveSecurityAgent<TResult = void> {
 
   /**
    * The underlying Vercel AI SDK stream result — synchronous escape hatch.
-   * Always a real SDK result. Cold access creates it immediately with facts
+   * Always a real SDK result. Ollama callers must await {@link streamReady}
+   * to load weights and resolve the context budget first. Other cold access uses facts
    * already settled for this runtime scope, else explicit unknown facts —
    * never host facts; callers needing freshly probed facts await
    * {@link streamReady}, `consume()`, or `fullStream` iteration instead.
@@ -1001,6 +1257,16 @@ export class OffensiveSecurityAgent<TResult = void> {
    */
   get streamResult(): StreamTextResult<ToolSet, never> {
     if (this._streamResult === null) {
+      if (this.usesOllama) {
+        throw new Error(
+          "Await streamReady() before accessing an Ollama streamResult",
+        );
+      }
+      if (this.hasConnectorTools) {
+        throw new Error(
+          "Await streamReady() before accessing streamResult when connectorTools is set",
+        );
+      }
       const facts = this.probesRuntime
         ? (peekSettledRuntimeFacts(this.toolCtx) ?? UNKNOWN_FACTS)
         : null;
@@ -1094,6 +1360,8 @@ export class OffensiveSecurityAgent<TResult = void> {
       const tracker = new ToolLifecycleTracker();
       let streamError: unknown;
       let hasStreamError = false;
+      let responseError: unknown;
+      let reportErrorCompleted = false;
 
       // Opt-in stall watchdog + response-tool tracer (see ./streamDiagnostics).
       const diagnostics = new StreamDiagnostics({
@@ -1113,6 +1381,23 @@ export class OffensiveSecurityAgent<TResult = void> {
         // bookkeeping, tracker updates, step-close emissions), forward it.
         for await (const chunk of this.streamResult.fullStream) {
           diagnostics.observeChunk(chunk);
+          if (
+            chunk.type === "tool-error" &&
+            chunk.toolName === RESPONSE_TOOL_NAME
+          ) {
+            responseError = chunk.error;
+            this.responseValidationError = undefined;
+          }
+          if (
+            chunk.type === "tool-result" &&
+            chunk.toolName === REPORT_ERROR_TOOL_NAME &&
+            !chunk.preliminary &&
+            typeof chunk.output === "object" &&
+            chunk.output !== null &&
+            (chunk.output as { success?: unknown }).success === true
+          ) {
+            reportErrorCompleted = true;
+          }
           this.applyStreamPart(chunk, { ids, tracker, diagnostics });
           bus.emitStreamPart(chunk, ids);
         }
@@ -1153,6 +1438,19 @@ export class OffensiveSecurityAgent<TResult = void> {
         throw agentAbortReason(this.abortSignal);
       }
 
+      if (
+        this.requiresResponse &&
+        !this._responseToolFired &&
+        !reportErrorCompleted
+      ) {
+        throw Object.assign(
+          new Error("Structured agent ended without a validated response", {
+            cause: this.responseValidationError ?? responseError,
+          }),
+          { sessionId: this.busSessionId },
+        );
+      }
+
       if (this.resolveResult) {
         if (this._responseToolFired) {
           return undefined as TResult;
@@ -1191,11 +1489,7 @@ export class OffensiveSecurityAgent<TResult = void> {
           if (!isSubagent) registerActiveRootSpan(span);
           // Root-level input/output for trace previews — ONLY under full
           // payload capture (sensitive: objectives can name internal hosts).
-          // Fast Strike uses a synthetic subagent id for UI routing but is the
-          // primary run in that workflow.
-          const recordRootIO =
-            (!isSubagent || this.agentMode === "fast-strike") &&
-            shouldRecordAiPayloads();
+          const recordRootIO = !isSubagent && shouldRecordAiPayloads();
           if (recordRootIO && this.userPrompt) {
             span.setAttribute("gen_ai.prompt", this.userPrompt);
           }
@@ -1310,6 +1604,20 @@ export class OffensiveSecurityAgent<TResult = void> {
           }) ?? newMessageId();
         this.currentMessageId = ids.messageId;
         ids.textPartId = undefined;
+        if (this.pendingCompaction) {
+          bus.emit("context-compacted", {
+            ...this.pendingCompaction,
+            subagentId: sid,
+            sessionId: this.busSessionId,
+            messageId: ids.messageId,
+            partId:
+              this.streamIdFactory?.({
+                kind: "compaction-part",
+                stepIndex: this.streamStepIndex,
+              }) ?? newPartId(),
+          });
+          this.pendingCompaction = null;
+        }
         break;
       case "text-start":
         ids.textPartId =
@@ -1420,10 +1728,16 @@ export class OffensiveSecurityAgent<TResult = void> {
     };
 
     try {
+      try {
+        await this.codeModeRuntime?.dispose();
+      } catch (error) {
+        recordFinalizationError(error);
+      }
       // Dispose first — the 3s kill protocol is awaited, never
       // fire-and-forget: hosts rely on drained before closeout, so an
       // active command must settle (bounded) before finalization continues.
       try {
+        await this.backgroundJobs?.dispose();
         await this.disposeOwnedShell();
       } catch (error) {
         recordFinalizationError(error);
@@ -1548,7 +1862,9 @@ export class OffensiveSecurityAgent<TResult = void> {
    * so owned work settles before the host starts closeout.
    */
   async abortAndDrain(): Promise<void> {
+    await this.codeModeRuntime?.dispose();
     await this.disconnectOwnedBrowser();
+    await this.backgroundJobs?.dispose();
     await this.disposeOwnedShell().catch(() => {});
     await this.callbackListeners.stopAll().catch(() => {});
     await this.drained.catch(() => {});
@@ -1595,11 +1911,23 @@ function wrapToolsWithApprovalGate(
       // biome-ignore lint/suspicious/noExplicitAny: ai-sdk tool execute receives an opaque ExecuteContext we don't need to narrow.
       execute: async (args: Record<string, unknown>, options: any) => {
         const toolCallId =
+          options?.toolCallId ??
           args.toolCallId ??
           `tc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
+        const approvalSignal: AbortSignal | undefined = options?.abortSignal;
         log.debug(`${name} (${toolCallId}): checking`);
+        const cancelApproval = () => {
+          for (const pending of gate.getPendingApprovals()) {
+            if (pending.toolCallId === String(toolCallId))
+              gate.deny(pending.id);
+          }
+        };
         try {
+          approvalSignal?.throwIfAborted();
+          approvalSignal?.addEventListener("abort", cancelApproval, {
+            once: true,
+          });
           await gate.check(name, String(toolCallId), args);
         } catch (err) {
           if (err instanceof ApprovalDeniedError) {
@@ -1607,9 +1935,12 @@ function wrapToolsWithApprovalGate(
             return { blocked: true, reason: "Denied by operator" };
           }
           throw err;
+        } finally {
+          approvalSignal?.removeEventListener("abort", cancelApproval);
         }
         log.debug(`${name} (${toolCallId}): approved, executing`);
 
+        approvalSignal?.throwIfAborted();
         const result = await originalExecute(args, options);
         log.debug(`${name} (${toolCallId}): execute finished`);
         return result;

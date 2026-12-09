@@ -8,6 +8,11 @@
 //    eliminate the split. The lint rule for module barriers exempts this.
 
 export type {
+  FindingPolicy,
+  OffensiveSecurityAgentInput,
+} from "../agents/offSecAgent";
+export { EXTERNAL_FINDING_POLICY_CAPABILITY } from "../agents/offSecAgent";
+export type {
   CreateNativeRolloutEvidenceCaptureInput,
   NativeRolloutCaptureLimits,
   NativeRolloutCaptureReportV1,
@@ -46,6 +51,10 @@ export type {
   RunToolStore,
 } from "../runtime/runToolStore";
 export { openSqliteRunStore } from "../runtime/sqliteRunStore";
+export type {
+  PentestWorkflowInput,
+  PentestWorkflowResult,
+} from "../workflows/pentest";
 export type {
   AppDetail,
   ApplicationType,
@@ -107,9 +116,28 @@ export { createDomain, listDomains } from "./domains";
 export type { EnvironmentAgentInput, EnvironmentResult } from "./environment";
 export { runEnvironmentAgent } from "./environment";
 export type {
+  IncidentDetail,
+  IncidentEventPage,
+  IncidentListOptions,
+  IncidentLogPage,
+  IncidentPage,
+  IncidentSummary,
+} from "./incidents";
+export {
+  getIncident,
+  getIncidentLogAttachment,
+  listIncidentEvents,
+  listIncidentLogs,
+  listIncidents,
+} from "./incidents";
+export type {
   AgentLogEntry,
+  BulkUpdateIssuesInput,
+  BulkUpdateIssuesResult,
   ClosedDisposition,
   CommentAuthor,
+  CreateIssueInput,
+  CreateIssueResult,
   DispatchPentestInput,
   DispatchPentestResult,
   FixDetail,
@@ -117,6 +145,8 @@ export type {
   IssueCommentPage,
   IssueCommentSummary,
   IssueDetail,
+  IssueEvidence,
+  IssueRetest,
   IssueSummary,
   LinkPullRequestResult,
   ListAgentLogsResult,
@@ -128,20 +158,25 @@ export type {
   ScanSummary,
   SearchAgentLogsResult,
   SearchTargetLogsResult,
+  StaffIssueFields,
   UpdateIssueResult,
 } from "./issues";
 export {
+  bulkUpdateIssues,
   CLOSED_DISPOSITIONS,
+  createIssue,
   createIssueComment,
   dispatchPentest,
   getFix,
   getIssue,
+  getIssueEvidence,
   getScan,
   linkPullRequest,
   listAgentLogs,
   listFixes,
   listIssueComments,
   listIssuePullRequests,
+  listIssueRetests,
   listIssues,
   listPentestTargets,
   listScans,
@@ -187,12 +222,43 @@ export {
   resumeRecordedAgent,
   runRecordedAgent,
 } from "./recordedRun";
+export type {
+  SiemAlertEvidence,
+  SiemLogEvent,
+  SiemLogSearch,
+  SiemLogSearchQuery,
+  SiemLogSearchResult,
+  SiemTriageAgentInput,
+  SiemTriageResult,
+} from "./siemTriage";
+export {
+  runSiemTriageAgent,
+  SiemTriageResultSchema,
+  SiemTriageSeveritySchema,
+  SiemTriageVerdictSchema,
+} from "./siemTriage";
 export { runTargetedPentestAgent } from "./targetedPentest";
 export type {
   ThreatModelWorkflowInput,
   ThreatModelWorkflowResult,
 } from "./threatModel";
 export { runThreatModelWorkflow } from "./threatModel";
+export type {
+  AppTopology,
+  TopologyListFilters,
+  TopologyPage,
+  TopologyRecordVersion,
+} from "./topology";
+export {
+  createTopologyRecord,
+  excludeTopologyRecord,
+  getAppTopology,
+  getTopologyRecord,
+  listTopology,
+  listTopologyVersions,
+  restoreTopologyVersion,
+  updateTopologyRecord,
+} from "./topology";
 export type {
   TrajectoryEvidenceFile,
   TrajectoryExportErrorCode,

@@ -94,8 +94,8 @@ const OperatorSettingsObject = z.object({
   initialMode: z.enum(["plan", "manual", "auto"]).default("manual"),
   requireApproval: z.boolean().default(true),
   enableSuggestions: z.boolean().default(true),
-  /** Run the top-level operator as a focused solo researcher without orchestration tools. */
-  strikeMode: z.boolean().optional(),
+  /** Explicitly adopted when an operator continues a retired workflow. */
+  workflow: z.literal("standard").optional(),
 });
 
 export type OperatorSettings = z.infer<typeof OperatorSettingsObject>;
@@ -216,6 +216,23 @@ function resolveSmtpConfig(explicit?: SmtpConfig): SmtpConfig | undefined {
 }
 
 const SessionConfigObject = z.object({
+  modelReasoning: z
+    .object({
+      model: z.string(),
+      setting: z.enum([
+        "default",
+        "enabled",
+        "disabled",
+        "none",
+        "minimal",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+      ]),
+    })
+    .optional(),
   /**
    * Custom HTTP headers for outbound target requests. Snapshotted from
    * `config.defaultHeaders` at create time; read via the resolver in
@@ -259,6 +276,22 @@ const SessionConfigObject = z.object({
   enumerateSubdomains: z.boolean().optional(),
   /** Local codebase path for whitebox analysis (source code access) */
   codebasePath: z.string().optional(),
+  /**
+   * Repositories the owning workspace has connected. The generalized
+   * attack-surface agent's `clone_repository` tool only clones a repository
+   * present in this allowlist, so a target that serves attacker-controlled
+   * content cannot coerce the agent into cloning an arbitrary URL.
+   */
+  connectedRepositories: z
+    .array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        url: z.string(),
+        defaultBranch: z.string().optional(),
+      }),
+    )
+    .optional(),
   /** Email inboxes available to the agent for monitoring/reading email */
   emailIntegration: EmailIntegrationConfigObject.optional(),
   /** SMTP config for outbound email (direct SMTP or Resend via SMTP) */
@@ -971,13 +1004,25 @@ function fixToolOutputs(messages: ModelMessage[]): ModelMessage[] {
 // Runtime Operator Settings Update
 // ============================================================================
 
+/** Persist the supported operator workflow after a user continues a retired session. */
+async function adoptOperatorWorkflow(id: string): Promise<SessionInfo> {
+  return update(id, (session) => {
+    session.config ??= {};
+    session.config.mode = "operator";
+    session.config.operatorSettings = OperatorSettingsObject.parse({
+      ...session.config.operatorSettings,
+      workflow: "standard",
+    });
+  });
+}
+
 /**
  * Update operator settings for a running session
  * This persists the changes to the session config
  */
 export async function updateOperatorSettings(
   sessionId: string,
-  settings: Partial<OperatorSettings>,
+  settings: Partial<Omit<OperatorSettings, "workflow">>,
 ): Promise<SessionInfo> {
   return await update(sessionId, (session) => {
     if (!session.config) {
@@ -988,7 +1033,6 @@ export async function updateOperatorSettings(
         initialMode: "manual",
         requireApproval: true,
         enableSuggestions: true,
-        strikeMode: false,
       };
     }
 
@@ -1003,9 +1047,6 @@ export async function updateOperatorSettings(
     if (settings.enableSuggestions !== undefined) {
       session.config.operatorSettings.enableSuggestions =
         settings.enableSuggestions;
-    }
-    if (settings.strikeMode !== undefined) {
-      session.config.operatorSettings.strikeMode = settings.strikeMode;
     }
   });
 }
@@ -1080,6 +1121,19 @@ export const sessions = {
   loadOperatorState,
   hasOperatorState,
   getResumeMessages,
+  adoptOperatorWorkflow,
   updateOperatorSettings,
   updateSessionHeaders,
+  updateModelReasoning,
 };
+
+export async function updateModelReasoning(
+  id: string,
+  model: string,
+  setting: NonNullable<SessionConfig["modelReasoning"]>["setting"],
+): Promise<SessionInfo> {
+  return update(id, (session) => {
+    session.config ??= {};
+    session.config.modelReasoning = { model, setting };
+  });
+}

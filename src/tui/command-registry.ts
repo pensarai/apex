@@ -32,7 +32,6 @@ export interface AppCommandContext {
     specPath?: string;
   }) => void;
   openThemeDialog?: () => void;
-  openAdvancedDialog?: () => void;
   openModelDialog?: () => void;
   openProvidersDialog?: () => void;
   openCreditsDialog?: () => void;
@@ -234,7 +233,6 @@ export const commands: CommandConfig[] = [
           initialConfig: {
             requireApproval: false,
             target: flags.target,
-            strikeMode: false,
             sandbox: true,
             headers: resolveHeadersFromFlags(flags),
           },
@@ -338,6 +336,26 @@ export const commands: CommandConfig[] = [
     },
   },
   {
+    name: "goal",
+    description: "Keep working until an objective is met [clear]",
+    category: "Pentesting",
+    options: [
+      {
+        name: "--rounds",
+        valueHint: "<n>",
+        description: "Maximum turns before the goal stops (default 50)",
+      },
+      { name: "clear", description: "End the active goal" },
+    ],
+    handler: async (_args, ctx) => {
+      // The operator dashboard handles /goal; this only runs outside it.
+      ctx.toast?.(
+        "Goals run in an operator session. Start one with /operator.",
+        "warn",
+      );
+    },
+  },
+  {
     name: "threat-model",
     aliases: ["tm"],
     description: "Generate application-centric threat model",
@@ -373,7 +391,6 @@ export const commands: CommandConfig[] = [
         nonce: Date.now(),
         initialConfig: {
           requireApproval: true,
-          strikeMode: false,
         },
         initialSkill: {
           slug: "threat-model",
@@ -470,6 +487,14 @@ export const commands: CommandConfig[] = [
     },
   },
   {
+    name: "effort",
+    description: "Adjust model effort or extended thinking",
+    category: "Configuration",
+    handler: async (_args, ctx) => {
+      ctx.openModelDialog?.();
+    },
+  },
+  {
     name: "providers",
     description: "Manage AI providers and API keys",
     category: "Configuration",
@@ -518,15 +543,6 @@ export const commands: CommandConfig[] = [
           : "Obfuscation mode disabled.",
         next ? "warn" : "default",
       );
-    },
-  },
-  {
-    name: "advanced",
-    aliases: ["advanced-settings"],
-    description: "Manage advanced operator settings",
-    category: "Configuration",
-    handler: async (_args, ctx) => {
-      ctx.openAdvancedDialog?.();
     },
   },
   {

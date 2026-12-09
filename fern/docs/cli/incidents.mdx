@@ -1,0 +1,44 @@
+---
+title: "pensar incidents"
+description: "Read Datadog incidents and record resolution or dismissal decisions"
+---
+
+Uses the workspace selected by `pensar login`. API keys need `incidents:read` for read commands.
+Every command returns the complete API JSON; `--json` is accepted for consistency
+with other read commands.
+
+```bash
+pensar incidents
+pensar incidents --verdict benign-true-positive
+pensar incidents events --group-of <incidentId>
+pensar incidents get <incidentId> --json
+pensar incidents logs <incidentId> --limit 20
+pensar incidents attachment <incidentId> <partId>
+```
+
+`incidents` lists grouped alerts across all verdicts. `events` lists individual
+Datadog records. `get` returns the raw event payload, evidence, indicators,
+analysis, recommendations, and status timestamps for either list's id.
+
+Filter lists with `--verdict`, `--status`, or `--triage-status`. Use `--limit`
+(1–100, default 50) and pass the returned `nextCursor` as `--cursor` to continue.
+
+`logs` returns execution parts for the current triage run (1–50 per page, default
+20). Restart pagination after re-triage or to refresh active tool calls. When a
+part has `hasAttachment: true`, `attachment` returns a download URL for its full
+stored output. The URL expires after 60 seconds.
+
+## Resolve or dismiss an incident
+
+Sign in with `pensar login` to record a decision.
+
+```bash
+pensar incidents resolve <incidentId> --reason fixed-manually
+pensar incidents dismiss <incidentId> --reason duplicate --note "Tracked in the original incident."
+```
+
+Valid reasons are `fixed-manually`, `fixed-by-agent`, `risk-accepted`, `false-positive`, `expected-activity`, `duplicate`, and `other`. Each command updates the specified incident. Related events keep their own status.
+
+Use `--note` to add up to 2,000 characters. A note is required for `risk-accepted`, `duplicate`, and `other`.
+
+When an incident has code-remediation work items, `get` includes their recommendation snapshots and issue IDs in `codeRemediations`. Use the existing issue commands to inspect those linked issues and patches.

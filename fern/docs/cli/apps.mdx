@@ -46,8 +46,9 @@ Lists apps in the selected workspace. Responses are paginated and returned as JS
 | ---------------- | -------------------------------------------- |
 | `--limit <n>`    | Page size (default 100, max 200)             |
 | `--offset <n>`   | Page offset (default 0)                      |
+| `--include-archived` | Include archived apps (hidden by default) |
 
-To page through all apps, increment `--offset` by `--limit` until `hasMore` is `false`.
+Every app carries an `archivedAt` timestamp, `null` when it isn't archived. To page through all apps, increment `--offset` by `--limit` until `hasMore` is `false`.
 
 ### Get App Details
 
@@ -55,7 +56,7 @@ To page through all apps, increment `--offset` by `--limit` until `hasMore` is `
 pensar apps get <appId>
 ```
 
-Returns detailed information about a single app, including its description and disallowed-actions notes.
+Returns detailed information about a single app, including its description and disallowed-actions notes. An archived app returns a 404 unless you pass `--include-archived`.
 
 ### Create an App
 
@@ -211,6 +212,7 @@ pensar apps search <query> [options]
 | `--type <type>`| Filter by application type                   |
 | `--limit <n>`  | Page size (default 50, max 200)              |
 | `--offset <n>` | Page offset                                  |
+| `--include-archived` | Include archived apps (hidden by default) |
 
 ### Search Endpoints
 

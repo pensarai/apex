@@ -25,7 +25,7 @@ const setup = await testRender(
   <ThemeProvider>
     <Host />
   </ThemeProvider>,
-  { width: 100, height: 24, useThread: false },
+  { width: 100, height: 24 },
 );
 const frame = async (messages: DisplayMessage[]) => {
   await act(() => update(messages));

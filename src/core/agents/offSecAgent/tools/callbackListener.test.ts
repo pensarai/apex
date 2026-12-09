@@ -25,11 +25,7 @@ import {
   startCallbackListener,
   stopCallbackListener,
 } from "./callbackListener";
-import {
-  ALL_TOOL_NAMES,
-  FAST_STRIKE_EXCLUDED_TOOL_NAMES,
-  PLAN_MODE_TOOL_NAMES,
-} from "./index";
+import { ALL_TOOL_NAMES, PLAN_MODE_TOOL_NAMES } from "./index";
 import type { ToolContext } from "./types";
 
 const CALLBACK_TOOLS = [
@@ -165,10 +161,9 @@ afterEach(async () => {
 });
 
 describe("callback helper tool selection", () => {
-  it("registers the helper surface: fast-strike available, plan mode and exclusions without", () => {
+  it("registers callback helpers outside plan mode", () => {
     for (const name of CALLBACK_TOOLS) {
       expect(ALL_TOOL_NAMES).toContain(name);
-      expect(FAST_STRIKE_EXCLUDED_TOOL_NAMES).not.toContain(name);
       expect(PLAN_MODE_TOOL_NAMES).not.toContain(name);
     }
   });
@@ -652,18 +647,22 @@ describe("callback listener helper (remote-adapter contract, local machine)", ()
     });
 
     // Readiness self-test ran through the same command environment.
-    const ready = await pollListener(ctx, listener.jobId);
-    expect(ready.data.listenerReady).toBe(true);
-    expect(ready.data.selfTestHits).toBeGreaterThanOrEqual(1);
-    expect(ready.data.callbackHits).toBe(0);
+    await vi.waitFor(async () => {
+      const ready = await pollListener(ctx, listener.jobId);
+      expect(ready.data.listenerReady).toBe(true);
+      expect(ready.data.selfTestHits).toBeGreaterThanOrEqual(1);
+      expect(ready.data.callbackHits).toBe(0);
+    });
 
     const hit = await httpGet(
       `http://127.0.0.1:${listener.port}/${listener.nonce}/cb`,
     );
     expect(hit.status).toBe(200);
 
-    const evidence = await pollListener(ctx, listener.jobId);
-    expect(evidence.data.callbackHits).toBe(1);
+    await vi.waitFor(async () => {
+      const evidence = await pollListener(ctx, listener.jobId);
+      expect(evidence.data.callbackHits).toBe(1);
+    });
 
     const stopped = (await stopCallbackListener(ctx).execute?.(
       { jobId: listener.jobId, toolCallDescription: "Remote-adapter stop" },

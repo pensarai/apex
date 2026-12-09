@@ -58,8 +58,11 @@ export async function apiRequest<T>(
     const text = await response.text();
     let message: string;
     try {
-      const err = JSON.parse(text) as { error?: string };
-      message = err.error ?? text;
+      const err = JSON.parse(text) as { error?: string; detail?: string };
+      message =
+        err.error && err.detail && err.detail !== err.error
+          ? `${err.error}: ${err.detail}`
+          : (err.error ?? err.detail ?? text);
     } catch {
       message = text;
     }

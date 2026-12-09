@@ -1,5 +1,7 @@
 #!/usr/bin/env bun
 
+import { resolveCliReasoning } from "./core/cli/reasoning";
+
 /**
  * Pensar - AI-Powered Penetration Testing CLI
  *
@@ -14,7 +16,10 @@ import { type AIModel, buildAuthConfig } from "./core/ai";
 import { setCurrentCommand } from "./core/api/clientIdentity";
 import { resolveCliLogLevel } from "./core/cli/logLevelArgs";
 import { resolveExplicitCliModel } from "./core/cli/model";
-import { resolvePentestMode } from "./core/cli/pentestMode";
+import {
+  assertSupportedPentestOptions,
+  resolvePentestMode,
+} from "./core/cli/pentestMode";
 import { parseTuiArgs } from "./core/cli/tuiArgs";
 import { AgentEventBus } from "./core/eventBus";
 import { getCurrentVersion, upgrade } from "./core/installation";
@@ -216,7 +221,9 @@ async function resolveCliModel(): Promise<AIModel> {
     provider: getArg("--model-provider"),
     customProviders: pensarConfig.customProviders,
     hoonifyModels: pensarConfig.hoonifyModels,
+    ollama: pensarConfig.ollama,
     hoonifyCatalogError: pensarConfig.hoonifyCatalogError,
+    basetenCatalogError: pensarConfig.basetenCatalogError,
   });
   if (explicit) return explicit;
   const defaultModel = getDefaultModelForConfig(pensarConfig);
@@ -224,6 +231,8 @@ async function resolveCliModel(): Promise<AIModel> {
   if (!defaultModel) {
     if (pensarConfig.hoonifyCatalogError)
       throw new Error(pensarConfig.hoonifyCatalogError);
+    if (pensarConfig.basetenCatalogError)
+      throw new Error(pensarConfig.basetenCatalogError);
     console.error(
       "Error: No AI provider configured. Set one of:\n" +
         "  PENSAR_API_KEY     — Pensar Console (recommended)\n" +
@@ -231,8 +240,11 @@ async function resolveCliModel(): Promise<AIModel> {
         "  OPENAI_API_KEY     — OpenAI\n" +
         "  OPENROUTER_API_KEY — OpenRouter\n" +
         "  CONCENTRATE_API_KEY — Concentrate\n" +
+        "  INFERENCE_API_KEY  — Inference.net\n" +
         "  HOONIFY_API_KEY    — Hoonify\n" +
+        "  BASETEN_API_KEY    — Baseten\n" +
         "  APEX_CUSTOM_PROVIDERS — Custom OpenAI-compatible providers (JSON)\n" +
+        "\nOr start Ollama with a local model installed.\n" +
         "\nOr run 'pensar login' to connect to Pensar Console.",
     );
     process.exit(1);
@@ -242,7 +254,9 @@ async function resolveCliModel(): Promise<AIModel> {
     model: defaultModel.id,
     customProviders: pensarConfig.customProviders,
     hoonifyModels: pensarConfig.hoonifyModels,
+    ollama: pensarConfig.ollama,
     hoonifyCatalogError: pensarConfig.hoonifyCatalogError,
+    basetenCatalogError: pensarConfig.basetenCatalogError,
   });
   return defaultModel.id;
 }
@@ -265,8 +279,10 @@ Usage:
   pensar uninstall                    Uninstall Pensar (keeps sessions, memories, skills)
   pensar apps                         Manage the attack surface (apps & endpoints)
   pensar pentests                     List and manage pentests
+  pensar topology                     Read and edit the system topology
   pensar agent-runs                   Record and inspect local agent runs
   pensar targets                      List pentest targets and view their agent logs
+  pensar incidents                    Read incidents and record decisions
   pensar issues                       List and manage security issues
   pensar fixes                        View security fixes
   pensar knowledge                    Read and edit the workspace knowledge base
@@ -297,10 +313,8 @@ pentest options:
   --cwd <path>             Source code path — enables whitebox attack surface
   --mode <mode>            Pentest mode: exfil (pivoting & flag extraction)
   --model <model>          AI model (default: auto-selected from configured provider)
-  --extended-thinking       Enable extended thinking for supported models
   --task-driven             Enable task-driven architecture (experimental)
-  --fast-strike            Single-operator fast strike: skip attack-surface/swarm
-                           phases, one tight recon→exploit loop against the target
+  --external-findings      Return findings without Apex's in-run finding judge
   --prompt <text|@file>    Guidance for the pentest agent (inline text or @filepath)
   --threat-model <text|@file>  Threat model to guide the pentest (inline or @filepath)
   --header "Name: Value"   Custom HTTP header (repeatable)
@@ -328,6 +342,9 @@ export-trajectory options:
   --output <path>  Fresh output directory; existing paths are never overwritten
 
 Global options:
+  --effort <level>       Reasoning effort or default (headless commands)
+  --extended-thinking   Enable thinking (headless commands)
+  --no-extended-thinking Disable thinking where supported (headless commands)
   --model-provider <id>  Hoonify or custom provider for --model (headless commands)
   -h, --help         Show this help message
   -v, --version      Show version number
@@ -337,6 +354,11 @@ Global options:
   --obfuscate        Run the TUI in obfuscation mode — redacts hostnames,
                      IPs, UUIDs, emails, paths, tokens, and apparent
                      company names so screenshots are safe to share.
+
+Ollama (local inference):
+  Start Ollama and select an auto-discovered model in /models. No API key needed.
+  Use --model-provider ollama --model <model-name> or --model ollama:<model-name>.
+  Set OLLAMA_HOST to use a different Ollama server.
 
 Hoonify inference:
   Set HOONIFY_API_KEY, then use --model-provider hoonify --model <catalog-model-id>
@@ -354,10 +376,10 @@ Custom inference:
 // ---------------------------------------------------------------------------
 
 async function runPentest() {
-  const { runPentestAgent } = await import("./core/api/blackboxPentest");
   const { sessions } = await import("./core/session");
   const { config: appConfig } = await import("./core/config");
 
+  assertSupportedPentestOptions(args);
   const target = getArgRequired("--target");
   const cwd = getArg("--cwd");
   const mode = getArg("--mode");
@@ -365,7 +387,7 @@ async function runPentest() {
   const threatModelRaw = getArg("--threat-model");
   const enableThinking = hasFlag("--extended-thinking");
   const taskDriven = hasFlag("--task-driven");
-  const fastStrike = hasFlag("--fast-strike");
+  const externalFindings = hasFlag("--external-findings");
   const evidenceOutput = nativeRolloutEvidenceOutput();
 
   // Resolve and combine threat model + prompt
@@ -377,6 +399,7 @@ async function runPentest() {
 
   const pensarConfig = await appConfig.get();
   const model = await resolveCliModel();
+  const reasoning = resolveCliReasoning(args, model, pensarConfig);
   const headers = await resolveCliHeaders();
   const { exfilMode, warning: modeWarning } = resolvePentestMode(mode);
 
@@ -384,24 +407,21 @@ async function runPentest() {
     console.warn(modeWarning);
   }
 
-  if (taskDriven && fastStrike) {
-    console.warn(
-      "Warning: --task-driven has no effect with --fast-strike (task tools are excluded).",
-    );
-  }
-
   const sep = "=".repeat(60);
   console.log(`${sep}
 PENTEST ORCHESTRATION
 ${sep}
 Target:  ${target}${cwd ? `\nCwd:     ${cwd} (whitebox)` : ""}${exfilMode ? "\nMode:    exfil" : ""}
-Model:   ${model}${enableThinking ? "\nThinking: enabled" : ""}${taskDriven ? "\nTask-driven: enabled" : ""}${fastStrike ? "\nFast strike: enabled" : ""}${headers ? `\nHeaders: ${Object.keys(headers).length} configured` : ""}
+Model:   ${model}${reasoning ? `\nReasoning: ${reasoning}` : ""}${taskDriven ? "\nTask-driven: enabled" : ""}${externalFindings ? "\nFindings: external evaluation" : ""}${headers ? `\nHeaders: ${Object.keys(headers).length} configured` : ""}
 `);
 
   const session = await sessions.create({
     name: cwd ? "Whitebox Pentest" : "Blackbox Pentest",
     targets: [target],
     config: {
+      ...(reasoning !== undefined
+        ? { modelReasoning: { model, setting: reasoning } }
+        : {}),
       ...(cwd ? { codebasePath: cwd } : {}),
       ...(exfilMode ? { exfilMode: true } : {}),
       ...(prompt ? { prompt } : {}),
@@ -414,6 +434,8 @@ Model:   ${model}${enableThinking ? "\nThinking: enabled" : ""}${taskDriven ? "\
   });
   console.log(`PENSAR_SESSION_PATH:${session.rootPath}`);
 
+  const { runPentestAgent } = await import("./core/api/blackboxPentest");
+
   const { runWithCliNativeRolloutEvidence } = await import(
     "./cli/native-rollout-evidence"
   );
@@ -424,26 +446,52 @@ Model:   ${model}${enableThinking ? "\nThinking: enabled" : ""}${taskDriven ? "\
       const { bus: pentestBus, cleanup: wandbCleanup } =
         await createInstrumentedBus(session, model);
       try {
-        const { findings, findingsPath, pocsPath, reportPath } =
-          await runPentestAgent({
-            target,
-            ...(cwd ? { cwd } : {}),
-            session,
-            model,
-            enableThinking,
-            ...(fastStrike ? { fastStrike: true } : {}),
-            surfaceIntegrationEnabled: pensarConfig.surfaceIntegrationEnabled,
-            authConfig: buildAuthConfig(pensarConfig),
-            eventBus: pentestBus,
-          });
+        const {
+          findings,
+          findingsPath,
+          pocsPath,
+          reportPath,
+          reportedFindings,
+          objectiveResults,
+        } = await runPentestAgent({
+          target,
+          ...(cwd ? { cwd } : {}),
+          session,
+          model,
+          reasoning,
+          enableThinking,
+          ...(externalFindings ? { findingPolicy: "external" as const } : {}),
+          surfaceIntegrationEnabled: pensarConfig.surfaceIntegrationEnabled,
+          authConfig: buildAuthConfig(pensarConfig),
+          eventBus: pentestBus,
+        });
 
-        console.log(`
+        if (externalFindings) {
+          console.log(`
+${sep}
+RESULTS
+${sep}
+Findings:  ${reportedFindings?.length ?? 0}
+Evaluation: external`);
+          console.log(
+            JSON.stringify(
+              {
+                reportedFindings: reportedFindings ?? [],
+                ...(objectiveResults ? { objectiveResults } : {}),
+              },
+              null,
+              2,
+            ),
+          );
+        } else {
+          console.log(`
 ${sep}
 RESULTS
 ${sep}
 Findings:  ${findings.length}
 Path:      ${findingsPath}
 POCs:      ${pocsPath}${reportPath ? `\nReport:    ${reportPath}` : ""}`);
+        }
       } finally {
         await wandbCleanup();
       }
@@ -467,6 +515,7 @@ async function runTargetedPentest() {
 
   const pensarConfig = await appConfig.get();
   const model = await resolveCliModel();
+  const reasoning = resolveCliReasoning(args, model, pensarConfig);
 
   if (objectives.length === 0) {
     console.error("Error: at least one --objective is required");
@@ -490,9 +539,12 @@ ${objectivesList}
   const session = await sessions.create({
     name: "Targeted Pentest",
     targets: [target],
-    ...(headers !== undefined || evidenceOutput
+    ...(headers !== undefined || evidenceOutput || reasoning !== undefined
       ? {
           config: {
+            ...(reasoning !== undefined
+              ? { modelReasoning: { model, setting: reasoning } }
+              : {}),
             ...(headers !== undefined ? { headers } : {}),
             ...(evidenceOutput
               ? { nativeRolloutEvidence: { outputDirectory: evidenceOutput } }
@@ -519,6 +571,7 @@ ${objectivesList}
             objectives,
             session,
             model,
+            reasoning,
             authConfig: buildAuthConfig(pensarConfig),
             eventBus: targetedBus,
           });
@@ -547,6 +600,7 @@ async function runThreatModel() {
 
   const pensarConfig = await appConfig.get();
   const model = await resolveCliModel();
+  const reasoning = resolveCliReasoning(args, model, pensarConfig);
 
   const outputArg = getArg("--output") ?? getArg("-o") ?? "threat-model.md";
   const resolvedPath = path.isAbsolute(outputArg)
@@ -573,6 +627,7 @@ Model:    ${model}
     codebasePath: process.cwd(),
     outputPath: resolvedPath,
     model,
+    reasoning,
     authConfig: buildAuthConfig(pensarConfig),
     eventBus: threatBus,
   });
@@ -610,6 +665,7 @@ async function runOperator() {
   const evidenceOutput = nativeRolloutEvidenceOutput();
   const pensarConfig = await appConfig.get();
   const model = await resolveCliModel();
+  const reasoning = resolveCliReasoning(args, model, pensarConfig);
 
   const sep = "─".repeat(60);
   console.log(`${sep}
@@ -623,6 +679,9 @@ ${sep}\n`);
     name: "Operator Session",
     targets: target ? [target] : [],
     config: {
+      ...(reasoning !== undefined
+        ? { modelReasoning: { model, setting: reasoning } }
+        : {}),
       mode: "operator",
       agentCwd: process.cwd(),
       operatorSettings: {
@@ -674,6 +733,7 @@ ${sep}\n`);
             prompt: currentPrompt,
             ...(systemPrompt ? { system: systemPrompt } : {}),
             model,
+            reasoning,
             target,
             activeTools: [...ALL_TOOL_NAMES, ...SKILL_TOOL_NAMES] as string[],
             stopWhen: stepCountIs(10000),
@@ -817,6 +877,9 @@ try {
   } else if (command === "apps") {
     process.argv = [process.argv[0], process.argv[1], ...args.slice(1)];
     await import("./cli/apps");
+  } else if (command === "topology") {
+    process.argv = [process.argv[0], process.argv[1], ...args.slice(1)];
+    await import("./cli/topology");
   } else if (command === "pentests") {
     process.argv = [process.argv[0], process.argv[1], ...args.slice(1)];
     await import("./cli/pentests");
@@ -826,6 +889,9 @@ try {
   } else if (command === "targets") {
     process.argv = [process.argv[0], process.argv[1], ...args.slice(1)];
     await import("./cli/targets");
+  } else if (command === "incidents") {
+    process.argv = [process.argv[0], process.argv[1], ...args.slice(1)];
+    await import("./cli/incidents");
   } else if (command === "issues") {
     process.argv = [process.argv[0], process.argv[1], ...args.slice(1)];
     await import("./cli/issues");

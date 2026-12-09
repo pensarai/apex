@@ -1,6 +1,7 @@
 import { stepCountIs } from "ai";
 import pLimit from "p-limit";
 import { z } from "zod";
+import { getModelSettings } from "../../../ai";
 import { createLogger } from "../../../logger/structured";
 import { scopedLogger } from "../../../util/lazyLogger";
 import type {
@@ -8,6 +9,7 @@ import type {
   GrpcEndpointMetadata,
 } from "../../specialized/attackSurface/grpcSchema";
 import type { RiskScore } from "../../specialized/whiteboxAttackSurface";
+import { inheritRuntime } from "../inheritRuntime";
 import type { ToolContext } from "./types";
 
 const log = scopedLogger(() => createLogger("threat-model-generator"));
@@ -314,7 +316,6 @@ export async function generateThreatModelForEndpoint(
   input: GenerateThreatModelInput,
 ): Promise<ThreatModelOutput | null> {
   if (!ctx.model) return null;
-  const model = ctx.model;
 
   return threatModelLimiter(async () => {
     if (ctx.abortSignal?.aborted) return null;
@@ -373,14 +374,11 @@ export async function generateThreatModelForEndpoint(
           excludeTools: ["document_endpoint", "document_app"],
         },
         runtime: {
+          findingPolicy: ctx.findingPolicy,
           session: ctx.session,
-          model,
-          authConfig: ctx.authConfig,
+          ...getModelSettings(ctx),
           abortSignal: childAbort.signal,
-          backends: ctx.backends,
-          languageModelMiddleware: ctx.languageModelMiddleware,
-          usageRecorder: ctx.usageRecorder,
-          streamIdFactory: ctx.streamIdFactory,
+          ...inheritRuntime(ctx),
         },
         parentBus: ctx.eventBus,
         subagentName,

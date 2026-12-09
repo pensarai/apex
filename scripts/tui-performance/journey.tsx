@@ -97,7 +97,6 @@ export async function runTypingJourney(options: JourneyOptions) {
     {
       width: WIDTH,
       height: HEIGHT,
-      useThread: false,
       screenMode: "alternate-screen",
       exitOnCtrlC: false,
       // Freeze renderer scheduling; wall-clock measurements use performance.now().

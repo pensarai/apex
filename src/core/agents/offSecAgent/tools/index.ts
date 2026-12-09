@@ -8,6 +8,8 @@ export {
   AskUserQuestionSchema,
   type AskUserQuestionsResult,
 } from "./askUserQuestions";
+// Core pentest tools
+export { BackgroundJobs } from "./backgroundJobs";
 export {
   type BrowserHeaderPolicy,
   resolveBrowserHeaderPolicy,
@@ -19,8 +21,8 @@ export {
   createBrowserToolset,
   createBrowserToolsetFactories,
 } from "./browserTools";
-// Callback helper tools — narrow nonce-correlated listener surface over the
-// whitebox job infra (Fast Strike blind/out-of-band testing).
+// Out-of-band hits on host-owned test domains (the callbacks backend).
+export { readCallbackHits } from "./callbackHits";
 export {
   CallbackListenerRegistry,
   pollCallbackListener,
@@ -29,11 +31,13 @@ export {
 } from "./callbackListener";
 // Observability tools
 export { checkpointState } from "./checkpointState";
+// Repository cloning (connected repos only) — generalized attack surface
+export { cloneRepository } from "./cloneRepository";
 // Authentication tools
 export { completeAuthentication } from "./completeAuthentication";
 export { crawlAuthenticated } from "./crawlAuthenticated";
 export { createAttackSurfaceReport } from "./createAttackSurfaceReport";
-export { createFile } from "./createFile";
+export { type CreateFileResult, createFile } from "./createFile";
 // Task decomposition tools
 export { createTask } from "./createTask";
 export { delegateAuth } from "./delegateAuth";
@@ -43,14 +47,25 @@ export { detectAuthScheme } from "./detectAuthScheme";
 export { documentApp } from "./documentApp";
 export { documentEndpoint } from "./documentEndpoint";
 export { documentVulnerability } from "./documentFinding";
+export {
+  documentBoundary,
+  documentComponent,
+  documentControl,
+  documentFlow,
+  documentThreat,
+  mergeRecords,
+  retireRecord,
+  reviewTopology,
+  updateRecord,
+} from "./documentTopology";
 // Email tools
 export {
   createEmailToolset,
   EMAIL_TOOL_NAMES,
   SEND_EMAIL_TOOL_NAME,
 } from "./email";
-// Core pentest tools
-export { executeCommand } from "./executeCommand";
+export { endpointAssetFileName } from "./endpointAssetFileName";
+export { type ExecuteCommandResult, executeCommand } from "./executeCommand";
 export { extractJsEndpoints } from "./extractJsEndpoints";
 export { getMemory } from "./getMemory";
 export { getPage } from "./getPage";
@@ -104,7 +119,7 @@ export { profileCodebase } from "./profileCodebase";
 export { provideComparisonResults } from "./provideComparisonResults";
 // Filesystem / search tools
 export { queryWhiteboxCatalog } from "./queryWhiteboxCatalog";
-export { readFile } from "./readFile";
+export { type ReadFileResult, readFile } from "./readFile";
 // Skill tools
 export { readSkill } from "./readSkill";
 // Terminal blocking-error tool — ends the run and surfaces a failure.
@@ -158,6 +173,7 @@ export {
 export { spawnCodingAgent } from "./spawnCodingAgent";
 export { spawnPentestAgent } from "./spawnPentestAgent";
 export { spawnPentestSwarm } from "./spawnPentestSwarm";
+export { spawnReconAgent } from "./spawnReconAgent";
 export { submitPlan } from "./submitPlan";
 export { testEndpointVariations } from "./testEndpointVariations";
 export type { ToolContext } from "./types";
@@ -198,24 +214,29 @@ export { writePlan } from "./writePlan";
 // ---------------------------------------------------------------------------
 
 import type { ToolSet } from "ai";
+import { callbackDomains } from "../../../tools/backends/callbacks";
 import { addMemory } from "./addMemory";
 import { applyPatch } from "./applyPatch";
 import {
   ASK_USER_QUESTIONS_TOOL_NAME,
   askUserQuestions,
 } from "./askUserQuestions";
+import { commandJob } from "./backgroundJobs";
 import {
   type BrowserToolsetFactories,
   type createBrowserToolset,
   createBrowserToolsetFactories,
 } from "./browserTools";
+import { readCallbackHits } from "./callbackHits";
 import {
   pollCallbackListener,
   startCallbackListener,
   stopCallbackListener,
 } from "./callbackListener";
 import { checkpointState } from "./checkpointState";
+import { cloneRepository } from "./cloneRepository";
 import { completeAuthentication } from "./completeAuthentication";
+import { computerUse, hasDesktop } from "./computerUse";
 import { crawlAuthenticated } from "./crawlAuthenticated";
 import { createAttackSurfaceReport } from "./createAttackSurfaceReport";
 import { createFile } from "./createFile";
@@ -226,6 +247,17 @@ import { detectAuthScheme } from "./detectAuthScheme";
 import { documentApp } from "./documentApp";
 import { documentEndpoint } from "./documentEndpoint";
 import { documentVulnerability } from "./documentFinding";
+import {
+  documentBoundary,
+  documentComponent,
+  documentControl,
+  documentFlow,
+  documentThreat,
+  mergeRecords,
+  retireRecord,
+  reviewTopology,
+  updateRecord,
+} from "./documentTopology";
 import {
   emailGetAttachments,
   emailGetMessage,
@@ -263,6 +295,7 @@ import { smsListMessages } from "./smsListMessages";
 import { spawnCodingAgent } from "./spawnCodingAgent";
 import { spawnPentestAgent } from "./spawnPentestAgent";
 import { spawnPentestSwarm } from "./spawnPentestSwarm";
+import { spawnReconAgent } from "./spawnReconAgent";
 import { submitPlan } from "./submitPlan";
 import { testEndpointVariations } from "./testEndpointVariations";
 import type { ToolContext } from "./types";
@@ -333,9 +366,15 @@ const TOOL_REGISTRY = [
   browserEntry("browser_evaluate"),
   browserEntry("browser_console"),
   browserEntry("browser_get_cookies"),
+  { name: "computer_use", factory: computerUse, available: hasDesktop },
 
   // Core pentest tools
   { name: "execute_command", factory: executeCommand },
+  {
+    name: "command_job",
+    factory: commandJob,
+    available: (ctx: ToolContext) => !!ctx.backgroundJobs,
+  },
   { name: "http_request", factory: httpRequest },
   { name: "document_vulnerability", factory: documentVulnerability },
 
@@ -353,9 +392,19 @@ const TOOL_REGISTRY = [
   { name: "apply_patch", factory: applyPatch },
   { name: "git_status", factory: gitStatus },
   { name: "git_diff", factory: gitDiff },
+  { name: "clone_repository", factory: cloneRepository },
 
   // Attack surface / recon tools
   { name: "document_app", factory: documentApp },
+  { name: "document_boundary", factory: documentBoundary },
+  { name: "document_component", factory: documentComponent },
+  { name: "document_flow", factory: documentFlow },
+  { name: "review_topology", factory: reviewTopology },
+  { name: "retire_record", factory: retireRecord },
+  { name: "merge_records", factory: mergeRecords },
+  { name: "update_record", factory: updateRecord },
+  { name: "document_control", factory: documentControl },
+  { name: "document_threat", factory: documentThreat },
   { name: "document_endpoint", factory: documentEndpoint },
   { name: "list_workspace_domains", factory: listWorkspaceDomains },
   { name: "create_workspace_domain", factory: createWorkspaceDomain },
@@ -382,6 +431,7 @@ const TOOL_REGISTRY = [
   { name: "spawn_pentest_swarm", factory: spawnPentestSwarm },
   { name: "spawn_pentest_agent", factory: spawnPentestAgent },
   { name: "spawn_coding_agent", factory: spawnCodingAgent },
+  { name: "spawn_recon_agent", factory: spawnReconAgent },
   { name: "run_pentest_workflow", factory: runPentestWorkflow },
   { name: "run_whitebox_scan", factory: runWhiteboxScan },
   { name: "create_whitebox_candidate", factory: createWhiteboxCandidate },
@@ -392,11 +442,28 @@ const TOOL_REGISTRY = [
   { name: "stop_whitebox_job", factory: stopWhiteboxJob },
   { name: "read_whitebox_artifact", factory: readWhiteboxArtifact },
 
-  // Callback helper tools (Fast Strike blind/out-of-band testing) — a
-  // constrained generated listener over the job infra, not arbitrary jobs.
-  { name: "start_callback_listener", factory: startCallbackListener },
-  { name: "poll_callback_listener", factory: pollCallbackListener },
-  { name: "stop_callback_listener", factory: stopCallbackListener },
+  // A host-owned callback domain replaces the local listener: one callback
+  // mechanism per session, never both.
+  {
+    name: "start_callback_listener",
+    factory: startCallbackListener,
+    available: (ctx) => callbackDomains(ctx).length === 0,
+  },
+  {
+    name: "poll_callback_listener",
+    factory: pollCallbackListener,
+    available: (ctx) => callbackDomains(ctx).length === 0,
+  },
+  {
+    name: "stop_callback_listener",
+    factory: stopCallbackListener,
+    available: (ctx) => callbackDomains(ctx).length === 0,
+  },
+  {
+    name: "read_callback_hits",
+    factory: readCallbackHits,
+    available: (ctx) => callbackDomains(ctx).length > 0,
+  },
 
   // Reporting / benchmark tools
   { name: "provide_comparison_results", factory: provideComparisonResults },
@@ -609,8 +676,10 @@ export const ALL_TOOL_NAMES: ToolName[] = [
   "browser_evaluate",
   "browser_console",
   "browser_get_cookies",
+  "computer_use",
   // Core pentest
   "execute_command",
+  "command_job",
   "http_request",
   "document_vulnerability",
   // Filesystem / search
@@ -627,7 +696,17 @@ export const ALL_TOOL_NAMES: ToolName[] = [
   "apply_patch",
   "git_status",
   "git_diff",
+  "clone_repository",
   "document_app",
+  "document_boundary",
+  "document_component",
+  "document_flow",
+  "review_topology",
+  "retire_record",
+  "merge_records",
+  "update_record",
+  "document_control",
+  "document_threat",
   "document_endpoint",
   ...WORKSPACE_TOOL_NAMES,
   "delegate_to_auth_subagent",
@@ -637,6 +716,7 @@ export const ALL_TOOL_NAMES: ToolName[] = [
   "spawn_pentest_swarm",
   "spawn_pentest_agent",
   "spawn_coding_agent",
+  "spawn_recon_agent",
   "run_pentest_workflow",
   "run_whitebox_scan",
   "create_whitebox_candidate",
@@ -649,6 +729,7 @@ export const ALL_TOOL_NAMES: ToolName[] = [
   "start_callback_listener",
   "poll_callback_listener",
   "stop_callback_listener",
+  "read_callback_hits",
   // "generate_report",
   "provide_comparison_results",
   // Memory
@@ -681,36 +762,6 @@ export const ALL_TOOL_NAMES: ToolName[] = [
   ASK_USER_QUESTIONS_TOOL_NAME,
 ];
 
-/** Orchestration/ceremony tools excluded from fast-strike mode (registry minus this list). */
-export const FAST_STRIKE_EXCLUDED_TOOL_NAMES: ToolName[] = [
-  // Sub-agents / workflow
-  "run_attack_surface",
-  "spawn_pentest_swarm",
-  "spawn_pentest_agent",
-  "spawn_coding_agent",
-  "run_pentest_workflow",
-  "delegate_to_auth_subagent",
-  // Whitebox jobs
-  "run_whitebox_scan",
-  "create_whitebox_candidate",
-  "update_whitebox_candidate",
-  "list_whitebox_candidates",
-  "start_whitebox_job",
-  "poll_whitebox_job",
-  "stop_whitebox_job",
-  "read_whitebox_artifact",
-  // Planning / tasks
-  "write_plan",
-  "submit_plan",
-  "create_task",
-  "update_task",
-  "list_tasks",
-  // Reporting / interactive
-  "create_attack_surface_report",
-  "provide_comparison_results",
-  ASK_USER_QUESTIONS_TOOL_NAME,
-];
-
 /**
  * Tool names available in plan mode (read-only / non-mutating).
  *
@@ -733,6 +784,7 @@ export const PLAN_MODE_TOOL_NAMES: ToolName[] = [
   "browser_get_cookies",
   // Core pentest (read-only)
   "execute_command",
+  "command_job",
   "http_request",
   // Filesystem / search (read-only)
   "read_file",

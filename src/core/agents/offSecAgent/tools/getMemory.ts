@@ -21,8 +21,6 @@ const getMemoryInputSchema = z.object({
     ),
 });
 
-type GetMemoryInput = z.infer<typeof getMemoryInputSchema>;
-
 export type GetMemoryResult = {
   success: boolean;
   error: string;

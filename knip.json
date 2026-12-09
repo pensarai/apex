@@ -26,6 +26,8 @@
     "src/core/ai/inference-attempt/index.ts",
     "src/core/prompt-injections/index.ts",
     "src/core/session/index.ts",
+    "src/core/evalRuntime.ts",
+    "src/core/connectors/index.ts",
     "src/core/workflows/whiteboxAttackSurface.ts"
   ],
   "project": ["src/**/*.{ts,tsx}", "scripts/**/*.ts", "loader-demo.tsx"],

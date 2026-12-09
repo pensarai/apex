@@ -53,6 +53,13 @@ export interface AgentDefinition<
 
   /** Structured-output schema, when this agent captures a typed result via the `response` tool. */
   responseSchema?: (opts: TOpts, state: TState) => z.ZodSchema | undefined;
+  recoverIncompleteResponse?: boolean;
+
+  /** Validates response meaning without invoking a separate tool-input repair model. */
+  validateResponse?: (
+    opts: TOpts,
+    state: TState,
+  ) => ((result: unknown) => string | undefined) | undefined;
 
   /** Stop condition(s) beyond the harness default (`response`/`report_error` tool calls). */
   stopWhen?: (
@@ -63,11 +70,13 @@ export interface AgentDefinition<
   /** Extra tools this definition injects, merged on top of `opts.extraTools`. */
   extraTools?: (opts: TOpts, state: TState) => ToolSet | undefined;
 
-  /** Produces `consume()`'s typed result from the finished stream. */
+  /** Produces `consume()`'s typed result from the finished stream and, when
+   * the response tool executes, its schema-validated result. */
   resolveResult?: (
     opts: TOpts,
     state: TState,
     streamResult: StreamTextResult<ToolSet, never>,
+    validatedResponse?: unknown,
   ) => TResult | Promise<TResult>;
 
   /** Target URL/host, when this definition derives one instead of taking it verbatim from `opts`. */

@@ -16,12 +16,13 @@ export {
 // Markdown utilities
 export { markdownToStyledText } from "./markdown";
 export {
-  useMarkdownRenderNode,
+  useMarkdownRenderBlock,
   useMarkdownSyntaxStyle,
 } from "./markdown-viewer";
 export { MessageRenderer } from "./message-renderer";
 // Message utilities
 export { getStableMessageKey } from "./message-utils";
+export { ModelLoadingIcon } from "./model-loading-icon";
 // Input components
 export {
   type AutocompleteOption,

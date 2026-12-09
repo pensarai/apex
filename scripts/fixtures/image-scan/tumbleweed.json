@@ -1,0 +1,16 @@
+{
+  "distro": {
+    "name": "",
+    "version": ""
+  },
+  "descriptor": {
+    "version": "0.122.1",
+    "db": {
+      "status": {
+        "built": "2026-12-03T06:27:31Z"
+      }
+    }
+  },
+  "matches": [],
+  "ignoredMatches": []
+}

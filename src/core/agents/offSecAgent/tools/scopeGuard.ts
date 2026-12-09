@@ -6,23 +6,9 @@
  * Endpoint paths are intentionally NOT checked — the guard only restricts
  * the domain, not which paths the agent visits on that domain.
  *
- * Allowed domains are derived from:
- *  1. `ctx.target` (the primary target URL)
- *  2. `ctx.session.targets` (all session target URLs)
- *  3. `ctx.session.config.scopeConstraints.allowedHosts` (explicit list)
- *
- * Scope expansion: hosts derived from session targets are expanded to
- * their registrable domain (eTLD+1) via the Public Suffix List. So a
- * target of `web.dev.example.com` produces an allowed host of
- * `example.com`, which in turn permits any subdomain under it
- * (`auth.dev.example.com`, `api.example.com`, etc.). Other registrable
- * domains stay out of scope.
- *
- * Hosts in `scopeConstraints.allowedHosts` are used verbatim (not
- * expanded), so operators can narrow scope explicitly when needed.
- *
- * Subdomain matching: if `example.com` is allowed, `api.example.com` is
- * also allowed (suffix match on the hostname).
+ * An explicit `scopeConstraints.allowedHosts` list is authoritative. Without
+ * one, exact hosts are derived from `ctx.target` and `session.targets`.
+ * Subdomains are permitted only by an explicit `*.example.com` entry.
  */
 
 import { parseTargetUrl } from "../../../../util/url";
@@ -30,8 +16,12 @@ import type { ResolverSession } from "../../../http/targetHeaders";
 import {
   getRegistrableDomain,
   getSessionAllowedHosts,
+  getSessionAllowedPorts,
+  getUrlPort,
+  isCallbackHost,
   isHostInScope,
 } from "../../../http/targetScope";
+import { callbackDomains } from "../../../tools/backends/callbacks";
 import type { ToolContext } from "./types";
 
 export { getRegistrableDomain };
@@ -40,10 +30,14 @@ export class ScopeViolationError extends Error {
   constructor(
     public readonly hostname: string,
     public readonly allowedHosts: string[],
+    public readonly port?: number,
+    public readonly allowedPorts: number[] = [],
   ) {
     super(
-      `Scope violation: "${hostname}" is not in the list of allowed target domains [${allowedHosts.join(", ")}]. ` +
-        `Only the target host and its subdomains are permitted.`,
+      port !== undefined && allowedPorts.length > 0
+        ? `Scope violation: port ${port} on "${hostname}" is not in the list of allowed target ports [${allowedPorts.join(", ")}].`
+        : `Scope violation: "${hostname}" is not in the list of allowed target domains [${allowedHosts.join(", ")}]. ` +
+            `Only exact hosts and explicit wildcard grants are permitted.`,
     );
     this.name = "ScopeViolationError";
   }
@@ -53,12 +47,17 @@ export class ScopeViolationError extends Error {
 // commands (where `ctx.target` isn't in `session.targets`) don't get
 // classified as out-of-scope and silently dropped from header resolution.
 export function resolverSessionFromCtx(ctx: ToolContext): ResolverSession {
-  if (!ctx.target) return ctx.session;
   const existing = ctx.session.targets ?? [];
-  if (existing.includes(ctx.target)) return ctx.session;
+  const targets =
+    ctx.target && !existing.includes(ctx.target)
+      ? [...existing, ctx.target]
+      : existing;
+  const domains = callbackDomains(ctx);
+  if (targets === existing && domains.length === 0) return ctx.session;
   return {
     ...ctx.session,
-    targets: [...existing, ctx.target],
+    targets,
+    ...(domains.length > 0 ? { callbackDomains: domains } : {}),
   };
 }
 
@@ -68,6 +67,10 @@ export function resolverSessionFromCtx(ctx: ToolContext): ResolverSession {
  */
 export function getAllowedHosts(ctx: ToolContext): string[] {
   return getSessionAllowedHosts(resolverSessionFromCtx(ctx));
+}
+
+export function getAllowedPorts(ctx: ToolContext): number[] {
+  return getSessionAllowedPorts(resolverSessionFromCtx(ctx));
 }
 
 /**
@@ -83,8 +86,11 @@ export function isHostAllowed(
   hostname: string,
   allowedHosts: string[],
 ): boolean {
-  if (allowedHosts.length === 0) return true;
   return isHostInScope(hostname, allowedHosts);
+}
+
+function strictScope(ctx: ToolContext): boolean {
+  return ctx.session.config?.scopeConstraints?.strictScope === true;
 }
 
 /**
@@ -103,7 +109,14 @@ export function extractHostname(url: string): string | null {
  */
 export function assertUrlInScope(url: string, ctx: ToolContext): void {
   const allowedHosts = getAllowedHosts(ctx);
-  if (allowedHosts.length === 0) return;
+  const allowedPorts = getAllowedPorts(ctx);
+  if (
+    allowedHosts.length === 0 &&
+    allowedPorts.length === 0 &&
+    !strictScope(ctx)
+  ) {
+    return;
+  }
 
   const hostname = extractHostname(url);
   if (!hostname) {
@@ -113,6 +126,30 @@ export function assertUrlInScope(url: string, ctx: ToolContext): void {
   if (!isHostAllowed(hostname, allowedHosts)) {
     throw new ScopeViolationError(hostname, allowedHosts);
   }
+
+  const port = getUrlPort(url);
+  if (
+    allowedPorts.length > 0 &&
+    (port === null || !allowedPorts.includes(port))
+  ) {
+    throw new ScopeViolationError(
+      hostname,
+      allowedHosts,
+      port ?? undefined,
+      allowedPorts,
+    );
+  }
+}
+
+/**
+ * {@link assertUrlInScope} for a plain request destination, which may also be
+ * one of the session's test domains. Never use it where the URL becomes a
+ * target (findings, subagent targets, auth flows): test domains are not.
+ */
+export function assertRequestInScope(url: string, ctx: ToolContext): void {
+  const hostname = extractHostname(url);
+  if (hostname && isCallbackHost(hostname, resolverSessionFromCtx(ctx))) return;
+  assertUrlInScope(url, ctx);
 }
 
 /**
@@ -131,33 +168,34 @@ export function assertFindingEndpointInScope(
   ctx: ToolContext,
 ): void {
   const allowedHosts = getAllowedHosts(ctx);
-  if (allowedHosts.length === 0) return;
+  const allowedPorts = getAllowedPorts(ctx);
+  if (
+    allowedHosts.length === 0 &&
+    allowedPorts.length === 0 &&
+    !strictScope(ctx)
+  ) {
+    return;
+  }
 
-  // Only absolute http(s) URLs name their own host; anything else (a path,
+  // Only absolute target URLs name their own host; anything else (a path,
   // "host:port", a scheme-less token) is treated as relative to the in-scope
   // target and left to the existing deterministic target boundary.
-  if (!/^https?:\/\//i.test(endpoint.trim())) return;
-
-  const hostname = extractHostname(endpoint);
-  if (!hostname) return;
-
-  if (!isHostAllowed(hostname, allowedHosts)) {
-    throw new ScopeViolationError(hostname, allowedHosts);
-  }
+  if (!/^(?:https?|snmp):\/\//i.test(endpoint.trim())) return;
+  assertUrlInScope(endpoint, ctx);
 }
 
 /**
  * Extract URLs and hostnames from a shell command string.
  *
  * Looks for:
- *  - Explicit URLs: http(s)://host...
+ *  - Explicit URLs: http(s)://host... or snmp://host...
  *  - Hostnames after common networking tools (curl, wget, nmap, etc.)
  */
 export function extractHostsFromCommand(command: string): string[] {
   const hosts = new Set<string>();
 
-  // 1. Extract all http(s) URLs
-  const urlPattern = /https?:\/\/[^\s"'`;|&)<>]+/gi;
+  // 1. Extract explicit URLs
+  const urlPattern = /(?:https?|snmp):\/\/[^\s"'`;|&)<>]+/gi;
   for (const match of command.matchAll(urlPattern)) {
     const hostname = extractHostname(match[0]);
     if (hostname) hosts.add(hostname);
@@ -196,12 +234,15 @@ export function extractHostsFromCommand(command: string): string[] {
     "subfinder",
     "amass",
     "feroxbuster",
+    "snmpget",
+    "snmpwalk",
+    "snmpset",
   ];
 
   const toolPattern = new RegExp(
     `(?:^|[;&|]|\\$\\()\\s*(?:sudo\\s+)?(?:timeout\\s+\\S+\\s+)?` +
-      `(?:${networkTools.join("|")})\\s+` +
-      `([^;&|]+)`,
+      `(${networkTools.join("|")})\\s+` +
+      `((?:'[^']*'|"[^"]*"|[^;&|])+)`,
     "gi",
   );
 
@@ -253,8 +294,103 @@ export function extractHostsFromCommand(command: string): string[] {
     "--timeout",
   ]);
 
+  const snmpValueFlags = new Set([
+    "-v",
+    "-c",
+    "-l",
+    "-u",
+    "-a",
+    "-A",
+    "-x",
+    "-X",
+    "-e",
+    "-E",
+    "-t",
+    "-r",
+    "-m",
+    "-M",
+    "-n",
+    "-Z",
+    "-D",
+  ]);
+  const snmpSwitchFlags = new Set(["-d", "-h", "-H", "-V", "-Cc"]);
+
+  function literalShellWords(args: string): string[] | null {
+    const words: string[] = [];
+    let word = "";
+    let quote: "'" | '"' | null = null;
+    let started = false;
+    for (const char of args) {
+      if (quote !== "'" && (char === "$" || char === "`" || char === "\\")) {
+        return null;
+      }
+      if (quote) {
+        if (char === quote) quote = null;
+        else word += char;
+      } else if (char === "'" || char === '"') {
+        quote = char;
+        started = true;
+      } else if (/\s/.test(char)) {
+        if (started) words.push(word);
+        word = "";
+        started = false;
+      } else {
+        word += char;
+        started = true;
+      }
+    }
+    if (quote) return null;
+    if (started) words.push(word);
+    return words;
+  }
+
+  function snmpDestination(args: string): string | null {
+    const tokens = literalShellWords(args);
+    if (!tokens) return null;
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i];
+      if (token === "--") continue;
+      if (snmpValueFlags.has(token)) {
+        if (tokens[++i] === undefined) return null;
+        continue;
+      }
+      if (snmpSwitchFlags.has(token) || /^-O[A-Za-z]+$/.test(token)) {
+        continue;
+      }
+      if (token.startsWith("-")) {
+        if (
+          [...snmpValueFlags].some(
+            (flag) => token.startsWith(flag) && token.length > flag.length,
+          )
+        ) {
+          continue;
+        }
+        return null;
+      }
+
+      const destination = token.replace(/^udp:/i, "");
+      if (/^snmp:\/\//i.test(destination)) {
+        return extractHostname(destination);
+      }
+      return (
+        destination
+          .match(
+            /^([a-zA-Z0-9][-a-zA-Z0-9.]*\.[a-zA-Z]{2,}|(?:\d{1,3}\.){3}\d{1,3})(?::\d+)?$/,
+          )?.[1]
+          ?.toLowerCase() ?? null
+      );
+    }
+    return null;
+  }
+
   for (const match of command.matchAll(toolPattern)) {
-    const argsStr = match[1];
+    const toolName = match[1].toLowerCase();
+    const isSnmpTool = /^(?:snmpget|snmpwalk|snmpset)$/.test(toolName);
+    const argsStr = match[2];
+    if (isSnmpTool) {
+      hosts.add(snmpDestination(argsStr) ?? "<unknown SNMP destination>");
+      continue;
+    }
     const tokens = argsStr.split(/\s+/);
     let skipNext = false;
     for (const token of tokens) {
@@ -276,7 +412,7 @@ export function extractHostsFromCommand(command: string): string[] {
       if (token.startsWith("/")) continue;
 
       // Could be a URL
-      if (token.match(/^https?:\/\//i)) {
+      if (token.match(/^(?:https?|snmp):\/\//i)) {
         const h = extractHostname(token);
         if (h) hosts.add(h);
         continue;
@@ -305,11 +441,14 @@ export function extractHostsFromCommand(command: string): string[] {
  */
 export function assertCommandInScope(command: string, ctx: ToolContext): void {
   const allowedHosts = getAllowedHosts(ctx);
-  if (allowedHosts.length === 0) return;
+  if (allowedHosts.length === 0 && !strictScope(ctx)) return;
 
   const commandHosts = extractHostsFromCommand(command);
+  const scope = resolverSessionFromCtx(ctx);
 
   for (const hostname of commandHosts) {
+    // Test domains appear in payloads (and self-checks) without being targets.
+    if (isCallbackHost(hostname, scope)) continue;
     if (!isHostAllowed(hostname, allowedHosts)) {
       throw new ScopeViolationError(hostname, allowedHosts);
     }

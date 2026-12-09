@@ -187,7 +187,7 @@ export default function SkillsDialog({
           ]}
         >
           {/* Metadata */}
-          <box flexDirection="column">
+          <box flexDirection="column" flexShrink={0}>
             {m.tags && m.tags.length > 0 && (
               <text>
                 <span fg={colors.textMuted}>Tags: </span>
@@ -238,6 +238,7 @@ export default function SkillsDialog({
               <markdown
                 content={instrText}
                 syntaxStyle={syntaxStyle}
+                fg={colors.text}
                 conceal={true}
               />
             ) : (

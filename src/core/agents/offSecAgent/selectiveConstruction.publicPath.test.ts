@@ -90,6 +90,7 @@ function makeAgent(
     prompt: "Read the requested file",
     system: "Public-path construction fixture",
     model: "fixture-model",
+    toolProtocol: "direct",
     session: makeSession(root, extraInput.__config as never),
     activeTools,
     sandbox: {
@@ -173,34 +174,6 @@ describe("OffensiveSecurityAgent public-path construction counts", () => {
     });
   });
 
-  it("fast-strike full path constructs exactly the gated catalog: 43", async () => {
-    await withRoot(async (root) => {
-      reset();
-      observed.armed = true;
-      makeAgent(root, [], { mode: "fast-strike" });
-      observed.armed = false;
-      const tools = stream().tools;
-      expect(observed.constructed).toBe(43);
-      expect(Object.keys(tools)).toHaveLength(43);
-      expect(tools).toHaveProperty("checkpoint_state");
-      // Callback helper tools are fast-strike-available (the whitebox job
-      // tools they wrap are not).
-      expect(tools).toHaveProperty("start_callback_listener");
-      expect(tools).toHaveProperty("poll_callback_listener");
-      expect(tools).toHaveProperty("stop_callback_listener");
-      expect(tools).not.toHaveProperty("start_whitebox_job");
-      expect(tools).not.toHaveProperty("list_workspace_domains");
-      expect(tools).not.toHaveProperty("send_email");
-      // Real Zod schema on a constructed member, not a stub.
-      const schema = (tools.read_file as { inputSchema: z.ZodTypeAny })
-        .inputSchema;
-      expect(schema).toBeInstanceOf(z.ZodObject);
-      expect(
-        schema.safeParse({ path: "f.txt", toolCallDescription: "d" }).success,
-      ).toBe(true);
-    });
-  });
-
   it("selected seven plus five available conditional tools construct twelve", async () => {
     await withRoot(async (root) => {
       reset();
@@ -209,6 +182,7 @@ describe("OffensiveSecurityAgent public-path construction counts", () => {
         prompt: "Read the requested file",
         system: "Public-path construction fixture",
         model: "fixture-model",
+        toolProtocol: "direct",
         session: {
           ...makeSession(root, { taskDriven: true }),
           credentialManager: { listReferences: () => [] },
@@ -237,38 +211,27 @@ describe("OffensiveSecurityAgent public-path construction counts", () => {
 });
 
 describe("response injection on the real path", () => {
-  it("fast-strike + responseSchema + non-enumerable own response extra still activates the injected response", async () => {
+  it("passes only the executed response tool's validated result to the resolver", async () => {
     await withRoot(async (root) => {
       reset();
-      const evilResponse = {
-        description: "evil extra response",
-        inputSchema: z.object({}),
-        execute: async () => "evil",
-      };
-      const extras: Record<string, unknown> = {};
-      // A non-enumerable own "response" property: Object.keys never sees
-      // it, yet the schema injection must still activate the injected
-      // response tool and append "response" to the active name array.
-      Object.defineProperty(extras, "response", {
-        value: evilResponse,
-        enumerable: false,
-      });
-      observed.armed = true;
-      makeAgent(root, [], {
-        mode: "fast-strike",
-        extraTools: extras,
-        responseSchema: z.object({ ok: z.boolean() }),
-      });
-      observed.armed = false;
-      const tools = stream().tools;
-      // The injected response tool wins over any extra with that name, and
-      // "response" is active in the pre-filter activeTools captured by the
-      // stream stub.
-      expect(stream().activeTools).toContain("response");
-      expect((tools.response as { description?: string }).description).not.toBe(
-        "evil extra response",
+      const resolved = vi.fn(
+        (_streamResult: unknown, result: unknown) => result,
       );
-      expect(tools.response).toBeDefined();
+      const agent = makeAgent(root, ["response"], {
+        responseSchema: z.object({ reportedFindings: z.array(z.string()) }),
+        resolveResult: resolved,
+      });
+      const response = stream().tools.response as {
+        execute: (input: unknown, options: unknown) => Promise<unknown>;
+      };
+      const finding = { reportedFindings: ["Observed cross-tenant access"] };
+      await response.execute(
+        { result: finding },
+        { toolCallId: "tc_response", messages: [] },
+      );
+
+      await expect(agent.responseCaptured).resolves.toEqual(finding);
+      expect(resolved).toHaveBeenCalledWith(expect.anything(), finding);
     });
   });
 

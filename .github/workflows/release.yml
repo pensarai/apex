@@ -5,11 +5,19 @@ on:
     branches:
       - release
 
-permissions:
-  contents: write
+# Releases run one at a time, in order. `queue: max` keeps every pending run;
+# the default keeps only one and would drop a release before it publishes.
+concurrency:
+  group: release
+  queue: max
+
+permissions: {}
 
 jobs:
   build:
+    name: build (${{ matrix.name }})
+    permissions:
+      contents: read
     strategy:
       matrix:
         include:
@@ -37,120 +45,183 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          bun-version: latest
+          persist-credentials: false
+
+      # A release never restores a cache another run could have written.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+          no-cache: true
 
       - name: Install dependencies
-        run: bun install
+        run: bun install --frozen-lockfile
 
       - name: Generate ASCII art
         run: bun run generate:ascii
 
       - name: Build binary (Unix)
         if: runner.os != 'Windows'
+        env:
+          TARGET: ${{ matrix.target }}
+          NAME: ${{ matrix.name }}
+        # opentui imports its musl build only when OPENTUI_LIBC=musl; the Linux binaries are glibc.
         run: |
-          bun build src/cli.ts --compile --external electron --external chromium-bidi --external camoufox-js --target=${{ matrix.target }} --outfile pensar
-          tar -czvf ${{ matrix.name }}.tar.gz pensar
+          bun build src/cli.ts --compile --external electron --external chromium-bidi --external camoufox-js --external @opentui/core-linux-x64-musl --external @opentui/core-linux-arm64-musl "--target=$TARGET" --outfile pensar
+          tar -czvf "$NAME.tar.gz" pensar
 
       - name: Build binary (Windows)
         if: runner.os == 'Windows'
+        env:
+          TARGET: ${{ matrix.target }}
+          NAME: ${{ matrix.name }}
         run: |
-          bun build src/cli.ts --compile --external electron --external chromium-bidi --external camoufox-js --target=${{ matrix.target }} --outfile pensar.exe
-          Compress-Archive -Path "pensar.exe" -DestinationPath "${{ matrix.name }}.zip"
+          bun build src/cli.ts --compile --external electron --external chromium-bidi --external camoufox-js "--target=$env:TARGET" --outfile pensar.exe
+          Compress-Archive -Path "pensar.exe" -DestinationPath "$env:NAME.zip"
 
       - name: Upload artifact (Unix)
         if: runner.os != 'Windows'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.name }}
           path: ${{ matrix.name }}.tar.gz
 
       - name: Upload artifact (Windows)
         if: runner.os == 'Windows'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.name }}
           path: ${{ matrix.name }}.zip
 
   release:
+    name: release
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # creates the release and its tag
+      id-token: write # signs the provenance attestation of the release assets
+      attestations: write # stores that attestation for `gh attestation verify`
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          fetch-depth: 0
+          persist-credentials: false
 
       - name: Get version from package.json
         id: get_version
         run: |
           VERSION=$(node -p "require('./package.json').version")
-          echo "version=${VERSION}" >> $GITHUB_OUTPUT
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Download all artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: artifacts
+          merge-multiple: true
 
-      - name: Create tag
+      # pensarai-dot-com's install scripts download checksums.txt and check the
+      # binary against it, so keep its name, the sha256sum format
+      # ("<hex>  <asset name>") and a line for every release asset.
+      - name: Write checksums.txt
+        working-directory: artifacts
         run: |
-          git config user.name "GitHub Actions"
-          git config user.email "actions@github.com"
-          git tag -a "v${{ steps.get_version.outputs.version }}" -m "Release v${{ steps.get_version.outputs.version }}"
-          git push origin "v${{ steps.get_version.outputs.version }}"
+          set -euo pipefail
+          sha256sum -- \
+            pensar-darwin-arm64.tar.gz \
+            pensar-darwin-x64.tar.gz \
+            pensar-linux-x64.tar.gz \
+            pensar-linux-arm64.tar.gz \
+            pensar-windows-x64.zip > checksums.txt
+          cat checksums.txt
 
-      - name: Create Release
-        uses: softprops/action-gh-release@v2
+      - name: Check the Linux binary reports this version
+        working-directory: artifacts
+        env:
+          VERSION: ${{ steps.get_version.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/smoke"
+          tar -xzf pensar-linux-x64.tar.gz -C "$RUNNER_TEMP/smoke"
+          test "$("$RUNNER_TEMP/smoke/pensar" --version)" = "v${VERSION}"
+
+      - name: Attest release assets
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          tag_name: v${{ steps.get_version.outputs.version }}
-          name: v${{ steps.get_version.outputs.version }}
-          files: |
-            artifacts/pensar-darwin-arm64/pensar-darwin-arm64.tar.gz
-            artifacts/pensar-darwin-x64/pensar-darwin-x64.tar.gz
-            artifacts/pensar-linux-x64/pensar-linux-x64.tar.gz
-            artifacts/pensar-linux-arm64/pensar-linux-arm64.tar.gz
-            artifacts/pensar-windows-x64/pensar-windows-x64.zip
-          generate_release_notes: true
-          body: |
-            ## Upgrade
+          subject-path: |
+            artifacts/pensar-*.tar.gz
+            artifacts/pensar-windows-x64.zip
+            artifacts/checksums.txt
 
-            If you already have Pensar installed, upgrade to the latest version:
-            ```bash
-            pensar upgrade
-            ```
+      # The release API creates the tag on this commit, so nothing is pushed
+      # from the runner.
+      - name: Create Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.get_version.outputs.version }}
+        run: |
+          set -euo pipefail
+          notes="## Upgrade
 
-            ## Fresh Install
+          If you already have Pensar installed, upgrade to the latest version:
+          \`\`\`bash
+          pensar upgrade
+          \`\`\`
 
-            **macOS / Linux (Quick Install)**
-            ```bash
-            curl -fsSL https://pensarai.com/install.sh | bash
-            ```
+          ## Fresh Install
 
-            **Homebrew**
-            ```bash
-            brew tap pensarai/tap
-            brew install apex
-            ```
+          **macOS / Linux (Quick Install)**
+          \`\`\`bash
+          curl -fsSL https://pensar.dev/install.sh | bash
+          \`\`\`
 
-            **npm**
-            ```bash
-            npm install -g @pensar/apex
-            ```
+          **Homebrew**
+          \`\`\`bash
+          brew tap pensarai/tap
+          brew install apex
+          \`\`\`
+
+          **npm**
+          \`\`\`bash
+          npm install -g @pensar/apex
+          \`\`\`
+
+          ## Verify
+
+          Each asset carries a build provenance attestation, and \`checksums.txt\` lists their SHA-256 sums:
+          \`\`\`bash
+          gh attestation verify pensar-linux-x64.tar.gz --repo ${GITHUB_REPOSITORY}
+          sha256sum -c checksums.txt --ignore-missing
+          \`\`\`"
+          gh release create "v${VERSION}" \
+            artifacts/pensar-darwin-arm64.tar.gz \
+            artifacts/pensar-darwin-x64.tar.gz \
+            artifacts/pensar-linux-x64.tar.gz \
+            artifacts/pensar-linux-arm64.tar.gz \
+            artifacts/pensar-windows-x64.zip \
+            artifacts/checksums.txt \
+            --target "$GITHUB_SHA" --title "v${VERSION}" --notes "$notes" --generate-notes --latest
 
   npm:
+    name: npm
     needs: release
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # signs the npm provenance statement
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          bun-version: latest
+          persist-credentials: false
+
+      # A release never restores a cache another run could have written.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+          no-cache: true
 
       - name: Install dependencies
-        run: bun install
+        run: bun install --frozen-lockfile
 
       - name: Generate ASCII art
         run: bun run generate:ascii
@@ -158,56 +229,96 @@ jobs:
       - name: Build project
         run: bun run build
 
+      # v4 caches only when `cache` is set, and it is not.
       - name: Setup Node.js for npm publish
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: "20"
-          registry-url: "https://registry.npmjs.org"
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org" # zizmor: ignore[cache-poisoning]
 
+      # --provenance links the npm version to this workflow run and commit.
       - name: Publish to npm
-        run: npm publish --access public
+        run: npm publish --access public --provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   homebrew:
+    name: homebrew
     needs: release
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      attestations: read # reads the release assets' attestations for `gh attestation verify`
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Get version from package.json
         id: get_version
         run: |
           VERSION=$(node -p "require('./package.json').version")
-          echo "version=${VERSION}" >> $GITHUB_OUTPUT
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
-      - name: Download release assets and calculate SHA256
+      # The formula takes its sums from the release's checksums.txt, and only
+      # for assets that match it and carry an attestation from this workflow.
+      # Any failure ends the job before the tap is checked out.
+      - name: Download and verify release assets
         id: sha256
         env:
+          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.get_version.outputs.version }}
         run: |
-          BASE_URL="https://github.com/pensarai/apex/releases/download/v${VERSION}"
+          set -euo pipefail
+          repo=pensarai/apex
+          # Pinning the source commit and ref rejects assets attested by a
+          # release run of another commit and uploaded to this release.
+          verify=(
+            --repo "$repo"
+            --signer-workflow pensarai/apex/.github/workflows/release.yml
+            --source-digest "$GITHUB_SHA"
+            --source-ref "$GITHUB_REF"
+          )
+          assets=(
+            pensar-darwin-arm64.tar.gz
+            pensar-darwin-x64.tar.gz
+            pensar-linux-x64.tar.gz
+            pensar-linux-arm64.tar.gz
+          )
+          dir="$RUNNER_TEMP/release-assets"
+          mkdir "$dir"
+          patterns=(--pattern checksums.txt)
+          for asset in "${assets[@]}"; do patterns+=(--pattern "$asset"); done
+          gh release download "v${VERSION}" --repo "$repo" --dir "$dir" "${patterns[@]}"
+          cd "$dir"
 
-          # Wait a moment for release assets to be available
-          sleep 10
+          gh attestation verify checksums.txt "${verify[@]}"
+          for asset in "${assets[@]}"; do
+            awk -v name="$asset" '$2 == name' checksums.txt > "$asset.sha256"
+            if [ "$(wc -l < "$asset.sha256")" -ne 1 ]; then
+              echo "::error::checksums.txt must have exactly one line for $asset"
+              exit 1
+            fi
+            sum=$(cut -d ' ' -f 1 "$asset.sha256")
+            if ! [[ "$sum" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "::error::checksums.txt has no lowercase SHA-256 for $asset"
+              exit 1
+            fi
+            sha256sum --check --strict "$asset.sha256"
+            gh attestation verify "$asset" "${verify[@]}"
+            key=${asset#pensar-}
+            key=${key%.tar.gz}
+            echo "${key//-/_}=${sum}" >> "$GITHUB_OUTPUT"
+          done
 
-          # Download and calculate SHA256 for each platform
-          curl -sL "${BASE_URL}/pensar-darwin-arm64.tar.gz" -o darwin-arm64.tar.gz
-          curl -sL "${BASE_URL}/pensar-darwin-x64.tar.gz" -o darwin-x64.tar.gz
-          curl -sL "${BASE_URL}/pensar-linux-x64.tar.gz" -o linux-x64.tar.gz
-          curl -sL "${BASE_URL}/pensar-linux-arm64.tar.gz" -o linux-arm64.tar.gz
-
-          echo "darwin_arm64=$(sha256sum darwin-arm64.tar.gz | cut -d ' ' -f1)" >> $GITHUB_OUTPUT
-          echo "darwin_x64=$(sha256sum darwin-x64.tar.gz | cut -d ' ' -f1)" >> $GITHUB_OUTPUT
-          echo "linux_x64=$(sha256sum linux-x64.tar.gz | cut -d ' ' -f1)" >> $GITHUB_OUTPUT
-          echo "linux_arm64=$(sha256sum linux-arm64.tar.gz | cut -d ' ' -f1)" >> $GITHUB_OUTPUT
-
+      # Keeps the tap token: the last step pushes the formula with it. This job
+      # installs and runs nothing from either checkout.
       - name: Checkout Homebrew tap
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: pensarai/homebrew-tap
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-          path: homebrew-tap
+          path: homebrew-tap # zizmor: ignore[artipacked]
 
       - name: Update formula
         env:
@@ -257,6 +368,8 @@ jobs:
           EOF
 
       - name: Commit and push formula
+        env:
+          VERSION: ${{ steps.get_version.outputs.version }}
         run: |
           cd homebrew-tap
           git config user.name "GitHub Actions"
@@ -264,20 +377,25 @@ jobs:
           # Remove old formula if it exists
           git rm -f Formula/pensar.rb 2>/dev/null || true
           git add Formula/apex.rb
-          git commit -m "apex ${{ steps.get_version.outputs.version }}"
+          git commit -m "apex ${VERSION}"
           git push
 
   notify:
+    name: notify
     needs: [release, npm, homebrew]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Get version from package.json
         id: get_version
         run: |
           VERSION=$(node -p "require('./package.json').version")
-          echo "version=${VERSION}" >> $GITHUB_OUTPUT
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Send release notification to Discord
         env:
@@ -285,7 +403,7 @@ jobs:
           VERSION: ${{ steps.get_version.outputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          RELEASE_URL="https://github.com/${{ github.repository }}/releases/tag/v${VERSION}"
+          RELEASE_URL="https://github.com/${GITHUB_REPOSITORY}/releases/tag/v${VERSION}"
 
           RELEASE_BODY=$(gh release view "v${VERSION}" --json body -q .body 2>/dev/null || echo "")
           if [ ${#RELEASE_BODY} -gt 4000 ]; then

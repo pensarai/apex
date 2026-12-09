@@ -1,9 +1,6 @@
 // Assembled-prompt regressions for backend-probed runtime context. The final
 // system text handed to streamResponse must carry execution facts probed
-// through the agent's actual command backend — for the default persona, Fast
-// Strike, and custom personas alike — must not advertise host-only wordlist
-// assets when execution is remote, and must keep the real SDK result contract
-// on the initialization seam (streamReady).
+// through the agent’s command backend and omit host-only assets on remote runs.
 
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -16,7 +13,6 @@ import type {
   RunOpts,
   ToolBackends,
 } from "../../tools/backends/types";
-import { FAST_STRIKE_SYSTEM_PROMPT } from "../../workflows/fastStrike";
 import { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
 import { PROBE_TOOL_NAMES } from "./runtimeContext";
 
@@ -28,6 +24,7 @@ const observed = vi.hoisted(() => ({
 }));
 
 vi.mock("../../ai", () => ({
+  resolveModelRuntimeProfile: () => ({ protocol: "direct" }),
   streamResponse: (opts: Record<string, unknown>) => {
     observed.streams.push(opts);
     observed.order.push("stream");
@@ -145,42 +142,6 @@ async function withRoot(
 // ---------------------------------------------------------------------------
 
 describe("assembled runtime context in streamResponse prompts", () => {
-  it("appends backend facts to the Fast Strike persona", async () => {
-    await withRoot(async (root) => {
-      const { backend } = fakeRemoteBackends(remoteInventoryEvents);
-      const agent = new OffensiveSecurityAgent({
-        prompt: "strike the target",
-        system: FAST_STRIKE_SYSTEM_PROMPT,
-        model: "fixture-model",
-        session: makeSession(root),
-        mode: "fast-strike",
-        activeTools: [],
-        backends: backend,
-      } as never);
-      await agent.streamReady();
-      const system = observed.streams[0].system as string;
-      // Persona first, facts after — custom personas no longer bypass them.
-      expect(system.indexOf(FAST_STRIKE_SYSTEM_PROMPT)).toBe(0);
-      expect(system.indexOf("[RUNTIME CONTEXT]")).toBeGreaterThan(
-        FAST_STRIKE_SYSTEM_PROMPT.length,
-      );
-      expect(system).toContain("OS: RemoteOS 9.9-test");
-      expect(system).toContain("ffuf: available");
-      expect(system).toContain(
-        `Command tools present: ${[...REMOTE_AVAILABLE].sort().join(", ")}`,
-      );
-      // Remote execution must not advertise host-local wordlist paths.
-      expect(system).not.toContain("[BUNDLED ASSETS]");
-      // Fast Strike enumerates the live registry regardless of the empty
-      // input list — and that selection is what earns the runtime probe.
-      expect(observed.streams[0].activeTools).toContain("execute_command");
-      // Workspace section still follows the facts.
-      expect(system.indexOf("# Session Workspace")).toBeGreaterThan(
-        system.indexOf("[/RUNTIME CONTEXT]"),
-      );
-    });
-  });
-
   it("custom personas get the same facts — no bypass", async () => {
     await withRoot(async (root) => {
       const { backend, calls } = fakeRemoteBackends(remoteInventoryEvents);
@@ -571,15 +532,14 @@ describe("remote file workspace fallback through the real tool registry", () => 
         const remoteRoot = mkdtempSync(join(tmpdir(), "apex-rws-ws-"));
         try {
           const agent = new OffensiveSecurityAgent({
-            prompt: "strike the target",
-            system: FAST_STRIKE_SYSTEM_PROMPT,
+            prompt: "record the finding",
+            system: "Worker instructions",
             model: "fixture-model",
             session: {
               ...makeSession(root),
               config: { agentCwd, remoteFileWorkspaceRoot: remoteRoot },
             },
-            mode: "fast-strike",
-            activeTools: [],
+            activeTools: ["create_file", "read_file"],
             sandbox: localShellSandbox(),
           } as never);
           await agent.streamReady();

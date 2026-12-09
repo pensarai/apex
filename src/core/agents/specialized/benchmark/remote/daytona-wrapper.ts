@@ -117,8 +117,8 @@ interface BenchmarkResults {
 
 /**
  * Run benchmark for a single branch in its own dedicated sandbox.
- * Uses `pensar pentest` CLI directly instead of the benchmark runner script,
- * avoiding the need to clone Apex source or install its dependencies.
+ * Clones Apex into the sandbox and runs `scripts/run-benchmarks.ts --mode local`,
+ * which runs the pentest in-process.
  */
 async function runSingleBranchBenchmark(
   daytona: Daytona,
@@ -141,7 +141,7 @@ async function runSingleBranchBenchmark(
         () =>
           daytona.create(
             {
-              image: "daytona/node:20-slim",
+              image: "node:22.23.5", // full image: setup needs curl, unzip and git
               language: "typescript",
               resources: {
                 cpu: 4,
@@ -179,7 +179,6 @@ async function runSingleBranchBenchmark(
 
     // Install dependencies
     await installBun(sandbox, branch);
-    await installApex(sandbox, branch);
     await installDocker(sandbox, branch);
 
     // Clone benchmark repo (vulnerable apps)
@@ -417,16 +416,40 @@ export async function runBenchmarkInDaytona(
   return results;
 }
 
-/**
- * Install Bun runtime
- */
+// Bun for the linux/amd64 sandbox image, bumped by hand with the other Bun
+// pins: see "Pins Renovate cannot update" in docs/agents/dependencies.md. The
+// baseline build runs on CPUs without AVX2.
+const BUN_VERSION = "1.4.5";
+const BUN_DIR = "bun-linux-x64-baseline";
+const BUN_ZIP_SHA256 =
+  "dcb23a18a1c2fff12d57bcef696dbbb42eb67fde29f43816ecb595459a24c463";
+
+function bunInstallCommand(): string {
+  const zip = `${BUN_DIR}.zip`;
+  return [
+    'cd "$(mktemp -d)"',
+    `curl -fsSLo '${zip}' 'https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/${zip}'`,
+    `echo '${BUN_ZIP_SHA256}  ${zip}' | sha256sum -c -`,
+    `unzip -q '${zip}'`,
+    'mkdir -p "$HOME/.bun/bin"',
+    `install -m 755 '${BUN_DIR}/bun' "$HOME/.bun/bin/bun"`,
+    'ln -sf bun "$HOME/.bun/bin/bunx"',
+  ].join(" && ");
+}
+
 async function installBun(sandbox: Sandbox, branch?: string): Promise<void> {
   const prefix = branch ? `[${branch}] ` : "";
-  console.log(`${prefix}📦 Installing Bun...`);
+  console.log(`${prefix}📦 Installing Bun ${BUN_VERSION}...`);
 
-  await sandbox.process.executeCommand(
-    "curl -fsSL https://bun.sh/install | bash",
+  const installResult = await retryWithBackoff(
+    () => sandbox.process.executeCommand(bunInstallCommand()),
+    { branch, maxRetries: 2 },
   );
+  if (installResult.exitCode !== 0) {
+    throw new Error(
+      `Bun installation failed with exit code ${installResult.exitCode}: ${installResult.result?.trim()}`,
+    );
+  }
 
   // Add bun to PATH in bashrc
   await sandbox.process.executeCommand(
@@ -438,51 +461,61 @@ async function installBun(sandbox: Sandbox, branch?: string): Promise<void> {
     'export BUN_INSTALL="$HOME/.bun" && export PATH="$BUN_INSTALL/bin:$PATH" && bun --version',
   );
 
-  if (!verifyResult.result || verifyResult.exitCode !== 0) {
-    throw new Error("Bun installation verification failed");
+  if (
+    verifyResult.exitCode !== 0 ||
+    verifyResult.result?.trim() !== BUN_VERSION
+  ) {
+    throw new Error(
+      `Bun installation verification failed: ${verifyResult.result?.trim()}`,
+    );
   }
 
-  console.log(`${prefix}✅ Bun installed: v${verifyResult.result.trim()}`);
+  console.log(`${prefix}✅ Bun installed: v${BUN_VERSION}`);
 }
 
-/**
- * Install Apex using bun
- */
-async function installApex(sandbox: Sandbox, branch?: string): Promise<void> {
-  const prefix = branch ? `[${branch}] ` : "";
-  console.log(`${prefix}📦 Installing Apex globally via bun...`);
+// Docker Engine for the sandbox image's Debian release (node:22.23.5 is
+// bookworm), bumped by hand: see "Pins Renovate cannot update" in
+// docs/agents/dependencies.md.
+const DOCKER_DEB_POOL =
+  "https://download.docker.com/linux/debian/dists/bookworm/pool/stable/amd64";
+const DOCKER_DEBS = [
+  {
+    file: "containerd.io_2.4.2-4~debian.12~bookworm_amd64.deb",
+    sha256: "e19a8b712be7c8f87843938a13dc3ae2c6691e5b04240684252a22671bd394a5",
+  },
+  {
+    file: "docker-ce-cli_29.10.0-1~debian.12~bookworm_amd64.deb",
+    sha256: "f77d8aba85291cb24f9f017bd036aca26cbdb6d169e5d1f335fe948899514079",
+  },
+  {
+    file: "docker-ce_29.10.0-1~debian.12~bookworm_amd64.deb",
+    sha256: "e9d67725a4f4234f73f3f8bf89eb46c3f306cf6ac1a001d4ffd0bc9ffe10f1f3",
+  },
+  {
+    file: "docker-buildx-plugin_0.39.1-1~debian.12~bookworm_amd64.deb",
+    sha256: "b49243d2b4ee56176c298c65a6766ce472a2186bc0c10ab9a5fb80e85f39b87c",
+  },
+  {
+    file: "docker-compose-plugin_5.8.0-1~debian.12~bookworm_amd64.deb",
+    sha256: "955ae4cb4632bd0f547279c68ca1da8b45f6c3952dd12ea65c10ef7920554e48",
+  },
+] as const;
 
-  try {
-    // Install using bun (ensures bun PATH is working)
-    const installResult = await sandbox.process.executeCommand(
-      'export BUN_INSTALL="$HOME/.bun" && export PATH="$BUN_INSTALL/bin:$PATH" && bun install -g @pensar/apex@canary',
-    );
-
-    if (installResult.exitCode !== 0) {
-      throw new Error(
-        `Bun install failed with exit code ${installResult.exitCode}`,
-      );
-    }
-
-    // Verify installation
-    const verifyResult = await sandbox.process.executeCommand(
-      'export BUN_INSTALL="$HOME/.bun" && export PATH="$BUN_INSTALL/bin:$PATH" && which pensar',
-    );
-    const installedPath = verifyResult.result?.trim();
-
-    if (!installedPath) {
-      throw new Error(
-        "Apex installation verification failed - pensar command not found",
-      );
-    }
-
-    console.log(`${prefix}✅ Apex installed at: ${installedPath}`);
-  } catch (error) {
-    throw new Error(
-      `Failed to install Apex: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error },
-    );
-  }
+function dockerInstallCommand(): string {
+  const checksums = DOCKER_DEBS.map((d) => `${d.sha256}  ${d.file}\\n`).join(
+    "",
+  );
+  return [
+    'cd "$(mktemp -d)"',
+    ...DOCKER_DEBS.map(
+      (d) => `curl -fsSLo '${d.file}' '${DOCKER_DEB_POOL}/${d.file}'`,
+    ),
+    `printf '${checksums}' | sha256sum -c -`,
+    'sudo=""',
+    '{ [ "$(id -u)" -eq 0 ] || sudo=sudo; }',
+    "$sudo apt-get update",
+    "$sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y ./*.deb",
+  ].join(" && ");
 }
 
 /**
@@ -494,16 +527,14 @@ async function installDocker(sandbox: Sandbox, branch?: string): Promise<void> {
   console.log(`${prefix}🐳 Installing Docker...`);
 
   // Fix broken yarn repository that blocks apt-get update
-  // The Docker install script runs apt-get update which fails on the yarn repo
+  // The Docker install runs apt-get update, which fails on the yarn repo
   console.log(`${prefix}Fixing apt repositories...`);
   await sandbox.process.executeCommand(
     "(sudo rm -f /etc/apt/sources.list.d/yarn.list || rm -f /etc/apt/sources.list.d/yarn.list) 2>/dev/null || true",
   );
 
-  // Install Docker using official script
   const installResult = await retryWithBackoff(
-    () =>
-      sandbox.process.executeCommand("curl -fsSL https://get.docker.com | sh"),
+    () => sandbox.process.executeCommand(dockerInstallCommand()),
     { branch, maxRetries: 2 },
   );
 
@@ -521,7 +552,7 @@ async function installDocker(sandbox: Sandbox, branch?: string): Promise<void> {
       `${prefix}Docker installation failed with exit code ${installResult.exitCode}`,
     );
     throw new Error(
-      `Docker installation script failed with exit code ${installResult.exitCode}`,
+      `Docker installation failed with exit code ${installResult.exitCode}`,
     );
   }
 
@@ -653,7 +684,7 @@ async function cloneRepo(
 
 /**
  * Download pentest results from sandbox.
- * The `pensar pentest` CLI writes session data to ~/.pensar/sessions/.
+ * The in-sandbox benchmark run writes session data to ~/.pensar/sessions/.
  * We find the most recent session directory and download it.
  */
 async function downloadResults(

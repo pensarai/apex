@@ -27,7 +27,7 @@ vi.mock("zod", () => {
   return { z, default: z };
 });
 
-vi.mock("./tools", () => {
+vi.mock("./tools", async () => {
   const fakeTool = (name: string) => ({
     description: `${name} stub`,
     inputSchema: {},
@@ -69,11 +69,11 @@ vi.mock("./tools", () => {
     return Object.fromEntries(wanted.map((name) => [name, fakeTool(name)]));
   };
   return {
+    BackgroundJobs: (await import("./tools/backgroundJobs")).BackgroundJobs,
     createToolsForNames: (
       ctx: Record<string, unknown>,
       requested: readonly string[] | undefined,
     ) => record(ctx, requested ?? REGISTRY),
-    listToolRegistryNames: () => [...REGISTRY],
     createAllTools: (ctx: Record<string, unknown>) => record(ctx, REGISTRY),
     EMAIL_TOOL_NAMES_ACTIVE: [
       "email_list_inboxes",
@@ -90,13 +90,17 @@ vi.mock("./tools", () => {
     PLAN_MODE_TOOL_NAMES: ["execute_command", "read_file", "web_search"],
     createResponseTool: () => fakeTool("response"),
     RESPONSE_TOOL_NAME: "response",
+    REPORT_ERROR_TOOL_NAME: "report_error",
     ASK_USER_QUESTIONS_TOOL_NAME: "ask_user_questions",
     WORKSPACE_TOOL_NAMES: ["list_workspace_domains"],
     WORKSPACE_WRITE_TOOL_NAMES: ["create_workspace_domain"],
-    FAST_STRIKE_EXCLUDED_TOOL_NAMES: ["spawn_pentest_agent", "write_plan"],
     PerCommandShell: class {},
     PlaywrightMcpSession: class {},
-    resolveBrowserHeaderPolicy: () => ({ allowedHosts: [], headers: {} }),
+    resolveBrowserHeaderPolicy: () => ({
+      allowedHosts: [],
+      allowedPorts: [],
+      headers: {},
+    }),
     // Minimal registry stub: the agent constructs one per instance and
     // finalization drains it; these tests never start listeners.
     CallbackListenerRegistry: class {
@@ -113,6 +117,7 @@ vi.mock("./tools", () => {
 });
 
 vi.mock("../../ai", () => ({
+  resolveModelRuntimeProfile: () => ({ protocol: "direct" }),
   streamResponse: (opts: Record<string, unknown>) => {
     state.streamResponseCalls.push(opts);
     return { fullStream: (async function* () {})() };
@@ -245,81 +250,37 @@ describe("agent-level selective construction", () => {
     expect(constructedSince(m)).toEqual(["execute_command"]);
   });
 
-  it("fast-strike constructs the registry minus exclusions and gates, extras riding along", () => {
+  it("external grading removes the finding tool before default-mode construction and extra-tool merge", () => {
     const m = marker();
     makeAgent(
       baseInput({
-        mode: "fast-strike",
-        activeTools: [],
+        findingPolicy: "external",
+        activeTools: [
+          "document_vulnerability",
+          "execute_command",
+          "http_request",
+          "spawn_pentest_agent",
+        ],
         extraTools: {
-          custom_extra: {
-            description: "x",
+          document_vulnerability: {
+            description: "caller override",
             inputSchema: {},
-            execute: async () => "custom",
+            execute: async () => "should not run",
           },
         },
       }) as never,
     );
-    // Stub registry minus {spawn_pentest_agent, write_plan} and email/SMS
-    // (gated off by default config) plus nothing extra constructed for the
-    // custom tool (not a registry name).
-    // Stub registry minus fast-strike exclusions {spawn_pentest_agent,
-    // write_plan}, email/SMS (no config), and the read-only workspace tool
-    // (non-workspace prompt drops it; the write tool drops with it). This
-    // stubbed list mirrors the real gates — the real-path counts live in
-    // selectiveConstruction.publicPath.test.ts.
-    expect(constructedSince(m).sort()).toEqual(
-      [
-        "browser_navigate",
-        "browser_click",
-        "execute_command",
-        "http_request",
-        "document_vulnerability",
-        "read_file",
-        "list_files",
-        "grep",
-        "web_search",
-        "get_page",
-        "create_file",
-        "submit_plan",
-        "ask_user_questions",
-        "create_workspace_domain",
-      ].sort(),
-    );
-    expect(Object.keys(streamTools())).toContain("custom_extra");
-  });
 
-  it("fast-strike keeps a builtin extra override at its builtin position in the provider tool map", () => {
-    // Baseline spread semantics: { ...builtinTools, ...extraTools } replaces
-    // the value but KEEPS the builtin insertion position. A name-only merge
-    // that moves overridden builtins to the tail changes the provider schema
-    // order — this pins the historical order.
-    const m = marker();
-    const override = {
-      description: "override",
-      inputSchema: {},
-      execute: async () => "overridden",
-    };
-    makeAgent(
-      baseInput({
-        mode: "fast-strike",
-        activeTools: [],
-        extraTools: { read_file: override },
-      }) as never,
-    );
-    expect(constructedSince(m)).toContain("read_file");
-    const keys = Object.keys(streamTools());
-    expect(streamTools().read_file).toBe(override);
-    // PARENT contract: the spread merge keeps the overridden builtin at its
-    // canonical registry position — read_file BEFORE list_files, per
-    // tools/index.ts. A name-only merge that moves overrides to the tail
-    // violates this; the map keys must equal the registry-ordered
-    // enumeration. Stubbed wiring test; real-path counts live in
-    // selectiveConstruction.publicPath.test.ts.
-    expect(keys.indexOf("read_file")).toBeLessThan(keys.indexOf("list_files"));
-    expect(keys.indexOf("read_file")).toBeLessThan(keys.indexOf("grep"));
-    // The overridden value still wins.
-    expect(streamTools().read_file).toBe(override);
+    expect(constructedSince(m)).toEqual([
+      "execute_command",
+      "http_request",
+      "spawn_pentest_agent",
+    ]);
+    expect(streamTools()).not.toHaveProperty("document_vulnerability");
+    expect(streamTools()).toHaveProperty("spawn_pentest_agent");
+    expect(state.toolContexts.at(-1)).toMatchObject({
+      findingPolicy: "external",
+    });
   });
 
   it("default mode keeps caller order for the constructed selection", () => {

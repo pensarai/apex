@@ -32,6 +32,7 @@ interface FakeOpts extends SpecializedAgentInput {
 
 function buildHooks() {
   return {
+    toolExecutionContext: { run: vi.fn() },
     backends: { fs: {}, command: {}, http: {}, browser: {}, inbox: {} },
     subagentSpawner: { spawnMany: vi.fn() },
     languageModelMiddleware: { wrapGenerate: vi.fn() },
@@ -53,12 +54,34 @@ function buildHooks() {
     emailAdapterFor: vi.fn(() => null),
     abortSignal: new AbortController().signal,
     extraTools: { extra_tool: {} },
+    connectorTools: { list: vi.fn(), invoke: vi.fn() },
+    toolProtocol: "schema-code",
+    directTools: ["direct_tool"],
+    nestedTools: ["nested_tool"],
+    onCodeCellComplete: vi.fn(),
     sandbox: { kind: "fake-sandbox" },
     // biome-ignore lint/suspicious/noExplicitAny: test doubles for opaque host-injected interfaces
   } as unknown as Required<AgentHooks> & Record<string, any>;
 }
 
 describe("AgentRuntime — hook forwarding", () => {
+  it("forwards semantic response validation without replacing it with schema repair", () => {
+    constructorCalls.length = 0;
+    const validate = () => "Investigate the missing impact.";
+    const definition = defineAgent<FakeOpts, void>({
+      name: "test-agent",
+      role: "analyst",
+      prompt: () => "Investigate",
+      activeTools: () => ["response"],
+      validateResponse: () => validate,
+    });
+    new AgentRuntime(definition, {
+      model: "test-model",
+      session: {} as never,
+      objective: "x",
+    });
+    expect(constructorCalls[0]?.validateResponse).toBe(validate);
+  });
   it("spreads every AgentHooks field from opts into the OffensiveSecurityAgent constructor", () => {
     constructorCalls.length = 0;
     const hooks = buildHooks();
@@ -175,6 +198,42 @@ describe("AgentRuntime — hook forwarding", () => {
 
     expect(constructorCalls[0]!.stopWhen).toBe(callerStopWhen);
   });
+
+  it("forwards an executed response tool's validated result to the definition resolver", () => {
+    constructorCalls.length = 0;
+    const opts: FakeOpts = {
+      model: "test-model" as AIModel,
+      // biome-ignore lint/suspicious/noExplicitAny: minimal SessionInfo stand-in
+      session: { rootPath: "/tmp", targets: [] } as any,
+      objective: "find a weakness",
+    };
+    const resolveResult = vi.fn(() => ({ reportedFindings: ["verified"] }));
+    const definition = defineAgent<FakeOpts, { reportedFindings: string[] }>({
+      name: "test-agent",
+      role: "worker",
+      prompt: (input) => input.objective,
+      activeTools: () => ["response"],
+      resolveResult,
+    });
+
+    new AgentRuntime(definition, opts);
+
+    const streamResult = { response: Promise.resolve({ messages: [] }) };
+    const validatedResponse = { reportedFindings: ["verified"] };
+    const forwarded = constructorCalls[0]?.resolveResult;
+    if (typeof forwarded !== "function") {
+      throw new Error("Missing forwarded result resolver");
+    }
+    expect(forwarded(streamResult, validatedResponse)).toEqual(
+      validatedResponse,
+    );
+    expect(resolveResult).toHaveBeenCalledWith(
+      opts,
+      undefined,
+      streamResult,
+      validatedResponse,
+    );
+  });
 });
 
 describe("assembleAgentHooks — compile-time completeness", () => {
@@ -190,13 +249,21 @@ describe("assembleAgentHooks — compile-time completeness", () => {
         "inferenceRecorder",
         "contextRecorder",
         "toolExecutionRecorder",
+        "toolExecutionContext",
         "usageRecorder",
         "streamIdFactory",
         "smsInbox",
         "emailAdapterFor",
         "abortSignal",
         "extraTools",
+        "connectorTools",
+        "toolProtocol",
+        "directTools",
+        "nestedTools",
+        "onCodeCellComplete",
         "sandbox",
+        "findingPolicy",
+        "callbacks",
       ].sort(),
     );
   });
@@ -210,13 +277,21 @@ describe("assembleAgentHooks — compile-time completeness", () => {
       inferenceRecorder: undefined,
       contextRecorder: undefined,
       toolExecutionRecorder: undefined,
+      toolExecutionContext: undefined,
       usageRecorder: undefined,
       streamIdFactory: undefined,
       smsInbox: undefined,
       emailAdapterFor: undefined,
+      callbacks: undefined,
       abortSignal: undefined,
       extraTools: undefined,
+      connectorTools: undefined,
       sandbox: undefined,
+      findingPolicy: undefined,
+      toolProtocol: undefined,
+      directTools: undefined,
+      nestedTools: undefined,
+      onCodeCellComplete: undefined,
     };
     expectTypeOf(complete).toEqualTypeOf<RequiredAgentHooks>();
 
@@ -230,12 +305,17 @@ describe("assembleAgentHooks — compile-time completeness", () => {
       inferenceRecorder: undefined,
       contextRecorder: undefined,
       toolExecutionRecorder: undefined,
+      toolExecutionContext: undefined,
       usageRecorder: undefined,
       streamIdFactory: undefined,
       smsInbox: undefined,
       emailAdapterFor: undefined,
       abortSignal: undefined,
       extraTools: undefined,
+      toolProtocol: undefined,
+      directTools: undefined,
+      nestedTools: undefined,
+      onCodeCellComplete: undefined,
     };
     expect(missingSandbox).toBeDefined();
   });

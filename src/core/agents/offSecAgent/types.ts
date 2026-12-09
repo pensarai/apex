@@ -3,7 +3,6 @@ import type {
   ModelMessage,
   StopCondition,
   StreamTextOnFinishCallback,
-  StreamTextOnStepFinishCallback,
   StreamTextResult,
   ToolChoice,
   ToolSet,
@@ -16,14 +15,20 @@ import {
 } from "../../../lib/cwe/types";
 import { EvidenceFileEntrySchema } from "../../../lib/evidence/types";
 import type {
+  AgentHarness,
+  AgentToolProtocolPreference,
   AIAuthConfig,
   AIModel,
   CacheMetrics,
   InferenceRecorder,
   OpenAIReasoningEffort,
+  ReasoningSetting,
+  StreamResponseOpts,
   ThinkingEffort,
   UsageRecorder,
 } from "../../ai";
+import type { CodeCellResult } from "../../code-mode";
+import type { ConnectorToolProvider } from "../../connectors";
 import type { CredentialManager } from "../../credentials";
 import type { AgentEventBus } from "../../eventBus";
 import type { AttackSurfaceRegistry } from "../../findings/attackSurfaceRegistry";
@@ -34,7 +39,7 @@ import type { RunContextRecorder } from "../../runtime/runContext";
 import type { ToolExecutionRecorder } from "../../runtime/runToolStore";
 import type { SessionConfig, SessionInfo } from "../../session";
 import type { SkillsRegistry } from "../../skills/registry";
-import type { ToolBackends } from "../../tools/backends/types";
+import type { CallbackBackend, ToolBackends } from "../../tools/backends/types";
 import type { GrpcPentestContext } from "../specialized/attackSurface/grpcSchema";
 import type { SubagentSpawner } from "./subagentSpawner";
 import type {
@@ -105,7 +110,11 @@ export type Finding = Omit<
  * @typeParam TResult - The type returned by `consume()`. Defaults to `void`.
  */
 /** Agent operating mode that controls which tools are available. */
-export type AgentMode = "default" | "plan" | "fast-strike";
+export const AgentModeSchema = z.enum(["default", "plan"]);
+export type AgentMode = z.infer<typeof AgentModeSchema>;
+
+/** Selects Apex's native finding judge or a caller-owned evaluation boundary. */
+export type FindingPolicy = "native" | "external";
 
 /** Structured authorization envelope for a multi-application System pentest. */
 export type SystemPentestScope = {
@@ -117,7 +126,8 @@ export type SystemPentestScope = {
 export type StreamIdFactoryContext =
   | { kind: "message"; stepIndex: number }
   | { kind: "text-part"; stepIndex: number; textPartIndex: number }
-  | { kind: "tool-part"; toolCallId: string };
+  | { kind: "tool-part"; toolCallId: string }
+  | { kind: "compaction-part"; stepIndex: number };
 
 /**
  * Mints message/part ids for streamed events. Defaults to random ULIDs
@@ -134,7 +144,27 @@ export type StreamIdFactory = (context: StreamIdFactoryContext) => string;
  * re-declaring the fields, so a specialized agent can no longer drop a hook
  * by forgetting to list it in a hand-written constructor.
  */
+export interface ToolExecutionContext {
+  run<T>(
+    call: { toolCallId: string; toolName: string },
+    execute: () => Promise<T>,
+  ): Promise<T>;
+  finish?(call: { toolCallId: string; toolName: string }): Promise<void>;
+}
+
 export interface AgentHooks {
+  /** External grading omits Apex's finding tool and leaves acceptance to the caller. */
+  findingPolicy?: FindingPolicy;
+
+  toolExecutionContext?: ToolExecutionContext;
+  /** Defaults to auto; APEX_CODE_MODE can select a process-wide default. */
+  toolProtocol?: AgentToolProtocolPreference;
+  /** Restrict these active capabilities to direct calls, excluding the exec bridge. */
+  directTools?: string[];
+  /** Also allow injected tools inside exec; lifecycle contracts always remain direct. */
+  nestedTools?: string[];
+  onCodeCellComplete?: (result: CodeCellResult) => void;
+
   /** Opt-in shared backend directory for incremental recon endpoint artifacts. */
   attackSurfaceArtifactsPath?: string;
 
@@ -168,11 +198,17 @@ export interface AgentHooks {
   /** Supplies an adapter for a `pensar-managed` inbox. Unset → the config-driven factory. */
   emailAdapterFor?: EmailAdapterResolver;
 
+  /** Reads the run's callback domain; forwarded into the ToolContext like `emailAdapterFor`. */
+  callbacks?: CallbackBackend;
+
   /** AbortSignal to cancel the agent mid-run. */
   abortSignal?: AbortSignal;
 
   /** Additional tools merged on top of the built-in toolset. */
   extraTools?: ToolSet;
+
+  /** Tools from external systems, inherited by spawned agents. Unset → no connector tools. */
+  connectorTools?: ConnectorToolProvider;
 
   /** When set, tools route execution through this sandbox instead of running locally. */
   sandbox?: UnifiedSandbox;
@@ -194,7 +230,6 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
    *
    * - `"default"` — all tools in `activeTools` are available (default)
    * - `"plan"` — only read-only / non-mutating tools are available
-   * - `"fast-strike"` — live registry minus {@link FAST_STRIKE_EXCLUDED_TOOL_NAMES}; ignores `activeTools`
    *
    * When set to `"plan"`, the agent's `activeTools` are intersected with
    * {@link PLAN_MODE_TOOL_NAMES} so that mutation tools (create_file,
@@ -204,6 +239,8 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
    * @default "default"
    */
   mode?: AgentMode;
+  /** Opts into the general agent harness's compaction and step-cap handling. */
+  harness?: AgentHarness;
 
   /** Session providing paths for findings, POCs, logs, etc. */
   session: SessionInfo;
@@ -266,7 +303,7 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
   toolChoice?: ToolChoice<ToolSet>;
 
   /** Callback fired after each agent step completes */
-  onStepFinish?: StreamTextOnStepFinishCallback<ToolSet>;
+  onStepFinish?: StreamResponseOpts["onStepFinish"];
 
   /** Provider middleware applied only to this agent's model calls. Unset → raw model. */
   languageModelMiddleware?: LanguageModelMiddleware | LanguageModelMiddleware[];
@@ -326,6 +363,9 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
    */
   emailAdapterFor?: EmailAdapterResolver;
 
+  /** Reads the run's callback domain; forwarded into the ToolContext like `emailAdapterFor`. */
+  callbacks?: CallbackBackend;
+
   /**
    * Shared findings registry for cross-agent dedup.
    * When present, `document_vulnerability` checks for duplicates before writing.
@@ -351,11 +391,14 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
    *
    * Receives the completed `StreamTextResult` — at this point all lazy
    * properties (`.steps`, `.text`, `.response`, etc.) are resolved.
+   * When the response tool executes, the optional second argument is its
+   * schema-validated result. It is absent if no response was submitted.
    *
    * If omitted, `consume()` returns `void`.
    */
   resolveResult?: (
     streamResult: StreamTextResult<ToolSet, never>,
+    validatedResponse?: unknown,
   ) => TResult | Promise<TResult>;
 
   /** The subagent ID if this agent is a subagent */
@@ -406,6 +449,10 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
    * `activeTools` to get typed structured output from `consume()`.
    */
   responseSchema?: z.ZodSchema;
+  /** Semantic validation runs in the tool so the original agent can correct its response. */
+  validateResponse?: (result: unknown) => string | undefined;
+  /** Allow two in-context corrections when the model ends without a result. */
+  recoverIncompleteResponse?: boolean;
 
   /**
    * Skills registry for on-demand skill loading.
@@ -463,6 +510,7 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
 
   /** OpenAI reasoning effort for GPT/o-series reasoning models. */
   openAIReasoningEffort?: OpenAIReasoningEffort | null;
+  reasoning?: ReasoningSetting;
 
   /**
    * Whitebox attack surface flag forwarded into the {@link ToolContext} for
@@ -520,6 +568,7 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
  */
 export type CommandCancelHandle = {
   cancel: () => boolean;
+  cancelBackground?: (jobId: string) => Promise<void>;
 };
 
 /**
@@ -549,7 +598,7 @@ export interface SpecializedAgentInput extends AgentHooks {
   messages?: Array<ModelMessage>;
 
   /** Callback fired after each agent step */
-  onStepFinish?: StreamTextOnStepFinishCallback<ToolSet>;
+  onStepFinish?: StreamResponseOpts["onStepFinish"];
 
   /** Called when Anthropic cache metrics are present in a step's providerMetadata */
   onCacheMetrics?: (metrics: CacheMetrics) => void;
@@ -595,6 +644,7 @@ export interface SpecializedAgentInput extends AgentHooks {
 
   /** OpenAI reasoning effort for GPT/o-series reasoning models. */
   openAIReasoningEffort?: OpenAIReasoningEffort | null;
+  reasoning?: ReasoningSetting;
 
   /**
    * Whitebox attack surface flag forwarded into the {@link ToolContext} for

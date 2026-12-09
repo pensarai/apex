@@ -13,8 +13,12 @@ All commands operate on the **selected workspace**, which is chosen when you con
 
 ```bash
 pensar issues [filters]                        # List issues in the workspace (alias: pensar issues list)
-pensar issues get <issueId>                    # Get issue details
+pensar issues get <issueId> [--json]           # Get issue details
+pensar issues evidence <issueId> [--json]      # Get finding evidence
+pensar issues retests <issueId> [--json]       # List retest history
 pensar issues update <issueId> [options]       # Update an issue
+pensar issues bulk-update <issueId...> --status <status> [options]
+                                               # Update up to 500 issues at once
 pensar issues retest <issueId>                 # Queue an issue retest
 pensar issues link-pr <issueId> --url <url>    # Link a pull request to an issue
 pensar issues prs <issueId>                    # List pull requests linked to an issue
@@ -68,12 +72,30 @@ back to any command taking an `<issueId>`.
 ### Get Issue Details
 
 ```bash
-pensar issues get <issueId>
+pensar issues get <issueId> [--json]
 ```
 
-Returns detailed information about a specific issue, including vulnerability description, reproduction steps, and severity. The response carries the same `issueLabel` and `url` as the list shape, plus description, line range, CWE, branch, and proof-of-concept.
+Shows the finding's [issue object](/console/features/webhooks#the-issue-object): label, title, CWE list, CVSS assessment, application, endpoint, repository, close record, and proof-of-concept. Output is readable text by default; `--json` prints JSON.
 
 A reference that is neither a UUID nor a `VULN-…` label is rejected with a 400; a well-formed reference that matches no issue returns a 404.
+
+### Read Finding Evidence
+
+```bash
+pensar issues evidence <issueId> [--json]
+```
+
+Returns the [evidence resource](/console/features/rest-api#get-issue-evidence): the PoC script and execution output, evidence steps, attack path, and source snippet at the finding's recorded commit. Missing evidence is `null`; `codeSnippetReason` explains an unavailable snippet. The server redacts credentials from evidence and marks capped text with `truncated`.
+
+Output is readable text by default; `--json` prints JSON. API keys need `issues:read`.
+
+### Read Retest History
+
+```bash
+pensar issues retests <issueId> [--json]
+```
+
+Lists recorded retests with their status, verdict, confidence, evidence, recommendation, errors, and timestamps. Output is readable text by default; `--json` prints a JSON array. An empty history is `[]` in JSON mode and `None` in readable mode. This command only reads history; singular `retest` queues a new run.
 
 ### Update an Issue
 
@@ -81,17 +103,18 @@ A reference that is neither a UUID nor a `VULN-…` label is rejected with a 400
 pensar issues update <issueId> [options]
 ```
 
-| Option                      | Description                                                             |
-| --------------------------- | ----------------------------------------------------------------------- |
-| `--status <status>`         | New status                                                              |
-| `--disposition <value>`     | Why the issue is closed: `resolved`, `duplicate`, `wont-fix`, `out-of-scope`, `risk-accepted` |
-| `--duplicate-of <issueId>`  | The issue this one duplicates, by UUID or label. Required with `--disposition duplicate`, rejected with any other |
-| `--closed-reason <reason>`  | Reason for closing                                                      |
-| `--closed-comments <text>`  | Additional comments when closing                                        |
-| `--false-positive`          | Flag the issue as a false positive                                      |
-| `--fp-reason <reason>`      | Reason for the false positive flag                                      |
+| Option                     | Description                                                                                                       |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `--status <status>`        | New status                                                                                                        |
+| `--disposition <value>`    | Why the issue is closed: `resolved`, `duplicate`, `wont-fix`, `out-of-scope`, `risk-accepted`                     |
+| `--duplicate-of <issueId>` | The issue this one duplicates, by UUID or label. Required with `--disposition duplicate`, rejected with any other |
+| `--closed-reason <reason>` | Reason for closing                                                                                                |
+| `--closed-comments <text>` | Additional comments when closing                                                                                  |
+| `--false-positive`         | Flag the issue as a false positive                                                                                |
+| `--fp-reason <reason>`     | Reason for the false positive flag                                                                                |
+| `--application <id>`       | Link the issue to an application, by UUID                                                                         |
 
-`--disposition` records *why* an issue is closed as a structured value, so it can
+`--disposition` records _why_ an issue is closed as a structured value, so it can
 be filtered and counted. Without it a close reads as a plain resolution whatever
 the reason was. The five values above are the full accepted set.
 
@@ -99,6 +122,37 @@ A `duplicate` close links to the original issue, which must be in the same
 workspace, must not be the issue itself, and must not itself be closed as a
 duplicate. Issue responses carry the link as `duplicateOf`, the original's UUID
 (`null` otherwise).
+
+`--application` links the issue to an application without an endpoint, which is how
+issues are linked in workspaces that use the topology view. The application must be
+live in the workspace and accessible to you; if it is archived, outside the
+workspace or not granted to you, the command prints the server's error and changes
+nothing. An endpoint that belongs to another application is dropped.
+
+### Update Many Issues
+
+```bash
+pensar issues bulk-update <issueId...> --status <status> [options]
+```
+
+Moves up to 500 issues in the selected workspace to one status, with one shared
+close record, in a single request. Give issues as arguments (commas also
+separate them), through `--ids-file` (one per line), or both.
+
+| Option                     | Description                                                        |
+| -------------------------- | ------------------------------------------------------------------ |
+| `--status <status>`        | Status for every issue (required unless `--application` is given) |
+| `--application <id>`       | Link every issue to one application, by UUID                       |
+| `--disposition <value>`    | Close verdict for every issue, as for `update`                     |
+| `--duplicate-of <issueId>` | The one original every issue duplicates. Required with `duplicate` |
+| `--closed-reason <reason>` | Reason for closing, shared by every issue                          |
+| `--closed-comments <text>` | Comments when closing, shared by every issue                       |
+| `--ids-file <file\|->`     | Read issue ids or labels, one per line; `-` reads stdin            |
+| `--dry-run`                | Report what would change for each issue without writing anything   |
+| `--json`                   | Print the API response unchanged                                   |
+
+Each issue prints one line listing its changes. If any issue is not in the
+workspace, or the change is not allowed, nothing is written.
 
 ### Retest an Issue
 
@@ -198,6 +252,12 @@ pensar issues update VULN-000123 --status closed --disposition resolved --closed
 
 # Close an issue as a duplicate of another
 pensar issues update VULN-000124 --status closed --disposition duplicate --duplicate-of VULN-000123
+
+# Preview, then close three findings as duplicates of one original
+pensar issues bulk-update VULN-000124 VULN-000125 VULN-000126 --status closed \
+  --disposition duplicate --duplicate-of VULN-000123 --dry-run
+pensar issues bulk-update VULN-000124 VULN-000125 VULN-000126 --status closed \
+  --disposition duplicate --duplicate-of VULN-000123
 
 # Flag as false positive
 pensar issues update VULN-000123 --false-positive --fp-reason "Test environment only"

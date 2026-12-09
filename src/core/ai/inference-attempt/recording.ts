@@ -10,6 +10,8 @@ export interface ModelRetryDecision {
   authority:
     | "stream-rate-limit"
     | "stream-idle"
+    | "stream-incomplete"
+    | "stream-transport"
     | "object-rate-limit"
     | "context-restart";
   count: number;

@@ -476,23 +476,27 @@ vi.mock("zod", () => {
   return { z, default: z };
 });
 
-vi.mock("./tools", () => ({
+vi.mock("./tools", async () => ({
+  BackgroundJobs: (await import("./tools/backgroundJobs")).BackgroundJobs,
   createToolsForNames: () => ({}),
   createResponseTool: () => ({}),
   RESPONSE_TOOL_NAME: "response",
-  listToolRegistryNames: () => [],
+  REPORT_ERROR_TOOL_NAME: "report_error",
   ASK_USER_QUESTIONS_TOOL_NAME: "ask_user_questions",
   WORKSPACE_TOOL_NAMES: [],
   WORKSPACE_WRITE_TOOL_NAMES: [],
   PLAN_MODE_TOOL_NAMES: [],
-  FAST_STRIKE_EXCLUDED_TOOL_NAMES: [],
   EMAIL_TOOL_NAMES_ACTIVE: [],
   SEND_EMAIL_TOOL_NAME: "send_email",
   SMS_TOOL_NAMES_ACTIVE: [],
   sessionHasSmsPasswordless: () => false,
   PerCommandShell: class {},
   PlaywrightMcpSession: class {},
-  resolveBrowserHeaderPolicy: () => ({ allowedHosts: [], headers: {} }),
+  resolveBrowserHeaderPolicy: () => ({
+    allowedHosts: [],
+    allowedPorts: [],
+    headers: {},
+  }),
   CallbackListenerRegistry: class {
     async stopAll() {
       return [];
@@ -502,6 +506,7 @@ vi.mock("./tools", () => ({
 }));
 
 vi.mock("../../ai", () => ({
+  resolveModelRuntimeProfile: () => ({ protocol: "direct" }),
   streamResponse: (opts: { tools: ToolSet }) => {
     streamResponseCalls.push(opts);
     return { fullStream: (async function* () {})() };

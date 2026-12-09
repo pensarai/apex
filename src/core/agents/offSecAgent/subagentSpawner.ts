@@ -10,16 +10,24 @@ import type {
   AIModel,
   CacheMetrics,
   OpenAIReasoningEffort,
+  ReasoningSetting,
   ThinkingEffort,
   UsageRecorder,
 } from "../../ai";
-import { runWithNativeRolloutSession } from "../../ai";
+import { getModelSettings, runWithNativeRolloutSession } from "../../ai";
+import {
+  type ConnectorToolProvider,
+  type ConnectorToolSelection,
+  selectConnectorTools,
+} from "../../connectors";
 import type { CredentialManager } from "../../credentials";
 import { AgentEventBus } from "../../eventBus";
 import type { AttackSurfaceRegistry } from "../../findings/attackSurfaceRegistry";
 import type { FindingsRegistry } from "../../findings/registry";
+import { createLogger } from "../../logger/structured";
 import type { SessionInfo } from "../../session";
-import type { ToolBackends } from "../../tools/backends/types";
+import type { CallbackBackend, ToolBackends } from "../../tools/backends/types";
+import { scopedLogger } from "../../util/lazyLogger";
 import { runWithBoundedConcurrency } from "../../utils/concurrency";
 import {
   type BrowserSessionProvider,
@@ -37,13 +45,22 @@ import type {
   PentestResult,
   TargetedPentestAgent,
 } from "../specialized/pentest/agent";
+import { inheritRuntime } from "./inheritRuntime";
 import type { PlaywrightMcpSession, UnifiedSandbox } from "./tools";
-import type { AgentHooks, StreamIdFactory, SystemPentestScope } from "./types";
+import type {
+  AgentHooks,
+  FindingPolicy,
+  StreamIdFactory,
+  SystemPentestScope,
+} from "./types";
+
+const log = scopedLogger(() => createLogger("subagent-spawner"));
 
 /** Registry key selecting which child agent {@link SubagentSpawner.spawn} builds. */
 export type SubagentType =
   | "pentest"
   | "code"
+  | "recon-worker"
   | "whitebox-attack-surface"
   | "blackbox-attack-surface"
   | "authentication"
@@ -74,6 +91,14 @@ export type SubagentSpec =
       attackSurfaceRegistry?: AttackSurfaceRegistry;
     }
   | {
+      type: "recon-worker";
+      goal: string;
+      target?: string;
+      codebasePath?: string;
+      excludeTools?: string[];
+      attackSurfaceRegistry?: AttackSurfaceRegistry;
+    }
+  | {
       type: "whitebox-attack-surface";
       codebasePath: string;
       attackSurfaceRegistry?: AttackSurfaceRegistry;
@@ -94,6 +119,30 @@ export type SubagentSpec =
       target?: string;
     };
 
+const CONNECTOR_TOOLS_BY_TYPE: {
+  [T in SubagentType]: ConnectorToolSelection;
+} = {
+  pentest: "inherit",
+  "recon-worker": "inherit",
+  "whitebox-attack-surface": "inherit",
+  "blackbox-attack-surface": "inherit",
+  code: "none",
+  authentication: "none",
+  "finding-judge": "none",
+};
+
+/**
+ * The connector tools a child of `type` gets when its spawn doesn't choose.
+ * Roles that don't need external systems get none, so injected text in what
+ * they read can't reach a connector.
+ * @public Consumed by Console's durable subagent runtime.
+ */
+export function defaultConnectorToolSelection(
+  type: SubagentType,
+): ConnectorToolSelection {
+  return CONNECTOR_TOOLS_BY_TYPE[type];
+}
+
 /**
  * Harness the parent runtime injects into every child. The durable hooks and
  * `sandbox` are inherited from the parent so a spawned child is subject to the
@@ -101,22 +150,30 @@ export type SubagentSpec =
  * @public Consumed by Console's durable subagent runtime.
  */
 export interface SpawnRuntime {
+  findingPolicy?: FindingPolicy;
   session: SessionInfo;
   model: AIModel;
+  toolProtocol?: AgentHooks["toolProtocol"];
   authConfig?: AIAuthConfig;
   abortSignal?: AbortSignal;
   sandbox?: UnifiedSandbox;
   backends?: ToolBackends;
+  /** The run's callback domain reader, inherited so workers can read callbacks. */
+  callbacks?: CallbackBackend;
   credentialManager?: CredentialManager;
   display?: string;
   enableThinking?: boolean;
   thinkingEffort?: ThinkingEffort | null;
   openAIReasoningEffort?: OpenAIReasoningEffort | null;
+  reasoning?: ReasoningSetting;
   environmentVariables?: Record<string, string>;
   secretValues?: string[];
   languageModelMiddleware?: LanguageModelMiddleware | LanguageModelMiddleware[];
   usageRecorder?: UsageRecorder;
+  toolExecutionContext?: AgentHooks["toolExecutionContext"];
   streamIdFactory?: StreamIdFactory;
+  /** The parent's connector tools; each spawn narrows them with {@link SpawnOptions.connectorTools}. */
+  connectorTools?: ConnectorToolProvider;
   /**
    * Step-usage + cache-metric callbacks forwarded to spawned workers. The inline
    * spawner path uses these for usage accounting; the durable runtime attributes
@@ -133,6 +190,13 @@ export interface SpawnOptions<TResult = unknown> {
 
   /** Harness inherited from the parent runtime. */
   runtime: SpawnRuntime;
+
+  /**
+   * Which of the parent's connector tools the child gets. Unset → the type's
+   * {@link defaultConnectorToolSelection}. A durable spawner that rebuilds the
+   * provider applies the same resolution to the rebuilt one.
+   */
+  connectorTools?: ConnectorToolSelection;
 
   /** Parent bus the child's events bubble to via {@link AgentEventBus.attachChild}. */
   parentBus?: AgentEventBus;
@@ -191,6 +255,18 @@ export interface SubagentSpawner {
    */
   spawn<TResult = unknown>(opts: SpawnOptions<TResult>): Promise<TResult>;
 
+  /** Opt in only when spawnBatch holds opts.limiter for each child's entire execution. */
+  supportsBatchLimiter?: boolean;
+
+  spawnBatch?<TResult>(
+    requests: readonly SpawnOptions<TResult>[],
+    opts: {
+      concurrency: number;
+      abortSignal?: AbortSignal;
+      limiter?: <T>(run: () => Promise<T>) => Promise<T>;
+    },
+  ): Promise<PromiseSettledResult<TResult>[]>;
+
   /**
    * Run a fan-out with bounded concurrency. Unifies the `pLimit` /
    * `runWithBoundedConcurrency` / sequential mechanisms behind one `concurrency`
@@ -201,6 +277,44 @@ export interface SubagentSpawner {
     worker: (item: TItem, index: number) => Promise<TResult>,
     opts: { concurrency: number; abortSignal?: AbortSignal },
   ): Promise<(TResult | null)[]>;
+}
+
+export async function spawnBatch<TResult>(
+  spawner: SubagentSpawner,
+  requests: readonly SpawnOptions<TResult>[],
+  opts: { concurrency: number; abortSignal?: AbortSignal },
+  limiter?: <T>(run: () => Promise<T>) => Promise<T>,
+): Promise<PromiseSettledResult<TResult>[]> {
+  if (spawner.spawnBatch) {
+    if (limiter && !spawner.supportsBatchLimiter) {
+      throw new Error(
+        "Batch spawner must support the shared child limiter before scheduling limited batches",
+      );
+    }
+    return spawner.spawnBatch(requests, { ...opts, limiter });
+  }
+  const results = await spawner.spawnMany(
+    requests,
+    async (request) => {
+      try {
+        const run = () => spawner.spawn(request);
+        return {
+          status: "fulfilled",
+          value: await (limiter ? limiter(run) : run()),
+        } as const;
+      } catch (reason) {
+        return { status: "rejected", reason } as const;
+      }
+    },
+    opts,
+  );
+  return results.map((result) => {
+    if (result === null) {
+      opts.abortSignal?.throwIfAborted();
+      throw new Error("Subagent batch lost a result");
+    }
+    return result;
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -241,6 +355,7 @@ export interface SpawnedPentestWorkerInput {
   enableThinking?: boolean;
   thinkingEffort?: ThinkingEffort | null;
   openAIReasoningEffort?: OpenAIReasoningEffort | null;
+  reasoning?: ReasoningSetting;
   display?: string;
   /** The caller's own {@link AgentHooks} — `backends` is the caller's object. */
   hooks: AgentHooks;
@@ -272,9 +387,8 @@ export async function runSpawnedPentestWorker(
     role: spec.role,
     findingsRegistry: input.findingsRegistry,
     browserSession: input.browserSession,
-    model: input.model,
+    ...getModelSettings(input),
     session: input.session,
-    authConfig: input.authConfig,
     onStepFinish: input.onStepFinish,
     onCacheMetrics: input.onCacheMetrics,
     eventBus: input.eventBus,
@@ -282,9 +396,6 @@ export async function runSpawnedPentestWorker(
     subagentName: input.subagentName,
     environmentVariables: input.environmentVariables,
     secretValues: input.secretValues,
-    enableThinking: input.enableThinking,
-    thinkingEffort: input.thinkingEffort,
-    openAIReasoningEffort: input.openAIReasoningEffort,
     display: input.display,
     ...hooks,
     abortSignal:
@@ -336,9 +447,8 @@ const runPentestChild: SubagentRunner<"pentest"> = async (spec, ctx) => {
     role: spec.role,
   };
   const workerInput: SpawnedPentestWorkerInput = {
-    model: ctx.model,
+    ...getModelSettings(ctx),
     session: ctx.session,
-    authConfig: ctx.authConfig,
     abortSignal: ctx.abortSignal,
     onStepFinish: ctx.onStepFinish,
     onCacheMetrics: ctx.onCacheMetrics,
@@ -349,16 +459,12 @@ const runPentestChild: SubagentRunner<"pentest"> = async (spec, ctx) => {
     browserSession: spec.browserSession,
     environmentVariables: ctx.environmentVariables,
     secretValues: ctx.secretValues,
-    enableThinking: ctx.enableThinking,
-    thinkingEffort: ctx.thinkingEffort,
-    openAIReasoningEffort: ctx.openAIReasoningEffort,
     display: ctx.display,
     hooks: {
-      backends: ctx.backends,
+      findingPolicy: ctx.findingPolicy,
+      ...inheritRuntime(ctx),
+      callbacks: ctx.callbacks,
       sandbox: ctx.sandbox,
-      languageModelMiddleware: ctx.languageModelMiddleware,
-      usageRecorder: ctx.usageRecorder,
-      streamIdFactory: ctx.streamIdFactory,
     },
     seams: inProcessSeams(),
     onAgentConstructed: (agent) => {
@@ -374,6 +480,7 @@ const runPentestChild: SubagentRunner<"pentest"> = async (spec, ctx) => {
 const runCodeChild: SubagentRunner<"code"> = async (spec, ctx) => {
   const { CodeAgent } = await import("../specialized/codeAgent/agent");
   const agent = new CodeAgent({
+    findingPolicy: ctx.findingPolicy,
     codebasePath: spec.codebasePath,
     objective: spec.objective,
     system: spec.system,
@@ -382,26 +489,49 @@ const runCodeChild: SubagentRunner<"code"> = async (spec, ctx) => {
     excludeTools: spec.excludeTools,
     projectThreatModel: spec.projectThreatModel,
     attackSurfaceRegistry: spec.attackSurfaceRegistry,
-    model: ctx.model,
+    ...getModelSettings(ctx),
     session: ctx.session,
-    authConfig: ctx.authConfig,
     abortSignal: ctx.abortSignal,
     eventBus: ctx.eventBus,
     subagentId: ctx.subagentId,
     subagentName: ctx.subagentName,
     sandbox: ctx.sandbox,
-    backends: ctx.backends,
-    enableThinking: ctx.enableThinking,
-    thinkingEffort: ctx.thinkingEffort,
-    openAIReasoningEffort: ctx.openAIReasoningEffort,
-    display: ctx.display,
+    ...inheritRuntime(ctx),
     onStepFinish: ctx.onStepFinish,
     onCacheMetrics: ctx.onCacheMetrics,
-    languageModelMiddleware: ctx.languageModelMiddleware,
-    usageRecorder: ctx.usageRecorder,
-    streamIdFactory: ctx.streamIdFactory,
   });
   return { run: () => agent.consume(), drained: () => agent.drained };
+};
+
+const runReconWorkerChild: SubagentRunner<"recon-worker"> = async (
+  spec,
+  ctx,
+) => {
+  const { ReconWorkerAgent } = await import("../specialized/reconWorker/agent");
+  const agent = new ReconWorkerAgent({
+    goal: spec.goal,
+    target: spec.target,
+    codebasePath: spec.codebasePath,
+    excludeTools: spec.excludeTools,
+    attackSurfaceRegistry: spec.attackSurfaceRegistry,
+    ...getModelSettings(ctx),
+    session: ctx.session,
+    abortSignal: ctx.abortSignal,
+    eventBus: ctx.eventBus,
+    subagentId: ctx.subagentId,
+    subagentName: ctx.subagentName,
+    sandbox: ctx.sandbox,
+    ...inheritRuntime(ctx),
+    credentialManager: ctx.credentialManager,
+    environmentVariables: ctx.environmentVariables,
+    secretValues: ctx.secretValues,
+    onStepFinish: ctx.onStepFinish,
+    onCacheMetrics: ctx.onCacheMetrics,
+  });
+  return {
+    run: async () => ({ response: await agent.consume() }),
+    drained: () => agent.drained,
+  };
 };
 
 const runWhiteboxChild: SubagentRunner<"whitebox-attack-surface"> = async (
@@ -412,20 +542,17 @@ const runWhiteboxChild: SubagentRunner<"whitebox-attack-surface"> = async (
     "../specialized/whiteboxAttackSurface"
   );
   const agent = new WhiteboxAttackSurfaceAgent({
+    findingPolicy: ctx.findingPolicy,
     codebasePath: spec.codebasePath,
     attackSurfaceRegistry: spec.attackSurfaceRegistry,
-    model: ctx.model,
+    ...getModelSettings(ctx),
     session: ctx.session,
-    authConfig: ctx.authConfig,
     abortSignal: ctx.abortSignal,
     eventBus: ctx.eventBus,
     subagentId: ctx.subagentId,
     subagentName: ctx.subagentName,
     sandbox: ctx.sandbox,
-    backends: ctx.backends,
-    languageModelMiddleware: ctx.languageModelMiddleware,
-    usageRecorder: ctx.usageRecorder,
-    streamIdFactory: ctx.streamIdFactory,
+    ...inheritRuntime(ctx),
   });
   return { run: () => agent.consume(), drained: () => agent.drained };
 };
@@ -438,19 +565,16 @@ const runBlackboxChild: SubagentRunner<"blackbox-attack-surface"> = async (
     "../specialized/attackSurface/blackboxAgent"
   );
   const agent = new BlackboxAttackSurfaceAgent({
+    findingPolicy: ctx.findingPolicy,
     target: spec.target,
     attackSurfaceRegistry: spec.attackSurfaceRegistry,
-    model: ctx.model,
+    ...getModelSettings(ctx),
     session: ctx.session,
-    authConfig: ctx.authConfig,
     abortSignal: ctx.abortSignal,
     eventBus: ctx.eventBus,
     subagentId: ctx.subagentId,
     sandbox: ctx.sandbox,
-    backends: ctx.backends,
-    languageModelMiddleware: ctx.languageModelMiddleware,
-    usageRecorder: ctx.usageRecorder,
-    streamIdFactory: ctx.streamIdFactory,
+    ...inheritRuntime(ctx),
   });
   return { run: () => agent.consume(), drained: () => agent.drained };
 };
@@ -462,21 +586,19 @@ const runAuthChild: SubagentRunner<"authentication"> = async (spec, ctx) => {
   return {
     run: () =>
       runAuthenticationAgent({
+        findingPolicy: ctx.findingPolicy,
         target: spec.target,
         authHints: spec.authHints,
         session: ctx.session,
-        model: ctx.model,
-        authConfig: ctx.authConfig,
+        ...getModelSettings(ctx),
         abortSignal: ctx.abortSignal,
         eventBus: ctx.eventBus,
         subagentId: ctx.subagentId,
         subagentName: ctx.subagentName,
         environmentVariables: ctx.environmentVariables,
         secretValues: ctx.secretValues,
-        backends: ctx.backends,
-        languageModelMiddleware: ctx.languageModelMiddleware,
-        usageRecorder: ctx.usageRecorder,
-        streamIdFactory: ctx.streamIdFactory,
+        sandbox: ctx.sandbox,
+        ...inheritRuntime(ctx),
       }),
   };
 };
@@ -486,22 +608,16 @@ const runJudgeChild: SubagentRunner<"finding-judge"> = async (spec, ctx) => {
   return {
     run: () =>
       judgeFinding(spec.judgeInput, {
-        model: ctx.model,
+        ...getModelSettings(ctx),
         session: ctx.session,
-        authConfig: ctx.authConfig,
         abortSignal: ctx.abortSignal,
         eventBus: ctx.eventBus,
         subagentId: ctx.subagentId,
         subagentName: ctx.subagentName,
         sandbox: ctx.sandbox,
-        backends: ctx.backends,
+        ...inheritRuntime(ctx),
+        callbacks: ctx.callbacks,
         target: spec.target,
-        enableThinking: ctx.enableThinking,
-        thinkingEffort: ctx.thinkingEffort,
-        openAIReasoningEffort: ctx.openAIReasoningEffort,
-        languageModelMiddleware: ctx.languageModelMiddleware,
-        usageRecorder: ctx.usageRecorder,
-        streamIdFactory: ctx.streamIdFactory,
       }),
   };
 };
@@ -509,6 +625,7 @@ const runJudgeChild: SubagentRunner<"finding-judge"> = async (spec, ctx) => {
 const RUNNERS: { [T in SubagentType]: SubagentRunner<T> } = {
   pentest: runPentestChild,
   code: runCodeChild,
+  "recon-worker": runReconWorkerChild,
   "whitebox-attack-surface": runWhiteboxChild,
   "blackbox-attack-surface": runBlackboxChild,
   authentication: runAuthChild,
@@ -568,12 +685,20 @@ class InProcessSubagentSpawner implements SubagentSpawner {
 
     opts.parentBus?.emit("subagent-spawn", {
       ...lifecycleBase,
+      ...(opts.parentToolCallId !== undefined
+        ? { parentToolCallId: opts.parentToolCallId }
+        : {}),
       name: opts.subagentName,
       input: opts.lifecycleInput,
     });
 
     let handle: AgentHandle<unknown> | undefined;
+    let connectorTools = opts.runtime.connectorTools;
     try {
+      connectorTools = selectConnectorTools(
+        opts.runtime.connectorTools,
+        opts.connectorTools ?? defaultConnectorToolSelection(opts.spec.type),
+      );
       const childBus = new AgentEventBus();
       AgentEventBus.attachChild(childBus, opts.parentBus, childId);
 
@@ -593,6 +718,7 @@ class InProcessSubagentSpawner implements SubagentSpawner {
       const runner = RUNNERS[spec.type] as unknown as AnyRunner;
       handle = await runner(spec, {
         ...opts.runtime,
+        connectorTools,
         eventBus: childBus,
         subagentId: childId,
         subagentName: opts.subagentName,
@@ -632,6 +758,15 @@ class InProcessSubagentSpawner implements SubagentSpawner {
         });
       }
       throw error;
+    } finally {
+      if (connectorTools && connectorTools !== opts.runtime.connectorTools) {
+        await connectorTools.close?.().catch((error: unknown) => {
+          log.warn("Closing a child's connector tools failed", {
+            subagentId: childId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        });
+      }
     }
   }
 
