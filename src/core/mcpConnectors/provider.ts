@@ -171,9 +171,12 @@ export function createLocalMcpProvider(
     process.off("exit", killOnExit);
   };
 
-  options.abortSignal?.addEventListener("abort", () => void close(), {
-    once: true,
-  });
+  if (options.abortSignal?.aborted) void close();
+  else {
+    options.abortSignal?.addEventListener("abort", () => void close(), {
+      once: true,
+    });
+  }
 
   return { list, invoke, close };
 }

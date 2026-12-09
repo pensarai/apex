@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server as HttpServer } from "node:http";
@@ -480,6 +481,19 @@ describe("createLocalMcpProvider over stdio", () => {
     expect(String(framed.output)).toContain("remote diagnostic");
   });
 
+  it("starts no server when its abort signal has already fired", async () => {
+    const p = provider(
+      config({ docs: stdioServer("stubborn", { echo: READ_ONLY }) }),
+      {
+        abortSignal: AbortSignal.abort(),
+      },
+    );
+    expect(await p.list()).toEqual([]);
+    expect(() =>
+      execFileSync("pgrep", ["-f", `${FAKE_SERVER} stubborn`]),
+    ).toThrow();
+  });
+
   it("feeds the connector adapter: aliases dotted names, drops write tools without a gate", async () => {
     const p = provider(
       config({
@@ -614,7 +628,6 @@ describe("createLocalMcpProvider over stateful Streamable HTTP", () => {
 
 /** The stdio child the provider started, found by its command line. */
 async function fakeServerPid(): Promise<number> {
-  const { execFileSync } = await import("node:child_process");
   const out = execFileSync("pgrep", ["-f", `${FAKE_SERVER} stubborn`], {
     encoding: "utf8",
   });
