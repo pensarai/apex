@@ -17,7 +17,12 @@ import {
   type McpServerConfig,
   mcpConnectorKey,
 } from "./config";
-import { descendantsForClose, killProcesses, processTree } from "./processes";
+import {
+  descendantsForClose,
+  killProcesses,
+  killProcessesAfterClose,
+  processTree,
+} from "./processes";
 
 const log = scopedLogger(() => createLogger("mcp-connectors"));
 
@@ -272,11 +277,11 @@ async function closeConnection(
   conn.alive = false;
   // Listed first: a launcher that exits during the close orphans its children.
   const deadline = Date.now() + timeoutMs;
-  const tree = descendantsForClose(conn.child, timeoutMs);
+  const tree = await descendantsForClose(conn.child, timeoutMs);
   await settleBy(endSession(conn), deadline);
   // Always runs: closing aborts a session request the server never answered.
   await settleBy(conn.client.close(), deadline);
-  killProcesses(conn.child, tree, timeoutMs);
+  await killProcessesAfterClose(conn.child, tree, timeoutMs);
 }
 
 /** Waits for `promise` until `deadline` at the latest, ignoring how it settles. */

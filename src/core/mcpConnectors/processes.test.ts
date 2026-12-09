@@ -2,6 +2,7 @@ import type { ChildProcess } from "node:child_process";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const childProcess = vi.hoisted(() => ({
+  execFile: vi.fn(),
   execFileSync: vi.fn(),
   spawnSync: vi.fn(),
 }));
@@ -59,21 +60,44 @@ describe("process tree on Windows", () => {
     });
   });
 
-  it("kills the tree at once when the snapshot times out", () => {
+  it("kills the tree at once when the snapshot times out", async () => {
     vi.stubGlobal("process", { ...process, platform: "win32" });
-    childProcess.execFileSync.mockImplementation(() => {
-      throw new Error("ETIMEDOUT");
-    });
-    childProcess.spawnSync.mockClear();
+    childProcess.execFile.mockImplementation((command, _args, _opts, done) =>
+      command.endsWith("powershell.exe")
+        ? done(new Error("ETIMEDOUT"), "")
+        : done(null, ""),
+    );
     const launcher = { pid: 100, exitCode: null, signalCode: null };
     expect(
-      descendantsForClose(launcher as unknown as ChildProcess, 2_000),
+      await descendantsForClose(launcher as unknown as ChildProcess, 2_000),
     ).toEqual([]);
-    expect(childProcess.spawnSync.mock.lastCall?.[1]).toEqual([
+    expect(childProcess.execFile.mock.lastCall?.[1]).toEqual([
       "/pid",
       "100",
       "/T",
       "/F",
     ]);
+  });
+
+  it("lists for a close without blocking, so servers close side by side", async () => {
+    vi.stubGlobal("process", { ...process, platform: "win32" });
+    childProcess.execFileSync.mockClear();
+    childProcess.spawnSync.mockClear();
+    childProcess.execFile.mockImplementation((_command, _args, _opts, done) => {
+      setTimeout(() => done(null, "100 4\r\n200 100\r\n"), 300);
+    });
+    const launcher = {
+      pid: 100,
+      exitCode: null,
+      signalCode: null,
+    } as unknown as ChildProcess;
+    const started = Date.now();
+    const trees = await Promise.all(
+      [1, 2, 3].map(() => descendantsForClose(launcher, 2_000)),
+    );
+    expect(trees).toEqual([[200], [200], [200]]);
+    expect(Date.now() - started).toBeLessThan(800);
+    expect(childProcess.execFileSync).not.toHaveBeenCalled();
+    expect(childProcess.spawnSync).not.toHaveBeenCalled();
   });
 });
