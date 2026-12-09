@@ -197,7 +197,11 @@
     {
       // Copies of pensarai/console's scripts, kept line for line with console's
       // Prettier output so the supply-chain audit reads them as the same logic.
-      "includes": ["scripts/osv-gate.ts", "scripts/security-findings.ts"],
+      "includes": [
+        "scripts/osv-gate.ts",
+        "scripts/osv.ts",
+        "scripts/security-findings.ts"
+      ],
       "formatter": { "enabled": false },
       "assist": {
         "actions": {
