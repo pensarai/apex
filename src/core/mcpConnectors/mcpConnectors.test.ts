@@ -943,6 +943,51 @@ describe("createLocalMcpProvider over stateful Streamable HTTP", () => {
     }
   });
 
+  it("starts a new session after the server expires the old one", async () => {
+    const sessions = new Map<string, StreamableHTTPServerTransport>();
+    const http = createServer(async (req, res) => {
+      const id = req.headers["mcp-session-id"];
+      if (typeof id === "string") {
+        const existing = sessions.get(id);
+        if (!existing) {
+          res.writeHead(404).end("session expired");
+          return;
+        }
+        await existing.handleRequest(req, res);
+        return;
+      }
+      const transport: StreamableHTTPServerTransport =
+        new StreamableHTTPServerTransport({
+          sessionIdGenerator: () => randomUUID(),
+          onsessioninitialized: (sid) => {
+            sessions.set(sid, transport);
+          },
+        });
+      await createFakeMcpServer().connect(transport);
+      await transport.handleRequest(req, res);
+    });
+    await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+    try {
+      const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`;
+      const p = provider(config({ web: { url, tools: { echo: READ_ONLY } } }));
+      await p.list();
+      const echo = (text: string) =>
+        p.invoke({
+          connectionId: "web",
+          tool: "echo",
+          input: { text },
+          toolCallId: "c1",
+        });
+      expect(await echo("one")).toEqual({ output: "one" });
+      sessions.clear();
+      expect((await echo("two")).isError).toBe(true);
+      expect(await echo("three")).toEqual({ output: "three" });
+    } finally {
+      http.closeAllConnections();
+      await new Promise((resolve) => http.close(resolve));
+    }
+  });
+
   it("still disconnects when the server never answers the session DELETE", async () => {
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),

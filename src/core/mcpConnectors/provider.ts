@@ -1,7 +1,10 @@
 import type { ChildProcess } from "node:child_process";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import {
+  StreamableHTTPClientTransport,
+  StreamableHTTPError,
+} from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type {
   ConnectorToolCall,
@@ -264,6 +267,13 @@ function openConnection(
     };
     client.onclose = () => {
       conn.alive = false;
+    };
+    // A 404 means the server ended the session; the SDK reports it without
+    // closing, and the next call needs a new session.
+    client.onerror = (error) => {
+      if (error instanceof StreamableHTTPError && error.code === 404) {
+        conn.alive = false;
+      }
     };
     return conn;
   }
