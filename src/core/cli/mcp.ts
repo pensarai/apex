@@ -1,5 +1,11 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -124,13 +130,18 @@ function sessionKeyForNewSession(): Buffer {
   if (existing) return existing;
   const path = mcpSessionKeyPath();
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  // Written aside and linked into place, so no launch sees a key half written.
+  const draft = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
   try {
-    writeFileSync(path, randomBytes(SESSION_KEY_BYTES).toString("hex"), {
+    writeFileSync(draft, randomBytes(SESSION_KEY_BYTES).toString("hex"), {
       flag: "wx",
       mode: 0o600,
     });
+    linkSync(draft, path);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  } finally {
+    rmSync(draft, { force: true });
   }
   const key = readSessionKey();
   if (!key) throw new Error(`Cannot read the MCP session key ${path}`);

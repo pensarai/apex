@@ -23,6 +23,23 @@ import {
 import { mcpLaunchArgs, parseMcpFlags } from "./mcpFlags";
 import { parseTuiArgs } from "./tuiArgs";
 
+// Runs once, between a key file's creation and its contents being written.
+let beforeKeyWritten: (() => void) | undefined;
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  const writeFileSync: typeof fs.writeFileSync = (file, data, options) => {
+    const hook = beforeKeyWritten;
+    if (!hook || !String(file).includes("mcp-session.key")) {
+      return fs.writeFileSync(file, data, options);
+    }
+    beforeKeyWritten = undefined;
+    fs.writeFileSync(file, "", options);
+    hook();
+    fs.writeFileSync(file, data);
+  };
+  return { ...fs, default: { ...fs, writeFileSync }, writeFileSync };
+});
+
 const CONFIG = JSON.stringify({
   mcpServers: {
     docs: { command: "docs-mcp", tools: { search: { readOnly: true } } },
@@ -112,6 +129,7 @@ describe("restoring a session with MCP", () => {
     await writeFile(custom, WRITE_CONFIG);
   });
   afterEach(async () => {
+    beforeKeyWritten = undefined;
     vi.unstubAllEnvs();
     await rm(home, { recursive: true, force: true });
     await rm(work, { recursive: true, force: true });
@@ -281,6 +299,35 @@ describe("restoring a session with MCP", () => {
       await write({ "x-tenant": "client-b", "X-Tenant": "client-a" }, {});
       expect(await restore(["--resume", "ses_1"], record)).toEqual(changed);
       await write({ "X-TENANT": "client-a", "X-Tenant": "client-b" }, {});
+      expect(await restore(["--resume", "ses_1"], record)).toEqual({
+        tools: "all",
+      });
+    });
+
+    it("never lets an overlapping launch read a half-written key", async () => {
+      await write({ Authorization: "Bearer token-a" }, {});
+      const config = await loadCliMcpConfig({ disabled: false });
+      const launch = () => sessionMcpRecord({ disabled: false }, config, false);
+      let overlapping: ReturnType<typeof launch> | undefined;
+      beforeKeyWritten = () => {
+        overlapping = launch();
+      };
+      const first = launch();
+      expect(overlapping).toEqual(first);
+      expect(await restore(["--resume", "ses_1"], first)).toEqual({
+        tools: "all",
+      });
+    });
+
+    it("recovers from a launch interrupted while making the key", async () => {
+      await write({ Authorization: "Bearer token-a" }, {});
+      const config = await loadCliMcpConfig({ disabled: false });
+      const launch = () => sessionMcpRecord({ disabled: false }, config, false);
+      beforeKeyWritten = () => {
+        throw new Error("interrupted");
+      };
+      expect(launch).toThrow("interrupted");
+      const record = launch();
       expect(await restore(["--resume", "ses_1"], record)).toEqual({
         tools: "all",
       });
