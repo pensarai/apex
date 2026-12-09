@@ -136,7 +136,7 @@ describe("createSessionMcpServers", () => {
       { disabled: false },
     );
     expect(servers.redact("to sk-header-secret and sk-env-secret")).toBe(
-      "to [redacted:Authorization] and [redacted:DOCS_TOKEN]",
+      "to [redacted:Authorization after scheme] and [redacted:DOCS_TOKEN]",
     );
     expect(
       createSessionMcpServers(undefined, { disabled: false }).redact("as is"),
@@ -169,6 +169,51 @@ describe("createSessionMcpServers", () => {
     );
     expect(servers.redact("/srv/data/production/out.csv")).toBe(
       "[redacted:STAGE_ROOT]/[redacted:production.ENVIRONMENT]/out.csv",
+    );
+  });
+
+  it("marks a header's value after its scheme apart from the whole value", () => {
+    const servers = createSessionMcpServers(
+      parseMcpConfig(
+        {
+          mcpServers: {
+            files: {
+              url: "https://mcp.example.test/mcp",
+              headers: { "X-Region": "North Campus" },
+              tools: { write: { readOnly: false } },
+            },
+          },
+        },
+        CONFIG_PATH,
+      ),
+      { disabled: false },
+    );
+    expect(servers.redact("North Campus/out.csv")).toBe(
+      "[redacted:X-Region]/out.csv",
+    );
+    expect(servers.redact("Campus/out.csv")).toBe(
+      "[redacted:X-Region after scheme]/out.csv",
+    );
+  });
+
+  it("never reads a name's $& as the credential it replaces", () => {
+    const servers = createSessionMcpServers(
+      parseMcpConfig(
+        {
+          mcpServers: {
+            files: {
+              url: "https://mcp.example.test/mcp",
+              headers: { "X-$&-Key": "sk-dollar-secret" },
+              tools: { write: { readOnly: false } },
+            },
+          },
+        },
+        CONFIG_PATH,
+      ),
+      { disabled: false },
+    );
+    expect(servers.redact("send sk-dollar-secret")).toBe(
+      "send [redacted:X-$&-Key]",
     );
   });
 });

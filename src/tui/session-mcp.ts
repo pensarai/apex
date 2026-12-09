@@ -50,17 +50,25 @@ export function createSessionMcpServers(
   const open = new Set<LocalMcpProvider>();
   const credentials = credentialValues(config?.servers ?? []);
   // A name configured with different values on two servers also names its
-  // server. Longest first, so each server's first value is the one it sends.
+  // server.
   const sentByName = new Map<string, Map<string, string>>();
-  for (const { server, name, value } of credentials) {
+  for (const { server, name, value, afterScheme } of credentials) {
+    if (afterScheme) continue;
     const sent = sentByName.get(name) ?? new Map<string, string>();
-    if (!sent.has(server)) sent.set(server, value);
+    sent.set(server, value);
     sentByName.set(name, sent);
   }
-  const markOf = ({ server, name }: Credential) =>
-    new Set(sentByName.get(name)?.values()).size > 1
-      ? `[redacted:${server}.${name}]`
-      : `[redacted:${name}]`;
+  // A header's value after its scheme gets a mark of its own, so
+  // "North Campus" and "Campus" never show alike.
+  const markOf = ({ server, name, afterScheme }: Credential) => {
+    const where =
+      new Set(sentByName.get(name)?.values()).size > 1
+        ? `${server}.${name}`
+        : name;
+    return afterScheme
+      ? `[redacted:${where} after scheme]`
+      : `[redacted:${where}]`;
+  };
   let newRecord: { value: SessionMcp | undefined } | undefined;
   const openProvider = (forSession: McpConfig): LocalMcpProvider => {
     const provider = createLocalMcpProvider(forSession);

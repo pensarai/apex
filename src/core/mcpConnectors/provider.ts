@@ -379,6 +379,8 @@ export interface Credential {
   server: string;
   name: string;
   value: string;
+  /** The header's value after its first space ("Bearer …"), not as sent. */
+  afterScheme?: true;
 }
 
 /**
@@ -395,13 +397,17 @@ export function credentialValues(
         ? Object.entries(server.headers).flatMap(([name, value]) => {
             const sent = value.trim();
             const scheme = sent.search(/\s/);
-            return (
-              scheme === -1 ? [sent] : [sent, sent.slice(scheme).trim()]
-            ).map((credential) => ({
-              server: server.name,
-              name,
-              value: credential,
-            }));
+            const credential = { server: server.name, name, value: sent };
+            return scheme === -1
+              ? [credential]
+              : [
+                  credential,
+                  {
+                    ...credential,
+                    value: sent.slice(scheme).trim(),
+                    afterScheme: true as const,
+                  },
+                ];
           })
         : Object.entries(server.env).map(([name, value]) => ({
             server: server.name,
@@ -422,8 +428,10 @@ export function redactCredentials(
   credentials: readonly Credential[],
   mark: (credential: Credential) => string = () => "[redacted]",
 ): string {
+  // A function, so a `$&` in the mark is never read as the matched value.
   return credentials.reduce(
-    (out, credential) => out.replaceAll(credential.value, mark(credential)),
+    (out, credential) =>
+      out.replaceAll(credential.value, () => mark(credential)),
     text,
   );
 }
