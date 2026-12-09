@@ -300,13 +300,65 @@ function redactOutput(value: unknown, server: McpServerConfig): unknown {
   return value;
 }
 
-/** Whether `redactOutput` would change any key in `value`. */
-function keysRedact(value: unknown, server: McpServerConfig): boolean {
-  if (Array.isArray(value)) return value.some((v) => keysRedact(v, server));
-  if (!value || typeof value !== "object") return false;
-  return Object.entries(value).some(
-    ([key, v]) => redactSecrets(key, server) !== key || keysRedact(v, server),
-  );
+// Free text for the model; the server never validates against it.
+const SCHEMA_ANNOTATIONS = new Set([
+  "description",
+  "title",
+  "$comment",
+  "examples",
+]);
+// Keywords whose value maps names (which the model sends back) to schemas.
+const SCHEMA_MAPS = new Set([
+  "properties",
+  "patternProperties",
+  "dependentSchemas",
+  "$defs",
+  "definitions",
+]);
+
+/**
+ * `schema` with credentials redacted from its annotations, or undefined when
+ * one is anywhere else: a property name, an enum or const value, a pattern.
+ * Rewriting those would advertise a contract the server rejects.
+ */
+function redactSchema(
+  schema: unknown,
+  server: McpServerConfig,
+): unknown | undefined {
+  let usesCredential = false;
+  const assert = (text: string) => {
+    if (redactSecrets(text, server) !== text) usesCredential = true;
+  };
+  const walk = (value: unknown): unknown => {
+    if (typeof value === "string") {
+      assert(value);
+      return value;
+    }
+    if (Array.isArray(value)) return value.map(walk);
+    if (!value || typeof value !== "object") return value;
+    return Object.fromEntries(
+      Object.entries(value).map(([key, inner]) => {
+        assert(key);
+        if (SCHEMA_ANNOTATIONS.has(key)) {
+          return [key, redactOutput(inner, server)];
+        }
+        if (SCHEMA_MAPS.has(key) && inner && typeof inner === "object") {
+          return [
+            key,
+            Object.fromEntries(
+              Object.entries(inner).map(([name, sub]) => {
+                assert(name);
+                return [name, walk(sub)];
+              }),
+            ),
+          ];
+        }
+        return [key, walk(inner)];
+      }),
+    );
+  };
+  const redacted = walk(schema);
+  return usesCredential ? undefined : redacted;
 }
 
 /**
@@ -413,11 +465,10 @@ function allowlistedSpecs(
       });
       continue;
     }
-    // A property name is what the model sends back; one that is a
-    // credential can't be redacted without breaking the tool.
-    if (keysRedact(tool.inputSchema, server)) {
+    const inputSchema = redactSchema(tool.inputSchema, server);
+    if (!inputSchema) {
       log.warn(
-        "MCP tool's input schema names a configured credential; leaving it out",
+        "MCP tool's input schema requires a configured credential; leaving it out",
         { server: server.name, tool: name },
       );
       continue;
@@ -437,10 +488,7 @@ function allowlistedSpecs(
       connectionId: server.name,
       name,
       description: redactSecrets(tool.description ?? "", server),
-      inputSchema: redactOutput(tool.inputSchema, server) as Record<
-        string,
-        unknown
-      >,
+      inputSchema: inputSchema as Record<string, unknown>,
       readOnly: policy.readOnly,
     });
   }
