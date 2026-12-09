@@ -25,6 +25,7 @@ import { parseTuiArgs } from "./tuiArgs";
 
 // Runs once, between a key file's creation and its contents being written.
 let beforeKeyWritten: (() => void) | undefined;
+let linksUnsupported = false;
 vi.mock("node:fs", async (importOriginal) => {
   const fs = await importOriginal<typeof import("node:fs")>();
   const writeFileSync: typeof fs.writeFileSync = (file, data, options) => {
@@ -37,7 +38,16 @@ vi.mock("node:fs", async (importOriginal) => {
     hook();
     fs.writeFileSync(file, data);
   };
-  return { ...fs, default: { ...fs, writeFileSync }, writeFileSync };
+  const linkSync: typeof fs.linkSync = (existing, link) => {
+    if (linksUnsupported) {
+      throw Object.assign(new Error("EPERM: operation not permitted"), {
+        code: "EPERM",
+      });
+    }
+    return fs.linkSync(existing, link);
+  };
+  const mocked = { ...fs, writeFileSync, linkSync };
+  return { ...mocked, default: mocked };
 });
 
 const CONFIG = JSON.stringify({
@@ -130,6 +140,7 @@ describe("restoring a session with MCP", () => {
   });
   afterEach(async () => {
     beforeKeyWritten = undefined;
+    linksUnsupported = false;
     vi.unstubAllEnvs();
     await rm(home, { recursive: true, force: true });
     await rm(work, { recursive: true, force: true });
@@ -316,6 +327,28 @@ describe("restoring a session with MCP", () => {
       expect(overlapping).toEqual(first);
       expect(await restore(["--resume", "ses_1"], first)).toEqual({
         tools: "all",
+      });
+    });
+
+    it("makes the key where the filesystem has no hard links", async () => {
+      await write({ Authorization: "Bearer token-a" }, {});
+      linksUnsupported = true;
+      const record = await newRecord();
+      if (process.platform !== "win32") {
+        expect((await stat(mcpSessionKeyPath())).mode & 0o777).toBe(0o600);
+      }
+      expect(await restore(["--resume", "ses_1"], record)).toEqual({
+        tools: "all",
+      });
+    });
+
+    it("resumes without MCP when a header in the config is no longer valid", async () => {
+      await write({ "X-Tenant": "client-a" }, {});
+      const record = await newRecord();
+      await write({ "X Tenant": "client-a" }, {});
+      expect(await restore(["--resume", "ses_1"], record)).toEqual(changed);
+      expect(await newRecord()).toMatchObject({
+        fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
       });
     });
 

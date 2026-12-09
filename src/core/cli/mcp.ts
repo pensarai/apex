@@ -1,5 +1,7 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import {
+  constants,
+  copyFileSync,
   linkSync,
   mkdirSync,
   readFileSync,
@@ -99,9 +101,15 @@ function mcpConfigFingerprint(config: McpConfig, key: Buffer): string {
 /** Headers as fetch sends them: names lowercased, a repeated name's values joined in order. */
 function sentHeaders(headers: Record<string, string>): [string, string][] {
   const sent: [string, string][] = [];
-  new Headers(headers).forEach((value, name) => {
-    sent.push([name, value]);
-  });
+  try {
+    new Headers(headers).forEach((value, name) => {
+      sent.push([name, value]);
+    });
+  } catch {
+    // A header HTTP refuses is never sent, so the server can't connect; any
+    // stable reading of it will do.
+    return Object.entries(headers);
+  }
   return sent;
 }
 
@@ -137,7 +145,14 @@ function sessionKeyForNewSession(): Buffer {
       flag: "wx",
       mode: 0o600,
     });
-    linkSync(draft, path);
+    try {
+      linkSync(draft, path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") throw error;
+      // No hard links on this filesystem: an exclusive copy still never
+      // replaces another launch's key, though it can be read half written.
+      copyFileSync(draft, path, constants.COPYFILE_EXCL);
+    }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
   } finally {
