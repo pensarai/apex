@@ -308,6 +308,7 @@ IMPORTANT: Pass protectedEndpoints in authHints when you've discovered 401/403 e
             session: ctx.session,
             ...getModelSettings(ctx),
             abortSignal: ctx.abortSignal,
+            sandbox: ctx.sandbox,
             environmentVariables: ctx.environmentVariables,
             secretValues: ctx.secretValues,
             ...inheritRuntime(ctx),

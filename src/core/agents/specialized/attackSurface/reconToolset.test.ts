@@ -19,6 +19,7 @@ describe("recon toolsets", () => {
     for (const t of [
       "execute_command",
       "http_request",
+      "computer_use",
       "grep",
       "read_file",
       "web_search",
@@ -113,10 +114,14 @@ describe("recon worker definition", () => {
   it("honors excludeTools", () => {
     const def = reconWorkerDefinition();
     const tools = def.activeTools(
-      { goal: "g", excludeTools: ["browser_navigate"] } as never,
+      {
+        goal: "g",
+        excludeTools: ["browser_navigate", "computer_use"],
+      } as never,
       undefined as never,
     );
     expect(tools).not.toContain("browser_navigate");
+    expect(tools).not.toContain("computer_use");
     expect(tools).toContain("grep");
   });
 });

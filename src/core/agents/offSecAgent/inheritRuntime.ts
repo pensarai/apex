@@ -3,6 +3,7 @@ import type { SpawnRuntime } from "./subagentSpawner";
 /** Fields every spawned child inherits from its parent, at every spawn site. */
 export type InheritedRuntimeKey =
   | "backends"
+  | "display"
   | "languageModelMiddleware"
   | "toolProtocol"
   | "usageRecorder"
@@ -25,6 +26,7 @@ export function inheritRuntime(
 ): InheritedRuntime {
   return {
     backends: source.backends,
+    display: source.display,
     languageModelMiddleware: source.languageModelMiddleware,
     toolProtocol: source.toolProtocol,
     usageRecorder: source.usageRecorder,

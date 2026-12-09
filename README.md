@@ -59,7 +59,8 @@ pensar
 Set `APEX_COMPUTER_USE=1` in the environment that launches Apex to let a
 vision-capable agent see the desktop and use the mouse and keyboard. This works
 in local runs and in self-hosted VMs where Apex runs inside the interactive
-desktop session. The agent can handle native dialogs such as file choosers.
+desktop session. Operator, pentest, recon, authentication, and vulnerability
+reproduction can use it for native dialogs such as file choosers.
 
 | Host    | Desktop requirements                                                                                                    |
 | ------- | ----------------------------------------------------------------------------------------------------------------------- |

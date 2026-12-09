@@ -14,7 +14,7 @@ export function computerUse(ctx: ToolContext) {
   const screenshots = new Map<string, Buffer>();
   return tool({
     description:
-      "Operate the assigned desktop for native dialogs and apps. Take a screenshot first and after each UI change. Click coordinates range from 0 to 1000 along each screenshot axis. Type enters literal text, and press sends keys and shortcuts. Use within the authorized engagement.",
+      "Operate the assigned desktop for native dialogs and apps. Take a screenshot first and after each UI change. Click coordinates range from 0 to 1000 along each screenshot axis. Type enters literal text, and press sends keys and shortcuts. Use credential-aware browser tools for stored secrets. Use within the authorized engagement.",
     inputSchema: desktopInput,
     execute: async (input, { toolCallId, abortSignal }) => {
       const parsed = desktopAction.safeParse(input);

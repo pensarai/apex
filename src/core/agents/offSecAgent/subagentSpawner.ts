@@ -497,7 +497,6 @@ const runCodeChild: SubagentRunner<"code"> = async (spec, ctx) => {
     subagentName: ctx.subagentName,
     sandbox: ctx.sandbox,
     ...inheritRuntime(ctx),
-    display: ctx.display,
     onStepFinish: ctx.onStepFinish,
     onCacheMetrics: ctx.onCacheMetrics,
   });
@@ -526,7 +525,6 @@ const runReconWorkerChild: SubagentRunner<"recon-worker"> = async (
     credentialManager: ctx.credentialManager,
     environmentVariables: ctx.environmentVariables,
     secretValues: ctx.secretValues,
-    display: ctx.display,
     onStepFinish: ctx.onStepFinish,
     onCacheMetrics: ctx.onCacheMetrics,
   });
@@ -599,6 +597,7 @@ const runAuthChild: SubagentRunner<"authentication"> = async (spec, ctx) => {
         subagentName: ctx.subagentName,
         environmentVariables: ctx.environmentVariables,
         secretValues: ctx.secretValues,
+        sandbox: ctx.sandbox,
         ...inheritRuntime(ctx),
       }),
   };
