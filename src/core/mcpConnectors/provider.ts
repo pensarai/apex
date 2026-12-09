@@ -160,9 +160,15 @@ export function createLocalMcpProvider(
     }
     if (!conn.alive) {
       try {
-        conn = await reconnect(conn);
+        conn = await untilAborted(reconnect(conn), call.abortSignal);
       } catch (error) {
-        if (closed) throw error;
+        if (call.abortSignal?.aborted) throw error;
+        // The error may quote the server; once closing, report only that.
+        if (closed) {
+          throw new Error(
+            `MCP server ${conn.server.name} is no longer connected`,
+          );
+        }
         return errorResult(error, config.servers);
       }
     }
@@ -525,6 +531,23 @@ function describeContent(item: ContentItem): unknown {
         note: "binary content omitted",
       };
   }
+}
+
+/** `promise`, or a rejection as soon as `signal` aborts; the work itself goes on. */
+function untilAborted<T>(
+  promise: Promise<T>,
+  signal: AbortSignal | undefined,
+): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(signal.reason);
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  return Promise.race([promise, aborted]).finally(() =>
+    signal.removeEventListener("abort", onAbort!),
+  );
 }
 
 function withTimeout<T>(

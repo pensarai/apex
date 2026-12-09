@@ -667,6 +667,71 @@ describe("createLocalMcpProvider over stdio", () => {
     }
   });
 
+  /** A server that went away after serving once; every restart hangs. */
+  async function droppedServer() {
+    const marker = join(tmpdir(), `mcp-once-${randomUUID()}`);
+    const p = provider(
+      config({
+        docs: {
+          command: process.execPath,
+          args: [FAKE_SERVER, "once", marker],
+          tools: { pid: READ_ONLY, quit: READ_ONLY },
+        },
+      }),
+    );
+    await p.list();
+    const call = (tool: string, abortSignal?: AbortSignal) =>
+      p.invoke({
+        connectionId: "docs",
+        tool,
+        input: {},
+        toolCallId: "c1",
+        abortSignal,
+      });
+    const before = Number((await call("pid")).output);
+    await call("quit");
+    await vi.waitFor(() => expect(isRunning(before)).toBe(false), {
+      timeout: 10_000,
+    });
+    return { p, call, marker };
+  }
+
+  it("reports only that it closed when close lands during a failed reconnect", async () => {
+    const { p, call, marker } = await droppedServer();
+    try {
+      const reconnecting = call("pid").catch((error: Error) => error);
+      // The replacement is up and never answers initialize.
+      await vi.waitFor(
+        () => execFileSync("pgrep", ["-f", `${FAKE_SERVER} once ${marker}`]),
+        { timeout: 10_000 },
+      );
+      await p.close();
+      const error = await reconnecting;
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toBe(
+        "MCP server docs is no longer connected",
+      );
+    } finally {
+      await rm(marker, { force: true });
+    }
+  });
+
+  it("stops waiting for a reconnect when the call is cancelled", async () => {
+    const { call, marker } = await droppedServer();
+    try {
+      const controller = new AbortController();
+      const started = Date.now();
+      const reconnecting = call("pid", controller.signal).catch(
+        (error: unknown) => error,
+      );
+      setTimeout(() => controller.abort(), 200);
+      await reconnecting;
+      expect(Date.now() - started).toBeLessThan(3_000);
+    } finally {
+      await rm(marker, { force: true });
+    }
+  });
+
   it("launches no replacement once close has started", async () => {
     const marker = join(tmpdir(), `mcp-once-${randomUUID()}`);
     const p = provider(
