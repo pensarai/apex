@@ -655,6 +655,35 @@ describe("createLocalMcpProvider over stateful Streamable HTTP", () => {
   });
 });
 
+describe("createLocalMcpProvider close", () => {
+  it("makes a second close wait for the first one's cleanup", async () => {
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: () => randomUUID(),
+    });
+    await createFakeMcpServer().connect(transport);
+    const http = createServer((req, res) => {
+      if (req.method === "DELETE") return;
+      void transport.handleRequest(req, res);
+    });
+    await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+    try {
+      const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`;
+      const p = provider(config({ web: { url, tools: { echo: READ_ONLY } } }));
+      expect(await p.list()).toHaveLength(1);
+      let firstDone = false;
+      const first = p.close().then(() => {
+        firstDone = true;
+      });
+      await p.close();
+      expect(firstDone).toBe(true);
+      await first;
+    } finally {
+      http.closeAllConnections();
+      await new Promise((resolve) => http.close(resolve));
+    }
+  });
+});
+
 /** The stdio child the provider started, found by its command line. */
 async function fakeServerPid(): Promise<number> {
   const out = execFileSync("pgrep", ["-f", `${FAKE_SERVER} stubborn`], {

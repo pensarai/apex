@@ -158,12 +158,17 @@ export function createLocalMcpProvider(
   };
   process.once("exit", killOnExit);
 
-  const close = async () => {
-    if (closed) return;
-    closed = true;
-    connections.clear();
-    await Promise.all([...opened].map(release));
-    process.off("exit", killOnExit);
+  // Every caller waits for the same cleanup, so a signal arriving mid-close
+  // can't exit before the HTTP sessions end.
+  let closing: Promise<void> | undefined;
+  const close = () => {
+    closing ??= (async () => {
+      closed = true;
+      connections.clear();
+      await Promise.all([...opened].map(release));
+      process.off("exit", killOnExit);
+    })();
+    return closing;
   };
 
   if (options.abortSignal?.aborted) void close();
