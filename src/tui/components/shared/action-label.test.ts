@@ -7,7 +7,7 @@ import {
   getApprovalSummary,
   getApprovalTitle,
 } from "./action-label";
-import { getToolSummary } from "./tool-registry";
+import { getToolDisplayLabel, getToolSummary } from "./tool-registry";
 
 function makeApproval(
   overrides: Partial<PendingApproval> = {},
@@ -223,6 +223,16 @@ describe("getApprovalSummary", () => {
     expect(summary).not.toContain("sk-arg-value");
   });
 
+  it("redacts a configured credential sent as a number", () => {
+    const redact = (text: string) =>
+      text.replaceAll("482913", "[redacted:X-Pin]");
+    const summary = getApprovalSummary(
+      makeApproval({ toolName: tool, args: { pin: 482913, count: 2 } }),
+      redact,
+    );
+    expect(summary).toBe(`${tool} pin="[redacted:X-Pin]" count=2`);
+  });
+
   it("redacts configured credentials wherever they appear", () => {
     const redact = (text: string) =>
       text.replaceAll("sk-configured-secret", "[redacted]");
@@ -274,6 +284,28 @@ describe("getApprovalTitle", () => {
         text.replaceAll("sk-configured-secret", "[redacted]"),
       ),
     ).toBe("File it with [redacted]");
+  });
+
+  it("is the label the tool row and the live status show", () => {
+    const redact = (text: string) =>
+      text.replaceAll("sk-configured-secret", "[redacted:X-Key]");
+    const args = {
+      apiToken: "sk-row-secret",
+      note: "sk-configured-secret",
+    };
+    const title = getApprovalTitle(
+      makeApproval({ toolName: tool, args }),
+      redact,
+    );
+    expect(title).toBe(`${tool} apiToken=[redacted]`);
+    expect(getToolDisplayLabel(tool, args, { redact })).toBe(title);
+    expect(
+      getToolDisplayLabel(tool, args, { preferDescription: true, redact }),
+    ).toBe(title);
+    expect(deriveActionLabel(tool, args, redact)).toBe(title);
+    expect(getToolSummary(tool, { note: "sk-configured-secret" }, redact)).toBe(
+      `${tool} note="[redacted:X-Key]"`,
+    );
   });
 
   it("leaves other tools' titles as they were", () => {

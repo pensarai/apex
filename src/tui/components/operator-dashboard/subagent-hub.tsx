@@ -9,6 +9,7 @@ import type { ScrollBoxRenderable } from "@opentui/core";
 import { useKeyboard } from "@opentui/react";
 import type React from "react";
 import { memo, useEffect, useRef, useState } from "react";
+import { useSessionMcpServers } from "../../context/connectors";
 import { useDimensions } from "../../context/dimensions";
 import { useTheme } from "../../theme";
 import { scrollToIndex } from "../../utils/scroll";
@@ -41,7 +42,11 @@ function countToolCalls(session: SubagentSession): number {
 }
 
 /** Extract a one-line summary of the most recent activity. */
-function getLastActivity(session: SubagentSession, maxLen: number): string {
+function getLastActivity(
+  session: SubagentSession,
+  maxLen: number,
+  redact: (text: string) => string,
+): string {
   const msgs = session.messages;
   if (msgs.length === 0) return "";
 
@@ -58,6 +63,7 @@ function getLastActivity(session: SubagentSession, maxLen: number): string {
       const label = getToolDisplayLabel(
         m.toolName,
         (m.args as Record<string, unknown>) ?? {},
+        { redact },
       );
       const line = `${icon} ${label}`;
       return line.length > maxLen ? `${line.slice(0, maxLen - 1)}\u2026` : line;
@@ -94,6 +100,7 @@ const SubagentHubCard = memo(function SubagentHubCard({
   focused,
 }: SubagentHubCardProps) {
   const { colors } = useTheme();
+  const { redact } = useSessionMcpServers();
   const { width: termWidth } = useDimensions();
 
   const toolCalls = countToolCalls(session);
@@ -130,7 +137,7 @@ const SubagentHubCard = memo(function SubagentHubCard({
   const toolLabel = `${toolCalls} tool call${toolCalls !== 1 ? "s" : ""}`;
   // Max width for the activity line: dialog width minus padding/indent
   const activityMaxLen = Math.max(30, termWidth - 16);
-  const lastActivity = getLastActivity(session, activityMaxLen);
+  const lastActivity = getLastActivity(session, activityMaxLen, redact);
 
   return (
     <box flexDirection="column">

@@ -6,6 +6,7 @@
  */
 
 import { memo, useState } from "react";
+import { useSessionMcpServers } from "../../context/connectors";
 import { useObfuscation } from "../../context/obfuscation";
 import { useTheme } from "../../theme";
 import type { DisplayMessage } from "../agent-display";
@@ -49,6 +50,7 @@ export const ToolRenderer = memo(function ToolRenderer({
   // toggles. Plain string children are handled centrally by the
   // TextNodeRenderable patch and don't require this subscription.
   useObfuscation();
+  const { redact } = useSessionMcpServers();
   const [showOutput, setShowOutput] = useState(false);
 
   // Type guard ensures we have a tool message
@@ -82,6 +84,7 @@ export const ToolRenderer = memo(function ToolRenderer({
       ? "Context compacted"
       : getToolDisplayLabel(toolName, args, {
           preferDescription: isPending,
+          redact,
         });
 
   // For execute_command, extract both description and command so we can show

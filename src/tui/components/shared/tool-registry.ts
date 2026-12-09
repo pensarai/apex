@@ -7,6 +7,9 @@
  * Inspired by OpenCode's extensible tool display pattern.
  */
 
+import { isConnectorToolName } from "../../../core/connectors";
+import { connectorCallTitle, type Redact, unchanged } from "./connector-call";
+
 type ToolSummaryFn = (args: Record<string, unknown>) => string;
 
 /**
@@ -158,9 +161,21 @@ const TOOL_SUMMARY_MAP: Record<string, ToolSummaryFn> = {
  *
  * @param toolName - Name of the tool
  * @param args - Tool arguments
+ * @param redact - Removes the session's configured MCP credentials
  * @returns Human-readable summary string
  */
 export function getToolSummary(
+  toolName: string,
+  args: Record<string, unknown>,
+  redact: Redact = unchanged,
+): string {
+  if (isConnectorToolName(toolName)) {
+    return connectorCallTitle(toolName, args, redact);
+  }
+  return redact(builtInToolSummary(toolName, args));
+}
+
+function builtInToolSummary(
   toolName: string,
   args: Record<string, unknown>,
 ): string {
@@ -192,16 +207,17 @@ export function getToolSummary(
 export function getToolDisplayLabel(
   toolName: string,
   args: Record<string, unknown>,
-  options: { preferDescription?: boolean } = {},
+  options: { preferDescription?: boolean; redact?: Redact } = {},
 ): string {
+  const redact = options.redact ?? unchanged;
   if (options.preferDescription && toolName === "execute_command") {
     const description = args.toolCallDescription;
     if (typeof description === "string" && description.trim().length > 0) {
-      return description.trim();
+      return redact(description.trim());
     }
   }
 
-  return getToolSummary(toolName, args);
+  return getToolSummary(toolName, args, redact);
 }
 
 /**

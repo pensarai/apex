@@ -9,6 +9,7 @@ import type { BoxRenderable } from "@opentui/core";
 import { memo } from "react";
 import type { PendingModelLoad } from "../../../core/eventBus";
 import type { PendingApproval } from "../../../core/operator";
+import { useSessionMcpServers } from "../../context/connectors";
 import { useTheme } from "../../theme";
 import type { DisplayMessage } from "../agent-display";
 import {
@@ -127,6 +128,7 @@ export const MessageList = memo(function MessageList({
   lastApprovedAction = null,
 }: MessageListProps) {
   const { colors } = useTheme();
+  const { redact } = useSessionMcpServers();
   const hasMessages = messages.length > 0;
   const lastMessage = messages[messages.length - 1];
   const isLastAssistant = lastMessage?.role === "assistant";
@@ -253,7 +255,11 @@ export const MessageList = memo(function MessageList({
           const pendingToolInfo = getPendingToolInfo(messages);
           const pendingToolName = pendingToolInfo?.toolName ?? null;
           const liveLabel = pendingToolInfo
-            ? deriveActionLabel(pendingToolInfo.toolName, pendingToolInfo.args)
+            ? deriveActionLabel(
+                pendingToolInfo.toolName,
+                pendingToolInfo.args,
+                redact,
+              )
             : null;
           return (
             <LoadingIndicator
