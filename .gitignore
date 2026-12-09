@@ -72,4 +72,6 @@ sst-env.d.ts
 .claude/skills/*
 !.claude/skills/.gitkeep
 !.claude/skills/create-skill
+!.claude/skills/code-comments
+!.claude/skills/pr
 .claude/settings.local.json
