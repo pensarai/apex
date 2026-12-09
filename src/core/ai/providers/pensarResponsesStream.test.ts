@@ -293,7 +293,39 @@ describe("parseResponsesSSE", () => {
     expect(finish?.usage.outputTokens.total).toBe(12);
   });
 
-  it("surfaces upstream error events", async () => {
+  it("reports noCache as 0 on a 100% cached input hit", async () => {
+    const sse = sseStreamFrom([
+      {
+        event: "response.completed",
+        data: {
+          type: "response.completed",
+          response: {
+            status: "completed",
+            usage: {
+              input_tokens: 1000,
+              input_tokens_details: { cached_tokens: 1000 },
+              output_tokens: 12,
+            },
+          },
+        },
+      },
+    ]);
+
+    const parts = await collect(
+      parseResponsesSSE(sse, { idleTimeoutMs: 5_000 }),
+    );
+    const finish = parts.find(
+      (p): p is Extract<LanguageModelV3StreamPart, { type: "finish" }> =>
+        p.type === "finish",
+    );
+
+    expect(finish?.usage.inputTokens.total).toBe(1000);
+    expect(finish?.usage.inputTokens.noCache).toBe(0);
+    expect(finish?.usage.inputTokens.cacheRead).toBe(1000);
+    expect(finish?.usage.outputTokens.total).toBe(12);
+  });
+
+  it("surfaces upstream error events and response.failed error details", async () => {
     const sse = sseStreamFrom([
       {
         event: "error",
@@ -304,5 +336,28 @@ describe("parseResponsesSSE", () => {
     // stream-start is enqueued first, then the error surfaces.
     await reader.read();
     await expect(reader.read()).rejects.toThrow("boom");
+
+    const failedSse = sseStreamFrom([
+      {
+        event: "response.failed",
+        data: {
+          type: "response.failed",
+          response: {
+            status: "failed",
+            error: {
+              code: "rate_limit_exceeded",
+              message: "Rate limit reached for requests",
+            },
+          },
+        },
+      },
+    ]);
+    const failedReader = parseResponsesSSE(failedSse, {
+      idleTimeoutMs: 5_000,
+    }).getReader();
+    await failedReader.read();
+    await expect(failedReader.read()).rejects.toThrow(
+      "Rate limit reached for requests",
+    );
   });
 });
