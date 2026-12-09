@@ -34,6 +34,9 @@ export function parseTargetUrl(target: string): ParsedTarget | null {
   try {
     const url = new URL(withHttpScheme(target));
     const hostname = url.hostname;
+    if (!hostname) {
+      return null;
+    }
 
     // Extract port if explicitly specified (not default 80/443)
     let port: number | undefined;

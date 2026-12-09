@@ -38,6 +38,15 @@ describe("URL Parsing Utilities", () => {
       });
     });
 
+    it("should reject hostless SNMP URLs instead of returning an empty hostname", () => {
+      expect(parseTargetUrl("snmp://")).toBeNull();
+      expect(parseTargetUrl("snmp:///foo")).toBeNull();
+      expect(parseTargetUrl("snmp://:161")).toBeNull();
+      expect(getAutoPopulatedHosts("snmp://", ["example.com"])).toEqual([
+        "example.com",
+      ]);
+    });
+
     it("should handle URLs with paths", () => {
       const result = parseTargetUrl("https://example.com:9000/api/v1/test");
       expect(result).toEqual({
