@@ -7,7 +7,9 @@ const childProcess = vi.hoisted(() => ({
 }));
 vi.mock("node:child_process", () => childProcess);
 
-const { killProcesses, processTree } = await import("./processes");
+const { descendantsForClose, killProcesses, processTree } = await import(
+  "./processes"
+);
 
 describe("process tree on Windows", () => {
   afterEach(() => {
@@ -27,7 +29,7 @@ describe("process tree on Windows", () => {
     Object.assign(launcher, { exitCode: 0 });
     const kill = vi.fn();
     vi.stubGlobal("process", { ...process, platform: "win32", kill });
-    killProcesses(launcher as unknown as ChildProcess, tree, 2_000);
+    killProcesses(launcher as unknown as ChildProcess, tree ?? [], 2_000);
 
     expect(childProcess.spawnSync).not.toHaveBeenCalled();
     expect(kill.mock.calls.map(([pid]) => pid)).toEqual([200, 300]);
@@ -55,5 +57,23 @@ describe("process tree on Windows", () => {
     expect(childProcess.execFileSync.mock.lastCall?.[2]).toMatchObject({
       timeout: 1_500,
     });
+  });
+
+  it("kills the tree at once when the snapshot times out", () => {
+    vi.stubGlobal("process", { ...process, platform: "win32" });
+    childProcess.execFileSync.mockImplementation(() => {
+      throw new Error("ETIMEDOUT");
+    });
+    childProcess.spawnSync.mockClear();
+    const launcher = { pid: 100, exitCode: null, signalCode: null };
+    expect(
+      descendantsForClose(launcher as unknown as ChildProcess, 2_000),
+    ).toEqual([]);
+    expect(childProcess.spawnSync.mock.lastCall?.[1]).toEqual([
+      "/pid",
+      "100",
+      "/T",
+      "/F",
+    ]);
   });
 });

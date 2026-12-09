@@ -17,7 +17,7 @@ import {
   type McpServerConfig,
   mcpConnectorKey,
 } from "./config";
-import { killProcesses, processTree } from "./processes";
+import { descendantsForClose, killProcesses, processTree } from "./processes";
 
 const log = scopedLogger(() => createLogger("mcp-connectors"));
 
@@ -255,7 +255,7 @@ async function closeConnection(
   conn.alive = false;
   // Listed first: a launcher that exits during the close orphans its children.
   const deadline = Date.now() + timeoutMs;
-  const tree = processTree(conn.child, timeoutMs);
+  const tree = descendantsForClose(conn.child, timeoutMs);
   await settleBy(endSession(conn), deadline);
   // Always runs: closing aborts a session request the server never answered.
   await settleBy(conn.client.close(), deadline);
@@ -283,7 +283,11 @@ async function endSession(conn: Connection): Promise<void> {
 }
 
 function killChild(conn: Connection, timeoutMs: number) {
-  killProcesses(conn.child, processTree(conn.child, timeoutMs), timeoutMs);
+  killProcesses(
+    conn.child,
+    processTree(conn.child, timeoutMs) ?? [],
+    timeoutMs,
+  );
 }
 
 type OfferedTool = Awaited<ReturnType<Client["listTools"]>>["tools"][number];

@@ -14,16 +14,16 @@ const POWERSHELL = join(
 );
 
 /**
- * The child's descendants, deepest last; empty when it has exited or the
- * process table can't be read within `timeoutMs`.
+ * The child's descendants, deepest last; empty when it has exited, and
+ * undefined when the process table can't be read within `timeoutMs`.
  */
 export function processTree(
   child: ChildProcess | undefined,
   timeoutMs: number,
-): number[] {
+): number[] | undefined {
   if (!isRunning(child) || child.pid === undefined) return [];
   const table = processTable(timeoutMs);
-  if (!table) return [];
+  if (table === undefined) return undefined;
   const rows = table.split("\n").flatMap((line) => {
     const [pid, ppid, started] = line.trim().split(/\s+/).map(Number);
     return pid && ppid !== undefined ? [{ pid, ppid, started }] : [];
@@ -73,6 +73,20 @@ function processTable(timeoutMs: number): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The descendants to kill once a close ends. On Windows, without a snapshot
+ * nothing finds them once the launcher exits, so the tree is killed now.
+ */
+export function descendantsForClose(
+  child: ChildProcess | undefined,
+  timeoutMs: number,
+): number[] {
+  const tree = processTree(child, timeoutMs);
+  if (tree) return tree;
+  if (process.platform === "win32") killProcesses(child, [], timeoutMs);
+  return [];
 }
 
 /**
