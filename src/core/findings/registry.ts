@@ -766,7 +766,7 @@ export class FindingsRegistry implements FindingsRegistryOps {
               if (nextRank > prevRank) {
                 finding.severity = normalizedSeverity;
               }
-              if (!alreadyGrouped || nextRank > prevRank) {
+              if (!alreadyGrouped || nextRank >= prevRank) {
                 finding.rootCauseGroup = group.groupId;
                 finding.rootCauseLead = idx === leadFindingIndex;
                 // Use index-based exclusion so same-titled findings are handled correctly

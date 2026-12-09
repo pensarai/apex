@@ -1448,6 +1448,63 @@ describe("groupByRootCause", () => {
     expect(next.duplicate).toBe(false);
   });
 
+  it("preserves later-group annotations when overlapping groups tie in severity", async () => {
+    mockedGenerate.mockResolvedValueOnce({
+      groups: [
+        {
+          groupId: "g1",
+          findingIndices: [0, 1, 2],
+          rootCause: "shared cause A",
+        },
+        {
+          groupId: "g2",
+          findingIndices: [1, 3],
+          rootCause: "shared cause B",
+        },
+      ],
+    });
+
+    const registry = FindingsRegistry.fromFindings(
+      [
+        makeFinding({
+          title: "Finding A",
+          severity: "HIGH",
+          endpoint: "https://target.com/a",
+          description: "Longest high-severity description for group 1.",
+        }),
+        makeFinding({
+          title: "Finding B",
+          severity: "HIGH",
+          endpoint: "https://target.com/b",
+          description: "High finding shared across g1 and g2.",
+        }),
+        makeFinding({
+          title: "Finding C",
+          severity: "LOW",
+          endpoint: "https://target.com/c",
+        }),
+        makeFinding({
+          title: "Finding D",
+          severity: "LOW",
+          endpoint: "https://target.com/d",
+        }),
+      ],
+      { model: "test-model" },
+    );
+
+    await registry.groupByRootCause();
+    const all = registry.getFindings();
+
+    expect(all[0]?.rootCauseGroup).toBe("g1");
+    expect(all[0]?.rootCauseLead).toBe(true);
+    expect(all[1]?.rootCauseGroup).toBe("g2");
+    expect(all[1]?.rootCauseLead).toBe(true);
+    expect(all[1]?.severity).toBe("HIGH");
+    expect(all[2]?.rootCauseGroup).toBe("g1");
+    expect(all[3]?.rootCauseGroup).toBe("g2");
+    expect(all[3]?.severity).toBe("HIGH");
+  });
+
   it("groups same-endpoint auth + rate-limiting findings", async () => {
     mockedGenerate.mockResolvedValueOnce({
       groups: [
