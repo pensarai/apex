@@ -80,6 +80,17 @@ value anywhere else (as a property name, or in literal data such as an `enum`,
 server's configured values are redacted from every server's text, so a server
 that echoes another server's credential doesn't reveal it.
 
+Redaction matches two forms of each value: the value as configured (trimmed,
+and a header's value also after its scheme, such as `Bearer`), and the value
+as `JSON.stringify` writes it inside a JSON string, where a quotation mark,
+backslash or control character is escaped. Other encodings aren't matched.
+Values shorter than 4 characters aren't redacted.
+
+A failed stdio server's warning includes its stderr, redacted, when it wrote
+at most 16 KiB. When it wrote more, the warning says
+`stderr exceeded 16 KiB; omitted` instead, since a value cut at the limit
+couldn't be matched.
+
 Tool results are framed as untrusted data from an external system. A server you
 connect can still return content written to mislead the agent, so connect only
 servers you trust and keep write tools behind approval.
