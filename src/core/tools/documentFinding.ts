@@ -2,18 +2,21 @@ import path, { join, posix, win32 } from "node:path";
 import { tool } from "ai";
 import { z } from "zod";
 import { AttackPathSchema } from "../../lib/attack-path/types";
-import { hasCanonicalName } from "../../lib/cwe/types";
-import type { EvidenceFileEntry } from "../../lib/evidence/types";
 import {
   type CVSSScorerInput,
   type CVSSScorerResult,
   scoreFindingWithCVSS,
 } from "../../lib/cvss/scorer";
-import type {
-  FindingJudgeInput,
-  FindingJudgeResult,
-} from "../findings/judge";
+import { hasCanonicalName } from "../../lib/cwe/types";
+import type { EvidenceFileEntry } from "../../lib/evidence/types";
+import type { FindingJudgeAgentOutput } from "../agents/finding-judge/types";
 import { getModelSettings } from "../ai";
+import {
+  createJudgeFailureResult,
+  type FindingJudgeInput,
+  type FindingJudgeResult,
+  normalizeJudgeResult,
+} from "../findings/judge";
 import { inheritRuntime } from "../harness/inheritRuntime";
 import type { Finding } from "../harness/types";
 import { createLogger } from "../logger/structured";
@@ -651,24 +654,39 @@ async function runDocumentVulnerability(
       "Proof of concept completed. Finding Judge is validating the evidence…",
     );
     const spawner = ctx.subagentSpawner;
-    const judgeResult: FindingJudgeResult =
-      await spawner.spawn<FindingJudgeResult>({
-        spec: { type: "finding-judge", judgeInput, target: ctx.target },
-        runtime: {
-          session: ctx.session,
-          ...getModelSettings(ctx),
-          abortSignal: ctx.abortSignal,
-          sandbox: ctx.sandbox,
-          ...inheritRuntime(ctx),
-          callbacks: ctx.callbacks,
-        },
-        parentBus: ctx.eventBus,
-        subagentName: "Finding Judge",
-        lifecycleInput: { title: input.title, endpoint: input.endpoint },
-        parentSubagentId: ctx.subagentId,
-        parentToolCallId: toolCallId,
-        resolveStatus: (r) => (r.error ? "failed" : "completed"),
+    let judgeResult: FindingJudgeResult;
+    try {
+      judgeResult = normalizeJudgeResult(
+        await spawner.spawn<FindingJudgeAgentOutput>({
+          spec: {
+            type: "agent",
+            agent: "finding-judge",
+            task: "",
+            input: { finding: judgeInput, target: ctx.target },
+          },
+          runtime: {
+            session: ctx.session,
+            ...getModelSettings(ctx),
+            abortSignal: ctx.abortSignal,
+            sandbox: ctx.sandbox,
+            ...inheritRuntime(ctx),
+            callbacks: ctx.callbacks,
+          },
+          parentBus: ctx.eventBus,
+          subagentName: "Finding Judge",
+          lifecycleInput: { title: input.title, endpoint: input.endpoint },
+          parentSubagentId: ctx.subagentId,
+          parentToolCallId: toolCallId,
+        }),
+      );
+    } catch (err) {
+      judgeResult = createJudgeFailureResult(err, ctx.model);
+      log.warn("Agentic validation failed", {
+        model: judgeResult.error?.model,
+        type: judgeResult.error?.type,
+        message: judgeResult.error?.message,
       });
+    }
 
     if (!judgeResult.valid) {
       await cleanupPocFiles(ctx, filename);

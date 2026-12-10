@@ -1,4 +1,10 @@
 import type { StreamTextOnStepFinishCallback, ToolSet } from "ai";
+import { WHITEBOX_ENDPOINT_DOCUMENTATION_SYSTEM_PROMPT } from "../agents/whitebox-attack-surface/prompts";
+import {
+  type AppInfo,
+  type DiscoverySummary,
+  DiscoverySummarySchema,
+} from "../agents/whitebox-attack-surface/types";
 import type {
   AIModel,
   CacheMetrics,
@@ -25,12 +31,6 @@ import type {
 import { createLogger } from "../logger/structured";
 import type { SessionInfo } from "../session";
 import { scopedLogger } from "../util/lazyLogger";
-import { WHITEBOX_ENDPOINT_DOCUMENTATION_SYSTEM_PROMPT } from "../agents/whitebox-attack-surface/prompts";
-import {
-  type AppInfo,
-  type DiscoverySummary,
-  DiscoverySummarySchema,
-} from "../agents/whitebox-attack-surface/types";
 
 const log = scopedLogger(() => createLogger("endpoint-documentation-agent"));
 
@@ -243,21 +243,24 @@ function endpointDocumentationSpawnOptions(
 
   return {
     spec: {
-      type: "code",
-      codebasePath,
-      objective,
-      system: WHITEBOX_ENDPOINT_DOCUMENTATION_SYSTEM_PROMPT,
-      // Hard-exclude tools an endpoint documentation agent must never use:
-      // - document_app: Phase 1 owns app discovery.
-      // - list_files / grep: route enumeration is surface's job; without this,
-      //   soft prompt guidance gets overridden by the model's discovery instinct
-      //   and the agent orients-first, looking like a discovery pass.
-      excludeTools: ["document_app", "list_files", "grep"],
-      responseSchema: DiscoverySummarySchema,
-      projectThreatModel,
-      attackSurfaceRegistry,
+      type: "agent",
+      agent: "code-agent",
+      task: objective,
+      input: {
+        codebasePath,
+        system: WHITEBOX_ENDPOINT_DOCUMENTATION_SYSTEM_PROMPT,
+        // Hard-exclude tools an endpoint documentation agent must never use:
+        // - document_app: Phase 1 owns app discovery.
+        // - list_files / grep: route enumeration is surface's job; without this,
+        //   soft prompt guidance gets overridden by the model's discovery instinct
+        //   and the agent orients-first, looking like a discovery pass.
+        excludeTools: ["document_app", "list_files", "grep"],
+        responseSchema: DiscoverySummarySchema,
+      },
     },
     runtime: {
+      projectThreatModel,
+      attackSurfaceRegistry,
       findingPolicy: hooks?.findingPolicy,
       model,
       session,

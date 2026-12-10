@@ -1,17 +1,25 @@
 import { stepCountIs } from "ai";
 import { z } from "zod";
+import { RECON_WORKER_TOOLS } from "../../attack-surface/reconToolset";
+import type { SpecializedAgentInput } from "../../harness";
 import {
   type ApexNames,
   defineAgentConfig,
   requireRun,
 } from "../../registry/agentConfig";
 import { buildCredentialsBlock } from "../generalized-attack-surface/prompts";
-import { RECON_WORKER_TOOLS } from "../../attack-surface/reconToolset";
-import type { ReconWorkerInput } from "../specialized/reconWorker/agent";
-import {
-  buildReconWorkerPrompt,
-  RECON_WORKER_SYSTEM_PROMPT,
-} from "./prompts";
+import { buildReconWorkerPrompt, RECON_WORKER_SYSTEM_PROMPT } from "./prompts";
+
+export interface ReconWorkerInput extends SpecializedAgentInput {
+  /** The scoped goal this worker was spawned to pursue. */
+  goal: string;
+  /** Origin (domain / IP / URL) the goal concerns, when applicable. */
+  target?: string;
+  /** Cloned-repo path the goal concerns, when applicable. */
+  codebasePath?: string;
+  /** Tool names to exclude from the default recon-worker roster. */
+  excludeTools?: string[];
+}
 
 /** What the config reads of {@link ReconWorkerInput}; a spawn by name supplies the goal as its task. */
 export type ReconWorkerConfigInput = Partial<
@@ -38,6 +46,7 @@ export const reconWorkerConfig = defineAgentConfig<
       .string()
       .optional()
       .describe("Cloned-repo path the goal concerns"),
+    excludeTools: z.array(z.string()).optional(),
   }),
   limits: {},
   prompt: {

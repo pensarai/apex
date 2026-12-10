@@ -4,9 +4,9 @@ const { superInputs } = vi.hoisted(() => ({
   superInputs: [] as Array<Record<string, unknown>>,
 }));
 
-// Capture the input CodeAgent hands to the harness constructor so the
+// Capture the input the code agent hands to the harness constructor so the
 // read-focused tool wiring is asserted without standing up a real agent.
-vi.mock("../../../harness", () => ({
+vi.mock("../../harness", () => ({
   OffensiveSecurityAgent: class {
     constructor(input: Record<string, unknown>) {
       superInputs.push(input);
@@ -14,16 +14,18 @@ vi.mock("../../../harness", () => ({
   },
 }));
 
-import { CodeAgent } from "./agent";
+import { createAgentFromConfig } from "../../harness/agentRunner";
+import { codeAgentConfig } from "./config";
 
 function makeAgent(overrides: Record<string, unknown> = {}) {
-  new CodeAgent({
+  const input = {
     codebasePath: "/tmp/target-project",
     objective: "find missing auth middleware",
     model: "claude-sonnet-4-20250514" as never,
     session: { rootPath: "/tmp/apex-session" } as never,
     ...overrides,
-  });
+  };
+  createAgentFromConfig(codeAgentConfig, input, input);
   return superInputs[superInputs.length - 1] as {
     activeTools: string[];
     fileWorkspaceRoot?: string;
@@ -31,7 +33,7 @@ function makeAgent(overrides: Record<string, unknown> = {}) {
   };
 }
 
-describe("CodeAgent stays a read-focused analysis agent", () => {
+describe("code-agent stays a read-focused analysis agent", () => {
   beforeEach(() => {
     superInputs.length = 0;
   });

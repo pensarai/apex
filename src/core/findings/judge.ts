@@ -6,6 +6,12 @@
  * hardcoded evidence, and mismatched claims.
  */
 
+import { findingJudgeConfig } from "../agents/finding-judge/config";
+import type {
+  FindingJudgeAgentOutput,
+  FindingJudgeInput,
+  FindingJudgeResult,
+} from "../agents/finding-judge/types";
 import type { AIModel } from "../ai";
 import {
   type InheritedRuntime,
@@ -14,11 +20,6 @@ import {
 import { createLogger } from "../logger/structured";
 import type { ToolContext } from "../tools";
 import { scopedLogger } from "../util/lazyLogger";
-import type {
-  FindingJudgeAgentOutput,
-  FindingJudgeInput,
-  FindingJudgeResult,
-} from "../agents/finding-judge/types";
 
 const log = scopedLogger(() => createLogger("FindingJudge"));
 
@@ -69,9 +70,9 @@ export async function judgeFinding(
 ): Promise<FindingJudgeResult> {
   try {
     // Lazy import avoids the tool-registry cycle:
-    // offSec tools -> documentFinding -> findingJudge -> OffensiveSecurityAgent.
-    const { FindingJudgeAgent } = await import("../agents/specialized/findingJudge/agent");
-    const agent = new FindingJudgeAgent({
+    // tools -> documentFinding -> judge -> agentRunner -> registry -> tools.
+    const { createAgentFromConfig } = await import("../harness/agentRunner");
+    const agentInput = {
       finding: input,
       model: ctx.model,
       session: ctx.session,
@@ -88,7 +89,12 @@ export async function judgeFinding(
       thinkingEffort: ctx.thinkingEffort,
       openAIReasoningEffort: ctx.openAIReasoningEffort,
       reasoning: ctx.reasoning,
-    });
+    };
+    const agent = createAgentFromConfig<FindingJudgeAgentOutput>(
+      findingJudgeConfig,
+      agentInput,
+      agentInput,
+    );
 
     const result = await agent.consume();
     if (!result) {
@@ -107,7 +113,7 @@ export async function judgeFinding(
   }
 }
 
-function normalizeJudgeResult(
+export function normalizeJudgeResult(
   result: FindingJudgeAgentOutput,
 ): FindingJudgeResult {
   return {
@@ -126,7 +132,7 @@ function normalizeJudgeResult(
 
 export function createJudgeFailureResult(
   err: unknown,
-  model: AIModel,
+  model: AIModel | undefined,
 ): FindingJudgeResult {
   const errObj =
     typeof err === "object" && err !== null

@@ -1,15 +1,30 @@
-import { stepCountIs } from "ai";
+import { type StopCondition, stepCountIs, type ToolSet } from "ai";
 import { z } from "zod";
+import type { SpecializedAgentInput } from "../../harness";
 import {
   type ApexNames,
   defineAgentConfig,
   requireRun,
 } from "../../registry/agentConfig";
-import type { CodeAgentInput } from "../specialized/codeAgent/agent";
 import {
   CODE_AGENT_EXTERNAL_SYSTEM_PROMPT,
   CODE_AGENT_SYSTEM_PROMPT,
 } from "./prompts";
+
+export interface CodeAgentInput<TResult = void> extends SpecializedAgentInput {
+  /** Root path of the codebase to work in (absolute path) */
+  codebasePath: string;
+  /** The specific objective for this agent to accomplish */
+  objective: string;
+  /**
+   * Zod schema for structured output via the `response` tool; `consume()`
+   * then returns `TResult`.
+   */
+  responseSchema?: z.ZodSchema;
+  system?: string;
+  /** Tool names to drop from the default toolset, e.g. `document_app`. */
+  excludeTools?: string[];
+}
 
 /** What the config reads of {@link CodeAgentInput}; a spawn by name supplies the objective as its task. */
 export type CodeAgentConfigInput = Pick<CodeAgentInput, "codebasePath"> &
@@ -65,6 +80,14 @@ export const codeAgentConfig = defineAgentConfig<
   connectors: "none",
   input: z.object({
     codebasePath: z.string().describe("Root directory to work in"),
+    system: z.string().optional(),
+    excludeTools: z.array(z.string()).optional(),
+    responseSchema: z
+      .custom<z.ZodSchema>((value) => value instanceof z.ZodType)
+      .optional(),
+    stopWhen: z
+      .custom<StopCondition<ToolSet>>((value) => typeof value === "function")
+      .optional(),
   }),
   limits: {},
   reportError: false,

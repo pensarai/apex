@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CredentialManager } from "../../credentials";
 import { nativeAgentDefinition } from "../../harness/agentSpawn";
 import type { SessionInfo } from "../../session";
-import type { AttackSurfaceAgentInput } from "../specialized/attackSurface/blackboxAgent";
+import type { AttackSurfaceAgentInput } from "./config";
 import { blackboxAttackSurfaceConfig } from "./config";
 import { buildBlackboxPrompt } from "./task";
 

@@ -16,7 +16,7 @@ const DEFAULT_CONCURRENCY = 5;
 /**
  * Factory for the `spawn_coding_agent` tool.
  *
- * Launches one or more {@link CodeAgent} instances in parallel, each
+ * Launches one or more code agent instances in parallel, each
  * with its own objective. The parent agent can fan out work — e.g.
  * "analyze app A" and "analyze app B" simultaneously — then collect
  * the text output from each.
@@ -182,7 +182,12 @@ function codingSpawnOptions(
   onText: (text: string) => void,
 ): SpawnOptions<CodingChildResult | undefined> {
   return {
-    spec: { type: "code", codebasePath, objective },
+    spec: {
+      type: "agent",
+      agent: "code-agent",
+      task: objective,
+      input: { codebasePath },
+    },
     runtime: {
       findingPolicy: ctx.findingPolicy,
       session: ctx.session,

@@ -24,11 +24,11 @@ export interface AgentFromConfigOptions
  * `input` is the config's parsed input.
  * @public
  */
-export function createAgentFromConfig(
+export function createAgentFromConfig<TResult = unknown>(
   config: AnyAgentConfig,
   input: unknown,
   options: AgentFromConfigOptions,
-): OffensiveSecurityAgent<unknown> {
+): OffensiveSecurityAgent<TResult> {
   const {
     task = "",
     agents = apexRegistries.agents,
@@ -36,7 +36,7 @@ export function createAgentFromConfig(
     ...runtime
   } = options;
   const definition = nativeAgentDefinition(config, input, task, { extendRun });
-  return new AgentRuntime(
+  const agent = new AgentRuntime(
     {
       ...definition,
       // A caller's extra tools join the active list.
@@ -50,4 +50,5 @@ export function createAgentFromConfig(
       spawnableAgents: (config.agents ?? []).map((name) => agents.get(name)),
     },
   );
+  return agent as unknown as OffensiveSecurityAgent<TResult>;
 }

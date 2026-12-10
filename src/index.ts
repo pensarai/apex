@@ -5,14 +5,14 @@
  * listed here.
  */
 
-import * as authenticationAgent from "./core/agents/specialized/authenticationAgent";
-import * as findingJudge from "./core/findings/judge";
-import * as patching from "./core/agents/specialized/patching";
-import * as whiteboxAttackSurfaceAgent from "./core/agents/specialized/whiteboxAttackSurface";
+import * as authenticationAgent from "./core/agents/authentication-agent/types";
+import * as patching from "./core/agents/patching-agent/types";
+import * as whiteboxAttackSurfaceAgent from "./core/agents/whitebox-attack-surface/types";
 import * as ai from "./core/ai";
 import * as api from "./core/api";
 import * as eventBus from "./core/eventBus";
 import * as attackSurfaceRegistry from "./core/findings/attackSurfaceRegistry";
+import * as findingJudge from "./core/findings/judge";
 import * as findingsRegistry from "./core/findings/registry";
 import * as offSecAgent from "./core/harness";
 // biome-ignore lint/style/noRestrictedImports: public library subpath, not an offSecAgent internal

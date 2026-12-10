@@ -6,11 +6,11 @@ import {
   defineAgentConfig,
 } from "../../registry/agentConfig";
 import { WHITEBOX_ATTACK_SURFACE_SYSTEM_PROMPT } from "./prompts";
+import { buildWhiteboxPrompt, finalizeWhiteboxResult } from "./task";
 import {
   type WhiteboxAttackSurfaceResult,
   WhiteboxAttackSurfaceResultSchema,
 } from "./types";
-import { buildWhiteboxPrompt, finalizeWhiteboxResult } from "./task";
 
 const NAME = "whitebox-attack-surface";
 const SUBMIT_RESULTS_TOOL_NAME = "submit_results";

@@ -1,13 +1,13 @@
 import { z } from "zod";
 import { type ApexNames, defineAgentConfig } from "../../registry/agentConfig";
 import { PATCHING_SYSTEM_PROMPT } from "./prompts";
+import { patchingTask } from "./task";
 import {
   type PatchingInput,
   type PatchResult,
   PatchResultSchema,
   type VulnerabilityDetails,
 } from "./types";
-import { patchingTask } from "./task";
 
 /**
  * Tools available to the autonomous patching agent.
@@ -34,6 +34,9 @@ export const PATCHING_TOOLS = [
   "git_diff",
   "execute_command",
 ] as const;
+
+/** The patching agent's tools, ending in the `response` tool. */
+export const PATCHING_ACTIVE_TOOLS = [...PATCHING_TOOLS, "response"] as const;
 
 const VulnerabilityDetailsSchema: z.ZodType<VulnerabilityDetails> = z.object({
   name: z.string(),

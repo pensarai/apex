@@ -10,12 +10,6 @@
 
 import type { LanguageModelMiddleware } from "ai";
 import { z } from "zod";
-import { type CVSS4Metrics, calculateCVSS4Score } from ".";
-import {
-  CweEntrySchema,
-  type ValidatedCweEntry,
-} from "../cwe/types";
-import { validateCweEntries } from "../cwe/validate";
 import {
   type AIAuthConfig,
   type AIModel,
@@ -23,6 +17,9 @@ import {
   type ReasoningSetting,
   type UsageRecorder,
 } from "../../core/ai";
+import { CweEntrySchema, type ValidatedCweEntry } from "../cwe/types";
+import { validateCweEntries } from "../cwe/validate";
+import { type CVSS4Metrics, calculateCVSS4Score } from ".";
 
 // =============================================================================
 // Types

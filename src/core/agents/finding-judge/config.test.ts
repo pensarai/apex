@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 const constructorCalls = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 
-vi.mock("../../../harness/offensiveSecurityAgent", () => ({
+vi.mock("../../harness/offensiveSecurityAgent", () => ({
   OffensiveSecurityAgent: class {
     constructor(input: Record<string, unknown>) {
       constructorCalls.push(input);
@@ -10,21 +10,16 @@ vi.mock("../../../harness/offensiveSecurityAgent", () => ({
   },
 }));
 
-import { nativeClassDefinition } from "../../../harness/agentSpawn";
-import {
-  type FindingJudgeConfigInput,
-  findingJudgeConfig,
-} from "../../finding-judge/config";
-import { FindingJudgeAgent, type FindingJudgeAgentInput } from "./agent";
-import type { FindingJudgeAgentOutput } from "../../finding-judge/types";
+import type { SpecializedAgentInput } from "../../harness";
+import { createAgentFromConfig } from "../../harness/agentRunner";
+import { nativeAgentDefinition } from "../../harness/agentSpawn";
+import { type FindingJudgeConfigInput, findingJudgeConfig } from "./config";
+
+type FindingJudgeAgentInput = SpecializedAgentInput & FindingJudgeConfigInput;
 
 function built(opts: FindingJudgeAgentInput) {
-  const definition = nativeClassDefinition<
-    FindingJudgeAgentInput,
-    FindingJudgeConfigInput,
-    FindingJudgeAgentOutput
-  >(findingJudgeConfig, opts);
-  return { definition, state: definition.createState?.(opts) };
+  const definition = nativeAgentDefinition(findingJudgeConfig, opts, "");
+  return { definition, state: definition.createState?.(opts) as never };
 }
 
 function makeOpts(
@@ -112,7 +107,7 @@ describe("finding judge config — golden prompt/toolset", () => {
   });
 });
 
-describe("FindingJudgeAgent hook forwarding", () => {
+describe("finding-judge hook forwarding", () => {
   it("forwards extraTools, subagentSpawner, smsInbox and emailAdapterFor — the hooks the pre-A7 constructor dropped", () => {
     constructorCalls.length = 0;
 
@@ -121,16 +116,15 @@ describe("FindingJudgeAgent hook forwarding", () => {
     const smsInbox = { reserve: vi.fn(), list: vi.fn() };
     const emailAdapterFor = vi.fn(() => null);
 
-    new FindingJudgeAgent(
-      makeOpts({
-        // biome-ignore lint/suspicious/noExplicitAny: fake ToolSet stand-in
-        extraTools: extraTools as any,
-        // biome-ignore lint/suspicious/noExplicitAny: fake SubagentSpawner stand-in
-        subagentSpawner: subagentSpawner as any,
-        smsInbox,
-        emailAdapterFor,
-      }),
-    );
+    const input = makeOpts({
+      // biome-ignore lint/suspicious/noExplicitAny: fake ToolSet stand-in
+      extraTools: extraTools as any,
+      // biome-ignore lint/suspicious/noExplicitAny: fake SubagentSpawner stand-in
+      subagentSpawner: subagentSpawner as any,
+      smsInbox,
+      emailAdapterFor,
+    });
+    createAgentFromConfig(findingJudgeConfig, input, input);
 
     expect(constructorCalls).toHaveLength(1);
     const forwarded = constructorCalls[0]!;

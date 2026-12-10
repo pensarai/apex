@@ -1,12 +1,12 @@
 import { tool } from "ai";
 import { z } from "zod";
-import type { AttackSurfaceResult } from "../agents/specialized/attackSurface/blackboxAgent";
+import type { AttackSurfaceResult } from "../agents/blackbox-attack-surface/config";
+import type { WhiteboxAttackSurfaceResult } from "../agents/whitebox-attack-surface/types";
+import { getModelSettings } from "../ai";
 import {
   grpcAuthorityTarget,
   toGrpcPentestContext,
 } from "../attack-surface/grpcSchema";
-import type { WhiteboxAttackSurfaceResult } from "../agents/specialized/whiteboxAttackSurface";
-import { getModelSettings } from "../ai";
 import { inheritRuntime } from "../harness/inheritRuntime";
 import { createLogger } from "../logger/structured";
 import { scopedLogger } from "../util/lazyLogger";
@@ -71,11 +71,13 @@ should be passed directly to spawn_pentest_swarm for deep testing.`,
         try {
           const result = await spawner.spawn<WhiteboxAttackSurfaceResult>({
             spec: {
-              type: "whitebox-attack-surface",
-              codebasePath: cwd,
-              attackSurfaceRegistry: ctx.attackSurfaceRegistry,
+              type: "agent",
+              agent: "whitebox-attack-surface",
+              task: "",
+              input: { codebasePath: cwd },
             },
             runtime: {
+              attackSurfaceRegistry: ctx.attackSurfaceRegistry,
               findingPolicy: ctx.findingPolicy,
               session: ctx.session,
               ...getModelSettings(ctx),
@@ -138,11 +140,13 @@ should be passed directly to spawn_pentest_swarm for deep testing.`,
       try {
         const result = await spawner.spawn<AttackSurfaceResult>({
           spec: {
-            type: "blackbox-attack-surface",
-            target: target!,
-            attackSurfaceRegistry: ctx.attackSurfaceRegistry,
+            type: "agent",
+            agent: "blackbox-attack-surface",
+            task: "",
+            input: { target },
           },
           runtime: {
+            attackSurfaceRegistry: ctx.attackSurfaceRegistry,
             findingPolicy: ctx.findingPolicy,
             session: ctx.session,
             ...getModelSettings(ctx),

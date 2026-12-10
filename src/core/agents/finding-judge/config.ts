@@ -1,9 +1,6 @@
 import { z } from "zod";
 import { type ApexNames, defineAgentConfig } from "../../registry/agentConfig";
-import {
-  buildFindingJudgePrompt,
-  findingJudgeSystemPrompt,
-} from "./prompts";
+import { buildFindingJudgePrompt, findingJudgeSystemPrompt } from "./prompts";
 import {
   type FindingJudgeAgentOutput,
   type FindingJudgeInput,

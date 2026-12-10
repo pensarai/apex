@@ -1,28 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { inheritRuntime } from "../harness/inheritRuntime";
 import type { FindingJudgeInput } from "../agents/finding-judge/types";
+import { inheritRuntime } from "../harness/inheritRuntime";
 
 const mocks = vi.hoisted(() => ({
   consume: vi.fn(),
   constructorArgs: vi.fn(),
 }));
 
-vi.mock("../agents/specialized/findingJudge/agent", () => ({
-  FINDING_JUDGE_ACTIVE_TOOLS: [
-    "execute_command",
-    "http_request",
-    "read_file",
-    "list_files",
-    "grep",
-    "web_search",
-    "get_page",
-    "response",
-  ],
-  FindingJudgeAgent: class {
-    consume = mocks.consume;
-    constructor(args: unknown) {
-      mocks.constructorArgs(args);
-    }
+vi.mock("../harness/agentRunner", () => ({
+  createAgentFromConfig: (
+    _config: unknown,
+    _input: unknown,
+    options: unknown,
+  ) => {
+    mocks.constructorArgs(options);
+    return { consume: mocks.consume };
   },
 }));
 

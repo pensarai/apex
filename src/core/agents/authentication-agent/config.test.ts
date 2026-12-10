@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 const constructorCalls = vi.hoisted(() => [] as Array<Record<string, unknown>>);
 
-vi.mock("../../../harness/offensiveSecurityAgent", () => ({
+vi.mock("../../harness/offensiveSecurityAgent", () => ({
   OffensiveSecurityAgent: class {
     constructor(input: Record<string, unknown>) {
       constructorCalls.push(input);
@@ -10,7 +10,12 @@ vi.mock("../../../harness/offensiveSecurityAgent", () => ({
   },
 }));
 
-import { AuthenticationAgent, type AuthenticationAgentInput } from "./agent";
+import { createAgentFromConfig } from "../../harness/agentRunner";
+import { authenticationAgentConfig } from "./config";
+import type { AuthenticationAgentInput } from "./task";
+
+const construct = (opts: AuthenticationAgentInput) =>
+  createAgentFromConfig(authenticationAgentConfig, opts, opts);
 
 function makeOpts(
   overrides: Partial<AuthenticationAgentInput> = {},
@@ -26,11 +31,11 @@ function makeOpts(
 
 function build(opts: AuthenticationAgentInput): Record<string, unknown> {
   constructorCalls.length = 0;
-  new AuthenticationAgent(opts);
+  construct(opts);
   return constructorCalls[0]!;
 }
 
-describe("AuthenticationAgent — golden prompt/toolset", () => {
+describe("authentication-agent — golden prompt/toolset", () => {
   it("keeps the fixed auth toolset and target for a given input", () => {
     const built = build(makeOpts());
 
@@ -100,7 +105,7 @@ describe("AuthenticationAgent — golden prompt/toolset", () => {
   });
 });
 
-describe("AuthenticationAgent hook forwarding", () => {
+describe("authentication-agent hook forwarding", () => {
   it("forwards sandbox, subagentSpawner, smsInbox and emailAdapterFor — the hooks the pre-A7 constructor dropped", () => {
     constructorCalls.length = 0;
 
@@ -110,7 +115,7 @@ describe("AuthenticationAgent hook forwarding", () => {
     const emailAdapterFor = vi.fn(() => null);
     const extraTools = { extra_tool: {} };
 
-    new AuthenticationAgent(
+    construct(
       makeOpts({
         // biome-ignore lint/suspicious/noExplicitAny: fake UnifiedSandbox stand-in
         sandbox: sandbox as any,

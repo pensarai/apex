@@ -2,15 +2,15 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PROJECT_INSTRUCTIONS_TAG } from "../../patching-agent/prompts";
+import { PROJECT_INSTRUCTIONS_TAG } from "./prompts";
 
 const { superInputs } = vi.hoisted(() => ({
   superInputs: [] as Array<Record<string, unknown>>,
 }));
 
-// Capture the input PatchingAgent hands to the harness constructor so the
+// Capture the input the patching agent hands to the harness constructor so the
 // cwd / sandbox plumbing is asserted without standing up a real agent.
-vi.mock("../../../harness", () => ({
+vi.mock("../../harness", () => ({
   OffensiveSecurityAgent: class {
     constructor(input: Record<string, unknown>) {
       superInputs.push(input);
@@ -18,14 +18,17 @@ vi.mock("../../../harness", () => ({
   },
 }));
 
-import {
-  PATCHING_ACTIVE_TOOLS,
-  PatchingAgent,
-  resolvePatchingAgentsMd,
-} from "./agent";
-import { buildPatchingPrompt, buildSystemPrompt } from "../../patching-agent/prompts";
+import { createAgentFromConfig } from "../../harness/agentRunner";
+import { PATCHING_ACTIVE_TOOLS, patchingAgentConfig } from "./config";
+import { buildPatchingPrompt, buildSystemPrompt } from "./prompts";
+import { resolvePatchingAgentsMd } from "./task";
+import type { PatchingAgentInput } from "./types";
 
-describe("PatchingAgent toolset", () => {
+function construct(input: PatchingAgentInput) {
+  return createAgentFromConfig(patchingAgentConfig, input, input);
+}
+
+describe("patching-agent toolset", () => {
   it("exposes a Cursor/Claude-Code-like autonomous coding toolset", () => {
     expect(PATCHING_ACTIVE_TOOLS).toEqual(
       expect.arrayContaining([
@@ -56,7 +59,7 @@ describe("PatchingAgent toolset", () => {
   });
 });
 
-describe("PatchingAgent runtime plumbing", () => {
+describe("patching-agent runtime plumbing", () => {
   let repo: string;
 
   beforeEach(() => {
@@ -75,7 +78,7 @@ describe("PatchingAgent runtime plumbing", () => {
   }
 
   it("runs with the repository as its working directory, not the session root", () => {
-    new PatchingAgent({
+    construct({
       cwd: repo,
       vulnerability: {
         name: "XSS",
@@ -96,7 +99,7 @@ describe("PatchingAgent runtime plumbing", () => {
   it("does not inline host-read instructions in sandbox mode and points the agent at runtime read_file", () => {
     writeFileSync(join(repo, "AGENTS.md"), "host-only project rules");
 
-    new PatchingAgent({
+    construct({
       cwd: repo,
       vulnerability: {
         name: "XSS",
@@ -130,7 +133,7 @@ describe("PatchingAgent runtime plumbing", () => {
   it("reads runtime instructions when a sandbox backend is injected without a sandbox object", () => {
     writeFileSync(join(repo, "AGENTS.md"), "host-only project rules");
     const backends = { sandboxed: true } as never;
-    new PatchingAgent({
+    construct({
       cwd: repo,
       vulnerability: {
         name: "XSS",
@@ -152,7 +155,7 @@ describe("PatchingAgent runtime plumbing", () => {
   it("keeps host-read instructions for local runs", () => {
     writeFileSync(join(repo, "AGENTS.md"), "local project rules");
 
-    new PatchingAgent({
+    construct({
       cwd: repo,
       vulnerability: {
         name: "XSS",

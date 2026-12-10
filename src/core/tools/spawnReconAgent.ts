@@ -1,8 +1,8 @@
 import { tool } from "ai";
 import { z } from "zod";
 import { parseTargetUrl, withHttpScheme } from "../../util/url";
-import { RECON_WORKER_TOOLS } from "../attack-surface/reconToolset";
 import { getModelSettings } from "../ai";
+import { RECON_WORKER_TOOLS } from "../attack-surface/reconToolset";
 import { inheritRuntime } from "../harness/inheritRuntime";
 import { type SpawnOptions, spawnBatch } from "../harness/subagentSpawner";
 import { describeMapForWorker } from "./documentTopology";
@@ -15,7 +15,7 @@ const DEFAULT_CONCURRENCY = 4;
 /**
  * Factory for the `spawn_recon_agent` tool.
  *
- * Fans out one or more {@link ReconWorkerAgent} sub-agents, each pursuing a
+ * Fans out one or more recon worker sub-agents, each pursuing a
  * single scoped goal with the same primitive toolset as the orchestrator
  * (browser, shell, HTTP, code tools, web search, clone_repository, and the
  * topology documentation tools). Workers cannot recursively spawn, which bounds the fan-out to
@@ -123,7 +123,7 @@ Returns an array of results with each worker's text output.`,
                 : String(result.reason),
           };
         }
-        const output = result.value?.response ?? "";
+        const output = result.value ?? "";
         return {
           name: item.name,
           goal: item.goal,
@@ -152,23 +152,26 @@ function reconSpawnOptions(
   ctx: ToolContext,
   item: { name: string; goal: string; target?: string; codebasePath?: string },
   parentToolCallId: string,
-): SpawnOptions<{ response?: string }> {
+): SpawnOptions<string> {
   const map = describeMapForWorker(ctx.session.rootPath);
   const target =
     item.target === undefined ? undefined : withHttpScheme(item.target);
   const parentTools = ctx.activeToolNames;
   return {
     spec: {
-      type: "recon-worker",
-      excludeTools:
-        parentTools &&
-        RECON_WORKER_TOOLS.filter((name) => !parentTools.includes(name)),
-      goal: map ? `${item.goal}\n\n${map}` : item.goal,
-      target,
-      codebasePath: item.codebasePath,
-      attackSurfaceRegistry: ctx.attackSurfaceRegistry,
+      type: "agent",
+      agent: "recon-worker",
+      task: map ? `${item.goal}\n\n${map}` : item.goal,
+      input: {
+        target,
+        codebasePath: item.codebasePath,
+        excludeTools:
+          parentTools &&
+          RECON_WORKER_TOOLS.filter((name) => !parentTools.includes(name)),
+      },
     },
     runtime: {
+      attackSurfaceRegistry: ctx.attackSurfaceRegistry,
       session: ctx.session,
       ...getModelSettings(ctx),
       ...inheritRuntime(ctx),

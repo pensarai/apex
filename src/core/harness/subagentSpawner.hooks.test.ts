@@ -10,30 +10,25 @@ const mocks = vi.hoisted(() => ({
   pentestInput: undefined as Record<string, unknown> | undefined,
 }));
 
-// runSpawnedPentestWorker does: await import("../agents/pentest/agent")
-vi.mock("../agents/pentest/agent", () => ({
-  TargetedPentestAgent: class {
-    drained = Promise.resolve();
-    constructor(input: Record<string, unknown>) {
-      mocks.pentestInput = input;
-    }
-    async consume() {
-      return { findings: [] };
-    }
+// The typed pentest and recon runners build through the config runner.
+vi.mock("./agentRunner", () => ({
+  createAgentFromConfig: (
+    config: { name: string },
+    _input: unknown,
+    options: Record<string, unknown>,
+  ) => {
+    if (config.name === "recon-worker") mocks.reconInput = options;
+    else mocks.pentestInput = options;
+    return {
+      drained: Promise.resolve(),
+      consume: async () =>
+        config.name === "recon-worker" ? undefined : { findings: [] },
+    };
   },
 }));
 
-vi.mock("../agents/specialized/reconWorker/agent", () => ({
-  ReconWorkerAgent: class {
-    constructor(input: Record<string, unknown>) {
-      mocks.reconInput = input;
-    }
-    async consume() {}
-  },
-}));
-
-// runAuthChild does: await import("../agents/specialized/authenticationAgent/agent")
-vi.mock("../agents/specialized/authenticationAgent/agent", () => ({
+// runAuthChild does: await import("../api/authentication")
+vi.mock("../api/authentication", () => ({
   runAuthenticationAgent: vi.fn(async (input: Record<string, unknown>) => {
     mocks.authInput = input;
     return { success: true, summary: "ok" };

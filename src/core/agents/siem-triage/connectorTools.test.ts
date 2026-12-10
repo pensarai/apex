@@ -5,7 +5,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
-vi.mock("../../../harness/offensiveSecurityAgent", () => ({
+vi.mock("../../harness/offensiveSecurityAgent", () => ({
   OffensiveSecurityAgent: class {},
 }));
 
@@ -13,14 +13,14 @@ import {
   buildConnectorTools,
   type ConnectorToolProvider,
   type ConnectorToolSpec,
-} from "../../../connectors";
+} from "../../connectors";
+import { AwsInvestigationQuery, type SiemAwsInvestigation } from "./aws";
 import {
   buildAwsInvestigationTool,
   buildSearchSiemLogsTool,
   compactLogEvents,
   type SiemLogSearch,
-} from "./agent";
-import { AwsInvestigationQuery, type SiemAwsInvestigation } from "../../siem-triage/aws";
+} from "./task";
 
 const LogSearchInput = z.object({
   query: z.string().min(1).max(1_000),

@@ -5,14 +5,8 @@ import type {
   ToolSet,
 } from "ai";
 import type { z } from "zod";
-import type { GrpcPentestContext } from "../attack-surface/grpcSchema";
-import type { AuthenticationAgentInput } from "../agents/specialized/authenticationAgent/agent";
-import type { FindingJudgeInput } from "../findings/judge";
-// Type-only (erased) — the value is constructed inside runSpawnedPentestWorker.
-import type {
-  PentestResult,
-  TargetedPentestAgent,
-} from "../agents/pentest/agent";
+import type { AuthenticationAgentInput } from "../agents/authentication-agent/task";
+import type { PentestResult } from "../agents/pentest/core";
 import type {
   AIAuthConfig,
   AIModel,
@@ -23,6 +17,7 @@ import type {
   UsageRecorder,
 } from "../ai";
 import { getModelSettings, runWithNativeRolloutSession } from "../ai";
+import type { GrpcPentestContext } from "../attack-surface/grpcSchema";
 import {
   type ConnectorToolProvider,
   type ConnectorToolSelection,
@@ -31,6 +26,7 @@ import {
 import type { CredentialManager } from "../credentials";
 import { AgentEventBus } from "../eventBus";
 import type { AttackSurfaceRegistry } from "../findings/attackSurfaceRegistry";
+import type { FindingJudgeInput } from "../findings/judge";
 import type { FindingsRegistry } from "../findings/registry";
 import { createLogger } from "../logger/structured";
 import type { AnyAgentConfig } from "../registry/agentConfig";
@@ -56,6 +52,7 @@ import {
   resolveNamedAgent,
 } from "./agentSpawn";
 import { inheritRuntime } from "./inheritRuntime";
+import type { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
 import type {
   AgentHooks,
   FindingPolicy,
@@ -111,12 +108,13 @@ export type AgentSubagentSpec = {
 };
 
 /**
- * What a spawn builds: a registry agent by name, or one of the typed shapes
- * (still accepted so journaled durable children replay).
+ * What a spawn builds: a registry agent by name, or one of the typed shapes.
+ * Nothing in Apex emits a typed shape; they are accepted only so journaled
+ * durable children replay. Delete the typed shapes 14 days after this ships.
  */
 export type SubagentSpec = AgentSubagentSpec | LegacySubagentSpec;
 
-/** Type-specific construction fields; the `type` also selects the runner. */
+/** Replay only: delete 14 days after by-name spawns ship. Type-specific construction fields; the `type` also selects the runner. */
 export type LegacySubagentSpec =
   | {
       type: "pentest";
@@ -226,6 +224,10 @@ export interface SpawnRuntime {
   connectorTools?: ConnectorToolProvider;
   /** Passed to a child spawned by name; typed specs carry their own. */
   findingsRegistry?: FindingsRegistry;
+  /** Passed to a child spawned by name. */
+  attackSurfaceRegistry?: AttackSurfaceRegistry;
+  /** Passed to a child spawned by name: the project-level threat model it works under. */
+  projectThreatModel?: string;
   /** The parent's browser, shared with a child spawned by name; the child does not own it. */
   browserSession?: PlaywrightMcpSession;
   grpc?: GrpcPentestContext;
@@ -419,11 +421,11 @@ export interface SpawnedPentestWorkerInput {
   /** Fan-out / hook seams (`../../workflows/seams.ts`); only `hooksForItem` is consulted here. */
   seams: WorkflowSeams;
   /** Lets the in-process spawner observe its drain promise; unused by a standalone/durable caller. */
-  onAgentConstructed?: (agent: TargetedPentestAgent) => void;
+  onAgentConstructed?: (agent: OffensiveSecurityAgent<PentestResult>) => void;
 }
 
 /**
- * Construct one {@link TargetedPentestAgent} from a spawn spec and consume it —
+ * Construct one targeted pentest worker from a spawn spec and consume it —
  * the exact mapping `spawn_pentest_agent`'s in-process worker path uses today,
  * pulled out so a durable caller can run a spawned pentest worker as its own
  * child workflow instead of hand-rolling the construction.
@@ -432,12 +434,13 @@ export async function runSpawnedPentestWorker(
   spec: SpawnedPentestWorkerSpec,
   input: SpawnedPentestWorkerInput,
 ): Promise<PentestResult> {
-  const { TargetedPentestAgent } = await import(
-    "../agents/pentest/agent"
+  const { createAgentFromConfig } = await import("./agentRunner");
+  const { targetedPentestWorkerConfig } = await import(
+    "../agents/targeted-pentest-worker/config"
   );
   const hooks = resolveItemHooks(input.hooks, input.seams, spec, 0);
 
-  const agent = new TargetedPentestAgent({
+  const agentInput = {
     target: spec.target,
     grpc: spec.grpc,
     systemScope: spec.systemScope,
@@ -461,7 +464,12 @@ export async function runSpawnedPentestWorker(
       input.abortSignal && hooks.abortSignal
         ? AbortSignal.any([input.abortSignal, hooks.abortSignal])
         : (input.abortSignal ?? hooks.abortSignal),
-  });
+  };
+  const agent = createAgentFromConfig<PentestResult>(
+    targetedPentestWorkerConfig,
+    agentInput,
+    agentInput,
+  );
 
   input.onAgentConstructed?.(agent);
   return agent.consume();
@@ -496,7 +504,7 @@ type AnyRunner = (
 const runPentestChild: SubagentRunner<"pentest"> = async (spec, ctx) => {
   // Delegates construction+consume to runSpawnedPentestWorker (see above);
   // only stashes the constructed agent's `drained` for the drain-grace wait.
-  let constructed: TargetedPentestAgent | undefined;
+  let constructed: OffensiveSecurityAgent<PentestResult> | undefined;
   const workerSpec: SpawnedPentestWorkerSpec = {
     target: spec.target,
     grpc: spec.grpc,
@@ -537,8 +545,9 @@ const runPentestChild: SubagentRunner<"pentest"> = async (spec, ctx) => {
 };
 
 const runCodeChild: SubagentRunner<"code"> = async (spec, ctx) => {
-  const { CodeAgent } = await import("../agents/specialized/codeAgent/agent");
-  const agent = new CodeAgent({
+  const { createAgentFromConfig } = await import("./agentRunner");
+  const { codeAgentConfig } = await import("../agents/code-agent/config");
+  const agentInput = {
     findingPolicy: ctx.findingPolicy,
     codebasePath: spec.codebasePath,
     objective: spec.objective,
@@ -558,7 +567,8 @@ const runCodeChild: SubagentRunner<"code"> = async (spec, ctx) => {
     ...inheritRuntime(ctx),
     onStepFinish: ctx.onStepFinish,
     onCacheMetrics: ctx.onCacheMetrics,
-  });
+  };
+  const agent = createAgentFromConfig(codeAgentConfig, agentInput, agentInput);
   return { run: () => agent.consume(), drained: () => agent.drained };
 };
 
@@ -566,10 +576,9 @@ const runReconWorkerChild: SubagentRunner<"recon-worker"> = async (
   spec,
   ctx,
 ) => {
-  const { ReconWorkerAgent } = await import(
-    "../agents/specialized/reconWorker/agent"
-  );
-  const agent = new ReconWorkerAgent({
+  const { createAgentFromConfig } = await import("./agentRunner");
+  const { reconWorkerConfig } = await import("../agents/recon-worker/config");
+  const agentInput = {
     goal: spec.goal,
     target: spec.target,
     codebasePath: spec.codebasePath,
@@ -588,7 +597,12 @@ const runReconWorkerChild: SubagentRunner<"recon-worker"> = async (
     secretValues: ctx.secretValues,
     onStepFinish: ctx.onStepFinish,
     onCacheMetrics: ctx.onCacheMetrics,
-  });
+  };
+  const agent = createAgentFromConfig<string>(
+    reconWorkerConfig,
+    agentInput,
+    agentInput,
+  );
   return {
     run: async () => ({ response: await agent.consume() }),
     drained: () => agent.drained,
@@ -599,10 +613,11 @@ const runWhiteboxChild: SubagentRunner<"whitebox-attack-surface"> = async (
   spec,
   ctx,
 ) => {
-  const { WhiteboxAttackSurfaceAgent } = await import(
-    "../agents/specialized/whiteboxAttackSurface"
+  const { createAgentFromConfig } = await import("./agentRunner");
+  const { whiteboxAttackSurfaceConfig } = await import(
+    "../agents/whitebox-attack-surface/config"
   );
-  const agent = new WhiteboxAttackSurfaceAgent({
+  const agentInput = {
     findingPolicy: ctx.findingPolicy,
     codebasePath: spec.codebasePath,
     attackSurfaceRegistry: spec.attackSurfaceRegistry,
@@ -614,7 +629,12 @@ const runWhiteboxChild: SubagentRunner<"whitebox-attack-surface"> = async (
     subagentName: ctx.subagentName,
     sandbox: ctx.sandbox,
     ...inheritRuntime(ctx),
-  });
+  };
+  const agent = createAgentFromConfig(
+    whiteboxAttackSurfaceConfig,
+    agentInput,
+    agentInput,
+  );
   return { run: () => agent.consume(), drained: () => agent.drained };
 };
 
@@ -622,10 +642,11 @@ const runBlackboxChild: SubagentRunner<"blackbox-attack-surface"> = async (
   spec,
   ctx,
 ) => {
-  const { BlackboxAttackSurfaceAgent } = await import(
-    "../agents/specialized/attackSurface/blackboxAgent"
+  const { createAgentFromConfig } = await import("./agentRunner");
+  const { blackboxAttackSurfaceConfig } = await import(
+    "../agents/blackbox-attack-surface/config"
   );
-  const agent = new BlackboxAttackSurfaceAgent({
+  const agentInput = {
     findingPolicy: ctx.findingPolicy,
     target: spec.target,
     attackSurfaceRegistry: spec.attackSurfaceRegistry,
@@ -636,14 +657,17 @@ const runBlackboxChild: SubagentRunner<"blackbox-attack-surface"> = async (
     subagentId: ctx.subagentId,
     sandbox: ctx.sandbox,
     ...inheritRuntime(ctx),
-  });
+  };
+  const agent = createAgentFromConfig(
+    blackboxAttackSurfaceConfig,
+    agentInput,
+    agentInput,
+  );
   return { run: () => agent.consume(), drained: () => agent.drained };
 };
 
 const runAuthChild: SubagentRunner<"authentication"> = async (spec, ctx) => {
-  const { runAuthenticationAgent } = await import(
-    "../agents/specialized/authenticationAgent/agent"
-  );
+  const { runAuthenticationAgent } = await import("../api/authentication");
   return {
     run: () =>
       runAuthenticationAgent({
@@ -719,6 +743,8 @@ async function runNativeChild(
     onStepFinish: ctx.onStepFinish,
     onCacheMetrics: ctx.onCacheMetrics,
     findingsRegistry: ctx.findingsRegistry,
+    attackSurfaceRegistry: ctx.attackSurfaceRegistry,
+    projectThreatModel: ctx.projectThreatModel,
     browserSession: ctx.browserSession,
     grpc: ctx.grpc,
     systemScope: ctx.systemScope,
@@ -843,7 +869,18 @@ class InProcessSubagentSpawner implements SubagentSpawner {
       if (named && agents && !named.legacySpec) {
         handle = await runNativeChild(named, agents, childRuntime);
       } else {
-        const typed = named?.legacySpec ?? (opts.spec as LegacySubagentSpec);
+        const legacy = named?.legacySpec;
+        // A pentest worker spawned by name takes its live objects from the run.
+        const typed: LegacySubagentSpec =
+          legacy?.type === "pentest"
+            ? {
+                ...legacy,
+                grpc: childRuntime.grpc,
+                systemScope: childRuntime.systemScope,
+                findingsRegistry: childRuntime.findingsRegistry,
+                browserSession: childRuntime.browserSession,
+              }
+            : (legacy ?? (opts.spec as LegacySubagentSpec));
         const spec =
           typed.type === "pentest" && !typed.browserSession && this.browser
             ? {

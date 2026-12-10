@@ -6,8 +6,8 @@ import { simulateReadableStream, stepCountIs } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import type { FindingJudgeResult } from "../findings/judge";
 import { AgentEventBus, type BackgroundJobState } from "../eventBus";
+import type { FindingJudgeResult } from "../findings/judge";
 import { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
 import type { OffensiveSecurityAgentInput } from "./types";
 
@@ -15,12 +15,20 @@ const state: {
   model?: MockLanguageModelV3;
   judge?: () => Promise<FindingJudgeResult>;
 } = {};
-vi.mock("../findings/judge", async () => ({
-  ...(await vi.importActual<
-    typeof import("../findings/judge")
-  >("../findings/judge")),
-  judgeFinding: () => state.judge!(),
-}));
+vi.mock("./agentRunner", async () => {
+  const actual =
+    await vi.importActual<typeof import("./agentRunner")>("./agentRunner");
+  return {
+    ...actual,
+    createAgentFromConfig: (
+      config: { name: string },
+      ...args: [unknown, never]
+    ) =>
+      config.name === "finding-judge"
+        ? { drained: Promise.resolve(), consume: () => state.judge?.() }
+        : actual.createAgentFromConfig(config as never, ...args),
+  };
+});
 vi.mock("../ai/utils", async () => ({
   ...(await vi.importActual<typeof import("../ai/utils")>("../ai/utils")),
   getProviderModel: () => state.model,

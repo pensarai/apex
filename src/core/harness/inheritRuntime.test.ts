@@ -8,42 +8,31 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   childInputs: {} as Record<string, Record<string, unknown>>,
   workflowHooks: {} as Record<string, Record<string, unknown>>,
+  specTypeByAgent: {
+    "targeted-pentest-worker": "pentest",
+    "code-agent": "code",
+  } as Record<string, string>,
 }));
 
-function recordChild(type: string) {
-  return class {
-    drained = Promise.resolve();
-    constructor(input: Record<string, unknown>) {
-      mocks.childInputs[type] = input;
-    }
-    async consume() {
-      return {};
-    }
-  };
-}
-
-vi.mock("../agents/pentest/agent", () => ({
-  TargetedPentestAgent: recordChild("pentest"),
+vi.mock("./agentRunner", () => ({
+  createAgentFromConfig: (
+    config: { name: string },
+    _input: unknown,
+    options: Record<string, unknown>,
+  ) => {
+    mocks.childInputs[mocks.specTypeByAgent[config.name] ?? config.name] =
+      options;
+    return { drained: Promise.resolve(), consume: async () => ({}) };
+  },
 }));
-vi.mock("../agents/specialized/codeAgent/agent", () => ({
-  CodeAgent: recordChild("code"),
-}));
-vi.mock("../agents/specialized/reconWorker/agent", () => ({
-  ReconWorkerAgent: recordChild("recon-worker"),
-}));
-vi.mock("../agents/specialized/whiteboxAttackSurface", () => ({
-  WhiteboxAttackSurfaceAgent: recordChild("whitebox-attack-surface"),
-}));
-vi.mock("../agents/specialized/attackSurface/blackboxAgent", () => ({
-  BlackboxAttackSurfaceAgent: recordChild("blackbox-attack-surface"),
-}));
-vi.mock("../agents/specialized/authenticationAgent/agent", () => ({
+vi.mock("../api/authentication", () => ({
   runAuthenticationAgent: async (input: Record<string, unknown>) => {
     mocks.childInputs.authentication = input;
     return { success: false };
   },
 }));
-vi.mock("../findings/judge", () => ({
+vi.mock("../findings/judge", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../findings/judge")>()),
   judgeFinding: async (_input: unknown, ctx: Record<string, unknown>) => {
     mocks.childInputs["finding-judge"] = ctx;
     return {};
@@ -61,7 +50,6 @@ vi.mock("../workflows/pentest", () => ({
   },
 }));
 
-import { runAppEndpointDocumentation } from "../workflows/endpointDocumentation";
 import type { AIModel, UsageRecorder } from "../ai";
 import type { SessionInfo } from "../session";
 import { LocalBackends } from "../tools/backends/local";
@@ -77,6 +65,7 @@ import { spawnPentestSwarm } from "../tools/spawnPentestSwarm";
 import { spawnReconAgent } from "../tools/spawnReconAgent";
 import { generateThreatModelForEndpoint } from "../tools/threatModelGenerator";
 import type { ToolContext } from "../tools/types";
+import { runAppEndpointDocumentation } from "../workflows/endpointDocumentation";
 import {
   type InheritedRuntime,
   type InheritedRuntimeKey,

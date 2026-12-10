@@ -11,8 +11,14 @@ import { join } from "node:path";
 import type { StreamTextOnStepFinishCallback, ToolSet } from "ai";
 import pLimit from "p-limit";
 import { z } from "zod";
-import type { DocumentedEndpointRecord } from "../attack-surface/schemas";
-import { CodeAgent } from "../agents/specialized/codeAgent/agent";
+import {
+  type CodeAgentInput,
+  codeAgentConfig,
+} from "../agents/code-agent/config";
+import {
+  WHITEBOX_APPS_DISCOVERY_SYSTEM_PROMPT,
+  WHITEBOX_DISCOVERY_SYSTEM_PROMPT,
+} from "../agents/whitebox-attack-surface/prompts";
 import {
   type App,
   type AppInfo,
@@ -23,14 +29,8 @@ import {
   DiscoverySummarySchema,
   type Endpoint,
   EndpointSchema,
-  WHITEBOX_APPS_DISCOVERY_SYSTEM_PROMPT,
-  WHITEBOX_DISCOVERY_SYSTEM_PROMPT,
   type WhiteboxAttackSurfaceResult,
-} from "../agents/specialized/whiteboxAttackSurface";
-import {
-  type AgentConcurrencyLimiter,
-  runAppEndpointDocumentation,
-} from "./endpointDocumentation";
+} from "../agents/whitebox-attack-surface/types";
 import type {
   AIAuthConfig,
   AIModel,
@@ -39,8 +39,10 @@ import type {
   ReasoningSetting,
   ThinkingEffort,
 } from "../ai";
+import type { DocumentedEndpointRecord } from "../attack-surface/schemas";
 import type { AgentEventBus } from "../eventBus";
 import type { AgentHooks } from "../harness";
+import { createAgentFromConfig } from "../harness/agentRunner";
 import { inheritRuntime } from "../harness/inheritRuntime";
 import {
   inProcessSubagentSpawner,
@@ -56,11 +58,19 @@ import type { ToolBackends } from "../tools/backends/types";
 import { endpointAssetFileName } from "../tools/endpointAssetFileName";
 import { scopedLogger } from "../util/lazyLogger";
 import {
+  type AgentConcurrencyLimiter,
+  runAppEndpointDocumentation,
+} from "./endpointDocumentation";
+import {
   assertDepth,
   inProcessSeams,
   resolveItemHooks,
   type WorkflowSeams,
 } from "./seams";
+
+function codeAgent<TResult>(input: CodeAgentInput<TResult>) {
+  return createAgentFromConfig<TResult>(codeAgentConfig, input, input);
+}
 
 const log = scopedLogger(() => createLogger("whitebox-workflow"));
 
@@ -123,7 +133,7 @@ function toAppMetadata(
 }
 
 // System prompts and intermediate schemas live in
-// `src/core/agents/specialized/whiteboxAttackSurface/{prompts,types}.ts`.
+// `src/core/agents/whitebox-attack-surface/{prompts,types}.ts`.
 // This file is the orchestration layer that consumes them.
 
 // ---------------------------------------------------------------------------
@@ -293,16 +303,19 @@ export async function runWhiteboxAttackSurfaceApp(
 
     return {
       spec: {
-        type: "code",
-        codebasePath,
-        objective,
-        system: WHITEBOX_DISCOVERY_SYSTEM_PROMPT,
-        excludeTools: ["document_app"],
-        responseSchema: DiscoverySummarySchema,
-        projectThreatModel,
-        attackSurfaceRegistry,
+        type: "agent",
+        agent: "code-agent",
+        task: objective,
+        input: {
+          codebasePath,
+          system: WHITEBOX_DISCOVERY_SYSTEM_PROMPT,
+          excludeTools: ["document_app"],
+          responseSchema: DiscoverySummarySchema,
+        },
       },
       runtime: {
+        projectThreatModel,
+        attackSurfaceRegistry,
         findingPolicy: hooksForApp.findingPolicy,
         model,
         session,
@@ -514,7 +527,7 @@ export async function runWhiteboxAttackSurfaceWorkflow(
   if (input.incremental && !hooks?.backends)
     throw new Error("Incremental recon requires owned artifact backends");
 
-  const appsAgent = new CodeAgent<AppsDiscoveryResult>({
+  const appsAgent = codeAgent<AppsDiscoveryResult>({
     codebasePath,
     objective: input.incremental
       ? buildIncrementalObjective(
@@ -1431,7 +1444,7 @@ export async function runIncrementalWhiteboxAttackSurfaceWorkflow(
   );
 
   const incrementalSubagentId = seams.ids.newSessionId("incremental-recon", 0);
-  const agent = new CodeAgent<IncrementalResult>({
+  const agent = codeAgent<IncrementalResult>({
     codebasePath,
     objective,
     system: WHITEBOX_DISCOVERY_SYSTEM_PROMPT,

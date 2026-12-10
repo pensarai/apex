@@ -2,22 +2,20 @@ import { describe, expect, it, vi } from "vitest";
 
 const built: Array<{ agent: string; props: Record<string, unknown> }> = [];
 
-vi.mock("../agents/pentest/agent", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  TargetedPentestAgent: class {
-    drained = Promise.resolve();
-    constructor(props: Record<string, unknown>) {
-      built.push({ agent: "pentest", props });
-    }
-    async consume() {
-      return { findings: [], objectiveResults: [] };
-    }
+vi.mock("./agentRunner", () => ({
+  createAgentFromConfig: (
+    config: { name: string },
+    _input: unknown,
+    props: Record<string, unknown>,
+  ) => {
+    built.push({ agent: config.name, props });
+    return {
+      drained: Promise.resolve(),
+      consume: async () => ({ findings: [], objectiveResults: [] }),
+    };
   },
 }));
 
-// Loaded before the agents, whose pentest configs resolve the mocked module
-// first; the spawner's own import of it then sees the mock.
-import "./subagentSpawner";
 import { APEX_AGENTS } from "../agents";
 import type { ConnectorToolProvider } from "../connectors";
 import type { SessionInfo } from "../session";

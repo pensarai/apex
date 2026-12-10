@@ -1,12 +1,12 @@
 import { stepCountIs } from "ai";
 import pLimit from "p-limit";
 import { z } from "zod";
+import type { RiskScore } from "../agents/whitebox-attack-surface/types";
+import { getModelSettings } from "../ai";
 import type {
   EndpointTransport,
   GrpcEndpointMetadata,
 } from "../attack-surface/grpcSchema";
-import type { RiskScore } from "../agents/specialized/whiteboxAttackSurface";
-import { getModelSettings } from "../ai";
 import { inheritRuntime } from "../harness/inheritRuntime";
 import { createLogger } from "../logger/structured";
 import { scopedLogger } from "../util/lazyLogger";
@@ -365,13 +365,16 @@ export async function generateThreatModelForEndpoint(
       // and OOM the sandbox; drainGraceMs bounds the drain wait.
       const result = await spawner.spawn<ThreatModelResult>({
         spec: {
-          type: "code",
-          codebasePath: ctx.agentCwd,
-          objective: prompt,
-          system: THREAT_MODEL_SYSTEM_PROMPT,
-          responseSchema: ThreatModelResultSchema,
-          stopWhen: stepCountIs(THREAT_MODEL_MAX_STEPS),
-          excludeTools: ["document_endpoint", "document_app"],
+          type: "agent",
+          agent: "code-agent",
+          task: prompt,
+          input: {
+            codebasePath: ctx.agentCwd,
+            system: THREAT_MODEL_SYSTEM_PROMPT,
+            responseSchema: ThreatModelResultSchema,
+            stopWhen: stepCountIs(THREAT_MODEL_MAX_STEPS),
+            excludeTools: ["document_endpoint", "document_app"],
+          },
         },
         runtime: {
           findingPolicy: ctx.findingPolicy,

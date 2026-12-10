@@ -1,12 +1,18 @@
 import { join } from "node:path";
-import type { SpecializedAgentInput } from "../../../harness";
-import { AgentRuntime } from "../../../harness/agentRuntime";
-import { nativeClassDefinition } from "../../../harness/agentSpawn";
-import { describeDocumentedTopology } from "../../../tools/documentTopology";
-import type { TopologyChangeSet } from "../../../tools/topologyRecords";
-import { generalizedAttackSurfaceConfig } from "../../generalized-attack-surface/config";
-import { finishUpdate, type ReconUpdate, startUpdate } from "../../../attack-surface/reconUpdate";
-import type { AttackSurfaceAnalysisResults, PentestTarget } from "../../../attack-surface/types";
+import {
+  finishUpdate,
+  type ReconUpdate,
+  startUpdate,
+} from "../../attack-surface/reconUpdate";
+import type {
+  AttackSurfaceAnalysisResults,
+  PentestTarget,
+} from "../../attack-surface/types";
+import type { SpecializedAgentInput } from "../../harness";
+import { createAgentFromConfig } from "../../harness/agentRunner";
+import { describeDocumentedTopology } from "../../tools/documentTopology";
+import type { TopologyChangeSet } from "../../tools/topologyRecords";
+import { generalizedAttackSurfaceConfig } from "./config";
 
 /** A built client app the host placed in the session workspace before the run. */
 export interface ClientArtifact {
@@ -43,7 +49,7 @@ export interface GeneralizedAttackSurfaceAgentInput
   updateBrief?: string;
 }
 
-/** Typed result returned by {@link GeneralizedAttackSurfaceAgent.consume}. */
+/** Typed result returned by an agent's `consume()`. */
 export interface GeneralizedAttackSurfaceResult {
   results: AttackSurfaceAnalysisResults | null;
   targets: PentestTarget[];
@@ -56,14 +62,6 @@ export interface GeneralizedAttackSurfaceResult {
   skipped?: string;
 }
 
-/**
- * The generalized, origin-driven attack-surface agent. Given only an origin
- * (domain / IP / URL), it probes the origin, identifies the services it hosts,
- * maps each to a connected repository where applicable (cloning it to read
- * source), and produces an application-level threat model and pentest
- * objectives — no per-endpoint enumeration. It can fan out scoped recon
- * workers that share its toolset.
- */
 /** Passes allowed after the first when a pass stops before its report. */
 export const MAX_RECON_CONTINUATIONS = 3;
 
@@ -80,7 +78,12 @@ export async function runGeneralizedReconToReport(
   input: GeneralizedAttackSurfaceAgentInput,
   createAgent: (input: GeneralizedAttackSurfaceAgentInput) => {
     consume(): Promise<GeneralizedAttackSurfaceResult>;
-  } = (i) => new GeneralizedAttackSurfaceAgent(i),
+  } = (i) =>
+    createAgentFromConfig<GeneralizedAttackSurfaceResult>(
+      generalizedAttackSurfaceConfig,
+      i,
+      i,
+    ),
 ): Promise<GeneralizedAttackSurfaceResult> {
   const root = input.session.rootPath;
   let first = input;
@@ -119,14 +122,4 @@ export async function runGeneralizedReconToReport(
   return input.update
     ? { ...result, ...finishUpdate(input.update, root, input.session.id) }
     : result;
-}
-
-export class GeneralizedAttackSurfaceAgent extends AgentRuntime<
-  GeneralizedAttackSurfaceAgentInput,
-  GeneralizedAttackSurfaceResult,
-  unknown
-> {
-  constructor(opts: GeneralizedAttackSurfaceAgentInput) {
-    super(nativeClassDefinition(generalizedAttackSurfaceConfig, opts), opts);
-  }
 }
