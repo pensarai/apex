@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { nativeAgentDefinition } from "../../../harness/agentSpawn";
+import { siemTriageConfig } from "../../siem-triage/config";
 
 vi.mock("../../../harness/offensiveSecurityAgent", () => ({
   OffensiveSecurityAgent: class {},
@@ -7,7 +9,6 @@ vi.mock("../../../harness/offensiveSecurityAgent", () => ({
 import {
   buildAwsInvestigationTool,
   buildSearchSiemLogsTool,
-  buildSiemTriageActiveTools,
   buildSiemTriagePrompt,
   buildSiemTriageSystemPrompt,
   compactLogEvents,
@@ -15,8 +16,25 @@ import {
   type SiemLogSearch,
   SiemTriageResponseSchema,
   SiemTriageResultSchema,
-  siemTriageDefinition,
 } from "./agent";
+
+const SESSION = { targets: [] } as never;
+
+function builtAgent(host: Record<string, unknown> = {}) {
+  const input = {
+    alert: { provider: "datadog", title: "x" },
+    session: SESSION,
+    model: "test-model",
+    ...host,
+  };
+  const definition = nativeAgentDefinition(siemTriageConfig, input, "");
+  const state = definition.createState?.(input as never);
+  return {
+    activeTools: definition.activeTools(input as never, state as never),
+    extraTools: definition.extraTools?.(input as never, state as never),
+    validate: definition.validateResponse?.(input as never, state as never),
+  };
+}
 
 const validResult = {
   verdict: "true-positive",
@@ -68,10 +86,7 @@ describe("SiemTriageAgent contracts", () => {
     ).toBe(true);
   });
   it("returns missing-impact feedback to the investigating agent instead of schema repair", () => {
-    const validate = siemTriageDefinition.validateResponse?.(
-      {} as never,
-      undefined,
-    );
+    const { validate } = builtAgent();
     for (const whatBreaks of [undefined, "", "   "]) {
       const submitted = {
         ...validResult,
@@ -120,14 +135,18 @@ describe("SiemTriageAgent contracts", () => {
     ).toBe(false);
   });
   it("can investigate AWS independently of SIEM logs and cite the observation", async () => {
-    expect(buildSiemTriageActiveTools(false, true)).toEqual([
+    const awsHost = {
+      accounts: [{ accountId: "123456789012", regions: ["us-east-1"] }],
+      inspect: vi.fn(),
+    };
+    expect(builtAgent({ awsInvestigation: awsHost }).activeTools).toEqual([
       "web_search",
       "response",
       "inspect_incident_aws",
     ]);
-    expect(buildSiemTriageActiveTools(true)).not.toContain(
-      "inspect_incident_aws",
-    );
+    expect(
+      builtAgent({ logSearch: { dialect: "x", search: vi.fn() } }).activeTools,
+    ).not.toContain("inspect_incident_aws");
     const inspect = vi.fn().mockResolvedValue({ events: [] });
     const accountId = "123456789012";
     const tool = buildAwsInvestigationTool({
@@ -160,8 +179,8 @@ describe("SiemTriageAgent contracts", () => {
 
   it("never gives the triage agent shell, HTTP, browser, or write tools", () => {
     for (const tools of [
-      buildSiemTriageActiveTools(true),
-      buildSiemTriageActiveTools(false),
+      builtAgent({ logSearch: { dialect: "x", search: vi.fn() } }).activeTools,
+      builtAgent().activeTools,
     ]) {
       expect(tools).toContain("response");
       expect(tools).toContain("web_search");
@@ -180,19 +199,11 @@ describe("SiemTriageAgent contracts", () => {
   });
 
   it("only exposes log search when the host provides one", () => {
-    expect(buildSiemTriageActiveTools(true)).toContain(
-      SEARCH_SIEM_LOGS_TOOL_NAME,
-    );
-    expect(buildSiemTriageActiveTools(false)).not.toContain(
-      SEARCH_SIEM_LOGS_TOOL_NAME,
-    );
-    const session = { targets: [] } as never;
     expect(
-      siemTriageDefinition.extraTools?.(
-        { alert: { provider: "datadog", title: "x" }, session } as never,
-        undefined,
-      ),
-    ).toBeUndefined();
+      builtAgent({ logSearch: { dialect: "x", search: vi.fn() } }).activeTools,
+    ).toContain(SEARCH_SIEM_LOGS_TOOL_NAME);
+    expect(builtAgent().activeTools).not.toContain(SEARCH_SIEM_LOGS_TOOL_NAME);
+    expect(builtAgent().extraTools).toBeUndefined();
   });
 
   it("keeps alert content inside an untrusted block and context outside it", () => {

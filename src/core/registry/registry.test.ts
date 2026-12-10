@@ -9,7 +9,6 @@ import {
   apexRegistries,
   defineAgentConfig,
   extendRegistries,
-  isLegacyAgentConfig,
   type Names,
   type NativeAgentConfig,
 } from "./index";
@@ -68,7 +67,6 @@ describe("apexRegistries", () => {
     for (const name of APEX_AGENT_NAMES) {
       expect(APEX_AGENTS[name].name).toBe(name);
       expect(APEX_AGENTS[name].description.length).toBeGreaterThan(0);
-      expect(isLegacyAgentConfig(APEX_AGENTS[name])).toBe(true);
     }
   });
 

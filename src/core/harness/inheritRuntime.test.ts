@@ -22,7 +22,7 @@ function recordChild(type: string) {
   };
 }
 
-vi.mock("../agents/specialized/pentest/agent", () => ({
+vi.mock("../agents/pentest/agent", () => ({
   TargetedPentestAgent: recordChild("pentest"),
 }));
 vi.mock("../agents/specialized/codeAgent/agent", () => ({
@@ -43,7 +43,7 @@ vi.mock("../agents/specialized/authenticationAgent/agent", () => ({
     return { success: false };
   },
 }));
-vi.mock("../agents/specialized/findingJudge", () => ({
+vi.mock("../findings/judge", () => ({
   judgeFinding: async (_input: unknown, ctx: Record<string, unknown>) => {
     mocks.childInputs["finding-judge"] = ctx;
     return {};
@@ -61,7 +61,6 @@ vi.mock("../workflows/pentest", () => ({
   },
 }));
 
-import { runAppEndpointDocumentation } from "../agents/specialized/whiteboxAttackSurface/endpointDocumentationAgent";
 import type { AIModel, UsageRecorder } from "../ai";
 import type { SessionInfo } from "../session";
 import { LocalBackends } from "../tools/backends/local";
@@ -77,6 +76,7 @@ import { spawnPentestSwarm } from "../tools/spawnPentestSwarm";
 import { spawnReconAgent } from "../tools/spawnReconAgent";
 import { generateThreatModelForEndpoint } from "../tools/threatModelGenerator";
 import type { ToolContext } from "../tools/types";
+import { runAppEndpointDocumentation } from "../workflows/endpointDocumentation";
 import {
   type InheritedRuntime,
   type InheritedRuntimeKey,

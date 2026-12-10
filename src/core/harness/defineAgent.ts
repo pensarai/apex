@@ -5,7 +5,7 @@ import type {
   ToolSet,
 } from "ai";
 import type { z } from "zod";
-import type { GrpcPentestContext } from "../agents/specialized/attackSurface/grpcSchema";
+import type { GrpcPentestContext } from "../attack-surface/grpcSchema";
 import type { BrowserEngine } from "../tools/playwrightMcp";
 import type {
   AgentMode,
@@ -78,6 +78,9 @@ export interface AgentDefinition<
     streamResult: StreamTextResult<ToolSet, never>,
     validatedResponse?: unknown,
   ) => TResult | Promise<TResult>;
+
+  /** Releases what `createState` acquired, once `consume()` settles however the run ends. */
+  dispose?: (state: TState) => void;
 
   /** Target URL/host, when this definition derives one instead of taking it verbatim from `opts`. */
   target?: (opts: TOpts, state: TState) => string | undefined;

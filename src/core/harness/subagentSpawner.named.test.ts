@@ -2,20 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 const built: Array<{ agent: string; props: Record<string, unknown> }> = [];
 
-vi.mock("../agents/specialized/codeAgent/agent", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  CodeAgent: class {
-    drained = Promise.resolve();
-    constructor(props: Record<string, unknown>) {
-      built.push({ agent: "code", props });
-    }
-    async consume() {
-      return { text: "routes listed" };
-    }
-  },
-}));
-
-vi.mock("../agents/specialized/pentest/agent", async (importOriginal) => ({
+vi.mock("../agents/pentest/agent", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   TargetedPentestAgent: class {
     drained = Promise.resolve();
@@ -67,22 +54,6 @@ async function build(spec: SubagentSpec) {
 }
 
 describe("spawning a legacy agent by name", () => {
-  it("builds the same code agent as the typed spec", async () => {
-    const typed = await build({
-      type: "code",
-      codebasePath: "/repo",
-      objective: "List the HTTP routes.",
-    });
-    const named = await build({
-      type: "agent",
-      agent: "code-agent",
-      task: "List the HTTP routes.",
-      input: { codebasePath: "/repo" },
-    });
-    expect(named).toEqual(typed);
-    expect(named.props.connectorTools).toBeUndefined();
-  });
-
   it("builds the same pentest worker as the typed spec", async () => {
     const typed = await build({
       type: "pentest",
@@ -104,13 +75,13 @@ describe("spawning a legacy agent by name", () => {
     expect(named.props.connectorTools).toBe(connectors);
   });
 
-  it("refuses an agent that only runs as a root", async () => {
+  it("refuses a native agent spawned without the input it needs", async () => {
     await expect(
       inProcessSubagentSpawner.spawn({
         spec: { type: "agent", agent: "finding-judge", task: "Judge it." },
         runtime,
       }),
-    ).rejects.toThrow('Agent "finding-judge" runs only as a root agent');
+    ).rejects.toThrow('Invalid input for agent "finding-judge"');
   });
 
   it("declares the same connector default on each config as its spec type", () => {

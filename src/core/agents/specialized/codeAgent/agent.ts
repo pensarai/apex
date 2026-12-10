@@ -1,39 +1,8 @@
-import { stepCountIs } from "ai";
 import type { z } from "zod";
 import type { SpecializedAgentInput } from "../../../harness";
 import { AgentRuntime } from "../../../harness/agentRuntime";
-import {
-  type AgentDefinition,
-  defineAgent,
-} from "../../../harness/defineAgent";
-import {
-  CODE_AGENT_EXTERNAL_SYSTEM_PROMPT,
-  CODE_AGENT_SYSTEM_PROMPT,
-} from "./prompts";
-
-const CODE_AGENT_TOOLS: string[] = [
-  "read_file",
-  "list_files",
-  "grep",
-  "execute_command",
-  "profile_codebase",
-  "query_whitebox_catalog",
-  "run_code_query",
-  "run_whitebox_scan",
-  "create_whitebox_candidate",
-  "update_whitebox_candidate",
-  "list_whitebox_candidates",
-  "start_whitebox_job",
-  "poll_whitebox_job",
-  "stop_whitebox_job",
-  "read_whitebox_artifact",
-  "http_request",
-  "document_app",
-  "document_endpoint",
-  // Web search tools — research vulnerable library versions, look up API docs
-  "web_search",
-  "get_page",
-];
+import { nativeClassDefinition } from "../../../harness/agentSpawn";
+import { codeAgentConfig } from "../../code-agent/config";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -90,55 +59,12 @@ export interface CodeAgentInput<TResult = void> extends SpecializedAgentInput {
  * });
  * ```
  */
-export function codeAgentDefinition<TResult = void>(): AgentDefinition<
-  CodeAgentInput<TResult>,
-  TResult
-> {
-  return defineAgent<CodeAgentInput<TResult>, TResult>({
-    name: "code-agent",
-    role: "worker",
-    system: (opts) =>
-      opts.system ??
-      (opts.findingPolicy === "external"
-        ? CODE_AGENT_EXTERNAL_SYSTEM_PROMPT
-        : CODE_AGENT_SYSTEM_PROMPT),
-    activeTools: (opts) => {
-      let activeTools = [...CODE_AGENT_TOOLS];
-      if (opts.excludeTools?.length) {
-        const excluded = new Set(opts.excludeTools);
-        activeTools = activeTools.filter((t) => !excluded.has(t));
-      }
-      if (opts.responseSchema) {
-        activeTools.push("response");
-      }
-      return activeTools;
-    },
-    responseSchema: (opts) => opts.responseSchema,
-    stopWhen: (opts) => opts.stopWhen ?? stepCountIs(10000),
-    prompt: (opts) => buildPrompt(opts.codebasePath, opts.objective),
-  });
-}
-
 export class CodeAgent<TResult = void> extends AgentRuntime<
   CodeAgentInput<TResult>,
-  TResult
+  TResult,
+  unknown
 > {
   constructor(opts: CodeAgentInput<TResult>) {
-    super(codeAgentDefinition<TResult>(), opts);
+    super(nativeClassDefinition(codeAgentConfig, opts), opts);
   }
-}
-
-// ---------------------------------------------------------------------------
-// Prompt builder
-// ---------------------------------------------------------------------------
-
-function buildPrompt(codebasePath: string, objective: string): string {
-  return `# Objective
-
-${objective}
-
-## Codebase
-- **Path:** ${codebasePath}
-
-Begin now. Orient yourself in the codebase, then accomplish the objective.`;
 }

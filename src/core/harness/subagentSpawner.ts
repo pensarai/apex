@@ -5,14 +5,12 @@ import type {
   ToolSet,
 } from "ai";
 import type { z } from "zod";
-import type { GrpcPentestContext } from "../agents/specialized/attackSurface/grpcSchema";
-import type { AuthenticationAgentInput } from "../agents/specialized/authenticationAgent/agent";
-import type { FindingJudgeInput } from "../agents/specialized/findingJudge";
 // Type-only (erased) — the value is constructed inside runSpawnedPentestWorker.
 import type {
   PentestResult,
   TargetedPentestAgent,
-} from "../agents/specialized/pentest/agent";
+} from "../agents/pentest/agent";
+import type { AuthenticationAgentInput } from "../agents/specialized/authenticationAgent/agent";
 import type {
   AIAuthConfig,
   AIModel,
@@ -23,6 +21,7 @@ import type {
   UsageRecorder,
 } from "../ai";
 import { getModelSettings, runWithNativeRolloutSession } from "../ai";
+import type { GrpcPentestContext } from "../attack-surface/grpcSchema";
 import {
   type ConnectorToolProvider,
   type ConnectorToolSelection,
@@ -31,6 +30,7 @@ import {
 import type { CredentialManager } from "../credentials";
 import { AgentEventBus } from "../eventBus";
 import type { AttackSurfaceRegistry } from "../findings/attackSurfaceRegistry";
+import type { FindingJudgeInput } from "../findings/judge";
 import type { FindingsRegistry } from "../findings/registry";
 import { createLogger } from "../logger/structured";
 import type {
@@ -88,11 +88,18 @@ export {
   type ChildDeadlineResult,
   childDeadlineResult,
   isChildDeadlineResult,
+  type NativeDefinitionOptions,
+  nativeAgentDefinition,
   type ResolvedAgentSpawn,
   resolveAgentSpawn,
   resolveNamedAgent,
   WRAP_UP_INSTRUCTION,
 } from "./agentSpawn";
+export {
+  type DocumentedFindings,
+  documentedFindingId,
+  trackDocumentedFindings,
+} from "./findingAttribution";
 
 /**
  * A child spawned by name from an agent registry. The spawner validates
@@ -220,6 +227,12 @@ export interface SpawnRuntime {
   streamIdFactory?: StreamIdFactory;
   /** The parent's connector tools; each spawn narrows them with {@link SpawnOptions.connectorTools}. */
   connectorTools?: ConnectorToolProvider;
+  /** Passed to a child spawned by name; typed specs carry their own. */
+  findingsRegistry?: FindingsRegistry;
+  /** The parent's browser, shared with a child spawned by name; the child does not own it. */
+  browserSession?: PlaywrightMcpSession;
+  grpc?: GrpcPentestContext;
+  systemScope?: SystemPentestScope;
   /**
    * Step-usage + cache-metric callbacks forwarded to spawned workers. The inline
    * spawner path uses these for usage accounting; the durable runtime attributes
@@ -422,9 +435,7 @@ export async function runSpawnedPentestWorker(
   spec: SpawnedPentestWorkerSpec,
   input: SpawnedPentestWorkerInput,
 ): Promise<PentestResult> {
-  const { TargetedPentestAgent } = await import(
-    "../agents/specialized/pentest/agent"
-  );
+  const { TargetedPentestAgent } = await import("../agents/pentest/agent");
   const hooks = resolveItemHooks(input.hooks, input.seams, spec, 0);
 
   const agent = new TargetedPentestAgent({
@@ -655,7 +666,7 @@ const runAuthChild: SubagentRunner<"authentication"> = async (spec, ctx) => {
 };
 
 const runJudgeChild: SubagentRunner<"finding-judge"> = async (spec, ctx) => {
-  const { judgeFinding } = await import("../agents/specialized/findingJudge");
+  const { judgeFinding } = await import("../findings/judge");
   return {
     run: () =>
       judgeFinding(spec.judgeInput, {
@@ -712,6 +723,10 @@ async function runNativeChild(
       display: ctx.display,
       onStepFinish: ctx.onStepFinish,
       onCacheMetrics: ctx.onCacheMetrics,
+      findingsRegistry: ctx.findingsRegistry,
+      browserSession: ctx.browserSession,
+      grpc: ctx.grpc,
+      systemScope: ctx.systemScope,
       // The child's own spawns resolve in the registry its agent list came from.
       subagentSpawner: spawner,
       spawnableAgents: (config.agents ?? []).map((name) => agents.get(name)),

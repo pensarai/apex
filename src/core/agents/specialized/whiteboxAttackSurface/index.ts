@@ -1,9 +1,7 @@
-export type { WhiteboxAttackSurfaceAgentInput } from "./agent";
-export { WhiteboxAttackSurfaceAgent } from "./agent";
 export {
   WHITEBOX_APPS_DISCOVERY_SYSTEM_PROMPT,
   WHITEBOX_DISCOVERY_SYSTEM_PROMPT,
-} from "./prompts";
+} from "../../whitebox-attack-surface/prompts";
 export type {
   App,
   AppInfo,
@@ -13,7 +11,7 @@ export type {
   RiskScore,
   RiskScoreBreakdown,
   WhiteboxAttackSurfaceResult,
-} from "./types";
+} from "../../whitebox-attack-surface/types";
 export {
   AppInfoSchema,
   AppsDiscoveryResultSchema,
@@ -21,4 +19,6 @@ export {
   EndpointSchema,
   RiskScoreBreakdownSchema,
   RiskScoreSchema,
-} from "./types";
+} from "../../whitebox-attack-surface/types";
+export type { WhiteboxAttackSurfaceAgentInput } from "./agent";
+export { WhiteboxAttackSurfaceAgent } from "./agent";

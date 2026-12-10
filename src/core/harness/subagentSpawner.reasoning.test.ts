@@ -25,7 +25,7 @@ const mocks = vi.hoisted(() => {
     };
   return { received, agent };
 });
-vi.mock("../agents/specialized/pentest/agent", () => ({
+vi.mock("../agents/pentest/agent", () => ({
   TargetedPentestAgent: mocks.agent("pentest", { findings: [] }),
 }));
 vi.mock("../agents/specialized/codeAgent/agent", () => ({
@@ -59,7 +59,7 @@ vi.mock("../agents/specialized/authenticationAgent/agent", () => ({
     return { success: false, summary: "fixture" };
   },
 }));
-vi.mock("../agents/specialized/findingJudge", () => ({
+vi.mock("../findings/judge", () => ({
   judgeFinding: async (_: unknown, input: Record<string, unknown>) => {
     mocks.received.set("finding-judge", input);
     return { verdict: "confirmed" };

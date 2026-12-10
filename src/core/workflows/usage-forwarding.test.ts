@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   registryOptions: [] as Array<Record<string, unknown>>,
 }));
 
-vi.mock("../agents/specialized/pentest/agent", () => ({
+vi.mock("../agents/pentest/agent", () => ({
   buildPentestSystemPrompt: () => "test system prompt",
   TargetedPentestAgent: class {
     readonly userPrompt = "test user prompt";

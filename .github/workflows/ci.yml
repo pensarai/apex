@@ -98,7 +98,7 @@ jobs:
       - name: Exercise injected Windows background jobs
         run: bun run test src/core/tools/backends/whiteboxJobs.test.ts
       - name: Exercise sandbox finding collection
-        run: bun run test src/core/agents/specialized/pentest/results.test.ts
+        run: bun run test src/core/agents/pentest/results.test.ts
 
   # Fails a PR that introduces a critical, high or malware advisory in a gated
   # lockfile, or whose lockfile holds a package osv-scanner did not read.
