@@ -309,6 +309,11 @@
       "import": "./build/lib/core/api/index.js",
       "types": "./build/lib/core/api/index.d.ts"
     },
+    "./core/api/apiClient": {
+      "default": "./build/lib/core/api/apiClient.js",
+      "import": "./build/lib/core/api/apiClient.js",
+      "types": "./build/lib/core/api/apiClient.d.ts"
+    },
     "./core/config": {
       "default": "./build/lib/core/config/index.js",
       "import": "./build/lib/core/config/index.js",
@@ -389,10 +394,25 @@
       "import": "./build/lib/core/harness/agentRunner.js",
       "types": "./build/lib/core/harness/agentRunner.d.ts"
     },
+    "./harness/agentRuntime": {
+      "default": "./build/lib/core/harness/agentRuntime.js",
+      "import": "./build/lib/core/harness/agentRuntime.js",
+      "types": "./build/lib/core/harness/agentRuntime.d.ts"
+    },
+    "./harness/defineAgent": {
+      "default": "./build/lib/core/harness/defineAgent.js",
+      "import": "./build/lib/core/harness/defineAgent.js",
+      "types": "./build/lib/core/harness/defineAgent.d.ts"
+    },
     "./harness/subagentSpawner": {
       "default": "./build/lib/core/harness/subagentSpawner.js",
       "import": "./build/lib/core/harness/subagentSpawner.js",
       "types": "./build/lib/core/harness/subagentSpawner.d.ts"
+    },
+    "./harness/toolExecutionContext": {
+      "default": "./build/lib/core/harness/toolExecutionContext.js",
+      "import": "./build/lib/core/harness/toolExecutionContext.js",
+      "types": "./build/lib/core/harness/toolExecutionContext.d.ts"
     },
     "./harness/types": {
       "default": "./build/lib/core/harness/types.js",
@@ -414,6 +434,11 @@
       "default": "./build/lib/core/registry/index.js",
       "import": "./build/lib/core/registry/index.js",
       "types": "./build/lib/core/registry/index.d.ts"
+    },
+    "./skills": {
+      "default": "./build/lib/core/skills/index.js",
+      "import": "./build/lib/core/skills/index.js",
+      "types": "./build/lib/core/skills/index.d.ts"
     },
     "./src/*": "./src/*.ts",
     "./src/core/agents/offSecAgent": "./src/core/harness/index.ts",
