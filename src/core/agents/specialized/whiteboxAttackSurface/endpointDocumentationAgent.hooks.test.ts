@@ -130,7 +130,14 @@ describe("endpoint child tool execution context", () => {
     });
     await expect(documentEndpoint({ run }, read)).rejects.toThrow();
     expect(run).toHaveBeenCalledWith(
-      { toolCallId: "child-read", toolName: "read_file" },
+      {
+        toolCallId: "child-read",
+        toolName: "read_file",
+        input: {
+          path: "/repo/handler.ts",
+          toolCallDescription: "Read handler",
+        },
+      },
       expect.any(Function),
     );
     expect(read).not.toHaveBeenCalled();

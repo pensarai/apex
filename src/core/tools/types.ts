@@ -27,6 +27,7 @@ import type {
   SystemPentestScope,
 } from "../harness/types";
 import type { PromptInjectionLibrary } from "../prompt-injections";
+import type { AnyAgentConfig } from "../registry/agentConfig";
 import type { SessionInfo } from "../session";
 import type { SkillsRegistry } from "../skills/registry";
 import type { CallbackBackend, ToolBackends } from "./backends/types";
@@ -254,6 +255,9 @@ export type ToolContext = {
    * spawner constructs.
    */
   subagentSpawner: SubagentSpawner;
+
+  /** Agents `spawn_agent` may run, from the owning agent's config `agents` list. */
+  spawnableAgents?: readonly AnyAgentConfig[];
 
   /**
    * Callback listeners started by this agent's callback helper tools.
