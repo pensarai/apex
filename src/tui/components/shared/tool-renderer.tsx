@@ -76,8 +76,10 @@ export const ToolRenderer = memo(function ToolRenderer({
   const isCompleted = message.status === "completed";
   const isError = message.status === "error";
   const { toolName, result } = message;
-  const args = mask.args(toolName, message.args ?? {}, isStreaming);
-  const logs = mask.lines(toolName, message.logs, isStreaming);
+  // An interrupted call's arguments can stop partway through a value.
+  const unfinished = isStreaming || isError;
+  const args = mask.args(toolName, message.args ?? {}, unfinished);
+  const logs = mask.lines(toolName, message.logs, unfinished);
   const isCompacting = toolName === "summarize_conversation";
 
   const summary =

@@ -66,7 +66,7 @@ function getLastActivity(
         mask.args(
           m.toolName,
           (m.args as Record<string, unknown>) ?? {},
-          m.status === "streaming",
+          m.status === "streaming" || m.status === "error",
         ),
       );
       const line = `${icon} ${label}`;

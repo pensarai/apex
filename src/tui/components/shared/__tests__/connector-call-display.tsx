@@ -44,6 +44,8 @@ const servers = createSessionMcpServers(
 interface Call {
   streaming: Record<string, unknown>;
   streamingLogs: string[];
+  interrupted: Record<string, unknown>;
+  interruptedLogs: string[];
   pending: Record<string, unknown>;
   completed: Record<string, unknown>;
   approval: Record<string, unknown>;
@@ -53,6 +55,9 @@ interface Call {
 const sent: Call = {
   streaming: { project: "SEC", content: "intro\nfirst-part\nsec" },
   streamingLogs: ["intro", "first-part", "sec"],
+  // Stopped one character short of a configured value.
+  interrupted: { title: "Rotate tenant-configured-valu" },
+  interruptedLogs: ["Rotate tenant-configured-valu"],
   pending: { title: "Rotate tenant-configured-value", project: "OPS" },
   completed: { title: "Mail alice@acme-corp.com", project: "OPS" },
   approval: {
@@ -62,10 +67,13 @@ const sent: Call = {
   },
 };
 // The same calls with the configured values masked by hand. The multiline
-// value's first line is held back while it streams.
+// value's first line is held back while it streams, and an interrupted call's
+// unfinished value stays held back.
 const masked: Call = {
   streaming: { project: "SEC", content: "intro\n" },
   streamingLogs: ["intro", ""],
+  interrupted: { title: "Rotate " },
+  interruptedLogs: ["Rotate "],
   pending: { title: "Rotate ****alue", project: "OPS" },
   completed: sent.completed,
   approval: { ...sent.approval, destination: "board ****alue" },
@@ -105,6 +113,14 @@ const view = (call: Call) => (
         "streaming",
         call.streaming,
         call.streamingLogs,
+      )}
+    />
+    <ToolRenderer
+      message={row(
+        "call-interrupted",
+        "error",
+        call.interrupted,
+        call.interruptedLogs,
       )}
     />
     <ToolRenderer message={row("call-pending", "pending", call.pending)} />
@@ -149,7 +165,7 @@ assert.ok(
 // Obfuscation applies to connector calls as to any tool.
 assert.ok(connectorFrame.includes("Mail [EMAIL_1]"), connectorFrame);
 assert.ok(connectorFrame.includes('notify="[EMAIL_1]"'), connectorFrame);
-for (const raw of ["tenant-configured-value", "first-part", "alice@"]) {
+for (const raw of ["tenant-configured-valu", "first-part", "alice@"]) {
   assert.ok(!connectorFrame.includes(raw), connectorFrame);
 }
 
@@ -187,6 +203,14 @@ const hubFrame = await render(
               }),
             ],
           },
+          {
+            id: "stopped",
+            name: "stopped",
+            status: "completed",
+            spawnedAt: new Date(0),
+            input: null,
+            messages: [row("call-stopped", "error", sent.interrupted)],
+          },
         ]}
         onSelect={() => {}}
       />
@@ -197,6 +221,6 @@ assert.ok(
   hubFrame.includes(`${toolName} Mail [EMAIL_1] about ****alue`),
   hubFrame,
 );
-for (const raw of ["tenant-configured-value", "alice@"]) {
+for (const raw of ["tenant-configured-valu", "alice@"]) {
   assert.ok(!hubFrame.includes(raw), hubFrame);
 }
