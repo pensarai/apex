@@ -73,22 +73,24 @@ tools. With approvals on, each call waits for you to approve it; switching to
 auto-approve covers them too. Plan mode gets only read-only tools. In the TUI,
 server warnings go to `~/.pensar/error.log`.
 
-The TUI shows a connector call the same way in its tool row, status line,
-streaming preview, subagent list and approval prompt. When the call is made,
-the TUI records what it may show of it, and every one of those places shows
-only that record. The record is saved with the session, so a resumed session
-shows the call as it was shown then, whatever the config is now; a session
-saved before there were records shows only the tool's name.
+The TUI shows a connector call like any other tool call: the same tool row,
+status line, streaming preview, subagent list, approval prompt and history,
+and `--obfuscate` applies to all of them. The approval prompt also lists every
+argument in full, so two calls that differ only in a later argument, such as a
+destination, never look the same.
 
-An argument whose name looks like a credential (it contains token, secret,
-password, auth, cookie or session, or spells API key) shows as `[redacted]`, as
-does the value of a pair such as `{"name": "Authorization", "value": "…"}`.
-These values are also hidden wherever else the call repeats them, such as in
-its description. A configured header or env value shows as `[redacted:NAME]`,
-with the name it is configured under; a header's value after its scheme
-(`Bearer …`) shows as `[redacted:NAME after scheme]`. A long value is
-obfuscated first when `--obfuscate` is on, then shows its start and end, its
-length and a short hash, so two different values never look the same.
+One rule is added for connector calls: a header or env value that the config
+gives any server is masked wherever it appears in the call, the way
+`/headers` shows a secret: `****` and its last 4 characters, or `****` alone
+for a value of 4 characters or fewer. This covers the value as sent (trimmed),
+a header's value after its scheme (`Bearer …`), a value inside a JSON document
+sent as a string, a multiline value and a value sent as a number. Values
+shorter than 4 characters aren't masked. While a call streams, text that could
+be the start of a configured value is held back until the rest arrives.
+Masking uses the config Apex loaded at startup, so a session resumed with
+`--no-mcp`, or after a value changed, shows its earlier calls with the values
+they sent. Nothing else in a call is hidden; turn on `--obfuscate` to hide targets and
+other identifying text.
 
 Each TUI session opens its own connections to the servers, so one session never
 sees another's server state.
