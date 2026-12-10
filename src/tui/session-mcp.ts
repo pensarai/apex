@@ -1,5 +1,4 @@
 import {
-  readOnlyMcpConfig,
   restoredSessionMcpAccess,
   type SessionMcp,
   sessionMcpRecord,
@@ -48,8 +47,12 @@ export function createSessionMcpServers(
 ): SessionMcpServers {
   const open = new Set<LocalMcpProvider>();
   let newRecord: { value: SessionMcp | undefined } | undefined;
-  const openProvider = (forSession: McpConfig): LocalMcpProvider => {
-    const provider = createLocalMcpProvider(forSession);
+  const openProvider = (
+    forSession: McpConfig,
+    readOnlyOnly = false,
+  ): LocalMcpProvider => {
+    // Always the whole config, so every server's values are redacted.
+    const provider = createLocalMcpProvider(forSession, { readOnlyOnly });
     open.add(provider);
     return {
       ...provider,
@@ -69,9 +72,7 @@ export function createSessionMcpServers(
         return "notice" in access ? { notice: access.notice } : {};
       }
       return {
-        provider: openProvider(
-          access.tools === "readOnly" ? readOnlyMcpConfig(config) : config,
-        ),
+        provider: openProvider(config, access.tools === "readOnly"),
       };
     },
     closeAll: async () => {

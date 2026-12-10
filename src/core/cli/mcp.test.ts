@@ -16,7 +16,6 @@ import {
   loadCliMcpConfig,
   mcpSessionKeyPath,
   openCliMcpConnectors,
-  readOnlyMcpConfig,
   restoredSessionMcpAccess,
   sessionMcpRecord,
 } from "./mcp";
@@ -175,10 +174,6 @@ describe("restoring a session with MCP", () => {
     expect(await restore(["--resume", "ses_1"], record)).toEqual({
       tools: "readOnly",
     });
-    const loaded = await loadCliMcpConfig({ disabled: false });
-    expect(
-      readOnlyMcpConfig(loaded!).servers.map((server) => server.tools),
-    ).toEqual([{ search: { readOnly: true } }]);
   });
 
   it("keeps a -p --no-mcp session without MCP", async () => {

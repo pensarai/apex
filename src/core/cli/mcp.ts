@@ -200,14 +200,3 @@ export function restoredSessionMcpAccess(
   }
   return { tools: record.readOnlyOnly ? "readOnly" : "all" };
 }
-
-/** `config` with only the tools marked read-only, and only the servers that keep one. */
-export function readOnlyMcpConfig(config: McpConfig): McpConfig {
-  const servers = config.servers.flatMap((server) => {
-    const tools = Object.fromEntries(
-      Object.entries(server.tools).filter(([, policy]) => policy.readOnly),
-    );
-    return Object.keys(tools).length > 0 ? [{ ...server, tools }] : [];
-  });
-  return { ...config, servers };
-}

@@ -45,6 +45,11 @@ export interface LocalMcpProviderOptions {
   closeTimeoutMs?: number;
   /** Closes the provider when aborted. */
   abortSignal?: AbortSignal;
+  /**
+   * Loads only the tools marked read-only, from the servers that keep one.
+   * Every configured server's values are still redacted.
+   */
+  readOnlyOnly?: boolean;
 }
 
 export interface LocalMcpProvider extends ConnectorToolProvider {
@@ -142,9 +147,12 @@ export function createLocalMcpProvider(
 
   const list = () => {
     if (closed) return Promise.resolve([]);
-    specs ??= Promise.all(config.servers.map(loadServer)).then((all) =>
-      all.flat(),
-    );
+    specs ??= Promise.all(
+      (options.readOnlyOnly
+        ? readOnlyServers(config.servers)
+        : config.servers
+      ).map(loadServer),
+    ).then((all) => all.flat());
     return specs;
   };
 
@@ -254,6 +262,18 @@ export function createLocalMcpProvider(
   else options.abortSignal?.addEventListener("abort", onAbort, { once: true });
 
   return { list, invoke, close, secretValues };
+}
+
+/** `servers` with only their read-only tools, and only those that keep one. */
+function readOnlyServers(
+  servers: readonly McpServerConfig[],
+): McpServerConfig[] {
+  return servers.flatMap((server) => {
+    const tools = Object.fromEntries(
+      Object.entries(server.tools).filter(([, policy]) => policy.readOnly),
+    );
+    return Object.keys(tools).length > 0 ? [{ ...server, tools }] : [];
+  });
 }
 
 function openConnection(

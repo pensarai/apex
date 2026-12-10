@@ -87,6 +87,49 @@ describe("createSessionMcpServers", () => {
     ).rejects.toThrow(/not available/);
   });
 
+  it("redacts a write-only server's values from a session restored from a headless start", async () => {
+    const servers = createSessionMcpServers(
+      parseMcpConfig(
+        {
+          mcpServers: {
+            docs: {
+              command: process.execPath,
+              args: [FAKE_SERVER, "ok"],
+              tools: { echo: { readOnly: true } },
+            },
+            notes: {
+              command: process.execPath,
+              args: [FAKE_SERVER, "ok"],
+              env: { NOTES_TOKEN: "nt-secret-1234" },
+              tools: { write_note: { readOnly: false } },
+            },
+          },
+        },
+        CONFIG_PATH,
+      ),
+      { disabled: false },
+    );
+    try {
+      const { provider } = servers.openForRestoredSession({
+        configPath: CONFIG_PATH,
+        fingerprint: fingerprintOf(servers.newSessionRecord()),
+        readOnlyOnly: true,
+      });
+      expect((await provider!.list()).map((spec) => spec.name)).toEqual([
+        "echo",
+      ]);
+      const result = await provider!.invoke({
+        connectionId: "docs",
+        tool: "echo",
+        input: { text: "token nt-secret-1234" },
+        toolCallId: "c1",
+      });
+      expect(result.output).toBe("token [redacted]");
+    } finally {
+      await servers.closeAll();
+    }
+  });
+
   it("records the MCP choice on new sessions only when MCP is in use", () => {
     expect(servers.newSessionRecord()).toEqual({
       configPath: CONFIG_PATH,
