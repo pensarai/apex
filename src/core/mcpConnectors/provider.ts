@@ -274,7 +274,8 @@ function openConnection(
  * `text` with every value the config gives `servers` replaced: env vars and
  * headers hold their credentials. Values are matched as sent, trimmed the way
  * fetch trims a header, and a header's credential also without its scheme
- * ("Bearer …"). Very short values are left.
+ * ("Bearer …"); each also as `matchedForms` spells it. Very short values are
+ * left.
  */
 function redactSecrets(
   text: string,
@@ -293,12 +294,24 @@ function redactSecrets(
   let at = 0;
   for (const [start, stop] of mergedMatches(
     text,
-    values.filter((value) => value.length >= 4),
+    matchedForms(values.filter((value) => value.length >= 4)),
   )) {
     out += `${text.slice(at, start)}[redacted]`;
     at = stop;
   }
   return out + text.slice(at);
+}
+
+/**
+ * `values` as written, and as each appears inside a JSON string: a value with
+ * a quotation mark, backslash or control character is escaped there.
+ */
+function matchedForms(values: readonly string[]): string[] {
+  return [
+    ...new Set(
+      values.flatMap((value) => [value, JSON.stringify(value).slice(1, -1)]),
+    ),
+  ];
 }
 
 /**
