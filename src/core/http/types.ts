@@ -32,11 +32,6 @@ export function renderHeaderValue(
   if (showSecrets || !isSensitiveHeaderName(name)) {
     return value;
   }
-  return maskSecret(value);
-}
-
-/** `****<last4>`, or `****` for 4 characters or fewer. */
-export function maskSecret(value: string): string {
   if (value.length <= 4) {
     return "****";
   }

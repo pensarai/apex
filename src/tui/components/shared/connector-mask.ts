@@ -1,10 +1,9 @@
 import { isConnectorToolName } from "../../../core/connectors";
-import { maskSecret } from "../../../core/http/types";
 
 /**
  * Masks the header and env values mcp.json configures wherever they appear in
- * a connector call's display, the way /headers shows a secret. Other tools'
- * calls pass through unchanged.
+ * a connector call's display, as `****`. Other tools' calls pass through
+ * unchanged.
  */
 export interface ConnectorMask {
   /**
@@ -114,7 +113,8 @@ function maskText(
   let at = 0;
   for (const [start, stop] of ranges) {
     if (start >= end) break;
-    out += text.slice(at, start) + maskSecret(text.slice(start, stop));
+    // No last-4 suffix: a merged stretch's end can be a whole short value.
+    out += `${text.slice(at, start)}****`;
     at = stop;
   }
   return out + text.slice(at, end);

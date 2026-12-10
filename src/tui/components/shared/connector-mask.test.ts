@@ -5,11 +5,11 @@ import { createConnectorMask, noConnectorMask } from "./connector-mask";
 const toolName = connectorToolName("mcp:tickets", "create_ticket") ?? "";
 
 describe("createConnectorMask", () => {
-  it("masks a configured value as /headers does, keeping its last 4 characters", () => {
+  it("masks a configured value as ****", () => {
     const mask = createConnectorMask(["sk-live-secret", "abcd"]);
     expect(
       mask.args(toolName, { token: "sk-live-secret", note: "abcd here" }),
-    ).toEqual({ token: "****cret", note: "**** here" });
+    ).toEqual({ token: "****", note: "**** here" });
   });
 
   it("leaves other tools, and every tool without a config, as they are", () => {
@@ -30,8 +30,8 @@ describe("createConnectorMask", () => {
         nested: { "pin-482913": { list: ["x482913y"] } },
       }),
     ).toEqual({
-      headers: [["Authorization", "****2913"]],
-      nested: { "pin-****2913": { list: ["x****2913y"] } },
+      headers: [["Authorization", "****"]],
+      nested: { "pin-****": { list: ["x****y"] } },
     });
   });
 
@@ -39,27 +39,35 @@ describe("createConnectorMask", () => {
     const mask = createConnectorMask(["first-line\nsecond-line"]);
     expect(
       mask.args(toolName, { content: "a\nfirst-line\nsecond-line\nb" }),
-    ).toEqual({ content: "a\n****line\nb" });
+    ).toEqual({ content: "a\n****\nb" });
     expect(
       mask.lines(toolName, ["a", "first-line", "second-line", "b"]),
-    ).toEqual(["a", "****line", "b"]);
+    ).toEqual(["a", "****", "b"]);
   });
 
   it("masks a value inside a JSON document sent as a string", () => {
     const mask = createConnectorMask(['pa"ss\\word']);
     const body = JSON.stringify({ password: 'pa"ss\\word' });
     expect(mask.args(toolName, { body })).toEqual({
-      body: '{"password":"****word"}',
+      body: '{"password":"****"}',
     });
     expect(mask.args(toolName, { [`key ${body}`]: 1 })).toEqual({
-      'key {"password":"****word"}': 1,
+      'key {"password":"****"}': 1,
     });
+  });
+
+  it("shows a short bearer token's header no more than the bare token", () => {
+    // configuredValues gives both forms of `Authorization: Bearer 1234`.
+    const mask = createConnectorMask(["Bearer 1234", "1234"]);
+    expect(
+      mask.args(toolName, { header: "Bearer 1234", token: "1234" }),
+    ).toEqual({ header: "****", token: "****" });
   });
 
   it("masks overlapping values as one stretch, leaving neither partly shown", () => {
     const mask = createConnectorMask(["AAAABBBB", "BBBBCCCC"]);
     expect(mask.args(toolName, { value: "x AAAABBBBCCCC y" })).toEqual({
-      value: "x ****CCCC y",
+      value: "x **** y",
     });
   });
 
@@ -69,8 +77,8 @@ describe("createConnectorMask", () => {
       mask.args(toolName, { nested: { "sk-one-1234": 1, "sk-two-1234": 2 } }),
     ).toEqual({
       nested: [
-        ["****1234", 1],
-        ["****1234", 2],
+        ["****", 1],
+        ["****", 2],
       ],
     });
   });
@@ -79,7 +87,7 @@ describe("createConnectorMask", () => {
     const mask = createConnectorMask(["alpha-ops", "bravo-ops"]);
     expect(
       mask.args(toolName, { "alpha-ops": "pause", "bravo-ops": "resume" }),
-    ).toEqual({ "****-ops": "pause", "****-ops (2)": "resume" });
+    ).toEqual({ "****": "pause", "**** (2)": "resume" });
   });
 
   it("keeps a __proto__ argument as an argument", () => {
@@ -90,7 +98,7 @@ describe("createConnectorMask", () => {
     );
     expect(Object.entries(shown)).toEqual([
       ["title", "Report"],
-      ["__proto__", "legacy ****cret"],
+      ["__proto__", "legacy ****"],
     ]);
   });
 
@@ -103,7 +111,7 @@ describe("createConnectorMask", () => {
       });
       expect(
         mask.args(toolName, { note: "send sk-live-secret" }, true),
-      ).toEqual({ note: "send ****cret" });
+      ).toEqual({ note: "send ****" });
       expect(mask.args(toolName, { note: "send sk-li" })).toEqual({
         note: "send sk-li",
       });
@@ -116,7 +124,7 @@ describe("createConnectorMask", () => {
       ]);
       expect(mask.lines(toolName, ["intro", "first", "second"], true)).toEqual([
         "intro",
-        "****cond",
+        "****",
       ]);
     });
 

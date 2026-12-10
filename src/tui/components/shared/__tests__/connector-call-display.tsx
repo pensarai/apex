@@ -74,9 +74,9 @@ const masked: Call = {
   streamingLogs: ["intro", ""],
   interrupted: { title: "Rotate " },
   interruptedLogs: ["Rotate "],
-  pending: { title: "Rotate ****alue", project: "OPS" },
+  pending: { title: "Rotate ****", project: "OPS" },
   completed: sent.completed,
-  approval: { ...sent.approval, destination: "board ****alue" },
+  approval: { ...sent.approval, destination: "board ****" },
 };
 
 const row = (
@@ -154,14 +154,8 @@ const plainFrame = await render(view(masked));
 
 assert.equal(connectorFrame, plainFrame);
 assert.ok(connectorFrame.includes("approve all"), connectorFrame);
-assert.ok(
-  connectorFrame.includes(`${toolName} Rotate ****alue`),
-  connectorFrame,
-);
-assert.ok(
-  connectorFrame.includes('destination="board ****alue"'),
-  connectorFrame,
-);
+assert.ok(connectorFrame.includes(`${toolName} Rotate ****`), connectorFrame);
+assert.ok(connectorFrame.includes('destination="board ****"'), connectorFrame);
 // Obfuscation applies to connector calls as to any tool.
 assert.ok(connectorFrame.includes("Mail [EMAIL_1]"), connectorFrame);
 assert.ok(connectorFrame.includes('notify="[EMAIL_1]"'), connectorFrame);
@@ -179,7 +173,7 @@ const listFrame = await render(
   </SessionMcpServersProvider>,
 );
 assert.equal(
-  listFrame.split(`${toolName} Rotate ****alue`).length - 1,
+  listFrame.split(`${toolName} Rotate ****`).length - 1,
   2,
   listFrame,
 );
@@ -217,10 +211,7 @@ const hubFrame = await render(
     </SessionMcpServersProvider>
   </TerminalDimensionsProvider>,
 );
-assert.ok(
-  hubFrame.includes(`${toolName} Mail [EMAIL_1] about ****alue`),
-  hubFrame,
-);
+assert.ok(hubFrame.includes(`${toolName} Mail [EMAIL_1] about ****`), hubFrame);
 for (const raw of ["tenant-configured-valu", "alice@"]) {
   assert.ok(!hubFrame.includes(raw), hubFrame);
 }

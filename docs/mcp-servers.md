@@ -80,9 +80,9 @@ argument in full, so two calls that differ only in a later argument, such as a
 destination, never look the same.
 
 One rule is added for connector calls: a header or env value that the config
-gives any server is masked wherever it appears in the call, the way
-`/headers` shows a secret: `****` and its last 4 characters, or `****` alone
-for a value of 4 characters or fewer. This covers the value as sent (trimmed),
+gives any server is masked as `****` wherever it appears in the call, with
+none of its characters shown (`/headers` still shows a secret's last 4
+characters). This covers the value as sent (trimmed),
 a header's value after its scheme (`Bearer …`), a value inside a JSON document
 sent as a string, a multiline value and a value sent as a number. Values
 shorter than 4 characters aren't masked. While a call streams, text that could

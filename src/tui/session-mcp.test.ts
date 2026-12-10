@@ -143,7 +143,7 @@ describe("createSessionMcpServers", () => {
       servers.mask.args(toolName, {
         query: "to Bearer  sk-header-secret and sk-env-secret",
       }),
-    ).toEqual({ query: "to ****cret and ****cret" });
+    ).toEqual({ query: "to **** and ****" });
     const args = { query: "sk-env-secret" };
     expect(servers.mask.args("execute_command", args)).toBe(args);
     expect(
