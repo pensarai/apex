@@ -76,7 +76,9 @@ Configured header and `env` values are replaced with `[redacted]` in tool
 descriptions, input schema descriptions and titles, tool results and errors
 (numbers included), and in logs. A tool whose input schema uses a configured
 value anywhere else (as a property name, or in literal data such as an `enum`,
-`const`, `default` or example, at any depth) is left out, with a warning.
+`const`, `default` or example, at any depth) is left out, with a warning. Every
+server's configured values are redacted from every server's text, so a server
+that echoes another server's credential doesn't reveal it.
 
 Tool results are framed as untrusted data from an external system. A server you
 connect can still return content written to mislead the agent, so connect only

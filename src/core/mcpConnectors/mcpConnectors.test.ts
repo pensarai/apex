@@ -398,6 +398,27 @@ describe("createLocalMcpProvider over stdio", () => {
     ]);
   });
 
+  it("redacts a value configured on another server from a result", async () => {
+    const p = provider(
+      config({
+        vault: stdioServer(
+          "ok",
+          { echo: READ_ONLY },
+          { VAULT_KEY: "vk-1234567" },
+        ),
+        docs: stdioServer("ok", { echo: READ_ONLY }),
+      }),
+    );
+    await p.list();
+    const result = await p.invoke({
+      connectionId: "docs",
+      tool: "echo",
+      input: { text: "key vk-1234567" },
+      toolCallId: "c1",
+    });
+    expect(result).toEqual({ output: "key [redacted]" });
+  });
+
   it("refuses a tool outside the allowlist", async () => {
     const p = provider(
       config({ docs: stdioServer("ok", { echo: READ_ONLY }) }),

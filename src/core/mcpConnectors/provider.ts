@@ -48,6 +48,8 @@ export interface LocalMcpProvider extends ConnectorToolProvider {
 
 interface Connection {
   server: McpServerConfig;
+  /** Every configured server: all their values are redacted from this one's text. */
+  servers: readonly McpServerConfig[];
   client: Client;
   transport: Transport;
   child?: ChildProcess;
@@ -90,7 +92,7 @@ export function createLocalMcpProvider(
   ): Promise<ConnectorToolSpec[]> => {
     let conn: Connection | undefined;
     try {
-      conn = openConnection(server);
+      conn = openConnection(server, config.servers);
       opened.add(conn);
       await withTimeout(
         conn.client.connect(conn.transport),
@@ -107,7 +109,7 @@ export function createLocalMcpProvider(
         return [];
       }
       connections.set(server.name, conn);
-      return allowlistedSpecs(server, offered);
+      return allowlistedSpecs(server, offered, config.servers);
     } catch (error) {
       if (conn) await release(conn);
       if (closed) return [];
@@ -116,7 +118,7 @@ export function createLocalMcpProvider(
         server: server.name,
         error: redactSecrets(
           error instanceof Error ? error.message : String(error),
-          server,
+          config.servers,
         ),
         ...(tail ? { stderr: tail } : {}),
       });
@@ -158,7 +160,7 @@ export function createLocalMcpProvider(
       return {
         output: redactSecrets(
           error instanceof Error ? error.message : String(error),
-          conn.server,
+          config.servers,
         ),
         isError: true,
       };
@@ -166,7 +168,7 @@ export function createLocalMcpProvider(
     const converted = toConnectorResult(result);
     return {
       ...converted,
-      output: redactOutput(converted.output, conn.server),
+      output: redactOutput(converted.output, config.servers),
     };
   };
 
@@ -200,7 +202,10 @@ export function createLocalMcpProvider(
   return { list, invoke, close };
 }
 
-function openConnection(server: McpServerConfig): Connection {
+function openConnection(
+  server: McpServerConfig,
+  servers: readonly McpServerConfig[],
+): Connection {
   const client = new Client({
     name: "pensar-apex",
     version: getCurrentVersion(),
@@ -211,6 +216,7 @@ function openConnection(server: McpServerConfig): Connection {
     });
     const conn: Connection = {
       server,
+      servers,
       client,
       transport,
       stderrTail: () => "",
@@ -237,15 +243,16 @@ function openConnection(server: McpServerConfig): Connection {
     recent += chunk.toString("utf8");
     if (recent.length > STDERR_READ_BYTES) {
       // Redacted before the cut, so the cut can't split a value out of redaction.
-      recent = redactSecrets(recent, server).slice(-STDERR_READ_BYTES);
+      recent = redactSecrets(recent, servers).slice(-STDERR_READ_BYTES);
     }
   });
   const conn: Connection = {
     server,
+    servers,
     client,
     transport,
     stderrTail: () =>
-      redactSecrets(recent, server).slice(-STDERR_TAIL_BYTES).trim(),
+      redactSecrets(recent, servers).slice(-STDERR_TAIL_BYTES).trim(),
     alive: true,
   };
   const start = transport.start.bind(transport);
@@ -260,20 +267,24 @@ function openConnection(server: McpServerConfig): Connection {
 }
 
 /**
- * `text` with every value the config gives the server replaced: env vars and
- * headers hold its credentials. Values are matched as sent, trimmed the way
+ * `text` with every value the config gives `servers` replaced: env vars and
+ * headers hold their credentials. Values are matched as sent, trimmed the way
  * fetch trims a header, and a header's credential also without its scheme
  * ("Bearer …"). Very short values are left.
  */
-function redactSecrets(text: string, server: McpServerConfig): string {
-  const values =
+function redactSecrets(
+  text: string,
+  servers: readonly McpServerConfig[],
+): string {
+  const values = servers.flatMap((server) =>
     server.transport === "http"
       ? Object.values(server.headers).flatMap((value) => {
           const sent = value.trim();
           const scheme = sent.search(/\s/);
           return scheme === -1 ? [sent] : [sent, sent.slice(scheme).trim()];
         })
-      : Object.values(server.env).map((value) => value.trim());
+      : Object.values(server.env).map((value) => value.trim()),
+  );
   return values
     .filter((value) => value.length >= 4)
     .sort((a, b) => b.length - a.length)
@@ -285,18 +296,21 @@ function redactSecrets(text: string, server: McpServerConfig): string {
  * included. An object whose keys redact alike becomes a list of `[key, value]`
  * pairs.
  */
-function redactOutput(value: unknown, server: McpServerConfig): unknown {
-  if (typeof value === "string") return redactSecrets(value, server);
+function redactOutput(
+  value: unknown,
+  servers: readonly McpServerConfig[],
+): unknown {
+  if (typeof value === "string") return redactSecrets(value, servers);
   if (typeof value === "number") {
     const text = String(value);
-    const redacted = redactSecrets(text, server);
+    const redacted = redactSecrets(text, servers);
     return redacted === text ? value : redacted;
   }
-  if (Array.isArray(value)) return value.map((v) => redactOutput(v, server));
+  if (Array.isArray(value)) return value.map((v) => redactOutput(v, servers));
   if (value && typeof value === "object") {
     const entries = Object.entries(value).map(
       ([key, v]) =>
-        [redactSecrets(key, server), redactOutput(v, server)] as const,
+        [redactSecrets(key, servers), redactOutput(v, servers)] as const,
     );
     // Two keys can redact to one name: keep both as pairs rather than drop one.
     const names = new Set(entries.map(([key]) => key));
@@ -342,13 +356,13 @@ const SUBSCHEMAS = new Set([
  */
 function redactSchema(
   schema: unknown,
-  server: McpServerConfig,
+  servers: readonly McpServerConfig[],
 ): unknown | undefined {
   let usesCredential = false;
   const literal = (value: unknown): void => {
     if (typeof value === "string" || typeof value === "number") {
       const text = String(value);
-      if (redactSecrets(text, server) !== text) usesCredential = true;
+      if (redactSecrets(text, servers) !== text) usesCredential = true;
     } else if (Array.isArray(value)) {
       value.forEach(literal);
     } else if (value && typeof value === "object") {
@@ -368,7 +382,7 @@ function redactSchema(
       Object.entries(value).map(([key, inner]) => {
         literal(key);
         if (SCHEMA_ANNOTATIONS.has(key)) {
-          return [key, redactOutput(inner, server)];
+          return [key, redactOutput(inner, servers)];
         }
         if (SCHEMA_MAPS.has(key) && inner && typeof inner === "object") {
           return [
@@ -425,7 +439,7 @@ async function settleBy(promise: Promise<unknown>, deadline: number) {
 
 /** Tells a stateful HTTP server the session is over; `close` alone doesn't. */
 async function endSession(conn: Connection, deadline: number): Promise<void> {
-  const { transport, server } = conn;
+  const { transport, server, servers } = conn;
   if (!(transport instanceof StreamableHTTPClientTransport)) return;
   if (!transport.sessionId) return;
   // A failed initialize has already closed the transport, which aborts its
@@ -441,7 +455,7 @@ async function endSession(conn: Connection, deadline: number): Promise<void> {
         server: server.name,
         error: redactSecrets(
           error instanceof Error ? error.message : String(error),
-          server,
+          servers,
         ),
       });
     }),
@@ -482,6 +496,7 @@ async function listAllTools(client: Client): Promise<OfferedTool[]> {
 function allowlistedSpecs(
   server: McpServerConfig,
   offered: readonly OfferedTool[],
+  servers: readonly McpServerConfig[],
 ): ConnectorToolSpec[] {
   const byName = new Map(offered.map((tool) => [tool.name, tool]));
   const specs: ConnectorToolSpec[] = [];
@@ -495,7 +510,7 @@ function allowlistedSpecs(
       });
       continue;
     }
-    const inputSchema = redactSchema(tool.inputSchema, server);
+    const inputSchema = redactSchema(tool.inputSchema, servers);
     if (!inputSchema) {
       log.warn(
         "MCP tool's input schema requires a configured credential; leaving it out",
@@ -517,7 +532,7 @@ function allowlistedSpecs(
       connector: mcpConnectorKey(server.name),
       connectionId: server.name,
       name,
-      description: redactSecrets(tool.description ?? "", server),
+      description: redactSecrets(tool.description ?? "", servers),
       inputSchema: inputSchema as Record<string, unknown>,
       readOnly: policy.readOnly,
     });
