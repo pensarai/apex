@@ -236,9 +236,8 @@ function openConnection(server: McpServerConfig): Connection {
   transport.stderr?.on("data", (chunk: Buffer) => {
     recent += chunk.toString("utf8");
     if (recent.length > STDERR_READ_BYTES) {
-      // Restart at a line, so no value is left cut at the front.
-      const kept = recent.slice(-STDERR_READ_BYTES);
-      recent = kept.slice(kept.indexOf("\n") + 1 || kept.length);
+      // Redacted before the cut, so the cut can't split a value out of redaction.
+      recent = redactSecrets(recent, server).slice(-STDERR_READ_BYTES);
     }
   });
   const conn: Connection = {

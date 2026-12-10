@@ -475,6 +475,29 @@ describe("createLocalMcpProvider over stdio", () => {
     expect(warning).not.toContain("sk-secret-123");
   });
 
+  it("redacts a multiline env value from stderr past the read buffer", async () => {
+    const lines: string[] = [];
+    setLogSink((line) => lines.push(line));
+    try {
+      const p = provider(
+        config({
+          docs: stdioServer(
+            "leak-long",
+            { echo: READ_ONLY },
+            { DOCS_TOKEN: "first-half\nsecond-half" },
+          ),
+        }),
+      );
+      expect(await p.list()).toEqual([]);
+    } finally {
+      setLogSink(null);
+    }
+    const warning = lines.join("\n");
+    expect(warning).toContain("[redacted]");
+    expect(warning).not.toContain("second-half");
+    expect(warning).not.toContain("first-half");
+  });
+
   it("skips an allowlisted tool the server does not offer", async () => {
     const p = provider(
       config({ docs: stdioServer("ok", { echo: READ_ONLY, gone: READ_ONLY }) }),

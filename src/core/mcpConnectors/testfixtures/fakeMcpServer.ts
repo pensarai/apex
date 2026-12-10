@@ -134,6 +134,15 @@ async function main() {
     process.stderr.write(`bad token ${process.env.DOCS_TOKEN}\n`);
     process.exit(1);
   }
+  if (mode === "leak-long") {
+    // Over the read buffer, with the multiline value's first line arriving alone.
+    const [first, ...rest] = (process.env.DOCS_TOKEN ?? "").split("\n");
+    process.stderr.write(`${"x".repeat(20_000)} bad token ${first}\n`);
+    setTimeout(() => {
+      process.stderr.write(`${rest.join("\n")}\n`, () => process.exit(1));
+    }, 50);
+    return;
+  }
   if (mode === "hang") {
     // Never answers initialize, ignores stdin closing and SIGTERM.
     process.on("SIGTERM", () => {});
