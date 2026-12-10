@@ -708,6 +708,20 @@ describe("createLocalMcpProvider over stdio", () => {
     );
   });
 
+  it("lets go of the run's abort signal once closed", async () => {
+    const controller = new AbortController();
+    const add = vi.spyOn(controller.signal, "addEventListener");
+    const remove = vi.spyOn(controller.signal, "removeEventListener");
+    const p = provider(
+      config({ docs: stdioServer("ok", { echo: READ_ONLY }) }),
+      { abortSignal: controller.signal },
+    );
+    await p.list();
+    await p.close();
+    expect(add).toHaveBeenCalledTimes(1);
+    expect(remove).toHaveBeenCalledWith("abort", add.mock.calls[0]![1]);
+  });
+
   it("frames and caps a protocol error like any other result", async () => {
     const p = provider(
       config({ docs: stdioServer("ok", { throws: READ_ONLY }) }),
