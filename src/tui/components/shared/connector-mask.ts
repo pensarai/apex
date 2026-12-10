@@ -36,12 +36,16 @@ export function createConnectorMask(values: readonly string[]): ConnectorMask {
   return {
     args(toolName, args, streaming = false) {
       if (!applies(toolName)) return args;
-      return Object.fromEntries(
-        Object.entries(args).map(([name, value]) => [
-          maskText(name, forms, streaming),
-          maskValue(value, forms, streaming),
-        ]),
-      );
+      const shown: Record<string, unknown> = {};
+      for (const [name, value] of Object.entries(args)) {
+        // Two names can mask alike: number the later ones rather than drop one.
+        const masked = maskText(name, forms, streaming);
+        let key = masked;
+        for (let n = 2; Object.hasOwn(shown, key); n++)
+          key = `${masked} (${n})`;
+        shown[key] = maskValue(value, forms, streaming);
+      }
+      return shown;
     },
     lines(toolName, lines, streaming = false) {
       if (!lines || !applies(toolName)) return lines;

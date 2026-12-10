@@ -75,6 +75,13 @@ describe("createConnectorMask", () => {
     });
   });
 
+  it("keeps every argument when two names mask alike", () => {
+    const mask = createConnectorMask(["alpha-ops", "bravo-ops"]);
+    expect(
+      mask.args(toolName, { "alpha-ops": "pause", "bravo-ops": "resume" }),
+    ).toEqual({ "****-ops": "pause", "****-ops (2)": "resume" });
+  });
+
   describe("while a call streams", () => {
     const mask = createConnectorMask(["sk-live-secret", "first\nsecond"]);
 
