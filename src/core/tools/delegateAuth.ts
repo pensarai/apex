@@ -349,7 +349,6 @@ IMPORTANT: Pass protectedEndpoints in authHints when you've discovered 401/403 e
           usageInstructions =
             "\n\nTo make authenticated requests, use the returned values:\n";
           if (hasCookies) {
-            usageInstructions += `- Pass sessionCookie to crawl_authenticated_area, extract_js_endpoints, and test_endpoint_variations tools\n`;
             usageInstructions += `- For http_request, include Cookie header: "${result.exportedCookies}"\n`;
           }
           if (hasHeaders) {

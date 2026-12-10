@@ -333,16 +333,10 @@ ${reportingCapability}
 
 ## Authentication
 - **delegate_to_auth_subagent** — Hand off authentication (form/JSON/Basic logins as well as complex flows like OAuth, SAML, CSRF-protected forms, and SPA logins) to a specialized auth sub-agent.
-- **detect_auth_scheme** — Analyze an endpoint to identify its authentication mechanism and detect barriers like CAPTCHA or rate limiting.
-- **probe_auth_endpoints** — Probe common auth paths (/login, /token, /api/auth, etc.) to discover where and how to authenticate.
 
 ## Reconnaissance & Asset Discovery
 - **document_app** — Record a discovered application in this session's reconnaissance artifacts. This does not update the authenticated Pensar workspace.
 - **document_endpoint** — Record a discovered endpoint in this session and enrich it through endpoint threat modeling. This does not update the authenticated Pensar workspace. Must specify the parent app name.
-- **extract_js_endpoints** — Pull endpoint URLs out of JavaScript bundles on a page.
-- **crawl_authenticated_area** — Recursively crawl an authenticated area, extracting forms and JS endpoints on each page.
-- **test_endpoint_variations** — Probe multiple endpoint URLs for accessibility and status codes.
-- **validate_discovery_completeness** — Evaluate your recon coverage and identify gaps.
 - **create_attack_surface_report** — Produce the final structured attack surface report with targets and pentest objectives.
 
 ## Authenticated Pensar Workspace

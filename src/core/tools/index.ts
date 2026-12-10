@@ -35,14 +35,12 @@ export { checkpointState } from "./checkpointState";
 export { cloneRepository } from "./cloneRepository";
 // Authentication tools
 export { completeAuthentication } from "./completeAuthentication";
-export { crawlAuthenticated } from "./crawlAuthenticated";
 export { createAttackSurfaceReport } from "./createAttackSurfaceReport";
 export { type CreateFileResult, createFile } from "./createFile";
 // Task decomposition tools
 export { createTask } from "./createTask";
 export { delegateAuth } from "./delegateAuth";
 export { deleteFile } from "./deleteFile";
-export { detectAuthScheme } from "./detectAuthScheme";
 // Attack surface / recon tools
 export { documentApp } from "./documentApp";
 export { documentEndpoint } from "./documentEndpoint";
@@ -66,7 +64,6 @@ export {
 } from "./email";
 export { endpointAssetFileName } from "./endpointAssetFileName";
 export { type ExecuteCommandResult, executeCommand } from "./executeCommand";
-export { extractJsEndpoints } from "./extractJsEndpoints";
 export { getMemory } from "./getMemory";
 export { getPage } from "./getPage";
 export { gitDiff } from "./gitDiff";
@@ -112,7 +109,6 @@ export {
   setViewportSize,
   transformScriptToFunction,
 } from "./playwrightMcp";
-export { probeAuthEndpoints } from "./probeAuthEndpoints";
 export { profileCodebase } from "./profileCodebase";
 // export { generateReport } from "./generateReport";
 // Filesystem / search tools
@@ -174,11 +170,9 @@ export { spawnPentestAgent } from "./spawnPentestAgent";
 export { spawnPentestSwarm } from "./spawnPentestSwarm";
 export { spawnReconAgent } from "./spawnReconAgent";
 export { submitPlan } from "./submitPlan";
-export { testEndpointVariations } from "./testEndpointVariations";
 export type { ToolContext } from "./types";
 export { updateFile } from "./updateFile";
 export { updateTask } from "./updateTask";
-export { validateDiscovery } from "./validateDiscovery";
 // Web search tools (requires Pensar account)
 export { webSearch } from "./webSearch";
 export {
@@ -236,13 +230,11 @@ import { checkpointState } from "./checkpointState";
 import { cloneRepository } from "./cloneRepository";
 import { completeAuthentication } from "./completeAuthentication";
 import { computerUse, hasDesktop } from "./computerUse";
-import { crawlAuthenticated } from "./crawlAuthenticated";
 import { createAttackSurfaceReport } from "./createAttackSurfaceReport";
 import { createFile } from "./createFile";
 import { createTask } from "./createTask";
 import { delegateAuth } from "./delegateAuth";
 import { deleteFile } from "./deleteFile";
-import { detectAuthScheme } from "./detectAuthScheme";
 import { documentApp } from "./documentApp";
 import { documentEndpoint } from "./documentEndpoint";
 import { documentVulnerability } from "./documentFinding";
@@ -267,7 +259,6 @@ import {
   sendEmail,
 } from "./email";
 import { executeCommand } from "./executeCommand";
-import { extractJsEndpoints } from "./extractJsEndpoints";
 import { getMemory } from "./getMemory";
 import { getPage } from "./getPage";
 import { gitDiff } from "./gitDiff";
@@ -280,7 +271,6 @@ import { listMemories } from "./listMemories";
 import { listPromptInjections } from "./listPromptInjections";
 import { listTasksTool } from "./listTasks";
 import type { ApexToolset, ToolMetadata } from "./metadata";
-import { probeAuthEndpoints } from "./probeAuthEndpoints";
 import { profileCodebase } from "./profileCodebase";
 // import { generateReport } from "./generateReport";
 import { queryWhiteboxCatalog } from "./queryWhiteboxCatalog";
@@ -297,11 +287,9 @@ import { spawnPentestAgent } from "./spawnPentestAgent";
 import { spawnPentestSwarm } from "./spawnPentestSwarm";
 import { spawnReconAgent } from "./spawnReconAgent";
 import { submitPlan } from "./submitPlan";
-import { testEndpointVariations } from "./testEndpointVariations";
 import type { ToolContext } from "./types";
 import { updateFile } from "./updateFile";
 import { updateTask } from "./updateTask";
-import { validateDiscovery } from "./validateDiscovery";
 import { webSearch } from "./webSearch";
 import {
   createWhiteboxCandidate,
@@ -642,33 +630,6 @@ export const TOOL_REGISTRY = [
     needs: ["network"],
   },
   {
-    name: "extract_js_endpoints",
-    factory: extractJsEndpoints,
-    effect: "read",
-    toolset: "recon",
-    needs: ["network"],
-  },
-  {
-    name: "crawl_authenticated_area",
-    factory: crawlAuthenticated,
-    effect: "read",
-    toolset: "recon",
-    needs: ["network"],
-  },
-  {
-    name: "test_endpoint_variations",
-    factory: testEndpointVariations,
-    effect: "sandbox",
-    toolset: "recon",
-    needs: ["network"],
-  },
-  {
-    name: "validate_discovery_completeness",
-    factory: validateDiscovery,
-    effect: "read",
-    toolset: "recon",
-  },
-  {
     name: "create_attack_surface_report",
     factory: createAttackSurfaceReport,
     effect: "write",
@@ -682,20 +643,6 @@ export const TOOL_REGISTRY = [
     effect: "sandbox",
     sensitive: true,
     toolset: "auth",
-  },
-  {
-    name: "detect_auth_scheme",
-    factory: detectAuthScheme,
-    effect: "read",
-    toolset: "auth",
-    needs: ["network"],
-  },
-  {
-    name: "probe_auth_endpoints",
-    factory: probeAuthEndpoints,
-    effect: "read",
-    toolset: "auth",
-    needs: ["network"],
   },
 
   // Orchestration tools
@@ -1251,7 +1198,6 @@ const PLAN_MODE_DENIED_TOOLSETS: ReadonlySet<ApexToolset> = new Set([
 const PLAN_MODE_OVERRIDES: Partial<Record<ToolName, boolean>> = {
   add_memory: true,
   review_topology: false,
-  validate_discovery_completeness: false,
 };
 
 function allowedInPlanMode(entry: RegistryEntry): boolean {
@@ -1268,6 +1214,7 @@ export const PLAN_MODE_TOOL_NAMES: ToolName[] = namesWhere(allowedInPlanMode);
 /** Skill tool names — conditionally included when a skills registry is provided. */
 export const SKILL_TOOL_NAMES = ["read_skill"] as const;
 
+export { CLI_OPERATOR_TOOL_NAMES } from "./cliOperatorTools";
 /** Email inbox tool names — filtered out by the base class when no inboxes are configured. */
 export { EMAIL_TOOL_NAMES as EMAIL_TOOL_NAMES_ACTIVE } from "./email";
 
