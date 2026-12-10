@@ -98,7 +98,6 @@ export type { AttackSurfaceInput } from "./attackSurface";
 export { runAttackSurfaceAgent } from "./attackSurface";
 export type { AuthenticationAgentInput } from "./authentication";
 export { runAuthenticationAgent } from "./authentication";
-export { runBenchmarkComparisonAgent } from "./benchmark";
 export { runPentestAgent } from "./blackboxPentest";
 export {
   getPensarApiUrl,
@@ -113,8 +112,6 @@ export type {
   ListDomainsResult,
 } from "./domains";
 export { createDomain, listDomains } from "./domains";
-export type { EnvironmentAgentInput, EnvironmentResult } from "./environment";
-export { runEnvironmentAgent } from "./environment";
 export type {
   IncidentDetail,
   IncidentEventPage,

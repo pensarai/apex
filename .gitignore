@@ -28,9 +28,6 @@ coverage
 # logs
 logs
 *.log
-# but keep benchmark execution logs
-!benchmarks/**/logs
-!benchmarks/**/*.log
 report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 
 # dotenv environment variable files
@@ -56,8 +53,6 @@ build
 .secrets
 
 .pensar
-
-.benchmark-logs
 
 .apex-cache
 # SST auto-generated env types
