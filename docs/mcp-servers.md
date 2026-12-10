@@ -73,6 +73,10 @@ An invalid config stops the command before the run starts. A server that fails
 to start, doesn't connect within 30 seconds or doesn't offer an allowlisted tool
 is a warning: the run continues with the other servers' tools. Apex closes every
 server when the run ends, and kills a stdio server that doesn't exit in time.
+It finds the processes a launcher such as `npx` started by listing processes
+(`ps`, or PowerShell on Windows). If the system refuses that listing, and on
+Windows also `taskkill`, Apex still kills the process it started, but a server
+that process launched may keep running after Apex exits.
 
 Configured header and `env` values are replaced with `[redacted]` in tool
 descriptions, input schema descriptions and titles, tool results and errors
