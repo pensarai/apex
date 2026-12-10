@@ -38,8 +38,10 @@ directory or from a target's source tree.
 - **`command`** starts a stdio server; `args`, `env` and `cwd` are optional. It
   runs in the config file's directory, or in `cwd` resolved against it, never in
   the directory you started Apex from. The process gets only the
-  variables in `env` plus `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM` and `USER`,
-  never the rest of your environment.
+  variables in `env` plus `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM` and `USER`
+  (on Windows, `APPDATA`, `HOMEDRIVE`, `HOMEPATH`, `LOCALAPPDATA`, `PATH`,
+  `PROCESSOR_ARCHITECTURE`, `PROGRAMFILES`, `SYSTEMDRIVE`, `SYSTEMROOT`, `TEMP`,
+  `USERNAME` and `USERPROFILE`), never the rest of your environment.
 - **`url`** reaches a Streamable HTTP server; `headers` is optional. A header
   may not set `Mcp-Session-Id` or `Mcp-Protocol-Version`, which the MCP session
   negotiates.
@@ -86,8 +88,9 @@ as `JSON.stringify` writes it inside a JSON string, where a quotation mark,
 backslash or control character is escaped. Other encodings aren't matched.
 Values shorter than 4 characters aren't redacted.
 
-A failed stdio server's warning includes its stderr, redacted, when it wrote
-at most 16 KiB. When it wrote more, the warning says
+A failed stdio server's warning includes its stderr when it wrote at most
+16 KiB: the whole output is redacted, then only its last 2,048 characters
+(UTF-16 code units) are kept, trimmed. When it wrote more, the warning says
 `stderr exceeded 16 KiB; omitted` instead, since a value cut at the limit
 couldn't be matched.
 
