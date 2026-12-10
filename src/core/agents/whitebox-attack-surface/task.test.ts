@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { WhiteboxAttackSurfaceResult } from "../specialized/whiteboxAttackSurface/types";
+import type { WhiteboxAttackSurfaceResult } from "./types";
 import {
   finalizeWhiteboxResult,
   WHITEBOX_FALLBACK_RESULT,

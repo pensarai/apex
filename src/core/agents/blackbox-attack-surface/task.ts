@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import type { SessionInfo } from "../../session";
-import { MOBILE_OTP_PROMPT_GUIDANCE } from "../specialized/mobileOtpPrompt";
+import { MOBILE_OTP_PROMPT_GUIDANCE } from "../authentication-agent/mobileOtpPrompt";
 
 export function buildBlackboxPrompt(
   target: string,

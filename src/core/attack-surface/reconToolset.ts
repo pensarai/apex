@@ -1,4 +1,4 @@
-import type { ToolName } from "../../../tools";
+import type { ToolName } from "../tools";
 
 /**
  * Tool rosters shared by the generalized attack-surface agent and its

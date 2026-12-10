@@ -8,11 +8,11 @@ import {
   type CVSSScorerInput,
   type CVSSScorerResult,
   scoreFindingWithCVSS,
-} from "../agents/specialized/cvssScorer";
+} from "../../lib/cvss/scorer";
 import type {
   FindingJudgeInput,
   FindingJudgeResult,
-} from "../agents/specialized/findingJudge";
+} from "../findings/judge";
 import { getModelSettings } from "../ai";
 import { inheritRuntime } from "../harness/inheritRuntime";
 import type { Finding } from "../harness/types";

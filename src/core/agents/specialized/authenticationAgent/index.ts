@@ -50,7 +50,7 @@ export type {
   TokenType,
   ValidateSessionInput,
   ValidateSessionResult,
-} from "./types";
+} from "../../authentication-agent/types";
 export {
   AttemptRegistrationInputSchema,
   AUTH_BARRIER_TYPES,
@@ -71,4 +71,4 @@ export {
   TOKEN_TYPES,
   TokenTypeSchema,
   ValidateSessionInputSchema,
-} from "./types";
+} from "../../authentication-agent/types";

@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { nativeAgentDefinition } from "../../../harness/agentSpawn";
-import { inProcessSubagentSpawner } from "../../../harness/subagentSpawner";
-import type { SessionInfo } from "../../../session";
-import { listToolRegistryNames } from "../../../tools";
-import type { ToolContext } from "../../../tools/types";
-import { generalizedAttackSurfaceConfig } from "../../generalized-attack-surface/config";
-import { reconWorkerConfig } from "../../recon-worker/config";
-import { buildGeneralizedAttackSurfacePrompt } from "./generalizedPrompts";
+import { nativeAgentDefinition } from "../harness/agentSpawn";
+import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
+import type { SessionInfo } from "../session";
+import { listToolRegistryNames } from "../tools";
+import type { ToolContext } from "../tools/types";
+import { generalizedAttackSurfaceConfig } from "../agents/generalized-attack-surface/config";
+import { reconWorkerConfig } from "../agents/recon-worker/config";
+import { buildGeneralizedAttackSurfacePrompt } from "../agents/generalized-attack-surface/prompts";
 import {
   GENERALIZED_ATTACK_SURFACE_TOOLS,
   RECON_WORKER_TOOLS,

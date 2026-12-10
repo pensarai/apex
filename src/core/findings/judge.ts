@@ -6,19 +6,19 @@
  * hardcoded evidence, and mismatched claims.
  */
 
-import type { AIModel } from "../../../ai";
+import type { AIModel } from "../ai";
 import {
   type InheritedRuntime,
   inheritRuntime,
-} from "../../../harness/inheritRuntime";
-import { createLogger } from "../../../logger/structured";
-import type { ToolContext } from "../../../tools";
-import { scopedLogger } from "../../../util/lazyLogger";
+} from "../harness/inheritRuntime";
+import { createLogger } from "../logger/structured";
+import type { ToolContext } from "../tools";
+import { scopedLogger } from "../util/lazyLogger";
 import type {
   FindingJudgeAgentOutput,
   FindingJudgeInput,
   FindingJudgeResult,
-} from "./types";
+} from "../agents/finding-judge/types";
 
 const log = scopedLogger(() => createLogger("FindingJudge"));
 
@@ -27,7 +27,7 @@ export type {
   FindingJudgeInput,
   FindingJudgeResult,
   FindingType,
-} from "./types";
+} from "../agents/finding-judge/types";
 
 export type FindingJudgeRuntimeContext = Pick<
   ToolContext,
@@ -70,7 +70,7 @@ export async function judgeFinding(
   try {
     // Lazy import avoids the tool-registry cycle:
     // offSec tools -> documentFinding -> findingJudge -> OffensiveSecurityAgent.
-    const { FindingJudgeAgent } = await import("./agent");
+    const { FindingJudgeAgent } = await import("../agents/specialized/findingJudge/agent");
     const agent = new FindingJudgeAgent({
       finding: input,
       model: ctx.model,

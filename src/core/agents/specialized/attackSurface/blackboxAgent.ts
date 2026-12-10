@@ -3,7 +3,7 @@ import { AgentRuntime } from "../../../harness/agentRuntime";
 import { nativeAgentDefinition } from "../../../harness/agentSpawn";
 import type { AgentDefinition } from "../../../harness/defineAgent";
 import { blackboxAttackSurfaceConfig } from "../../blackbox-attack-surface/config";
-import type { AttackSurfaceAnalysisResults, PentestTarget } from "./types";
+import type { AttackSurfaceAnalysisResults, PentestTarget } from "../../../attack-surface/types";
 
 // ---------------------------------------------------------------------------
 // Types

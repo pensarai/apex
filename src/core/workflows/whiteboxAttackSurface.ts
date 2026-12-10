@@ -11,7 +11,7 @@ import { join } from "node:path";
 import type { StreamTextOnStepFinishCallback, ToolSet } from "ai";
 import pLimit from "p-limit";
 import { z } from "zod";
-import type { DocumentedEndpointRecord } from "../agents/specialized/attackSurface/schemas";
+import type { DocumentedEndpointRecord } from "../attack-surface/schemas";
 import { CodeAgent } from "../agents/specialized/codeAgent/agent";
 import {
   type App,
@@ -30,7 +30,7 @@ import {
 import {
   type AgentConcurrencyLimiter,
   runAppEndpointDocumentation,
-} from "../agents/specialized/whiteboxAttackSurface/endpointDocumentationAgent";
+} from "./endpointDocumentation";
 import type {
   AIAuthConfig,
   AIModel,

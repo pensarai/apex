@@ -5,13 +5,13 @@ import {
   defineAgentConfig,
   requireRun,
 } from "../../registry/agentConfig";
-import { buildCredentialsBlock } from "../specialized/attackSurface/generalizedPrompts";
-import { RECON_WORKER_TOOLS } from "../specialized/attackSurface/reconToolset";
+import { buildCredentialsBlock } from "../generalized-attack-surface/prompts";
+import { RECON_WORKER_TOOLS } from "../../attack-surface/reconToolset";
 import type { ReconWorkerInput } from "../specialized/reconWorker/agent";
 import {
   buildReconWorkerPrompt,
   RECON_WORKER_SYSTEM_PROMPT,
-} from "../specialized/reconWorker/prompts";
+} from "./prompts";
 
 /** What the config reads of {@link ReconWorkerInput}; a spawn by name supplies the goal as its task. */
 export type ReconWorkerConfigInput = Partial<

@@ -28,8 +28,8 @@ import { getSessionRoot, normalizeMessages, type SessionInfo } from "./index";
 export type { SessionInfo };
 
 import type { ModelMessage } from "ai";
-import type { GrpcPentestContext } from "../agents/specialized/attackSurface/grpcSchema";
-import type { ObjectiveResult } from "../agents/specialized/pentest/agent";
+import type { GrpcPentestContext } from "../attack-surface/grpcSchema";
+import type { ObjectiveResult } from "../agents/pentest/agent";
 import { newSessionId, type SessionID } from "../id/id";
 import type { AuthenticationInfo } from "./types";
 

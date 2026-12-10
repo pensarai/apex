@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { tool } from "ai";
 import { z } from "zod";
 import type { AuthenticationResult } from "../agents/specialized/authenticationAgent/agent";
-import type { AuthCredentials } from "../agents/specialized/authenticationAgent/types";
+import type { AuthCredentials } from "../agents/authentication-agent/types";
 import { getModelSettings } from "../ai";
 import { CredentialManager } from "../credentials";
 import { inheritRuntime } from "../harness/inheritRuntime";

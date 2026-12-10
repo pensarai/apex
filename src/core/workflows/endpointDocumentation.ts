@@ -5,32 +5,32 @@ import type {
   OpenAIReasoningEffort,
   ReasoningSetting,
   ThinkingEffort,
-} from "../../../ai";
-import type { AIAuthConfig } from "../../../ai/utils";
-import type { AgentEventBus } from "../../../eventBus";
-import type { AttackSurfaceRegistry } from "../../../findings/attackSurfaceRegistry";
-import type { AgentHooks } from "../../../harness";
-import { inheritRuntime } from "../../../harness/inheritRuntime";
+} from "../ai";
+import type { AIAuthConfig } from "../ai/utils";
+import type { AgentEventBus } from "../eventBus";
+import type { AttackSurfaceRegistry } from "../findings/attackSurfaceRegistry";
+import type { AgentHooks } from "../harness";
+import { inheritRuntime } from "../harness/inheritRuntime";
 import {
   inProcessSubagentSpawner,
   type SpawnOptions,
   type SubagentSpawner,
   spawnBatch,
-} from "../../../harness/subagentSpawner";
-import { newSessionId } from "../../../id/id";
+} from "../harness/subagentSpawner";
+import { newSessionId } from "../id/id";
 import type {
   ConsolidatedEndpoint,
   FrameworkId,
-} from "../../../integrations/surface/types";
-import { createLogger } from "../../../logger/structured";
-import type { SessionInfo } from "../../../session";
-import { scopedLogger } from "../../../util/lazyLogger";
-import { WHITEBOX_ENDPOINT_DOCUMENTATION_SYSTEM_PROMPT } from "./prompts";
+} from "../integrations/surface/types";
+import { createLogger } from "../logger/structured";
+import type { SessionInfo } from "../session";
+import { scopedLogger } from "../util/lazyLogger";
+import { WHITEBOX_ENDPOINT_DOCUMENTATION_SYSTEM_PROMPT } from "../agents/whitebox-attack-surface/prompts";
 import {
   type AppInfo,
   type DiscoverySummary,
   DiscoverySummarySchema,
-} from "./types";
+} from "../agents/whitebox-attack-surface/types";
 
 const log = scopedLogger(() => createLogger("endpoint-documentation-agent"));
 

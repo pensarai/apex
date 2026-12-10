@@ -8,12 +8,12 @@ import {
   defineAgentConfig,
 } from "../../registry/agentConfig";
 import type { AttackSurfaceResult } from "../specialized/attackSurface/blackboxAgent";
-import { SYSTEM as ATTACK_SURFACE_SYSTEM_PROMPT } from "../specialized/attackSurface/prompts";
+import { SYSTEM as ATTACK_SURFACE_SYSTEM_PROMPT } from "./prompts";
 import type {
   AttackSurfaceAnalysisResults,
   PentestTarget,
-} from "../specialized/attackSurface/types";
-import { loadAttackSurfaceResults } from "../specialized/attackSurface/types";
+} from "../../attack-surface/types";
+import { loadAttackSurfaceResults } from "../../attack-surface/types";
 import { buildBlackboxPrompt } from "./task";
 
 const NAME = "blackbox-attack-surface";

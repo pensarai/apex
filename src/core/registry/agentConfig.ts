@@ -6,7 +6,7 @@ import type {
 } from "ai";
 import type { z } from "zod";
 import type { ApexAgentName } from "../agents";
-import type { GrpcPentestContext } from "../agents/specialized/attackSurface/grpcSchema";
+import type { GrpcPentestContext } from "../attack-surface/grpcSchema";
 import type { FindingsRegistry } from "../findings/registry";
 import type { SpawnedAgentResult } from "../harness/findingAttribution";
 import type { LegacySubagentSpec } from "../harness/subagentSpawner";

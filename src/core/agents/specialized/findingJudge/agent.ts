@@ -5,7 +5,7 @@ import {
   type FindingJudgeConfigInput,
   findingJudgeConfig,
 } from "../../finding-judge/config";
-import type { FindingJudgeAgentOutput, FindingJudgeInput } from "./types";
+import type { FindingJudgeAgentOutput, FindingJudgeInput } from "../../finding-judge/types";
 
 export interface FindingJudgeAgentInput extends SpecializedAgentInput {
   finding: FindingJudgeInput;

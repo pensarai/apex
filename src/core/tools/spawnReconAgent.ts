@@ -1,7 +1,7 @@
 import { tool } from "ai";
 import { z } from "zod";
 import { parseTargetUrl, withHttpScheme } from "../../util/url";
-import { RECON_WORKER_TOOLS } from "../agents/specialized/attackSurface/reconToolset";
+import { RECON_WORKER_TOOLS } from "../attack-surface/reconToolset";
 import { getModelSettings } from "../ai";
 import { inheritRuntime } from "../harness/inheritRuntime";
 import { type SpawnOptions, spawnBatch } from "../harness/subagentSpawner";

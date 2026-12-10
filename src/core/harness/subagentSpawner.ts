@@ -5,14 +5,14 @@ import type {
   ToolSet,
 } from "ai";
 import type { z } from "zod";
-import type { GrpcPentestContext } from "../agents/specialized/attackSurface/grpcSchema";
+import type { GrpcPentestContext } from "../attack-surface/grpcSchema";
 import type { AuthenticationAgentInput } from "../agents/specialized/authenticationAgent/agent";
-import type { FindingJudgeInput } from "../agents/specialized/findingJudge";
+import type { FindingJudgeInput } from "../findings/judge";
 // Type-only (erased) — the value is constructed inside runSpawnedPentestWorker.
 import type {
   PentestResult,
   TargetedPentestAgent,
-} from "../agents/specialized/pentest/agent";
+} from "../agents/pentest/agent";
 import type {
   AIAuthConfig,
   AIModel,
@@ -433,7 +433,7 @@ export async function runSpawnedPentestWorker(
   input: SpawnedPentestWorkerInput,
 ): Promise<PentestResult> {
   const { TargetedPentestAgent } = await import(
-    "../agents/specialized/pentest/agent"
+    "../agents/pentest/agent"
   );
   const hooks = resolveItemHooks(input.hooks, input.seams, spec, 0);
 
@@ -665,7 +665,7 @@ const runAuthChild: SubagentRunner<"authentication"> = async (spec, ctx) => {
 };
 
 const runJudgeChild: SubagentRunner<"finding-judge"> = async (spec, ctx) => {
-  const { judgeFinding } = await import("../agents/specialized/findingJudge");
+  const { judgeFinding } = await import("../findings/judge");
   return {
     run: () =>
       judgeFinding(spec.judgeInput, {

@@ -6,7 +6,7 @@
  */
 
 import * as authenticationAgent from "./core/agents/specialized/authenticationAgent";
-import * as findingJudge from "./core/agents/specialized/findingJudge";
+import * as findingJudge from "./core/findings/judge";
 import * as patching from "./core/agents/specialized/patching";
 import * as whiteboxAttackSurfaceAgent from "./core/agents/specialized/whiteboxAttackSurface";
 import * as ai from "./core/ai";

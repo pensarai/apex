@@ -3,12 +3,12 @@ import { type ApexNames, defineAgentConfig } from "../../registry/agentConfig";
 import {
   buildFindingJudgePrompt,
   findingJudgeSystemPrompt,
-} from "../specialized/findingJudge/prompts";
+} from "./prompts";
 import {
   type FindingJudgeAgentOutput,
   type FindingJudgeInput,
   FindingJudgeOutputSchema,
-} from "../specialized/findingJudge/types";
+} from "./types";
 
 export interface FindingJudgeConfigInput {
   finding: FindingJudgeInput;

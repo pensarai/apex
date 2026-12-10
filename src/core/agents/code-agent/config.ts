@@ -9,7 +9,7 @@ import type { CodeAgentInput } from "../specialized/codeAgent/agent";
 import {
   CODE_AGENT_EXTERNAL_SYSTEM_PROMPT,
   CODE_AGENT_SYSTEM_PROMPT,
-} from "../specialized/codeAgent/prompts";
+} from "./prompts";
 
 /** What the config reads of {@link CodeAgentInput}; a spawn by name supplies the objective as its task. */
 export type CodeAgentConfigInput = Pick<CodeAgentInput, "codebasePath"> &

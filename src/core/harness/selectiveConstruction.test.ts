@@ -125,7 +125,7 @@ vi.mock("../ai", () => ({
   normalizeStepUsage: (step: Record<string, unknown>) => step,
 }));
 vi.mock("../session", () => ({ create: () => {} }));
-vi.mock("../agents/specialized/utils", () => ({
+vi.mock("../toolExists", () => ({
   detectOSAndEnhancePrompt: (p: string) => p,
 }));
 vi.mock("./prompt", () => ({

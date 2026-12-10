@@ -3,11 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type SubagentSpawner,
   spawnBatch,
-} from "../../../harness/subagentSpawner";
-import type { ConsolidatedEndpoint } from "../../../integrations/surface/types";
-import type { SessionInfo } from "../../../session";
-import { runWithBoundedConcurrency } from "../../../utils/concurrency";
-import type { AppInfo } from "./types";
+} from "../harness/subagentSpawner";
+import type { ConsolidatedEndpoint } from "../integrations/surface/types";
+import type { SessionInfo } from "../session";
+import { runWithBoundedConcurrency } from "../utils/concurrency";
+import type { AppInfo } from "../agents/whitebox-attack-surface/types";
 
 // Tracks how many mocked CodeAgent runs are executing at once so we can assert
 // the workflow's shared limiter actually bounds total concurrency.
@@ -38,7 +38,7 @@ const tracker = vi.hoisted(() => {
   };
 });
 
-vi.mock("../codeAgent/agent", () => ({
+vi.mock("../agents/specialized/codeAgent/agent", () => ({
   CodeAgent: class {
     async consume() {
       await tracker.run();
@@ -47,8 +47,8 @@ vi.mock("../codeAgent/agent", () => ({
   },
 }));
 
-import { CodeAgent } from "../codeAgent/agent";
-import { runAppEndpointDocumentation } from "./endpointDocumentationAgent";
+import { CodeAgent } from "../agents/specialized/codeAgent/agent";
+import { runAppEndpointDocumentation } from "./endpointDocumentation";
 
 const codeSpawner = {
   async spawn() {

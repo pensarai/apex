@@ -10,19 +10,19 @@
 
 import type { LanguageModelMiddleware } from "ai";
 import { z } from "zod";
-import { type CVSS4Metrics, calculateCVSS4Score } from "../../../../lib/cvss";
+import { type CVSS4Metrics, calculateCVSS4Score } from ".";
 import {
   CweEntrySchema,
   type ValidatedCweEntry,
-} from "../../../../lib/cwe/types";
-import { validateCweEntries } from "../../../../lib/cwe/validate";
+} from "../cwe/types";
+import { validateCweEntries } from "../cwe/validate";
 import {
   type AIAuthConfig,
   type AIModel,
   generateObjectResponse,
   type ReasoningSetting,
   type UsageRecorder,
-} from "../../../ai";
+} from "../../core/ai";
 
 // =============================================================================
 // Types

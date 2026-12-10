@@ -1,5 +1,5 @@
-import { GOOGLE_SIGNIN_PROMPT_GUIDANCE } from "../googleSignInPrompt";
-import { MOBILE_OTP_PROMPT_GUIDANCE } from "../mobileOtpPrompt";
+import { GOOGLE_SIGNIN_PROMPT_GUIDANCE } from "./googleSignInPrompt";
+import { MOBILE_OTP_PROMPT_GUIDANCE } from "./mobileOtpPrompt";
 
 /**
  * Authentication Subagent Prompts

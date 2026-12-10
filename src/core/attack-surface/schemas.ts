@@ -2,13 +2,13 @@ import { z } from "zod";
 import {
   RiskScoreBreakdownSchema,
   RiskScoreSchema,
-} from "../whiteboxAttackSurface";
+} from "../agents/specialized/whiteboxAttackSurface";
 import {
   EndpointTransportEnum,
   GrpcEndpointMetadataSchema,
 } from "./grpcSchema";
 
-export type { RiskScore, RiskScoreBreakdown } from "../whiteboxAttackSurface";
+export type { RiskScore, RiskScoreBreakdown } from "../agents/specialized/whiteboxAttackSurface";
 export { RiskScoreBreakdownSchema, RiskScoreSchema };
 
 /**

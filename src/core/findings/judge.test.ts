@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { inheritRuntime } from "../../../harness/inheritRuntime";
-import type { FindingJudgeInput } from "./types";
+import { inheritRuntime } from "../harness/inheritRuntime";
+import type { FindingJudgeInput } from "../agents/finding-judge/types";
 
 const mocks = vi.hoisted(() => ({
   consume: vi.fn(),
   constructorArgs: vi.fn(),
 }));
 
-vi.mock("./agent", () => ({
+vi.mock("../agents/specialized/findingJudge/agent", () => ({
   FINDING_JUDGE_ACTIVE_TOOLS: [
     "execute_command",
     "http_request",
@@ -26,7 +26,7 @@ vi.mock("./agent", () => ({
   },
 }));
 
-const { createJudgeFailureResult, judgeFinding } = await import("./index");
+const { createJudgeFailureResult, judgeFinding } = await import("./judge");
 
 function makeInput(): FindingJudgeInput {
   return {

@@ -6,7 +6,7 @@ let consumeStarted = false;
 let consumeHook: (() => Promise<void>) | undefined;
 let lastConstructorProps: Record<string, unknown> | undefined;
 
-vi.mock("../agents/specialized/pentest/agent", () => ({
+vi.mock("../agents/pentest/agent", () => ({
   TargetedPentestAgent: class {
     drained = Promise.resolve();
 

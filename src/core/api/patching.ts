@@ -2,7 +2,7 @@ import { PatchingAgent } from "../agents/specialized/patching/agent";
 import type {
   PatchingAgentInput,
   PatchResult,
-} from "../agents/specialized/patching/types";
+} from "../agents/patching-agent/types";
 
 export type { PatchingAgentInput, PatchResult };
 

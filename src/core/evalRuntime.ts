@@ -24,7 +24,7 @@ export {
 export {
   type HelperSandboxType,
   pentestHelperWorkspaceRoot,
-} from "./agents/specialized/pentest/helperWorkspace";
+} from "./agents/pentest/helperWorkspace";
 export {
   type AIAuthConfig,
   type AIModel,

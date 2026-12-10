@@ -20,7 +20,7 @@ import {
   compactLogEvents,
   type SiemLogSearch,
 } from "./agent";
-import { AwsInvestigationQuery, type SiemAwsInvestigation } from "./aws";
+import { AwsInvestigationQuery, type SiemAwsInvestigation } from "../../siem-triage/aws";
 
 const LogSearchInput = z.object({
   query: z.string().min(1).max(1_000),

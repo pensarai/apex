@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PROJECT_INSTRUCTIONS_TAG } from "./prompts";
+import { PROJECT_INSTRUCTIONS_TAG } from "../../patching-agent/prompts";
 
 const { superInputs } = vi.hoisted(() => ({
   superInputs: [] as Array<Record<string, unknown>>,
@@ -23,7 +23,7 @@ import {
   PatchingAgent,
   resolvePatchingAgentsMd,
 } from "./agent";
-import { buildPatchingPrompt, buildSystemPrompt } from "./prompts";
+import { buildPatchingPrompt, buildSystemPrompt } from "../../patching-agent/prompts";
 
 describe("PatchingAgent toolset", () => {
   it("exposes a Cursor/Claude-Code-like autonomous coding toolset", () => {

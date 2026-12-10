@@ -3,21 +3,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Tool } from "ai";
 import { describe, expect, it } from "vitest";
-import { inProcessSubagentSpawner } from "../../../harness/subagentSpawner";
-import type { SessionInfo } from "../../../session";
+import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
+import type { SessionInfo } from "../session";
 import {
   documentBoundary,
   documentComponent,
   documentControl,
   documentFlow,
-} from "../../../tools/documentTopology";
-import { loadTopology } from "../../../tools/topologyRecords";
-import type { ToolContext } from "../../../tools/types";
+} from "../tools/documentTopology";
+import { loadTopology } from "../tools/topologyRecords";
+import type { ToolContext } from "../tools/types";
 import {
   type GeneralizedAttackSurfaceAgentInput,
   type GeneralizedAttackSurfaceResult,
   runGeneralizedReconToReport,
-} from "./generalizedAgent";
+} from "../agents/specialized/attackSurface/generalizedAgent";
 import { isSurfaceIrrelevant, refCitesFile, scopeCommit } from "./reconUpdate";
 
 function makeCtx(id: string): ToolContext {

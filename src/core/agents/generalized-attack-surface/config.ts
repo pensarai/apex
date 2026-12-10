@@ -15,13 +15,13 @@ import {
   buildCredentialsBlock,
   buildGeneralizedAttackSurfacePrompt,
   GENERALIZED_ATTACK_SURFACE_SYSTEM_PROMPT,
-} from "../specialized/attackSurface/generalizedPrompts";
-import { GENERALIZED_ATTACK_SURFACE_TOOLS } from "../specialized/attackSurface/reconToolset";
+} from "./prompts";
+import { GENERALIZED_ATTACK_SURFACE_TOOLS } from "../../attack-surface/reconToolset";
 import {
   type AttackSurfaceAnalysisResults,
   loadAttackSurfaceResults,
   type PentestTarget,
-} from "../specialized/attackSurface/types";
+} from "../../attack-surface/types";
 
 /** What the config reads of {@link GeneralizedAttackSurfaceAgentInput}. */
 export type GeneralizedConfigInput = Pick<

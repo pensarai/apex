@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { ConsolidatedEndpoint } from "../../../integrations/surface/types";
-import { buildEndpointDocumentationObjective } from "./endpointDocumentationAgent";
-import type { AppInfo } from "./types";
+import type { ConsolidatedEndpoint } from "../integrations/surface/types";
+import { buildEndpointDocumentationObjective } from "./endpointDocumentation";
+import type { AppInfo } from "../agents/whitebox-attack-surface/types";
 
 describe("buildEndpointDocumentationObjective (per-endpoint)", () => {
   const app: AppInfo = {

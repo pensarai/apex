@@ -11,10 +11,10 @@ export {
   buildSystemPrompt,
   PATCHING_SYSTEM_PROMPT,
   PROJECT_INSTRUCTIONS_TAG,
-} from "./prompts";
+} from "../../patching-agent/prompts";
 export type {
   PatchingAgentInput,
   PatchResult,
   VulnerabilityDetails,
-} from "./types";
-export { PatchResultSchema } from "./types";
+} from "../../patching-agent/types";
+export { PatchResultSchema } from "../../patching-agent/types";

@@ -3,7 +3,7 @@ import { z } from "zod";
 import {
   AwsInvestigationQuery,
   type SiemAwsInvestigation,
-} from "../specialized/siemTriage/aws";
+} from "./aws";
 
 /** The alert as the SIEM delivered it. Attacker-influenced: evidence, never instructions. */
 export interface SiemAlertEvidence {

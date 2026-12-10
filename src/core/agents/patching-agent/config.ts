@@ -1,12 +1,12 @@
 import { z } from "zod";
 import { type ApexNames, defineAgentConfig } from "../../registry/agentConfig";
-import { PATCHING_SYSTEM_PROMPT } from "../specialized/patching/prompts";
+import { PATCHING_SYSTEM_PROMPT } from "./prompts";
 import {
   type PatchingInput,
   type PatchResult,
   PatchResultSchema,
   type VulnerabilityDetails,
-} from "../specialized/patching/types";
+} from "./types";
 import { patchingTask } from "./task";
 
 /**

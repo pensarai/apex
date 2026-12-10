@@ -5,7 +5,7 @@ import type {
   ToolSet,
 } from "ai";
 import type { z } from "zod";
-import type { GrpcPentestContext } from "../agents/specialized/attackSurface/grpcSchema";
+import type { GrpcPentestContext } from "../attack-surface/grpcSchema";
 import type { BrowserEngine } from "../tools/playwrightMcp";
 import type {
   AgentMode,

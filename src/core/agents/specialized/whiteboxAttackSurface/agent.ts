@@ -3,7 +3,7 @@ import { AgentRuntime } from "../../../harness/agentRuntime";
 import { nativeAgentDefinition } from "../../../harness/agentSpawn";
 import type { AgentDefinition } from "../../../harness/defineAgent";
 import { whiteboxAttackSurfaceConfig } from "../../whitebox-attack-surface/config";
-import type { WhiteboxAttackSurfaceResult } from "./types";
+import type { WhiteboxAttackSurfaceResult } from "../../whitebox-attack-surface/types";
 
 // ---------------------------------------------------------------------------
 // Types

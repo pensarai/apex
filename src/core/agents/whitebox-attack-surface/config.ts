@@ -5,11 +5,11 @@ import {
   type ApexNames,
   defineAgentConfig,
 } from "../../registry/agentConfig";
-import { WHITEBOX_ATTACK_SURFACE_SYSTEM_PROMPT } from "../specialized/whiteboxAttackSurface/prompts";
+import { WHITEBOX_ATTACK_SURFACE_SYSTEM_PROMPT } from "./prompts";
 import {
   type WhiteboxAttackSurfaceResult,
   WhiteboxAttackSurfaceResultSchema,
-} from "../specialized/whiteboxAttackSurface/types";
+} from "./types";
 import { buildWhiteboxPrompt, finalizeWhiteboxResult } from "./task";
 
 const NAME = "whitebox-attack-surface";

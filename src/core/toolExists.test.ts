@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { toolExists } from "./utils";
+import { toolExists } from "./toolExists";
 
 // toolExists is a host-side diagnostic lookup (doctor.ts). Prompt-level
 // runtime facts are probed through the agent's command backend and covered

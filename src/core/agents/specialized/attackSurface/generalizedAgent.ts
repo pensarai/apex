@@ -5,8 +5,8 @@ import { nativeClassDefinition } from "../../../harness/agentSpawn";
 import { describeDocumentedTopology } from "../../../tools/documentTopology";
 import type { TopologyChangeSet } from "../../../tools/topologyRecords";
 import { generalizedAttackSurfaceConfig } from "../../generalized-attack-surface/config";
-import { finishUpdate, type ReconUpdate, startUpdate } from "./reconUpdate";
-import type { AttackSurfaceAnalysisResults, PentestTarget } from "./types";
+import { finishUpdate, type ReconUpdate, startUpdate } from "../../../attack-surface/reconUpdate";
+import type { AttackSurfaceAnalysisResults, PentestTarget } from "../../../attack-surface/types";
 
 /** A built client app the host placed in the session workspace before the run. */
 export interface ClientArtifact {

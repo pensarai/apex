@@ -5,7 +5,7 @@ import {
   PATCHING_TOOLS,
   patchingAgentConfig,
 } from "../../patching-agent/config";
-import type { PatchingAgentInput, PatchResult } from "./types";
+import type { PatchingAgentInput, PatchResult } from "../../patching-agent/types";
 
 export {
   readAgentsMd,

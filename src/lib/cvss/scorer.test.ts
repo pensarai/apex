@@ -1,9 +1,9 @@
 import type { LanguageModelMiddleware } from "ai";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { generateObjectResponse } from "../../../ai";
-import { type CVSSScorerInput, scoreFindingWithCVSS } from "./index";
+import { generateObjectResponse } from "../../core/ai";
+import { type CVSSScorerInput, scoreFindingWithCVSS } from "./scorer";
 
-vi.mock("../../../ai", () => ({
+vi.mock("../../core/ai", () => ({
   generateObjectResponse: vi.fn(),
 }));
 

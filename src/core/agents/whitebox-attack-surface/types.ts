@@ -2,7 +2,7 @@ import { z } from "zod";
 import {
   EndpointTransportEnum,
   GrpcEndpointMetadataSchema,
-} from "../attackSurface/grpcSchema";
+} from "../../attack-surface/grpcSchema";
 
 // ---------------------------------------------------------------------------
 // Risk score schemas

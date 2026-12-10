@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { CredentialManager } from "../../../credentials/manager";
+import { CredentialManager } from "../../credentials/manager";
 import {
   buildCredentialsBlock,
   buildGeneralizedAttackSurfacePrompt,
-} from "./generalizedPrompts";
+} from "./prompts";
 
 describe("buildCredentialsBlock", () => {
   it("is empty without credentials", () => {

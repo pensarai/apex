@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 const built: Array<{ agent: string; props: Record<string, unknown> }> = [];
 
-vi.mock("../agents/specialized/pentest/agent", async (importOriginal) => ({
+vi.mock("../agents/pentest/agent", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   TargetedPentestAgent: class {
     drained = Promise.resolve();

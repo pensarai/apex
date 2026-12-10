@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import type { CredentialManager } from "../../credentials";
-import type { AuthBarrier } from "../specialized/authenticationAgent/types";
-import { MOBILE_OTP_PROMPT_GUIDANCE } from "../specialized/mobileOtpPrompt";
+import type { AuthBarrier } from "./types";
+import { MOBILE_OTP_PROMPT_GUIDANCE } from "./mobileOtpPrompt";
 
 // ---------------------------------------------------------------------------
 // Types

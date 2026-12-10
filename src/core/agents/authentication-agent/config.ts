@@ -6,8 +6,8 @@ import {
   type ApexNames,
   defineAgentConfig,
 } from "../../registry/agentConfig";
-import { AUTH_SUBAGENT_SYSTEM_PROMPT } from "../specialized/authenticationAgent/prompts";
-import { browserEngineForGoogleSignIn } from "../specialized/googleSignInPrompt";
+import { AUTH_SUBAGENT_SYSTEM_PROMPT } from "./prompts";
+import { browserEngineForGoogleSignIn } from "./googleSignInPrompt";
 import {
   type AuthenticationInput,
   type AuthenticationResult,

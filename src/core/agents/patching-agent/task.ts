@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentRunContext } from "../../registry/agentConfig";
-import { buildPatchingPrompt } from "../specialized/patching/prompts";
-import type { PatchingInput } from "../specialized/patching/types";
+import { buildPatchingPrompt } from "./prompts";
+import type { PatchingInput } from "./types";
 
 const AGENTS_MD_FILENAMES = [
   "AGENTS.md",

@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { readDocumentedTopology } from "../../../tools/documentTopology";
-import { topologyToMermaid } from "../../../tools/topologyMermaid";
+import { readDocumentedTopology } from "../tools/documentTopology";
+import { topologyToMermaid } from "../tools/topologyMermaid";
 import {
   diffTopology,
   type LoadedTopology,
@@ -9,7 +9,7 @@ import {
   seedFromBaseline,
   type TopologyChangeSet,
   type TopologyRecord,
-} from "../../../tools/topologyRecords";
+} from "../tools/topologyRecords";
 
 /**
  * An update run re-maps a system an earlier run already mapped. It starts

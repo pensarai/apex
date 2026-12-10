@@ -3,12 +3,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ToolExecutionContext } from "../../../harness/types";
-import type { SessionInfo } from "../../../session";
-import type { ToolBackends } from "../../../tools/backends/types";
-import { runAppEndpointDocumentation } from "./endpointDocumentationAgent";
+import type { ToolExecutionContext } from "../harness/types";
+import type { SessionInfo } from "../session";
+import type { ToolBackends } from "../tools/backends/types";
+import { runAppEndpointDocumentation } from "./endpointDocumentation";
 
-vi.mock("../../../ai", async (importOriginal) => {
+vi.mock("../ai", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,

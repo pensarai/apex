@@ -1,6 +1,6 @@
 import { execSync, spawnSync } from "node:child_process";
 import readline from "node:readline";
-import { toolExists } from "./agents/specialized/utils.js";
+import { toolExists } from "./toolExists.js";
 
 function detectPackageManager(): { name: string; installCmd: string } | null {
   const platform = process.platform;

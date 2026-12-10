@@ -9,7 +9,7 @@ import type { SpecializedAgentInput } from "../harness/types";
 import { apexRegistries } from "../registry";
 import { codeAgentConfig } from "./code-agent/config";
 import { reconWorkerConfig } from "./recon-worker/config";
-import { CODE_AGENT_EXTERNAL_SYSTEM_PROMPT } from "./specialized/codeAgent/prompts";
+import { CODE_AGENT_EXTERNAL_SYSTEM_PROMPT } from "./code-agent/prompts";
 
 const opts = (extra: Record<string, unknown> = {}) =>
   ({

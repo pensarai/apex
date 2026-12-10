@@ -16,7 +16,7 @@ import {
   findingJudgeConfig,
 } from "../../finding-judge/config";
 import { FindingJudgeAgent, type FindingJudgeAgentInput } from "./agent";
-import type { FindingJudgeAgentOutput } from "./types";
+import type { FindingJudgeAgentOutput } from "../../finding-judge/types";
 
 function built(opts: FindingJudgeAgentInput) {
   const definition = nativeClassDefinition<

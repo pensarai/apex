@@ -4,7 +4,7 @@ import { z } from "zod";
 import type {
   EndpointTransport,
   GrpcEndpointMetadata,
-} from "../agents/specialized/attackSurface/grpcSchema";
+} from "../attack-surface/grpcSchema";
 import type { RiskScore } from "../agents/specialized/whiteboxAttackSurface";
 import { getModelSettings } from "../ai";
 import { inheritRuntime } from "../harness/inheritRuntime";

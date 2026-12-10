@@ -1,4 +1,4 @@
-import type { WhiteboxAttackSurfaceResult } from "../specialized/whiteboxAttackSurface/types";
+import type { WhiteboxAttackSurfaceResult } from "./types";
 
 export const WHITEBOX_FALLBACK_RESULT: WhiteboxAttackSurfaceResult = {
   repoType: "unknown",
