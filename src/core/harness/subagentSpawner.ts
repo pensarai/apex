@@ -98,7 +98,10 @@ export {
 export {
   type DocumentedFindings,
   documentedFindingId,
+  type SpawnedAgentResult,
+  type SpawnedAgents,
   trackDocumentedFindings,
+  trackSpawnedAgents,
 } from "./findingAttribution";
 
 /**

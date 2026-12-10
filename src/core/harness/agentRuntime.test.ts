@@ -228,11 +228,31 @@ describe("AgentRuntime — hook forwarding", () => {
       validatedResponse,
     );
     expect(resolveResult).toHaveBeenCalledWith(
-      opts,
+      expect.objectContaining(opts),
       undefined,
       streamResult,
       validatedResponse,
     );
+  });
+});
+
+describe("AgentRuntime — event bus", () => {
+  it("gives createState the bus the agent will use when the caller passes none", () => {
+    constructorCalls.length = 0;
+    const createState = vi.fn((opts: FakeOpts) => opts.eventBus);
+    new AgentRuntime(
+      defineAgent<FakeOpts, void, FakeOpts["eventBus"]>({
+        name: "test-agent",
+        role: "worker",
+        createState,
+        prompt: () => "Investigate",
+        activeTools: () => [],
+      }),
+      { model: "test-model", session: {} as never, objective: "x" },
+    );
+    const bus = createState.mock.results[0]?.value;
+    expect(bus).toBeDefined();
+    expect(constructorCalls[0]?.eventBus).toBe(bus);
   });
 });
 

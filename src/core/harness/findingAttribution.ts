@@ -48,3 +48,88 @@ export function trackDocumentedFindings(
     dispose: () => bus.off("tool-result", onResult),
   };
 }
+
+const SPAWN_TOOL = "spawn_agent";
+
+/** A child an agent ran with `spawn_agent`, as the agent's bus reported it. */
+export interface SpawnedAgentResult {
+  subagentId: string;
+  agent: string;
+  /** The `spawn_agent` tool result the parent received. */
+  result: Readonly<Record<string, unknown>>;
+  /** The `input` the parent passed to `spawn_agent`: what the child was assigned. */
+  input: unknown;
+  /** Findings the child itself documented, from its own events. */
+  findingIds: readonly string[];
+}
+
+export interface SpawnedAgents {
+  list(): readonly SpawnedAgentResult[];
+  /** Stops listening; `list` stays readable. */
+  dispose(): void;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+/**
+ * Records the children one agent ran by name and the findings each documented,
+ * so a hook can check what the agent claims about them against what happened.
+ * @public Consumed by Console's durable subagent runtime.
+ */
+export function trackSpawnedAgents(
+  bus: AgentEventBus,
+  subagentId?: string,
+): SpawnedAgents {
+  const spawned = new Map<
+    string,
+    { agent: string; result: Record<string, unknown>; input: unknown }
+  >();
+  const documented = new Map<string, string[]>();
+  const inputs = new Map<string, unknown>();
+  const onCall = (event: AgentEventMap["tool-call-complete"]) => {
+    const own = !event.subagentId || event.subagentId === subagentId;
+    if (event.toolName !== SPAWN_TOOL || !own || !isRecord(event.args)) return;
+    inputs.set(event.toolCallId, event.args.input);
+  };
+  const onResult = (event: AgentEventMap["tool-result"]) => {
+    const own = !event.subagentId || event.subagentId === subagentId;
+    if (event.toolName === DOCUMENT_TOOL && !own && event.subagentId) {
+      const id = documentedFindingId(event.result);
+      if (!id) return;
+      const ids = documented.get(event.subagentId) ?? [];
+      if (!ids.includes(id)) ids.push(id);
+      documented.set(event.subagentId, ids);
+      return;
+    }
+    if (event.toolName !== SPAWN_TOOL || !own || !isRecord(event.result)) {
+      return;
+    }
+    const { subagentId: childId, agent } = event.result;
+    if (typeof childId !== "string" || !childId || typeof agent !== "string") {
+      return;
+    }
+    spawned.set(childId, {
+      agent,
+      result: event.result,
+      input: inputs.get(event.toolCallId),
+    });
+  };
+  bus.on("tool-call-complete", onCall);
+  bus.on("tool-result", onResult);
+  return {
+    list: () =>
+      [...spawned].map(([childId, { agent, result, input }]) => ({
+        subagentId: childId,
+        agent,
+        result,
+        input,
+        findingIds: documented.get(childId) ?? [],
+      })),
+    dispose: () => {
+      bus.off("tool-call-complete", onCall);
+      bus.off("tool-result", onResult);
+    },
+  };
+}

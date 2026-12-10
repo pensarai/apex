@@ -8,6 +8,7 @@ import type { z } from "zod";
 import type { ApexAgentName } from "../agents";
 import type { GrpcPentestContext } from "../attack-surface/grpcSchema";
 import type { FindingsRegistry } from "../findings/registry";
+import type { SpawnedAgentResult } from "../harness/findingAttribution";
 import type { LegacySubagentSpec } from "../harness/subagentSpawner";
 import type {
   Finding,
@@ -89,6 +90,8 @@ export interface AgentRunContext {
   documentedFindingIds(): readonly string[];
   /** Titles of findings this run documented, including those its workers returned. */
   documentedFindingTitles: Set<string>;
+  /** Children this run spawned by name so far, with the findings each documented. */
+  spawnedAgents(): readonly SpawnedAgentResult[];
 }
 
 /** Tools added for one run, and the stop condition that goes with them. */

@@ -1,6 +1,7 @@
 import type { LanguageModelMiddleware, ToolSet } from "ai";
 import type { InferenceRecorder, UsageRecorder } from "../ai";
 import type { ConnectorToolProvider } from "../connectors";
+import { AgentEventBus } from "../eventBus";
 import type { RunContextRecorder } from "../runtime/runContext";
 import type { ToolExecutionRecorder } from "../runtime/runToolStore";
 import type { CallbackBackend, ToolBackends } from "../tools/backends/types";
@@ -102,8 +103,13 @@ export class AgentRuntime<
 
   constructor(
     definition: AgentDefinition<TOpts, TResult, TState>,
-    opts: TOpts,
+    callerOpts: TOpts,
   ) {
+    // The bus exists before createState, so state can subscribe to it.
+    const opts = {
+      ...callerOpts,
+      eventBus: callerOpts.eventBus ?? new AgentEventBus(),
+    };
     const state = (definition.createState?.(opts) ?? undefined) as TState;
     const resolveResult = definition.resolveResult;
     const disposeState = () => definition.dispose?.(state);
