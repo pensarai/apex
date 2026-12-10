@@ -1,12 +1,12 @@
-import {
-  ASK_USER_QUESTIONS_TOOL_NAME,
-  type AskUserQuestion,
-} from "../../../core/agents/offSecAgent";
 import type {
   AgentEventBus,
   AgentEventMap,
   PendingModelLoad,
 } from "../../../core/eventBus";
+import {
+  ASK_USER_QUESTIONS_TOOL_NAME,
+  type AskUserQuestion,
+} from "../../../core/harness";
 import type { DisplayMessage, WorkflowData } from "../agent-display";
 import { tryParsePartialJson } from "../shared/message-utils";
 import {

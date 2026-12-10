@@ -3,9 +3,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ToolExecutionContext } from "../../../harness/types";
 import type { SessionInfo } from "../../../session";
 import type { ToolBackends } from "../../../tools/backends/types";
-import type { ToolExecutionContext } from "../../offSecAgent/types";
 import { runAppEndpointDocumentation } from "./endpointDocumentationAgent";
 
 vi.mock("../../../ai", async (importOriginal) => {

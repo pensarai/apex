@@ -3,11 +3,11 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgentHooks } from "../agents/offSecAgent";
-import { inheritRuntime } from "../agents/offSecAgent/inheritRuntime";
 import type { AppInfo } from "../agents/specialized/whiteboxAttackSurface";
 import type { AIModel } from "../ai";
 import { AgentEventBus } from "../eventBus";
+import type { AgentHooks } from "../harness";
+import { inheritRuntime } from "../harness/inheritRuntime";
 import * as idModule from "../id/id";
 import * as surfaceModule from "../integrations/surface";
 import type { SessionInfo } from "../session";
@@ -69,8 +69,8 @@ vi.mock("../agents/specialized/codeAgent/agent", () => ({
   },
 }));
 
-import type { SubagentSpawner } from "../agents/offSecAgent/subagentSpawner";
 import { CodeAgent } from "../agents/specialized/codeAgent/agent";
+import type { SubagentSpawner } from "../harness/subagentSpawner";
 
 // Routes spawned "code" children through the mocked CodeAgent so tests can
 // observe the inputs the spawner seam hands a child.

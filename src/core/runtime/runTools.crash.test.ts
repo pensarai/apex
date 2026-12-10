@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ToolSet } from "ai";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { wrapRecordedTools } from "../agents/offSecAgent/recordedTools";
+import { wrapRecordedTools } from "../harness/recordedTools";
 import { createRunToolRecorder } from "./runTools";
 import { openSqliteRunStore } from "./sqliteRunStore";
 
@@ -126,7 +126,7 @@ function childSource(mode: "crash-mid-flight" | "settle-then-crash"): {
   const runToolsSource = join(import.meta.dirname, "runTools.ts");
   const recordedToolsSource = join(
     import.meta.dirname,
-    "../agents/offSecAgent/recordedTools.ts",
+    "../harness/recordedTools.ts",
   );
   const cwd = tempDir("runtools-child-cwd-");
   const sessionRoot = tempDir("runtools-child-session-");

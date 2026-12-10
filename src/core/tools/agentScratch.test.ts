@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inProcessSubagentSpawner } from "../agents/offSecAgent/subagentSpawner";
+import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
 import type { SessionInfo } from "../session";
 import { agentLogsDir } from "./agentScratch";
 import type { ToolContext } from "./types";

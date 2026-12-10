@@ -36,7 +36,7 @@ vi.mock("../agents/specialized/pentest/agent", () => ({
   },
 }));
 
-vi.mock("../agents/offSecAgent", () => ({
+vi.mock("../harness", () => ({
   PLAN_MODE_TOOL_NAMES: [],
   defineAgent: (def: unknown) => def,
   AgentRuntime: class {},

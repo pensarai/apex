@@ -1,8 +1,11 @@
 import { stepCountIs } from "ai";
 import type { z } from "zod";
-import { AgentRuntime } from "../../agentRuntime";
-import { type AgentDefinition, defineAgent } from "../../defineAgent";
-import type { SpecializedAgentInput } from "../../offSecAgent";
+import type { SpecializedAgentInput } from "../../../harness";
+import { AgentRuntime } from "../../../harness/agentRuntime";
+import {
+  type AgentDefinition,
+  defineAgent,
+} from "../../../harness/defineAgent";
 import {
   CODE_AGENT_EXTERNAL_SYSTEM_PROMPT,
   CODE_AGENT_SYSTEM_PROMPT,

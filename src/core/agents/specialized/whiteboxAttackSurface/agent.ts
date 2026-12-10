@@ -1,7 +1,7 @@
 import { stepCountIs, tool } from "ai";
-import { AgentRuntime } from "../../agentRuntime";
-import { defineAgent } from "../../defineAgent";
-import type { SpecializedAgentInput } from "../../offSecAgent";
+import type { SpecializedAgentInput } from "../../../harness";
+import { AgentRuntime } from "../../../harness/agentRuntime";
+import { defineAgent } from "../../../harness/defineAgent";
 import { WHITEBOX_ATTACK_SURFACE_SYSTEM_PROMPT } from "./prompts";
 import {
   type WhiteboxAttackSurfaceResult,

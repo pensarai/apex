@@ -1,6 +1,6 @@
 import { tool } from "ai";
 import { z } from "zod";
-import type { FindingPolicy } from "../agents/offSecAgent/types";
+import type { FindingPolicy } from "../harness/types";
 
 export const REPORT_ERROR_TOOL_NAME = "report_error" as const;
 

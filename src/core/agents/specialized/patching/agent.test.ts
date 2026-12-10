@@ -10,7 +10,7 @@ const { superInputs } = vi.hoisted(() => ({
 
 // Capture the input PatchingAgent hands to the harness constructor so the
 // cwd / sandbox plumbing is asserted without standing up a real agent.
-vi.mock("../../offSecAgent", () => ({
+vi.mock("../../../harness", () => ({
   OffensiveSecurityAgent: class {
     constructor(input: Record<string, unknown>) {
       superInputs.push(input);

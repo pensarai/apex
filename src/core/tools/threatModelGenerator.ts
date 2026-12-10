@@ -1,13 +1,13 @@
 import { stepCountIs } from "ai";
 import pLimit from "p-limit";
 import { z } from "zod";
-import { inheritRuntime } from "../agents/offSecAgent/inheritRuntime";
 import type {
   EndpointTransport,
   GrpcEndpointMetadata,
 } from "../agents/specialized/attackSurface/grpcSchema";
 import type { RiskScore } from "../agents/specialized/whiteboxAttackSurface";
 import { getModelSettings } from "../ai";
+import { inheritRuntime } from "../harness/inheritRuntime";
 import { createLogger } from "../logger/structured";
 import { scopedLogger } from "../util/lazyLogger";
 import type { ToolContext } from "./types";

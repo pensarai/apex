@@ -673,7 +673,7 @@ async function runOperator() {
   const { sessions, normalizeMessages, getResumeMessages } = await import(
     "./core/session"
   );
-  const { CLI_OPERATOR_TOOL_NAMES } = await import("./core/agents/offSecAgent");
+  const { CLI_OPERATOR_TOOL_NAMES } = await import("./core/harness");
   const { config: appConfig } = await import("./core/config");
   const { createInterface } = await import("node:readline");
   const { readFileSync, existsSync } = await import("node:fs");

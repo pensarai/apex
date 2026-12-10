@@ -3,11 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ModelMessage } from "ai";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import {
-  StepTraceWriter,
-  type TraceRecord,
-} from "../../agents/offSecAgent/trace";
 import { AgentEventBus } from "../../eventBus";
+import { StepTraceWriter, type TraceRecord } from "../../harness/trace";
 import type { SessionInfo } from "../../session";
 import { resolveConfig } from "./client";
 import { createWandbUploader } from "./upload";

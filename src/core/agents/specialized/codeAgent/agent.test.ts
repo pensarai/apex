@@ -6,7 +6,7 @@ const { superInputs } = vi.hoisted(() => ({
 
 // Capture the input CodeAgent hands to the harness constructor so the
 // read-focused tool wiring is asserted without standing up a real agent.
-vi.mock("../../offSecAgent", () => ({
+vi.mock("../../../harness", () => ({
   OffensiveSecurityAgent: class {
     constructor(input: Record<string, unknown>) {
       superInputs.push(input);

@@ -23,7 +23,7 @@ const mocks = vi.hoisted(() => {
   }
   return { inputs, consume, update, abortAndDrain, Agent };
 });
-vi.mock("../agents/offSecAgent", () => ({
+vi.mock("../harness", () => ({
   OffensiveSecurityAgent: mocks.Agent,
 }));
 vi.mock("../agents/specialized/pentest/agent", () => ({

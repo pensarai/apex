@@ -4,8 +4,6 @@ import { z } from "zod";
 import { AttackPathSchema } from "../../lib/attack-path/types";
 import { hasCanonicalName } from "../../lib/cwe/types";
 import type { EvidenceFileEntry } from "../../lib/evidence/types";
-import { inheritRuntime } from "../agents/offSecAgent/inheritRuntime";
-import type { Finding } from "../agents/offSecAgent/types";
 import {
   type CVSSScorerInput,
   type CVSSScorerResult,
@@ -16,6 +14,8 @@ import type {
   FindingJudgeResult,
 } from "../agents/specialized/findingJudge";
 import { getModelSettings } from "../ai";
+import { inheritRuntime } from "../harness/inheritRuntime";
+import type { Finding } from "../harness/types";
 import { createLogger } from "../logger/structured";
 import { scopedLogger } from "../util/lazyLogger";
 import { collectCommand } from "./backends/collectCommand";
