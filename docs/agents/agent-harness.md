@@ -1,0 +1,77 @@
+# Agents and the harness
+
+**When this applies:** adding or changing an agent, a tool, a skill, or anything that builds, spawns or limits an agent: `src/core/agents/`, `src/core/harness/`, `src/core/registry/`, `src/core/tools/`, `src/core/skills/`, the workflows in `src/core/workflows/` that run agents, and the run helpers in `src/core/api/`. Indexed from the root [`AGENTS.md`](../../AGENTS.md), which still applies.
+
+## The principle
+
+An agent is configuration. Everything that makes it that agent (prompt, input schema, tools, skills, the children it may spawn, limits, structured output, and the few hooks that need code) lives in one `AgentConfig` ([`agentConfig.ts`](../../src/core/registry/agentConfig.ts)). No agent has its own class or builder.
+
+Every agent runs through one harness path:
+
+- **Build:** `createAgentFromConfig(config, input, options)` ([`agentRunner.ts`](../../src/core/harness/agentRunner.ts)) for a root, workflow or run helper.
+- **Spawn:** a parent lists children in `agents` and gets the `spawn_agent` tool ([`spawnAgent.ts`](../../src/core/tools/spawnAgent.ts)). The child is resolved by name (`resolveNamedAgent`) and its input is parsed by its own `input` schema.
+- **Run:** `nativeAgentDefinition` ([`agentSpawn.ts`](../../src/core/harness/agentSpawn.ts)) turns the config into what the runtime executes: the step cap, the `response` and `report_error` tools from `output`, and every hook. A spawned child's time budget (`limits.timeMinutes`) is enforced by the spawner.
+
+Console runs the same configs from the same registry, so a capability added here reaches every host. When an agent needs something the config cannot express, the fix is a new harness primitive, then a config change. It is never code written for that one agent.
+
+## Adding an agent
+
+1. Create `src/core/agents/<name>/` with `config.ts` (the config, built with `defineAgentConfig`), `prompts.ts` (the prompt text and builders) and, when the input or task message needs code, `task.ts`. Add `types.ts` for shared types and `index.ts` only when the folder has a public API (see [Barrel files](../../AGENTS.md#barrel-files)). [`finding-judge`](../../src/core/agents/finding-judge/config.ts) is a small example; [`pentest-worker`](../../src/core/agents/pentest-worker/config.ts) uses most of the hooks.
+2. Register it in [`src/core/agents/index.ts`](../../src/core/agents/index.ts): its name in `APEX_AGENT_NAMES` and its config in `APEX_AGENTS`. That gives it a typed `ApexAgentName` and puts it in `apexRegistries` ([`registry/index.ts`](../../src/core/registry/index.ts)).
+3. Fill the config:
+   - `tools`, `skills` and `agents` are typed names, so a typo fails `tsc`. `extendRegistries` also throws at load on a reference that does not resolve. `skills` is explicit; there is no "all". It names the skills the agent may read: the registry checks the names when it is built, and the host that supplies the skill reader restricts it to that list (Console does this with `selectConsoleSkills`). Apex's runner does not filter a reader a caller passes in, and no Apex config lists skills today.
+   - `agents` is the allowlist of children. It adds `spawn_agent`; leave it out for a leaf.
+   - `limits`: `steps`, and `timeMinutes` with `onDeadline` (`wrap-up` or `stop`). `subagentConcurrency` and `maxSubagentDepth` are enforced by Console's runtime.
+   - `output`: a Zod schema, or a function choosing one per run. It adds the `response` tool and, unless `reportError: false`, `report_error`. `recoverIncompleteResponse` asks once more when a run ends without a response.
+   - `connectors`: `inherit` or `none` (the default). `approval` (`human` or `none`) is enforced by Console.
+   - `prompt`: `system` text plus an optional `task(input, run)`, or `build(input, run)` when the system prompt depends on the run. `system` must be the text itself; the harness refuses a file path.
+   - `hooks`: only for what data cannot say (next section).
+4. Test it in `config.test.ts` beside the config: roster, limits, input parsing and any hook's behavior. [`registry.test.ts`](../../src/core/registry/registry.test.ts) checks that every agent is registered; [`ported.test.ts`](../../src/core/agents/ported.test.ts) shows how to build a config's definition and spawn it by name in a test.
+
+## Adding a tool or a skill
+
+**Tool.** Write the factory in `src/core/tools/<name>.ts` and add an entry to `TOOL_REGISTRY` in [`src/core/tools/index.ts`](../../src/core/tools/index.ts) with its metadata ([`metadata.ts`](../../src/core/tools/metadata.ts)): `effect` (`read`, `sandbox`, `write`, `destructive`, `input`), `toolset`, `needs` (`sandbox`, `browser`, `network`), and `sensitive: true` when its input or output can carry credentials or secrets. Registry order is the provider schema order. The tool then exists for every agent; an agent uses it by listing it in `tools`. [`metadata.test.ts`](../../src/core/tools/metadata.test.ts) checks the metadata, including that every tool Console scrubs from traces is marked sensitive.
+
+**Skill.** Create `src/core/skills/<slug>/SKILL.md` and a `skill.ts` that imports it `with { type: "text" }` and calls `loadBuiltInSkill`. `bun run embed:markdown` rewrites that import to a generated `SKILL.text.ts`, which every bundler can load; `embed:markdown:check` fails the build when it is stale. Add the skill to `BUILTIN_SKILLS` in [`builtins.ts`](../../src/core/skills/builtins.ts) and its slug to `APEX_SKILL_NAMES` in [`skills/index.ts`](../../src/core/skills/index.ts). An agent opts in through `skills`; the host's skill reader enforces the list.
+
+## When the harness is missing something
+
+If an agent needs behavior the config cannot express, add it to the harness as a general capability:
+
+1. Add an optional field to `AgentConfig`, `AgentLimits` or `AgentHooks` in [`agentConfig.ts`](../../src/core/registry/agentConfig.ts), or a field on `AgentRunContext` when hooks need a new per-run fact.
+2. Honor it in one place: `nativeAgentDefinition` / `resolveAgentSpawn` in [`agentSpawn.ts`](../../src/core/harness/agentSpawn.ts), or `createAgentFromConfig` in [`agentRunner.ts`](../../src/core/harness/agentRunner.ts).
+3. Test it in the harness suites ([`agentSpawn.test.ts`](../../src/core/harness/agentSpawn.test.ts), "native config capabilities"), not only through the agent that asked for it.
+4. Use it from the agent's config.
+
+The existing hooks are the pattern; none of them knows which agent it serves:
+
+| Hook                         | What it does                                                                  |
+| ---------------------------- | ----------------------------------------------------------------------------- |
+| `setup`                      | runs once per run before the prompt and may extend the run context            |
+| `withTask`                   | folds a spawn's task into the input, for a prompt that places the task itself |
+| `activeTools`                | narrows the declared roster per run (runtime switches, input-dependent tools) |
+| `extraTools`                 | adds tools built for this run, with their stop condition                      |
+| `stopWhen`, `onStepFinish`   | extra stop conditions and a step callback that keeps the caller's own         |
+| `validateResponse`           | rejects a structured answer with a message the model sees and can fix         |
+| `resolveResult`              | turns the validated answer and stream into what the caller gets               |
+| `target`, `cwd`, `fileRoot`  | where the run points and works                                                |
+| `browserEngine`              | which browser the run gets                                                    |
+| `subagentId`, `subagentName` | the id and label events carry                                                 |
+
+A host adds its own per-run fields through `extendRun` (`NativeDefinitionOptions`) and its own names through the `Names` type parameter, never by forking the path.
+
+## What to avoid
+
+Each of these ages badly and drifts from the path every other agent takes.
+
+- A class, builder or factory for one agent, or a second copy of construction logic. Build with `createAgentFromConfig`.
+- A new typed spawn spec or spawn tool. Children are spawned by name through `agents`. The typed `LegacySubagentSpec` shapes in [`subagentSpawner.ts`](../../src/core/harness/subagentSpawner.ts) exist only so journaled runs replay; do not add to them.
+- Branches keyed on an agent's name, type or role in the harness, a spawner, a workflow or a run helper. Express the difference as config.
+- Editing a prompt with string replacement (`.replace`) after it is built. Change the prompt, or pass the fact through the input or run context.
+- A flag or option that switches one agent's behavior. If it is real behavior, it is a config field.
+- A host wiring an agent by hand (its own prompt, tool list or stop rules). The interactive operator and the pentest plan step still build `OffensiveSecurityAgent` directly; do not copy them.
+- Restating a tool list another config or constant already owns. Import it.
+
+## Package exports
+
+Console consumes Apex through the `exports` map in [`package.json`](../../package.json). New exports are named after where the code lives: `./harness`, `./harness/<file>`, `./registry`, `./tools`, `./tools/<file>`, `./agents/<name>`, `./attack-surface/<file>`, `./findings/<file>`, `./workflows/<file>`, `./lib/cvss`. Older keys that point at the same modules are aliases kept until Console moves off them; they are listed in [`verify-lib-exports.ts`](../../scripts/verify-lib-exports.ts). Do not add new consumers of an alias. Check a change with `bun run build:lib && bun run test:lib-exports`.
