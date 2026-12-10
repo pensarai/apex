@@ -1,4 +1,5 @@
 import { isConnectorToolName } from "../../../core/connectors";
+import { mergedMatches } from "../../../core/mcpConnectors";
 
 /**
  * Masks the header and env values mcp.json configures wherever they appear in
@@ -118,30 +119,6 @@ function maskText(
     at = stop;
   }
   return out + text.slice(at, end);
-}
-
-function mergedMatches(
-  text: string,
-  forms: readonly string[],
-): [number, number][] {
-  const found: [number, number][] = [];
-  for (const form of forms) {
-    for (
-      let at = text.indexOf(form);
-      at !== -1;
-      at = text.indexOf(form, at + 1)
-    ) {
-      found.push([at, at + form.length]);
-    }
-  }
-  found.sort((a, b) => a[0] - b[0]);
-  const merged: [number, number][] = [];
-  for (const [start, stop] of found) {
-    const last = merged.at(-1);
-    if (last && start < last[1]) last[1] = Math.max(last[1], stop);
-    else merged.push([start, stop]);
-  }
-  return merged;
 }
 
 /** The length of the longest end of `text` that begins some form. */

@@ -344,10 +344,41 @@ function redactSecrets(
   text: string,
   servers: readonly McpServerConfig[],
 ): string {
-  return secretForms(servers).reduce(
-    (out, value) => out.replaceAll(value, "[redacted]"),
-    text,
-  );
+  let out = "";
+  let at = 0;
+  for (const [start, stop] of mergedMatches(text, secretForms(servers))) {
+    out += `${text.slice(at, start)}[redacted]`;
+    at = stop;
+  }
+  return out + text.slice(at);
+}
+
+/**
+ * Where `values` occur in `text`, overlapping matches merged into one stretch,
+ * so redacting one value can't leave part of an overlapping one.
+ */
+export function mergedMatches(
+  text: string,
+  values: readonly string[],
+): [number, number][] {
+  const found: [number, number][] = [];
+  for (const value of values) {
+    for (
+      let at = text.indexOf(value);
+      at !== -1;
+      at = text.indexOf(value, at + 1)
+    ) {
+      found.push([at, at + value.length]);
+    }
+  }
+  found.sort((a, b) => a[0] - b[0]);
+  const merged: [number, number][] = [];
+  for (const [start, stop] of found) {
+    const last = merged.at(-1);
+    if (last && start < last[1]) last[1] = Math.max(last[1], stop);
+    else merged.push([start, stop]);
+  }
+  return merged;
 }
 
 // Built once per config: a large result redacts every key and string in it.
