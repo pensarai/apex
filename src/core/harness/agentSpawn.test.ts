@@ -882,24 +882,11 @@ describe("native config capabilities", () => {
     );
   });
 
-  it("resolves a spawn by name onto the typed spec a native config maps it to", () => {
-    const spec = { task: "Test it.", input: INPUT };
-    const mapped = resolveAgentSpawn(
-      config({
-        toSpec: (task, input) => ({
-          type: "pentest",
-          target: (input as typeof INPUT).target,
-          objectives: [task],
-        }),
-      }),
-      spec,
+  it("resolves a spawn by name onto the target its config reads from the input", () => {
+    const resolved = resolveAgentSpawn(
+      config({ hooks: { target: (input) => (input as typeof INPUT).target } }),
+      { task: "Test it.", input: INPUT },
     );
-    expect(mapped.legacySpec).toEqual({
-      type: "pentest",
-      target: INPUT.target,
-      objectives: ["Test it."],
-    });
-    expect(mapped.target).toBe(INPUT.target);
-    expect(resolveAgentSpawn(config(), spec).legacySpec).toBeUndefined();
+    expect(resolved.target).toBe(INPUT.target);
   });
 });

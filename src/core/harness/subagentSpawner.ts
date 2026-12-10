@@ -866,21 +866,23 @@ class InProcessSubagentSpawner implements SubagentSpawner {
         };
       }
 
-      if (named && agents && !named.legacySpec) {
+      if (named && agents) {
+        // A pentest worker with no shared browser reattaches the one its scope owns.
+        if (
+          named.config.name === "targeted-pentest-worker" &&
+          !childRuntime.browserSession
+        )
+          childRuntime = {
+            ...childRuntime,
+            browserSession: this.browser?.forChild({
+              subagentId: childId,
+              subagentName: opts.subagentName,
+            }),
+          };
         handle = await runNativeChild(named, agents, childRuntime);
       } else {
-        const legacy = named?.legacySpec;
-        // A pentest worker spawned by name takes its live objects from the run.
-        const typed: LegacySubagentSpec =
-          legacy?.type === "pentest"
-            ? {
-                ...legacy,
-                grpc: childRuntime.grpc,
-                systemScope: childRuntime.systemScope,
-                findingsRegistry: childRuntime.findingsRegistry,
-                browserSession: childRuntime.browserSession,
-              }
-            : (legacy ?? (opts.spec as LegacySubagentSpec));
+        // Replay only: a typed spec journaled before spawn-by-name; delete 14 days after this ships.
+        const typed = opts.spec as LegacySubagentSpec;
         const spec =
           typed.type === "pentest" && !typed.browserSession && this.browser
             ? {

@@ -9,7 +9,6 @@ import type { ApexAgentName } from "../agents";
 import type { GrpcPentestContext } from "../attack-surface/grpcSchema";
 import type { FindingsRegistry } from "../findings/registry";
 import type { SpawnedAgentResult } from "../harness/findingAttribution";
-import type { LegacySubagentSpec } from "../harness/subagentSpawner";
 import type {
   Finding,
   FindingPolicy,
@@ -187,8 +186,6 @@ interface AgentConfigFields<
   output?: z.ZodType<O> | OutputSchemaBuilder<I, O, R>;
   approval?: "human" | "none";
   hooks?: AgentHooks<I, O, R>;
-  /** Today's typed spawn spec for a spawn by name; absent means the config's own definition runs it. */
-  toSpec?(task: string, input: I): LegacySubagentSpec;
 }
 
 export interface NativeAgentConfig<
