@@ -82,6 +82,18 @@ describe("createConnectorMask", () => {
     ).toEqual({ "****-ops": "pause", "****-ops (2)": "resume" });
   });
 
+  it("keeps a __proto__ argument as an argument", () => {
+    const mask = createConnectorMask(["sk-live-secret"]);
+    const shown = mask.args(
+      toolName,
+      JSON.parse('{"title":"Report","__proto__":"legacy sk-live-secret"}'),
+    );
+    expect(Object.entries(shown)).toEqual([
+      ["title", "Report"],
+      ["__proto__", "legacy ****cret"],
+    ]);
+  });
+
   describe("while a call streams", () => {
     const mask = createConnectorMask(["sk-live-secret", "first\nsecond"]);
 

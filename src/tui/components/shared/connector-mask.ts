@@ -43,7 +43,13 @@ export function createConnectorMask(values: readonly string[]): ConnectorMask {
         let key = masked;
         for (let n = 2; Object.hasOwn(shown, key); n++)
           key = `${masked} (${n})`;
-        shown[key] = maskValue(value, forms, streaming);
+        // Defined, not assigned, so a "__proto__" argument stays an argument.
+        Object.defineProperty(shown, key, {
+          value: maskValue(value, forms, streaming),
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        });
       }
       return shown;
     },
