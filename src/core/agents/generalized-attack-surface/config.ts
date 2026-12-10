@@ -14,15 +14,15 @@ import {
   requireRun,
 } from "../../registry/agentConfig";
 import { writeClientArtifacts } from "../../tools/topologyRecords";
-import type {
-  GeneralizedAttackSurfaceAgentInput,
-  GeneralizedAttackSurfaceResult,
-} from "../specialized/attackSurface/generalizedAgent";
 import {
   buildCredentialsBlock,
   buildGeneralizedAttackSurfacePrompt,
   GENERALIZED_ATTACK_SURFACE_SYSTEM_PROMPT,
 } from "./prompts";
+import type {
+  GeneralizedAttackSurfaceAgentInput,
+  GeneralizedAttackSurfaceResult,
+} from "./task";
 
 /** What the config reads of {@link GeneralizedAttackSurfaceAgentInput}. */
 export type GeneralizedConfigInput = Pick<

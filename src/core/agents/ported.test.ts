@@ -49,7 +49,6 @@ describe("spawning by name", () => {
       task: "List routes.",
       input: { codebasePath: "/repo" },
     });
-    expect(code.legacySpec).toBeUndefined();
     expect(code.input).toEqual({ codebasePath: "/repo" });
     expect(code.connectors).toBe("none");
 
@@ -59,7 +58,6 @@ describe("spawning by name", () => {
       task: "Map it.",
       input: { target: "https://a.test" },
     });
-    expect(recon.legacySpec).toBeUndefined();
     expect(recon.target).toBe("https://a.test");
     expect(recon.connectors).toBe("inherit");
   });

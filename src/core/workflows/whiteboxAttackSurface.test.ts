@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppInfo } from "../agents/specialized/whiteboxAttackSurface";
+import type { AppInfo } from "../agents/whitebox-attack-surface/types";
 import type { AIModel } from "../ai";
 import { AgentEventBus } from "../eventBus";
 import type { AgentHooks } from "../harness";
@@ -39,50 +39,57 @@ vi.mock("../logger/structured", async (importOriginal) => {
   };
 });
 
-vi.mock("../agents/specialized/codeAgent/agent", () => ({
-  CodeAgent: class {
-    private readonly input: Record<string, unknown>;
-    constructor(input: Record<string, unknown>) {
-      this.input = input;
-      mocks.codeAgentInputs.push(input);
-    }
-    async consume() {
-      if (mocks.consumeImpl) return mocks.consumeImpl(this.input);
-      const objective = String(this.input.objective ?? "");
-      if (objective.startsWith("# Identify All Applications")) {
-        return {
-          repoType: "single-app",
-          packageManager: "bun",
-          apps: [
-            {
-              name: "web",
-              type: "web_application",
-              framework: "next",
-              description: "test app",
-              location: ".",
-            },
-          ],
-        };
+vi.mock("../harness/agentRunner", () => ({
+  createAgentFromConfig: (_config: unknown, input: Record<string, unknown>) =>
+    new (class {
+      private readonly input: Record<string, unknown>;
+      constructor(input: Record<string, unknown>) {
+        this.input = input;
+        mocks.codeAgentInputs.push(input);
       }
-      return { summary: "ok" };
-    }
-  },
+      async consume() {
+        if (mocks.consumeImpl) return mocks.consumeImpl(this.input);
+        const objective = String(this.input.objective ?? "");
+        if (objective.startsWith("# Identify All Applications")) {
+          return {
+            repoType: "single-app",
+            packageManager: "bun",
+            apps: [
+              {
+                name: "web",
+                type: "web_application",
+                framework: "next",
+                description: "test app",
+                location: ".",
+              },
+            ],
+          };
+        }
+        return { summary: "ok" };
+      }
+    })(input),
 }));
 
-import { CodeAgent } from "../agents/specialized/codeAgent/agent";
+import { codeAgentConfig } from "../agents/code-agent/config";
+import { createAgentFromConfig } from "../harness/agentRunner";
 import type { SubagentSpawner } from "../harness/subagentSpawner";
 
-// Routes spawned "code" children through the mocked CodeAgent so tests can
+// Routes children spawned as code-agent through the mocked runner so tests can
 // observe the inputs the spawner seam hands a child.
 const codeSpawner: SubagentSpawner = {
   async spawn(opts) {
     const { spec, runtime } = opts;
-    if (spec.type !== "code") throw new Error("unexpected spawn type");
-    const agent = new CodeAgent({
-      ...spec,
+    if (spec.type !== "agent" || spec.agent !== "code-agent")
+      throw new Error("unexpected spawn type");
+    const input = {
+      ...(spec.input as object),
+      objective: spec.task,
+      projectThreatModel: runtime.projectThreatModel,
+      attackSurfaceRegistry: runtime.attackSurfaceRegistry,
       backends: runtime.backends,
       subagentName: opts.subagentName,
-    } as never);
+    };
+    const agent = createAgentFromConfig(codeAgentConfig, input, input as never);
     return (await agent.consume()) as never;
   },
   spawnMany: (items, worker) =>
@@ -589,8 +596,12 @@ describe("opt-in incremental recon on the existing root", () => {
   });
 
   it("leaves the unmarked schema, objective, tools and identity unchanged", async () => {
-    const { AppsDiscoveryResultSchema, WHITEBOX_APPS_DISCOVERY_SYSTEM_PROMPT } =
-      await import("../agents/specialized/whiteboxAttackSurface");
+    const { AppsDiscoveryResultSchema } = await import(
+      "../agents/whitebox-attack-surface/types"
+    );
+    const { WHITEBOX_APPS_DISCOVERY_SYSTEM_PROMPT } = await import(
+      "../agents/whitebox-attack-surface/prompts"
+    );
     const ids = {
       newSessionId: vi.fn(
         (name: string, ordinal: number) => `${name}:${ordinal}`,

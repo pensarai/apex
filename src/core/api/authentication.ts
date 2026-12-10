@@ -1,8 +1,27 @@
-import {
-  runAuthenticationAgent as _runAuthAgent,
-  type AuthenticationAgentInput,
-} from "../agents/specialized/authenticationAgent/agent";
+import { authenticationAgentConfig } from "../agents/authentication-agent/config";
+import type {
+  AuthenticationAgentInput,
+  AuthenticationResult,
+} from "../agents/authentication-agent/task";
+import { createAgentFromConfig } from "../harness/agentRunner";
+import { createLogger } from "../logger/structured";
+import { scopedLogger } from "../util/lazyLogger";
 
-// Re-export from the canonical location
-export const runAuthenticationAgent = _runAuthAgent;
-export type { AuthenticationAgentInput };
+export type { AuthenticationAgentInput, AuthenticationResult };
+
+const log = scopedLogger(() => createLogger("authentication-agent"));
+
+export async function runAuthenticationAgent(input: AuthenticationAgentInput) {
+  const agent = createAgentFromConfig<AuthenticationResult>(
+    authenticationAgentConfig,
+    input,
+    input,
+  );
+
+  const result = await agent.consume();
+
+  log.info(
+    `Authentication ${result.success ? "succeeded" : "failed"}: ${result.summary}`,
+  );
+  return result;
+}

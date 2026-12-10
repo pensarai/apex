@@ -13,47 +13,44 @@ import {
 
 const mocks = vi.hoisted(() => {
   const received = new Map<string, Record<string, unknown>>();
-  const agent = (type: string, result: unknown) =>
-    class {
-      drained = Promise.resolve();
-      constructor(input: Record<string, unknown>) {
-        received.set(type, input);
-      }
-      async consume() {
-        return result;
-      }
-    };
-  return { received, agent };
+  const results: Record<string, unknown> = {
+    pentest: { findings: [] },
+    code: {
+      exposure: 1,
+      dataSensitivity: 1,
+      functionCriticality: 1,
+      securityIndicators: 1,
+      businessLogic: "fixture",
+      threatModel: "fixture",
+      pentestObjectives: [],
+    },
+    "whitebox-attack-surface": { apps: [], summary: {} },
+    "recon-worker": undefined,
+    authentication: { success: false, summary: "fixture" },
+    "blackbox-attack-surface": { targets: [] },
+  };
+  const typeByAgent: Record<string, string> = {
+    "targeted-pentest-worker": "pentest",
+    "code-agent": "code",
+    "authentication-agent": "authentication",
+  };
+  return { received, results, typeByAgent };
 });
-vi.mock("../agents/pentest/agent", () => ({
-  TargetedPentestAgent: mocks.agent("pentest", { findings: [] }),
+vi.mock("./agentRunner", () => ({
+  createAgentFromConfig: (
+    config: { name: string },
+    _input: unknown,
+    options: Record<string, unknown>,
+  ) => {
+    const type = mocks.typeByAgent[config.name] ?? config.name;
+    mocks.received.set(type, options);
+    return {
+      drained: Promise.resolve(),
+      consume: async () => mocks.results[type],
+    };
+  },
 }));
-vi.mock("../agents/specialized/codeAgent/agent", () => ({
-  CodeAgent: mocks.agent("code", {
-    exposure: 1,
-    dataSensitivity: 1,
-    functionCriticality: 1,
-    securityIndicators: 1,
-    businessLogic: "fixture",
-    threatModel: "fixture",
-    pentestObjectives: [],
-  }),
-}));
-vi.mock("../agents/specialized/whiteboxAttackSurface", () => ({
-  WhiteboxAttackSurfaceAgent: mocks.agent("whitebox-attack-surface", {
-    apps: [],
-    summary: {},
-  }),
-}));
-vi.mock("../agents/specialized/reconWorker/agent", () => ({
-  ReconWorkerAgent: mocks.agent("recon-worker", undefined),
-}));
-vi.mock("../agents/specialized/attackSurface/blackboxAgent", () => ({
-  BlackboxAttackSurfaceAgent: mocks.agent("blackbox-attack-surface", {
-    targets: [],
-  }),
-}));
-vi.mock("../agents/specialized/authenticationAgent/agent", () => ({
+vi.mock("../api/authentication", () => ({
   runAuthenticationAgent: async (input: Record<string, unknown>) => {
     mocks.received.set("authentication", input);
     return { success: false, summary: "fixture" };

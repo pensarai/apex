@@ -7,14 +7,48 @@ import type {
   PentestTarget,
 } from "../../attack-surface/types";
 import { loadAttackSurfaceResults } from "../../attack-surface/types";
+import type { SpecializedAgentInput } from "../../harness";
 import {
   type AgentRunContext,
   type ApexNames,
   defineAgentConfig,
 } from "../../registry/agentConfig";
-import type { AttackSurfaceResult } from "../specialized/attackSurface/blackboxAgent";
 import { SYSTEM as ATTACK_SURFACE_SYSTEM_PROMPT } from "./prompts";
 import { buildBlackboxPrompt } from "./task";
+
+/** At least one of `target` or `cwd` must be provided. */
+export type AttackSurfaceAgentInput = SpecializedAgentInput &
+  (
+    | {
+        /** The target to analyze (domain, IP, URL, network range, or org name) */
+        target: string;
+        cwd?: string;
+      }
+    | {
+        target?: string;
+        /** Working directory for source-code based analysis */
+        cwd: string;
+      }
+  ) & {
+    /**
+     * Whitebox-only: when false, the workflow skips the `@pensar/surface`
+     * deterministic-enumeration path and uses the legacy pages+apiEndpoints
+     * discovery agents. Defaults to `true`. Has no effect on blackbox runs.
+     */
+    surfaceIntegrationEnabled?: boolean;
+  };
+
+/** The typed result of a blackbox attack-surface run. */
+export interface AttackSurfaceResult {
+  /** The full analysis results (targets, assets, key findings) */
+  results: AttackSurfaceAnalysisResults | null;
+  /** All targets identified for deep penetration testing */
+  targets: PentestTarget[];
+  /** Absolute path to the attack-surface-results.json file */
+  resultsPath: string;
+  /** Absolute path to the session's assets directory */
+  assetsPath: string;
+}
 
 const NAME = "blackbox-attack-surface";
 

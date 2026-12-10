@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import type { CredentialManager } from "../../credentials";
+import type { SpecializedAgentInput } from "../../harness";
 import { MOBILE_OTP_PROMPT_GUIDANCE } from "./mobileOtpPrompt";
 import type { AuthBarrier } from "./types";
 
@@ -26,7 +27,11 @@ export interface AuthenticationInput {
   context?: string;
 }
 
-/** The typed result returned by `AuthenticationAgent.consume()`. */
+export interface AuthenticationAgentInput
+  extends Omit<SpecializedAgentInput, "target">,
+    AuthenticationInput {}
+
+/** The typed result of an authentication run. */
 export interface AuthenticationResult {
   /** Whether authentication was successful */
   success: boolean;

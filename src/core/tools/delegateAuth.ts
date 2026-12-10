@@ -2,8 +2,8 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tool } from "ai";
 import { z } from "zod";
+import type { AuthenticationResult } from "../agents/authentication-agent/task";
 import type { AuthCredentials } from "../agents/authentication-agent/types";
-import type { AuthenticationResult } from "../agents/specialized/authenticationAgent/agent";
 import { getModelSettings } from "../ai";
 import { CredentialManager } from "../credentials";
 import { inheritRuntime } from "../harness/inheritRuntime";
@@ -302,7 +302,12 @@ IMPORTANT: Pass protectedEndpoints in authHints when you've discovered 401/403 e
         }
 
         const result = await spawner.spawn<AuthenticationResult>({
-          spec: { type: "authentication", target, authHints },
+          spec: {
+            type: "agent",
+            agent: "authentication-agent",
+            task: "",
+            input: { target, authHints },
+          },
           runtime: {
             findingPolicy: ctx.findingPolicy,
             session: ctx.session,

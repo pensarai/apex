@@ -1,13 +1,18 @@
 import {
-  SiemTriageAgent,
-  type SiemTriageAgentInput,
   type SiemTriageResult,
-} from "../agents/specialized/siemTriage/agent";
+  siemTriageConfig,
+} from "../agents/siem-triage/config";
+import type { SiemTriageAgentInput } from "../agents/siem-triage/task";
+import { createAgentFromConfig } from "../harness/agentRunner";
 
 export function runSiemTriageAgent(
   input: SiemTriageAgentInput,
 ): Promise<SiemTriageResult> {
-  const agent = new SiemTriageAgent(input);
+  const agent = createAgentFromConfig<SiemTriageResult>(
+    siemTriageConfig,
+    input,
+    input,
+  );
 
   if (!input.eventBus) {
     agent.eventBus.on("text-delta", (event) =>
@@ -24,6 +29,12 @@ export function runSiemTriageAgent(
   return agent.consume();
 }
 
+export type { SiemTriageResult } from "../agents/siem-triage/config";
+export {
+  SiemTriageResultSchema,
+  SiemTriageSeveritySchema,
+  SiemTriageVerdictSchema,
+} from "../agents/siem-triage/config";
 export type {
   SiemAlertEvidence,
   SiemLogEvent,
@@ -31,10 +42,4 @@ export type {
   SiemLogSearchQuery,
   SiemLogSearchResult,
   SiemTriageAgentInput,
-  SiemTriageResult,
-} from "../agents/specialized/siemTriage/agent";
-export {
-  SiemTriageResultSchema,
-  SiemTriageSeveritySchema,
-  SiemTriageVerdictSchema,
-} from "../agents/specialized/siemTriage/agent";
+} from "../agents/siem-triage/task";

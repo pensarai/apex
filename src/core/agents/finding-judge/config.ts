@@ -18,6 +18,7 @@ const FindingJudgeConfigInputSchema = z.object({
     pocType: z.enum(["bash", "python", "javascript"]),
     pocPath: z.string().optional(),
     target: z.string().optional(),
+    pocEnvironment: z.array(z.string()).optional(),
     pocOutput: z.object({
       stdout: z.string(),
       stderr: z.string(),

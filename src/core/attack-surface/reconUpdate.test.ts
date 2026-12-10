@@ -7,7 +7,7 @@ import {
   type GeneralizedAttackSurfaceAgentInput,
   type GeneralizedAttackSurfaceResult,
   runGeneralizedReconToReport,
-} from "../agents/specialized/attackSurface/generalizedAgent";
+} from "../agents/generalized-attack-surface/task";
 import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
 import type { SessionInfo } from "../session";
 import {

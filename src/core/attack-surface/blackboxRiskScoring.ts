@@ -1,4 +1,4 @@
-import type { RiskScore } from "../agents/specialized/whiteboxAttackSurface";
+import type { RiskScore } from "../agents/whitebox-attack-surface/types";
 import type { RiskLevel } from "./schemas";
 
 interface EndpointDetails {

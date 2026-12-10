@@ -28,7 +28,7 @@ import { getSessionRoot, normalizeMessages, type SessionInfo } from "./index";
 export type { SessionInfo };
 
 import type { ModelMessage } from "ai";
-import type { ObjectiveResult } from "../agents/pentest/agent";
+import type { ObjectiveResult } from "../agents/pentest/core";
 import type { GrpcPentestContext } from "../attack-surface/grpcSchema";
 import { newSessionId, type SessionID } from "../id/id";
 import type { AuthenticationInfo } from "./types";

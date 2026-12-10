@@ -53,6 +53,19 @@ vi.mock("../findings/judge", async (importOriginal) => {
   };
 });
 
+// The judge runs as a spawned finding-judge agent; its result is what
+// `judgeFinding` is mocked to return, and a rejection is an agent failure.
+vi.mock("../harness/agentRunner", () => ({
+  createAgentFromConfig: (
+    _config: unknown,
+    input: { finding: Parameters<typeof judgeFinding>[0] },
+    options: Parameters<typeof judgeFinding>[1],
+  ) => ({
+    drained: Promise.resolve(),
+    consume: () => judgeFinding(input.finding, options),
+  }),
+}));
+
 vi.mock("../../lib/cvss/scorer", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../lib/cvss/scorer")>();
   return {
@@ -407,27 +420,8 @@ describe("documentVulnerability judge handling", () => {
     );
   });
 
-  it("rejects a PoC-backed finding when the judge returns degraded unverified status", async () => {
-    mockedJudgeFinding.mockResolvedValue({
-      valid: true,
-      findingType: "vulnerability",
-      confidence: 0.4,
-      reasoning:
-        "Agentic finding judge could not complete. Preserving the successfully executed PoC-backed finding as unverified.",
-      concerns: [
-        "Agentic judge infrastructure failed before producing a completed verification judgment.",
-      ],
-      verificationSteps: [],
-      toolEvidence: [],
-      reproducedPoc: false,
-      webResearchUsed: false,
-      limitations: ["No independent judge verification was completed."],
-      error: {
-        message: "provider overloaded",
-        type: "Error",
-        model: "test-model",
-      },
-    });
+  it("rejects a PoC-backed finding when the judge agent fails", async () => {
+    mockedJudgeFinding.mockRejectedValue(new Error("provider overloaded"));
 
     const ctx = makeToolContext(rootPath);
     const tool = documentVulnerability(ctx);
@@ -834,24 +828,12 @@ describe("documentVulnerability finding-judge subagent lifecycle", () => {
     expect(spawns[0].parentSubagentId).toBeUndefined();
   });
 
-  it("marks the judge subagent failed when the judge falls back on infrastructure failure", async () => {
+  it("marks the judge subagent failed when the judge agent fails", async () => {
     const parentBus = new AgentEventBus();
     const completes: AgentEventMap["subagent-complete"][] = [];
     parentBus.on("subagent-complete", (e) => completes.push(e));
 
-    mockedJudgeFinding.mockResolvedValue({
-      valid: false,
-      findingType: "informational",
-      confidence: 0.4,
-      reasoning: "Agentic finding judge could not complete.",
-      concerns: ["Judge infrastructure failed."],
-      verificationSteps: [],
-      toolEvidence: [],
-      reproducedPoc: false,
-      webResearchUsed: false,
-      limitations: [],
-      error: { message: "provider overloaded", type: "Error", model: "m" },
-    });
+    mockedJudgeFinding.mockRejectedValue(new Error("provider overloaded"));
 
     const ctx = {
       ...makeToolContext(rootPath),
