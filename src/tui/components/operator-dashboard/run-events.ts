@@ -7,7 +7,6 @@ import type {
   AgentEventMap,
   PendingModelLoad,
 } from "../../../core/eventBus";
-import type { ConnectorCalls } from "../../connector-calls";
 import type { DisplayMessage, WorkflowData } from "../agent-display";
 import { tryParsePartialJson } from "../shared/message-utils";
 import {
@@ -345,8 +344,6 @@ export interface RunEventProjectionDeps {
   onModelLoading?: (event: AgentEventMap["model-loading"]) => void;
   display: DisplayEventAdapter;
   subagents: SubagentEventSink;
-  /** Snapshots connector calls, root and subagent alike, as they stream. */
-  connectorCalls?: ConnectorCalls;
   /** Patch the active run_pentest_workflow tool message's workflowData. */
   updateWorkflowData: (updater: (wd: WorkflowData) => WorkflowData) => void;
   /** Clear all subagent sessions (new discovery phase). */
@@ -400,7 +397,6 @@ export function createRunEventProjections(deps: RunEventProjectionDeps): {
         display.onTextDelta(d);
       },
       onToolCallStart: (d) => {
-        deps.connectorCalls?.start(d.toolCallId, d.toolName);
         if (d.subagentId) {
           subagents.addStreamingToolCall(
             d.subagentId,
@@ -412,7 +408,6 @@ export function createRunEventProjections(deps: RunEventProjectionDeps): {
         display.onToolCallStart(d);
       },
       onToolCallDelta: (d) => {
-        deps.connectorCalls?.delta(d.toolCallId, d.argsTextDelta);
         if (d.subagentId) {
           subagents.appendToolCallDelta(
             d.subagentId,
@@ -424,11 +419,6 @@ export function createRunEventProjections(deps: RunEventProjectionDeps): {
         display.onToolCallDelta(d);
       },
       onToolCallComplete: (d) => {
-        deps.connectorCalls?.complete(
-          d.toolCallId,
-          d.toolName,
-          toRecordArgs(d.args) ?? {},
-        );
         if (d.subagentId) {
           subagents.addToolCall(
             d.subagentId,

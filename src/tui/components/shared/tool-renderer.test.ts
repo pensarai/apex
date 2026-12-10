@@ -12,7 +12,7 @@ it("renders tool lifecycle updates without arguments in the native TUI", () => {
   expect(result.status, result.stderr).toBe(0);
 });
 
-it("shows a connector call's tool row with the approval's redaction", () => {
+it("shows a connector call like any tool, with configured values masked", () => {
   const result = spawnSync(
     "bun",
     [join(import.meta.dirname, "__tests__/connector-call-display.tsx")],

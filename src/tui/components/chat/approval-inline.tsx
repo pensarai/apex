@@ -6,11 +6,9 @@
  */
 
 import type { PendingApproval } from "../../../core/operator";
-import { useConnectorCalls } from "../../context/connector-calls";
 import { useSessionMcpServers } from "../../context/connectors";
-import { useObfuscation } from "../../context/obfuscation";
 import { useTheme } from "../../theme";
-import { getApprovalSummary, getApprovalTitle } from "../shared";
+import { deriveApprovedActionLabel, getApprovalSummary } from "../shared";
 
 interface InlineApprovalPromptProps {
   approval: PendingApproval;
@@ -19,12 +17,13 @@ interface InlineApprovalPromptProps {
 export function InlineApprovalPrompt({ approval }: InlineApprovalPromptProps) {
   const { colors } = useTheme();
 
-  const { redact } = useSessionMcpServers();
-  const connectorCall = useConnectorCalls().get(approval.toolCallId);
-  // Obfuscated before shortening, so redo it on toggle.
-  useObfuscation();
-  const label = getApprovalTitle(approval, redact, connectorCall);
-  const summary = getApprovalSummary(approval, redact, connectorCall);
+  const { mask } = useSessionMcpServers();
+  const shown = {
+    ...approval,
+    args: mask.args(approval.toolName, approval.args ?? {}),
+  };
+  const label = deriveApprovedActionLabel(shown);
+  const summary = getApprovalSummary(shown);
   const showSummaryLine = summary !== label;
 
   return (

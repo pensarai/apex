@@ -6,10 +6,8 @@ export {
   parseMcpConfig,
 } from "./config";
 export {
-  type Credential,
+  configuredValues,
   createLocalMcpProvider,
-  credentialValues,
   type LocalMcpProvider,
   type LocalMcpProviderOptions,
-  redactCredentials,
 } from "./provider";

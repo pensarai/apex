@@ -6,13 +6,15 @@ import {
 } from "../core/cli/mcp";
 import { type McpFlags, mcpLaunchArgs } from "../core/cli/mcpFlags";
 import {
-  type Credential,
+  configuredValues,
   createLocalMcpProvider,
-  credentialValues,
   type LocalMcpProvider,
   type McpConfig,
-  redactCredentials,
 } from "../core/mcpConnectors";
+import {
+  type ConnectorMask,
+  createConnectorMask,
+} from "./components/shared/connector-mask";
 
 export interface SessionMcpServers {
   /**
@@ -31,11 +33,8 @@ export interface SessionMcpServers {
   };
   /** Closes every provider still open, for process exit. */
   closeAll(): Promise<void>;
-  /**
-   * `text` without the credentials the config gives any server, each marked
-   * with the header or env name it is configured under.
-   */
-  redact(text: string): string;
+  /** Masks the values the config gives any server in connector-call display. */
+  mask: ConnectorMask;
 }
 
 /**
@@ -48,27 +47,6 @@ export function createSessionMcpServers(
   flags: McpFlags,
 ): SessionMcpServers {
   const open = new Set<LocalMcpProvider>();
-  const credentials = credentialValues(config?.servers ?? []);
-  // A name configured with different values on two servers also names its
-  // server.
-  const sentByName = new Map<string, Map<string, string>>();
-  for (const { server, name, value, afterScheme } of credentials) {
-    if (afterScheme) continue;
-    const sent = sentByName.get(name) ?? new Map<string, string>();
-    sent.set(server, value);
-    sentByName.set(name, sent);
-  }
-  // A header's value after its scheme gets a mark of its own, so
-  // "North Campus" and "Campus" never show alike.
-  const markOf = ({ server, name, afterScheme }: Credential) => {
-    const where =
-      new Set(sentByName.get(name)?.values()).size > 1
-        ? `${server}.${name}`
-        : name;
-    return afterScheme
-      ? `[redacted:${where} after scheme]`
-      : `[redacted:${where}]`;
-  };
   let newRecord: { value: SessionMcp | undefined } | undefined;
   const openProvider = (forSession: McpConfig): LocalMcpProvider => {
     const provider = createLocalMcpProvider(forSession);
@@ -99,6 +77,6 @@ export function createSessionMcpServers(
     closeAll: async () => {
       await Promise.all([...open].map((provider) => provider.close()));
     },
-    redact: (text) => redactCredentials(text, credentials, markOf),
+    mask: createConnectorMask(configuredValues(config?.servers ?? [])),
   };
 }

@@ -7,14 +7,6 @@
  * Inspired by OpenCode's extensible tool display pattern.
  */
 
-import { isConnectorToolName } from "../../../core/connectors";
-import {
-  type ConnectorCallSnapshot,
-  connectorCallTitle,
-  type Redact,
-  unchanged,
-} from "./connector-call";
-
 type ToolSummaryFn = (args: Record<string, unknown>) => string;
 
 /**
@@ -166,24 +158,9 @@ const TOOL_SUMMARY_MAP: Record<string, ToolSummaryFn> = {
  *
  * @param toolName - Name of the tool
  * @param args - Tool arguments
- * @param redact - Removes the session's configured MCP credentials
- * @param connectorCall - A connector call's snapshot, which it shows in
- *   place of `args`
  * @returns Human-readable summary string
  */
 export function getToolSummary(
-  toolName: string,
-  args: Record<string, unknown>,
-  redact: Redact = unchanged,
-  connectorCall?: ConnectorCallSnapshot,
-): string {
-  if (isConnectorToolName(toolName)) {
-    return connectorCallTitle(toolName, connectorCall);
-  }
-  return redact(builtInToolSummary(toolName, args));
-}
-
-function builtInToolSummary(
   toolName: string,
   args: Record<string, unknown>,
 ): string {
@@ -215,21 +192,16 @@ function builtInToolSummary(
 export function getToolDisplayLabel(
   toolName: string,
   args: Record<string, unknown>,
-  options: {
-    preferDescription?: boolean;
-    redact?: Redact;
-    connectorCall?: ConnectorCallSnapshot;
-  } = {},
+  options: { preferDescription?: boolean } = {},
 ): string {
-  const redact = options.redact ?? unchanged;
   if (options.preferDescription && toolName === "execute_command") {
     const description = args.toolCallDescription;
     if (typeof description === "string" && description.trim().length > 0) {
-      return redact(description.trim());
+      return description.trim();
     }
   }
 
-  return getToolSummary(toolName, args, redact, options.connectorCall);
+  return getToolSummary(toolName, args);
 }
 
 /**
@@ -260,12 +232,10 @@ function hasToolSummary(name: string): boolean {
  * @returns Compact args preview string
  */
 export function getArgsPreview(
-  toolName: string,
+  _toolName: string,
   args: Record<string, unknown>,
   maxLength: number = 60,
 ): string {
-  // A connector call shows only its snapshot.
-  if (isConnectorToolName(toolName)) return "";
   // Filter out description fields
   const filteredArgs = Object.entries(args).filter(
     ([k]) => !k.toLowerCase().includes("description"),

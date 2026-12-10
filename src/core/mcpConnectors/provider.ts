@@ -344,17 +344,20 @@ function redactSecrets(
   text: string,
   servers: readonly McpServerConfig[],
 ): string {
-  return redactCredentials(text, secretForms(servers));
+  return secretForms(servers).reduce(
+    (out, value) => out.replaceAll(value, "[redacted]"),
+    text,
+  );
 }
 
 // Built once per config: a large result redacts every key and string in it.
 const formsByServers = new WeakMap<readonly McpServerConfig[], string[]>();
 
-/** What `redactSecrets` matches: `credentialValues`, each as `matchedForms` spells it. */
+/** What `redactSecrets` matches: `configuredValues`, each as `matchedForms` spells it. */
 function secretForms(servers: readonly McpServerConfig[]): string[] {
   let forms = formsByServers.get(servers);
   if (!forms) {
-    forms = matchedForms(credentialValues(servers));
+    forms = matchedForms(configuredValues(servers));
     formsByServers.set(servers, forms);
   }
   return forms;
@@ -374,66 +377,27 @@ function matchedForms(values: readonly string[]): string[] {
   ];
 }
 
-/** A configured header or env value, with where it is configured. */
-export interface Credential {
-  server: string;
-  name: string;
-  value: string;
-  /** The header's value after its first space ("Bearer …"), not as sent. */
-  afterScheme?: true;
-}
-
 /**
- * The credentials the config gives `servers`, longest first: env and header
- * values as sent, trimmed the way fetch trims a header, and a header's
- * credential also without its scheme ("Bearer …"). Very short values are left.
+ * The header and env values the config gives `servers`, longest first.
+ * Values are matched as sent, trimmed the way fetch trims a header, and a
+ * header's credential also without its scheme ("Bearer …"). Very short values
+ * are left.
  */
-export function credentialValues(
+export function configuredValues(
   servers: readonly McpServerConfig[],
-): Credential[] {
+): string[] {
   return servers
     .flatMap((server) =>
       server.transport === "http"
-        ? Object.entries(server.headers).flatMap(([name, value]) => {
+        ? Object.values(server.headers).flatMap((value) => {
             const sent = value.trim();
             const scheme = sent.search(/\s/);
-            const credential = { server: server.name, name, value: sent };
-            return scheme === -1
-              ? [credential]
-              : [
-                  credential,
-                  {
-                    ...credential,
-                    value: sent.slice(scheme).trim(),
-                    afterScheme: true as const,
-                  },
-                ];
+            return scheme === -1 ? [sent] : [sent, sent.slice(scheme).trim()];
           })
-        : Object.entries(server.env).map(([name, value]) => ({
-            server: server.name,
-            name,
-            value: value.trim(),
-          })),
+        : Object.values(server.env).map((value) => value.trim()),
     )
-    .filter(({ value }) => value.length >= 4)
-    .sort((a, b) => b.value.length - a.value.length);
-}
-
-/**
- * `text` with each of `credentials` (from `credentialValues`) replaced by
- * `mark`'s text for it.
- */
-export function redactCredentials(
-  text: string,
-  credentials: readonly Credential[],
-  mark: (credential: Credential) => string = () => "[redacted]",
-): string {
-  // A function, so a `$&` in the mark is never read as the matched value.
-  return credentials.reduce(
-    (out, credential) =>
-      out.replaceAll(credential.value, () => mark(credential)),
-    text,
-  );
+    .filter((value) => value.length >= 4)
+    .sort((a, b) => b.length - a.length);
 }
 
 /**

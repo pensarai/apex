@@ -9,14 +9,12 @@ import type { ScrollBoxRenderable } from "@opentui/core";
 import { useKeyboard } from "@opentui/react";
 import type React from "react";
 import { memo, useEffect, useRef, useState } from "react";
-import type { ConnectorCalls } from "../../connector-calls";
-import { useConnectorCalls } from "../../context/connector-calls";
 import { useSessionMcpServers } from "../../context/connectors";
 import { useDimensions } from "../../context/dimensions";
-import { useObfuscation } from "../../context/obfuscation";
 import { useTheme } from "../../theme";
 import { scrollToIndex } from "../../utils/scroll";
 import { AsciiSpinner, getToolDisplayLabel } from "../shared";
+import type { ConnectorMask } from "../shared/connector-mask";
 import { SUBAGENT_STATUS_ORDER, type SubagentSession } from "./subagent-state";
 
 // ---------------------------------------------------------------------------
@@ -48,8 +46,7 @@ function countToolCalls(session: SubagentSession): number {
 function getLastActivity(
   session: SubagentSession,
   maxLen: number,
-  redact: (text: string) => string,
-  connectorCalls: ConnectorCalls,
+  mask: ConnectorMask,
 ): string {
   const msgs = session.messages;
   if (msgs.length === 0) return "";
@@ -66,8 +63,11 @@ function getLastActivity(
           : "\u2713";
       const label = getToolDisplayLabel(
         m.toolName,
-        (m.args as Record<string, unknown>) ?? {},
-        { redact, connectorCall: connectorCalls.get(m.toolCallId) },
+        mask.args(
+          m.toolName,
+          (m.args as Record<string, unknown>) ?? {},
+          m.status === "streaming",
+        ),
       );
       const line = `${icon} ${label}`;
       return line.length > maxLen ? `${line.slice(0, maxLen - 1)}\u2026` : line;
@@ -104,9 +104,7 @@ const SubagentHubCard = memo(function SubagentHubCard({
   focused,
 }: SubagentHubCardProps) {
   const { colors } = useTheme();
-  const { redact } = useSessionMcpServers();
-  const connectorCalls = useConnectorCalls();
-  useObfuscation();
+  const { mask } = useSessionMcpServers();
   const { width: termWidth } = useDimensions();
 
   const toolCalls = countToolCalls(session);
@@ -143,12 +141,7 @@ const SubagentHubCard = memo(function SubagentHubCard({
   const toolLabel = `${toolCalls} tool call${toolCalls !== 1 ? "s" : ""}`;
   // Max width for the activity line: dialog width minus padding/indent
   const activityMaxLen = Math.max(30, termWidth - 16);
-  const lastActivity = getLastActivity(
-    session,
-    activityMaxLen,
-    redact,
-    connectorCalls,
-  );
+  const lastActivity = getLastActivity(session, activityMaxLen, mask);
 
   return (
     <box flexDirection="column">

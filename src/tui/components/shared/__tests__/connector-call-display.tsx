@@ -1,18 +1,22 @@
 import assert from "node:assert/strict";
 import { testRender } from "@opentui/react/test-utils";
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { connectorToolName } from "../../../../core/connectors";
 import { parseMcpConfig } from "../../../../core/mcpConnectors";
-import { createConnectorCalls } from "../../../connector-calls";
-import { ConnectorCallsProvider } from "../../../context/connector-calls";
+import { setObfuscationEnabled } from "../../../../core/obfuscation";
+import type { PendingApproval } from "../../../../core/operator";
 import { SessionMcpServersProvider } from "../../../context/connectors";
+import { installObfuscationTextPatch } from "../../../obfuscation/patch";
 import { createSessionMcpServers } from "../../../session-mcp";
 import { registerBuiltinThemes, ThemeProvider } from "../../../theme";
 import type { DisplayMessage } from "../../agent-display";
 import { InlineApprovalPrompt } from "../../chat/approval-inline";
+import { MessageList } from "../../chat/message-list";
 import { ToolRenderer } from "../tool-renderer";
 
 registerBuiltinThemes();
+installObfuscationTextPatch();
+setObfuscationEnabled(true);
 
 const toolName = connectorToolName("mcp:tickets", "create_ticket");
 assert.ok(toolName);
@@ -21,8 +25,11 @@ const servers = createSessionMcpServers(
     {
       mcpServers: {
         tickets: {
-          url: "https://mcp.example.test/mcp",
-          headers: { "X-Tenant": "tenant-configured-value" },
+          command: "tickets-mcp",
+          env: {
+            TENANT: "tenant-configured-value",
+            SIGNING_KEY: "first-part\nsecond-part",
+          },
           tools: { create_ticket: { readOnly: false } },
         },
       },
@@ -31,86 +38,131 @@ const servers = createSessionMcpServers(
   ),
   { disabled: false },
 );
-const calls = createConnectorCalls(servers.redact);
 
-// Streaming: the preview shows the content argument as it arrives.
-calls.start("tool-streaming", toolName);
-calls.delta(
-  "tool-streaming",
-  JSON.stringify({ project: "SEC", content: "" }).slice(0, -2) +
-    "Header was tenant-configured-value\\nnext",
-);
-// Completed and waiting for approval.
-const args = {
-  apiToken: "sk-row-secret",
-  project: "tenant-configured-value",
+interface Call {
+  streaming: Record<string, unknown>;
+  streamingLogs: string[];
+  pending: Record<string, unknown>;
+  completed: Record<string, unknown>;
+  approval: Record<string, unknown>;
+}
+
+// As the model sent them.
+const sent: Call = {
+  streaming: { project: "SEC", content: "intro\nfirst-part\nsec" },
+  streamingLogs: ["intro", "first-part", "sec"],
+  pending: { title: "Rotate tenant-configured-value", project: "OPS" },
+  completed: { title: "Mail alice@acme-corp.com", project: "OPS" },
+  approval: {
+    title: "Rotate",
+    destination: "board tenant-configured-value",
+    notify: "alice@acme-corp.com",
+  },
 };
-calls.start("tool-approval", toolName);
-calls.complete("tool-approval", toolName, args);
+// The same calls with the configured values masked by hand. The multiline
+// value's first line is held back while it streams.
+const masked: Call = {
+  streaming: { project: "SEC", content: "intro\n" },
+  streamingLogs: ["intro", ""],
+  pending: { title: "Rotate ****alue", project: "OPS" },
+  completed: sent.completed,
+  approval: { ...sent.approval, destination: "board ****alue" },
+};
 
-const toolRow = (
+const row = (
   toolCallId: string,
   status: DisplayMessage["status"],
-  rowArgs: Record<string, unknown>,
+  args: Record<string, unknown>,
+  logs?: string[],
 ): DisplayMessage => ({
   role: "tool",
   content: "",
   createdAt: new Date(0),
   toolCallId,
   toolName,
-  args: rowArgs,
+  args,
   status,
-  // Raw content, as an older build put in a message's logs.
-  logs: ["raw log tenant-configured-value"],
+  ...(logs && { logs }),
+  ...(status === "completed" && { result: "created" }),
 });
 
-const setup = await testRender(
-  <ThemeProvider>
-    <SessionMcpServersProvider value={servers}>
-      <ConnectorCallsProvider value={calls}>
-        <box flexDirection="column">
-          <ToolRenderer
-            message={toolRow("tool-streaming", "streaming", {
-              project: "SEC",
-              content: "Header was tenant-configured-value\nnext",
-            })}
-          />
-          <ToolRenderer message={toolRow("tool-approval", "pending", args)} />
-          {/* Restored from a session saved before snapshots. */}
-          <ToolRenderer
-            message={toolRow("tool-restored", "completed", {
-              note: "sk-restored-secret",
-            })}
-          />
-          <InlineApprovalPrompt
-            approval={{
-              id: "approval-fixture",
-              toolCallId: "tool-approval",
-              toolName,
-              args,
-              tier: 2,
-              timestamp: 0,
-            }}
-          />
-        </box>
-      </ConnectorCallsProvider>
-    </SessionMcpServersProvider>
-  </ThemeProvider>,
-  { width: 200, height: 20 },
+const approval = (args: Record<string, unknown>): PendingApproval => ({
+  id: "approval-fixture",
+  toolCallId: "call-approval",
+  toolName,
+  args,
+  tier: 2,
+  timestamp: 0,
+});
+
+const view = (call: Call) => (
+  <box flexDirection="column">
+    <ToolRenderer
+      message={row(
+        "call-streaming",
+        "streaming",
+        call.streaming,
+        call.streamingLogs,
+      )}
+    />
+    <ToolRenderer message={row("call-pending", "pending", call.pending)} />
+    <ToolRenderer
+      message={row("call-completed", "completed", call.completed)}
+    />
+    <InlineApprovalPrompt approval={approval(call.approval)} />
+  </box>
 );
-try {
-  await act(setup.renderOnce);
-  const frame = setup.captureCharFrame();
-  assert.ok(frame.includes("approve all"), frame);
-  assert.ok(frame.includes("Header was [redacted:X-Tenant]"), frame);
-  const titles = frame.split(`${toolName} apiToken=[redacted]`).length - 1;
-  // The tool row and the approval title show the same label.
-  assert.ok(titles >= 2, frame);
-  assert.ok(frame.includes('project="[redacted:X-Tenant]"'), frame);
-  assert.ok(!frame.includes("sk-row-secret"), frame);
-  assert.ok(!frame.includes("sk-restored-secret"), frame);
-  assert.ok(!frame.includes("raw log"), frame);
-  assert.ok(!frame.includes("tenant-configured-value"), frame);
-} finally {
-  await act(() => setup.renderer.destroy());
+
+async function render(node: ReactNode): Promise<string> {
+  const setup = await testRender(<ThemeProvider>{node}</ThemeProvider>, {
+    width: 200,
+    height: 24,
+  });
+  try {
+    await act(setup.renderOnce);
+    return setup.captureCharFrame();
+  } finally {
+    await act(() => setup.renderer.destroy());
+  }
 }
+
+const connectorFrame = await render(
+  <SessionMcpServersProvider value={servers}>
+    {view(sent)}
+  </SessionMcpServersProvider>,
+);
+// Without any MCP config, the masked calls take the path every tool takes.
+const plainFrame = await render(view(masked));
+
+assert.equal(connectorFrame, plainFrame);
+assert.ok(connectorFrame.includes("approve all"), connectorFrame);
+assert.ok(
+  connectorFrame.includes(`${toolName} Rotate ****alue`),
+  connectorFrame,
+);
+assert.ok(
+  connectorFrame.includes('destination="board ****alue"'),
+  connectorFrame,
+);
+// Obfuscation applies to connector calls as to any tool.
+assert.ok(connectorFrame.includes("Mail [EMAIL_1]"), connectorFrame);
+assert.ok(connectorFrame.includes('notify="[EMAIL_1]"'), connectorFrame);
+for (const raw of ["tenant-configured-value", "first-part", "alice@"]) {
+  assert.ok(!connectorFrame.includes(raw), connectorFrame);
+}
+
+// The live status line under a running call shows the same label.
+const listFrame = await render(
+  <SessionMcpServersProvider value={servers}>
+    <MessageList
+      messages={[row("call-pending", "pending", sent.pending)]}
+      isRunning
+    />
+  </SessionMcpServersProvider>,
+);
+assert.equal(
+  listFrame.split(`${toolName} Rotate ****alue`).length - 1,
+  2,
+  listFrame,
+);
+assert.ok(!listFrame.includes("tenant-configured-value"), listFrame);

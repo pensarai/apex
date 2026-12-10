@@ -98,11 +98,9 @@ import {
   buildPentestPrompt,
   buildThreatModelPrompt,
 } from "../../../core/skills/builtins";
-import { createConnectorCalls } from "../../connector-calls";
 import { useAgent } from "../../context/agent";
 import { useCommand } from "../../context/command";
 import { useConfig } from "../../context/config";
-import { ConnectorCallsProvider } from "../../context/connector-calls";
 import { useSessionMcpServers } from "../../context/connectors";
 import { useDialog } from "../../context/dialog";
 import { useFocus } from "../../context/focus";
@@ -116,7 +114,7 @@ import { InputArea } from "../chat/input-area";
 import { MessageList } from "../chat/message-list";
 import { QuestionsForm } from "../chat/questions-form";
 import { collectScreenshotPaths, ScreenshotModal } from "../screenshot-modal";
-import { isToolMessage } from "../shared";
+import { deriveApprovedActionLabel, isToolMessage } from "../shared";
 import {
   recoverAbortedTranscript,
   rewriteToolResultOutput,
@@ -198,11 +196,6 @@ export default function OperatorDashboard({
   const config = useConfig();
   const mcpServers = useSessionMcpServers();
   const mcpLaunchArgs = mcpServers.launchArgs;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new session gets its own snapshots
-  const connectorCalls = useMemo(
-    () => createConnectorCalls(mcpServers.redact),
-    [mcpServers, sessionId],
-  );
   // This session's own MCP provider, opened when the session loads.
   const connectorToolsRef = useRef<ConnectorToolProvider | undefined>(
     undefined,
@@ -316,14 +309,11 @@ export default function OperatorDashboard({
   }, [subagentCounts, hasRunningSubagent]);
 
   const openSubagentDialog = useCallback(() => {
-    // Dialogs mount outside the dashboard, so the snapshots go with it.
-    replaceDialog(
-      <ConnectorCallsProvider value={connectorCalls}>
-        <SubagentDialog store={subagentStore} />
-      </ConnectorCallsProvider>,
-      { selfHandlesEscape: true, size: "large" },
-    );
-  }, [replaceDialog, subagentStore, connectorCalls]);
+    replaceDialog(<SubagentDialog store={subagentStore} />, {
+      selfHandlesEscape: true,
+      size: "large",
+    });
+  }, [replaceDialog, subagentStore]);
 
   // Messages — same pattern as pentest component
   const [messages, setRenderedMessages] = useState<DisplayMessage[]>([]);
@@ -376,8 +366,9 @@ export default function OperatorDashboard({
   const [pendingApprovals, setPendingApprovals] = useState<PendingApproval[]>(
     [],
   );
-  const [lastApprovedAction, setLastApprovedAction] =
-    useState<PendingApproval | null>(null);
+  const [lastApprovedAction, setLastApprovedAction] = useState<string | null>(
+    null,
+  );
 
   // Display options
   const [verboseMode, setVerboseMode] = useState(false);
@@ -416,15 +407,7 @@ export default function OperatorDashboard({
     const gate = approvalGateRef.current;
 
     const onApprovalNeeded = () => {
-      const pending = gate.getPendingApprovals();
-      // Snapshotted already when the call completed; this covers a call
-      // whose events never reached this view.
-      for (const { toolCallId, toolName, args } of pending) {
-        if (!connectorCalls.get(toolCallId)) {
-          connectorCalls.complete(toolCallId, toolName, args);
-        }
-      }
-      setPendingApprovals(pending);
+      setPendingApprovals(gate.getPendingApprovals());
       setStatus("waiting");
     };
 
@@ -436,7 +419,13 @@ export default function OperatorDashboard({
       const pending = gate.getPendingApprovals();
       setPendingApprovals(pending);
       if (event.decision === "approved") {
-        setLastApprovedAction(event.approval);
+        const { toolName, args } = event.approval;
+        setLastApprovedAction(
+          deriveApprovedActionLabel({
+            ...event.approval,
+            args: mcpServers.mask.args(toolName, args ?? {}),
+          }),
+        );
       }
       if (pending.length === 0) {
         setStatus("running");
@@ -450,7 +439,7 @@ export default function OperatorDashboard({
       gate.off("approval-needed", onApprovalNeeded);
       gate.off("approval-resolved", onApprovalResolved);
     };
-  }, [connectorCalls]);
+  }, [mcpServers]);
 
   const restoredReasoningSession = useRef<string | null>(null);
   const savedReasoning = session?.config?.modelReasoning;
@@ -499,7 +488,6 @@ export default function OperatorDashboard({
           const mcp = mcpServers.openForRestoredSession(s.config?.mcp);
           adoptMcpProvider(mcp.provider);
           mcpNotice = mcp.notice;
-          connectorCalls.attach(s.rootPath);
           setSession(s);
           goalRef.current = readGoalFile(s.rootPath);
           const resumeAction = getOperatorResumeAction(goalRef.current, s);
@@ -637,7 +625,6 @@ export default function OperatorDashboard({
     };
   }, [
     mcpServers,
-    connectorCalls,
     sessionId,
     subagentStore.setState,
     initialConfig?.operatorMode,
@@ -781,7 +768,6 @@ export default function OperatorDashboard({
         },
         display: displayEvents,
         subagents: subagentHelpers,
-        connectorCalls,
         updateWorkflowData,
         clearSubagentSessions: () => subagentStore.setState(new Map()),
         questions: {
@@ -802,14 +788,7 @@ export default function OperatorDashboard({
           planGateBypassedOnResumeRef.current = false;
         },
       }),
-    [
-      toast,
-      displayEvents,
-      subagentHelpers,
-      connectorCalls,
-      updateWorkflowData,
-      subagentStore,
-    ],
+    [toast, displayEvents, subagentHelpers, updateWorkflowData, subagentStore],
   );
 
   // ---------------------------------------------------------------------------
@@ -1073,7 +1052,6 @@ export default function OperatorDashboard({
             writeGoalFile(s.rootPath, goalRef.current);
           }
           setSessionCwd(s.rootPath);
-          connectorCalls.attach(s.rootPath);
           sessionRef.current = s;
           setSession((prev) => prev ?? s);
           runSessionIdRef.current = s.id;
@@ -1265,10 +1243,7 @@ export default function OperatorDashboard({
         // Detach run-event listeners on all paths (abort, error, success) —
         // post-run stragglers must not mutate display state.
         unbindRunEvents();
-        if (gen === generationRef.current) {
-          displayEvents.finish();
-          connectorCalls.dropUnfinished();
-        }
+        if (gen === generationRef.current) displayEvents.finish();
         // Detach trace listeners and flush the uploader on all paths
         // (abort, error, success).
         await runTrace.cleanupRun();
@@ -1308,7 +1283,6 @@ export default function OperatorDashboard({
       model.id,
       config.data,
       mcpServers,
-      connectorCalls,
       operatorState,
       operatorMode,
       agentMode,
@@ -1781,7 +1755,6 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
     // Kill the agent
     generationRef.current++;
     displayEvents.finish();
-    connectorCalls.dropUnfinished();
     const recoveryMessages = displayMessagesRef.current;
     agentClientRef.current.abort();
     agentClientRef.current = null;
@@ -1842,7 +1815,6 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
     setIsExecuting,
     subagentStore.setState,
     displayEvents,
-    connectorCalls,
     setMessages,
   ]);
 
@@ -1986,7 +1958,6 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
           setSelectedQueueIndex(-1);
 
           displayEvents.finish();
-          connectorCalls.dropUnfinished();
           setMessages((prev) =>
             prev.map((m) =>
               isToolMessage(m) && m.status === "pending"
@@ -2217,142 +2188,139 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
     !error;
 
   return (
-    <ConnectorCallsProvider value={connectorCalls}>
+    <box
+      flexDirection="column"
+      width="100%"
+      height="100%"
+      flexGrow={1}
+      overflow="hidden"
+    >
+      {/* Header bar */}
       <box
-        flexDirection="column"
-        width="100%"
-        height="100%"
-        flexGrow={1}
-        overflow="hidden"
+        flexDirection="row"
+        justifyContent="space-between"
+        paddingLeft={2}
+        paddingRight={2}
+        paddingTop={1}
+        paddingBottom={1}
+        flexShrink={0}
       >
-        {/* Header bar */}
-        <box
-          flexDirection="row"
-          justifyContent="space-between"
-          paddingLeft={2}
-          paddingRight={2}
-          paddingTop={1}
-          paddingBottom={1}
-          flexShrink={0}
-        >
-          <box flexDirection="row" gap={2}>
-            <text fg={colors.text}>{session?.name ?? "New Session"}</text>
-            {(session?.targets[0] || initialConfig?.target) && (
-              <>
-                <text fg={colors.textMuted}>•</text>
-                <text fg={colors.textMuted}>
-                  {session?.targets[0] || initialConfig?.target || ""}
-                </text>
-              </>
-            )}
-          </box>
+        <box flexDirection="row" gap={2}>
+          <text fg={colors.text}>{session?.name ?? "New Session"}</text>
+          {(session?.targets[0] || initialConfig?.target) && (
+            <>
+              <text fg={colors.textMuted}>•</text>
+              <text fg={colors.textMuted}>
+                {session?.targets[0] || initialConfig?.target || ""}
+              </text>
+            </>
+          )}
         </box>
-
-        {/* Error banner */}
-        {error && (
-          <box paddingLeft={2} paddingRight={2} flexShrink={0}>
-            <text fg={colors.error}>{error}</text>
-          </box>
-        )}
-
-        {/* Message display */}
-        <box
-          flexGrow={1}
-          flexShrink={1}
-          minHeight={0}
-          overflow="hidden"
-          onSizeChange={handleMessageAreaSizeChange}
-        >
-          <MessageList
-            messages={messages}
-            modelLoading={modelLoading}
-            isRunning={
-              (status === "running" || status === "waiting") &&
-              !pendingQuestions
-            }
-            variant="operator"
-            focused={true}
-            verbose={verboseMode}
-            expandedLogs={expandedLogs}
-            pendingApprovals={pendingApprovals}
-            lastApprovedAction={lastApprovedAction}
-            onOperatorWelcomeHeightChange={setWelcomeLogoTop}
-          />
-          {showWelcomeLogo && <WelcomeLogo top={welcomeLogoTop} />}
-        </box>
-
-        <SubagentStatusBar
-          counts={subagentCounts}
-          agentMovedOn={
-            messageCountAtSubagentDoneRef.current !== null &&
-            messages.length > messageCountAtSubagentDoneRef.current
-          }
-          onOpen={openSubagentDialog}
-        />
-
-        {pendingQuestions ? (
-          <QuestionsForm
-            questions={pendingQuestions}
-            onSubmit={handleQuestionsSubmit}
-            onSkip={handleQuestionsSkip}
-          />
-        ) : (
-          <>
-            <QueuedMessages
-              messages={queuedMessages}
-              selectedIndex={selectedQueueIndex}
-            />
-
-            <InputArea
-              value={inputValue}
-              onChange={setInputValue}
-              onSubmit={
-                showPlanReview
-                  ? (value: string) => {
-                      const trimmed = value.trim();
-                      if (!trimmed) return;
-                      planRejectedRef.current = true;
-                      setShowPlanReview(false);
-                      handleSubmit(trimmed);
-                    }
-                  : handleSubmit
-              }
-              placeholder={
-                showPlanReview
-                  ? "Type feedback to refine, or Y to approve, N to reject..."
-                  : status === "running"
-                    ? "Queue a follow-up message..."
-                    : status === "waiting"
-                      ? "Type to redirect agent, or Y/A to approve..."
-                      : "Enter directive or / for commands & skills..."
-              }
-              focused={resolveInputFocused(
-                status,
-                stack.length,
-                externalDialogOpen,
-                selectedQueueIndex,
-              )}
-              status={status === "waiting" ? "running" : status}
-              mode="operator"
-              operatorMode={operatorMode}
-              pendingApproval={currentPending}
-              onApprove={handleApprove}
-              onAutoApprove={handleAutoApprove}
-              enableAutocomplete={true}
-              autocompleteOptions={autocompleteOptions}
-              commandOptionMap={commandOptionMap}
-              commandNames={commandNames}
-              autocompletePlacement="above"
-              enableCommands={true}
-              onCommandExecute={handleCommandExecute}
-              highlightSlashCommands={true}
-              disableHistoryNavigation={
-                status === "running" && queuedMessages.length > 0
-              }
-            />
-          </>
-        )}
       </box>
-    </ConnectorCallsProvider>
+
+      {/* Error banner */}
+      {error && (
+        <box paddingLeft={2} paddingRight={2} flexShrink={0}>
+          <text fg={colors.error}>{error}</text>
+        </box>
+      )}
+
+      {/* Message display */}
+      <box
+        flexGrow={1}
+        flexShrink={1}
+        minHeight={0}
+        overflow="hidden"
+        onSizeChange={handleMessageAreaSizeChange}
+      >
+        <MessageList
+          messages={messages}
+          modelLoading={modelLoading}
+          isRunning={
+            (status === "running" || status === "waiting") && !pendingQuestions
+          }
+          variant="operator"
+          focused={true}
+          verbose={verboseMode}
+          expandedLogs={expandedLogs}
+          pendingApprovals={pendingApprovals}
+          lastApprovedAction={lastApprovedAction}
+          onOperatorWelcomeHeightChange={setWelcomeLogoTop}
+        />
+        {showWelcomeLogo && <WelcomeLogo top={welcomeLogoTop} />}
+      </box>
+
+      <SubagentStatusBar
+        counts={subagentCounts}
+        agentMovedOn={
+          messageCountAtSubagentDoneRef.current !== null &&
+          messages.length > messageCountAtSubagentDoneRef.current
+        }
+        onOpen={openSubagentDialog}
+      />
+
+      {pendingQuestions ? (
+        <QuestionsForm
+          questions={pendingQuestions}
+          onSubmit={handleQuestionsSubmit}
+          onSkip={handleQuestionsSkip}
+        />
+      ) : (
+        <>
+          <QueuedMessages
+            messages={queuedMessages}
+            selectedIndex={selectedQueueIndex}
+          />
+
+          <InputArea
+            value={inputValue}
+            onChange={setInputValue}
+            onSubmit={
+              showPlanReview
+                ? (value: string) => {
+                    const trimmed = value.trim();
+                    if (!trimmed) return;
+                    planRejectedRef.current = true;
+                    setShowPlanReview(false);
+                    handleSubmit(trimmed);
+                  }
+                : handleSubmit
+            }
+            placeholder={
+              showPlanReview
+                ? "Type feedback to refine, or Y to approve, N to reject..."
+                : status === "running"
+                  ? "Queue a follow-up message..."
+                  : status === "waiting"
+                    ? "Type to redirect agent, or Y/A to approve..."
+                    : "Enter directive or / for commands & skills..."
+            }
+            focused={resolveInputFocused(
+              status,
+              stack.length,
+              externalDialogOpen,
+              selectedQueueIndex,
+            )}
+            status={status === "waiting" ? "running" : status}
+            mode="operator"
+            operatorMode={operatorMode}
+            pendingApproval={currentPending}
+            onApprove={handleApprove}
+            onAutoApprove={handleAutoApprove}
+            enableAutocomplete={true}
+            autocompleteOptions={autocompleteOptions}
+            commandOptionMap={commandOptionMap}
+            commandNames={commandNames}
+            autocompletePlacement="above"
+            enableCommands={true}
+            onCommandExecute={handleCommandExecute}
+            highlightSlashCommands={true}
+            disableHistoryNavigation={
+              status === "running" && queuedMessages.length > 0
+            }
+          />
+        </>
+      )}
+    </box>
   );
 }

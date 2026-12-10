@@ -9,7 +9,6 @@ export {
   deriveActionLabel,
   deriveApprovedActionLabel,
   getApprovalSummary,
-  getApprovalTitle,
 } from "./action-label";
 export { AsciiSpinner } from "./ascii-spinner";
 export { CompactingIcon } from "./compacting-icon";

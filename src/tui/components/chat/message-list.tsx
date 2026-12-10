@@ -9,14 +9,11 @@ import type { BoxRenderable } from "@opentui/core";
 import { memo } from "react";
 import type { PendingModelLoad } from "../../../core/eventBus";
 import type { PendingApproval } from "../../../core/operator";
-import { useConnectorCalls } from "../../context/connector-calls";
 import { useSessionMcpServers } from "../../context/connectors";
-import { useObfuscation } from "../../context/obfuscation";
 import { useTheme } from "../../theme";
 import type { DisplayMessage } from "../agent-display";
 import {
   deriveActionLabel,
-  getApprovalTitle,
   getStableMessageKey,
   isToolMessage,
   MessageRenderer,
@@ -62,8 +59,8 @@ function getLoadingState(
 
 interface PendingToolInfo {
   toolName: string;
-  toolCallId?: string;
   args: Record<string, unknown>;
+  streaming: boolean;
 }
 
 /** Most recent pending or streaming tool message in the last 5, or null. */
@@ -79,8 +76,8 @@ function getPendingToolInfo(
     ) {
       return {
         toolName: msg.toolName,
-        toolCallId: msg.toolCallId,
         args: msg.args ?? {},
+        streaming: msg.status === "streaming",
       };
     }
   }
@@ -112,8 +109,8 @@ export interface MessageListProps {
   pendingApprovals?: PendingApproval[];
   /** Whether there's a pending tool execution */
   hasPendingTool?: boolean;
-  /** Last approved action, labelled while no tool is pending */
-  lastApprovedAction?: PendingApproval | null;
+  /** Last approved action description */
+  lastApprovedAction?: string | null;
 }
 
 /**
@@ -136,10 +133,7 @@ export const MessageList = memo(function MessageList({
   lastApprovedAction = null,
 }: MessageListProps) {
   const { colors } = useTheme();
-  const { redact } = useSessionMcpServers();
-  const connectorCalls = useConnectorCalls();
-  // Labels are obfuscated before they are shortened, so redo them on toggle.
-  useObfuscation();
+  const { mask } = useSessionMcpServers();
   const hasMessages = messages.length > 0;
   const lastMessage = messages[messages.length - 1];
   const isLastAssistant = lastMessage?.role === "assistant";
@@ -268,17 +262,13 @@ export const MessageList = memo(function MessageList({
           const liveLabel = pendingToolInfo
             ? deriveActionLabel(
                 pendingToolInfo.toolName,
-                pendingToolInfo.args,
-                redact,
-                connectorCalls.get(pendingToolInfo.toolCallId),
+                mask.args(
+                  pendingToolInfo.toolName,
+                  pendingToolInfo.args,
+                  pendingToolInfo.streaming,
+                ),
               )
-            : lastApprovedAction
-              ? getApprovalTitle(
-                  lastApprovedAction,
-                  redact,
-                  connectorCalls.get(lastApprovedAction.toolCallId),
-                )
-              : null;
+            : null;
           return (
             <LoadingIndicator
               state={
@@ -291,7 +281,7 @@ export const MessageList = memo(function MessageList({
                       pendingToolName,
                     )
               }
-              action={liveLabel}
+              action={liveLabel ?? lastApprovedAction}
               toolName={pendingToolName}
             />
           );
