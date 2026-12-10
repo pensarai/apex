@@ -136,13 +136,6 @@
                 "message": "Import from the core/report barrel (index), not its internals."
               },
               {
-                "group": [
-                  "**/core/agents/specialized/whiteboxAttackSurface/*",
-                  "!**/core/agents/specialized/whiteboxAttackSurface/index"
-                ],
-                "message": "Import from the whiteboxAttackSurface barrel (index), not its internals."
-              },
-              {
                 "group": ["**/tui/theme/*", "!**/tui/theme/index"],
                 "message": "Import from the tui/theme barrel (index), not its internals."
               },
