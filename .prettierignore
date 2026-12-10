@@ -1,4 +1,2 @@
 # Built-in skill bodies are shipped byte-for-byte
 src/core/skills/*/SKILL.md
-# Pentest agent prompt sections are shipped byte-for-byte
-src/core/agents/pentest/prompts/*.md
