@@ -6,8 +6,8 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type {
   LanguageModelV3,
-  LanguageModelV3Prompt,
   LanguageModelV4,
+  LanguageModelV4Prompt,
 } from "@ai-sdk/provider";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import {
@@ -127,8 +127,8 @@ export function normalizeBedrockToolInput(
 }
 
 export function sanitizeBedrockPrompt(
-  prompt: LanguageModelV3Prompt,
-): LanguageModelV3Prompt {
+  prompt: LanguageModelV4Prompt,
+): LanguageModelV4Prompt {
   let changed = false;
   const nextPrompt = prompt.map((message) => {
     if (message.role !== "assistant" || !Array.isArray(message.content)) {
@@ -398,7 +398,7 @@ export function getProviderModel(
       providerModel = wrapLanguageModel({
         model: bedrock(model),
         middleware: {
-          specificationVersion: "v3",
+          specificationVersion: "v4",
           transformParams: async ({ params }) => {
             const prompt = sanitizeBedrockPrompt(params.prompt);
             const nextParams =

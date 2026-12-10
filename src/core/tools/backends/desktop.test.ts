@@ -93,7 +93,7 @@ describe("desktop tool routing", () => {
     const ctx = context();
     ctx.backends = { ...LocalBackends(ctx), desktop: { perform } };
     const desktop = computerUse(ctx);
-    const options = { toolCallId: "fixture", messages: [] };
+    const options = { toolCallId: "fixture", messages: [], context: {} };
     const invalid = await desktop.execute?.(
       { action: "click", x: 800 },
       options,
