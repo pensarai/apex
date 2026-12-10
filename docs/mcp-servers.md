@@ -76,7 +76,8 @@ server warnings go to `~/.pensar/error.log`.
 The TUI shows a connector call like any other tool call: the same tool row,
 status line, streaming preview, subagent list, approval prompt and history,
 and `--obfuscate` applies to all of them. The approval prompt also lists every
-argument in full, so two calls that differ only in a later argument, such as a
+argument the server receives in full, `toolCallDescription` included, so two
+calls that differ only in a later argument, such as a
 destination, never look the same.
 
 One rule is added for connector calls: a header or env value that the config
@@ -86,11 +87,25 @@ characters). This covers the value as sent (trimmed),
 a header's value after its scheme (`Bearer …`), a value inside a JSON document
 sent as a string, a multiline value and a value sent as a number. Values
 shorter than 4 characters aren't masked. While a call streams, text that could
-be the start of a configured value is held back until the rest arrives.
+be the start of a configured value is held back until the rest arrives, and it
+stays held back if the call is interrupted or fails.
 Masking uses the config Apex loaded at startup, so a session resumed with
 `--no-mcp`, or after a value changed, shows its earlier calls with the values
 they sent. Nothing else in a call is hidden; turn on `--obfuscate` to hide targets and
 other identifying text.
+
+Two limits of this masking:
+
+- It matches a value as sent and in the form `JSON.stringify` gives it, not
+  every encoding of it. A value written with other escapes, such as `\u0041`
+  for `A` inside a JSON document sent as a string, isn't matched: matching
+  every encoding has no bound. The model never sees a configured value, since
+  everything it gets from a server is redacted, so an argument it writes can
+  hold one only if it learned the value elsewhere. Masking the display is a
+  second layer, not the guarantee.
+- A row's label is cut to 50 characters before `--obfuscate` runs, as it is for
+  every Apex tool, so a long email address cut short can show its local part.
+  `--obfuscate` is opt-in, best-effort protection for screenshots.
 
 Each TUI session opens its own connections to the servers, so one session never
 sees another's server state.
