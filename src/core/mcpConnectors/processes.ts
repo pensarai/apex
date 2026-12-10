@@ -55,12 +55,17 @@ export async function descendantsForClose(
   const table =
     listing &&
     (await new Promise<string | undefined>((resolve) => {
-      execFile(
-        listing.command,
-        listing.args,
-        listingOptions(timeoutMs),
-        (error, stdout) => resolve(error ? undefined : stdout),
-      );
+      try {
+        execFile(
+          listing.command,
+          listing.args,
+          listingOptions(timeoutMs),
+          (error, stdout) => resolve(error ? undefined : stdout),
+        );
+      } catch {
+        // A sandbox can refuse the spawn itself (EPERM).
+        resolve(undefined);
+      }
     }));
   if (table !== undefined) return descendantsIn(table, child.pid);
   if (process.platform === "win32") await taskkill(child.pid, timeoutMs);
@@ -160,12 +165,16 @@ export async function killProcessesAfterClose(
 
 function taskkill(pid: number, timeoutMs: number): Promise<void> {
   return new Promise((resolve) => {
-    execFile(
-      TASKKILL,
-      taskkillArgs(pid),
-      { timeout: timeoutMs, windowsHide: true },
-      () => resolve(),
-    );
+    try {
+      execFile(
+        TASKKILL,
+        taskkillArgs(pid),
+        { timeout: timeoutMs, windowsHide: true },
+        () => resolve(),
+      );
+    } catch {
+      resolve();
+    }
   });
 }
 

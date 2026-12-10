@@ -32,6 +32,23 @@ import {
 } from "./index";
 import { createFakeMcpServer } from "./testfixtures/fakeMcpServer";
 
+const listing = vi.hoisted(() => ({ denied: false }));
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  return {
+    ...actual,
+    execFile: (...args: Parameters<typeof actual.execFile>) => {
+      // A sandbox that refuses the spawn throws before any callback.
+      if (listing.denied) {
+        throw Object.assign(new Error("spawn /bin/ps EPERM"), {
+          code: "EPERM",
+        });
+      }
+      return actual.execFile(...args);
+    },
+  };
+});
+
 const FAKE_SERVER = fileURLToPath(
   new URL("./testfixtures/fakeMcpServer.ts", import.meta.url),
 );
@@ -624,6 +641,26 @@ describe("createLocalMcpProvider over stdio", () => {
     await vi.waitFor(() => expect(isRunning(pid)).toBe(false), {
       timeout: 2_000,
     });
+  });
+
+  it("still closes and kills the server when the process listing is denied", async () => {
+    const exitHandlers = process.listenerCount("exit");
+    const p = provider(
+      config({ docs: stdioServer("stubborn", { echo: READ_ONLY }) }),
+    );
+    await p.list();
+    const pid = await fakeServerPid();
+    expect(process.listenerCount("exit")).toBe(exitHandlers + 1);
+    listing.denied = true;
+    try {
+      await p.close();
+    } finally {
+      listing.denied = false;
+    }
+    await vi.waitFor(() => expect(isRunning(pid)).toBe(false), {
+      timeout: 2_000,
+    });
+    expect(process.listenerCount("exit")).toBe(exitHandlers);
   });
 
   it("kills the server a launcher started, not only the launcher", async () => {

@@ -78,11 +78,12 @@ export function createLocalMcpProvider(
   let specs: Promise<ConnectorToolSpec[]> | undefined;
 
   // Once per connection: a shutdown during a failed start's cleanup waits on
-  // it instead of ending the HTTP session a second time.
+  // it instead of ending the HTTP session a second time. A close that fails
+  // leaves the connection to the exit handler.
   const release = (conn: Connection) => {
-    conn.released ??= closeConnection(conn, closeTimeoutMs).finally(() =>
-      opened.delete(conn),
-    );
+    conn.released ??= closeConnection(conn, closeTimeoutMs).then(() => {
+      opened.delete(conn);
+    });
     return conn.released;
   };
 

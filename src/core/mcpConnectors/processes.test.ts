@@ -79,6 +79,17 @@ describe("process tree on Windows", () => {
     ]);
   });
 
+  it("lists nothing for a close when the listing is refused at spawn", async () => {
+    vi.stubGlobal("process", { ...process, platform: "win32" });
+    childProcess.execFile.mockImplementation(() => {
+      throw Object.assign(new Error("spawn EPERM"), { code: "EPERM" });
+    });
+    const launcher = { pid: 100, exitCode: null, signalCode: null };
+    await expect(
+      descendantsForClose(launcher as unknown as ChildProcess, 2_000),
+    ).resolves.toEqual([]);
+  });
+
   it("lists for a close without blocking, so servers close side by side", async () => {
     vi.stubGlobal("process", { ...process, platform: "win32" });
     childProcess.execFileSync.mockClear();
