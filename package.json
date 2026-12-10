@@ -290,6 +290,11 @@
       "types": "./build/lib/lib/cvss/types.d.ts"
     },
     "./package.json": "./package.json",
+    "./registry": {
+      "default": "./build/lib/core/registry/index.js",
+      "import": "./build/lib/core/registry/index.js",
+      "types": "./build/lib/core/registry/index.d.ts"
+    },
     "./src/*": "./src/*.ts",
     "./src/core/agents/offSecAgent": "./src/core/harness/index.ts",
     "./src/core/agents/offSecAgent/tools": "./src/core/tools/index.ts",
