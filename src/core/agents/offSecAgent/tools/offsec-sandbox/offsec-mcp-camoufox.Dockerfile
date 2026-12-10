@@ -32,10 +32,10 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 RUN ln -s bun /usr/local/bin/bunx && bun --version
 
-# The locked browser packages (scripts/offsec-sandbox, scanned by the osv gate)
+# The locked browser packages beside this file (scanned by the osv gate)
 # go to a scratch directory that is removed in the same layer.
 WORKDIR /tmp/camoufox-fetch
-COPY offsec-sandbox/package.json offsec-sandbox/package-lock.json ./
+COPY package.json package-lock.json ./
 
 # install-deps is the analog of prod's `playwright install --with-deps chrome`:
 # the Firefox system libraries (GTK3, X, nss, fonts…). Camoufox is a patched

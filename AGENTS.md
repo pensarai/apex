@@ -14,6 +14,7 @@ The facts shared skills and agents read to work in this repo.
 | Format     | `bun run format` (Biome on JS/TS/JSON/CSS, Prettier on Markdown/YAML)                                                                                                                                                                     |
 | Worktrees  | `../apex-worktrees/<branch>` beside the main checkout, with each `/` in the branch name replaced by `-`. Never inside the repo.                                                                                                           |
 | Issues     | GitHub issues in `pensarai/apex` (see [CONTRIBUTING.md](./CONTRIBUTING.md)). PRs link one with `Fixes #N` only when they complete it.                                                                                                     |
+| Review     | [`REVIEW.md`](REVIEW.md): what reviewers and review agents check and how they report it                                                                                                                                                   |
 
 ## Non-negotiables
 
@@ -31,6 +32,7 @@ The rules that keep getting re-decided, and where the detail lives. Each is enfo
 | **Every release ships `checksums.txt` and attestations**; npm publishes only from the release workflows, with provenance                      | [Releases](docs/agents/releases.md#releases--verifiable-assets-and-npm-provenance)              |
 | **Module barrels, not folder barrels**; cross-module imports go through the barrel, and Biome's `noRestrictedImports` enforces the list       | [Barrel files](#barrel-files)                                                                   |
 | **A dependent PR stack is linked natively** with `gh stack link <bottom> … <top>`                                                             | [PR stacks](.agent-instructions/skills/pr/stacks.md#link-the-native-stack)                      |
+| **`src/` imports only `src/`, packages and `package.json`**, so a consumer can ship `src/` alone; `check:src-imports` enforces it             | [`check-src-imports.ts`](scripts/check-src-imports.ts)                                          |
 
 ## Topic files
 
@@ -211,6 +213,10 @@ Team-shared development-agent skills live at `.agents/skills/<name>/`. Use `/cre
 Before pull-request or merge-request work, read and follow `.agents/skills/pr/SKILL.md` (`/pr` in coding agents that discover repo `.agents` skills). It covers creating or updating PRs, preserving stack topology and formatting, babysitting CI, handling review or Bugbot findings, resolving conflicts, and performing explicitly authorized merges. The skill is the source of truth for the workflow; verify live GitHub state and operate on the latest head SHA.
 
 When writing or editing comments, JSDoc, or TODOs, read and follow `.agents/skills/code-comments/SKILL.md` (`/code-comments` in coding agents that discover repo `.agents` skills). Comment only what the code cannot say; do not narrate mechanics or add ceremony.
+
+### Review guidelines
+
+When you review a pull request in this repo, or are asked to, follow [`REVIEW.md`](REVIEW.md): what to report, the P1–P3 severities, how to review code behind a feature flag, and the comment format. It applies to every reviewer, Codex included.
 
 ### Gotchas
 

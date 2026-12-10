@@ -1,4 +1,5 @@
 import type { StructuredLogLevel } from "../logger";
+import { optionValueIndexes } from "./optionValues";
 
 const VALID_LOG_LEVELS = new Set<StructuredLogLevel>([
   "DEBUG",
@@ -19,7 +20,8 @@ export interface CliLogLevelResult {
  * Resolve the diagnostic log level from CLI flags, stripping them (and the
  * `--log-level` value) from `argv` in place so they don't collide with
  * per-command parsing. `--log-level <lvl>` wins over `--verbose` (DEBUG) /
- * `--quiet` (WARN); the rightmost occurrence wins. Case-insensitive.
+ * `--quiet` (WARN); the rightmost occurrence wins. Case-insensitive. Another
+ * option's value (`-p --quiet`) is left alone.
  *
  * An invalid winning `--log-level` never aborts the CLI: it's reported via
  * `invalid` (the caller surfaces it) and the level falls back to any shorthand,
@@ -30,7 +32,9 @@ export function resolveCliLogLevel(argv: string[]): CliLogLevelResult {
   let shorthandLevel: StructuredLogLevel | undefined;
   let sawLogLevel = false;
   let invalid: string | undefined;
+  const optionValues = optionValueIndexes(argv);
   for (let i = argv.length - 1; i >= 0; i--) {
+    if (optionValues.has(i)) continue;
     const a = argv[i]!;
     if (a === "--verbose") {
       shorthandLevel ??= "DEBUG";

@@ -16,6 +16,8 @@ import { type AIModel, buildAuthConfig } from "./core/ai";
 import { setCurrentCommand } from "./core/api/clientIdentity";
 import { resolveCliLogLevel } from "./core/cli/logLevelArgs";
 import { resolveExplicitCliModel } from "./core/cli/model";
+import { stripObfuscateFlags } from "./core/cli/obfuscateArgs";
+import { flagIsSet, readOptionValues } from "./core/cli/optionValues";
 import {
   assertSupportedPentestOptions,
   resolvePentestMode,
@@ -46,13 +48,8 @@ const version = packageJson.version;
 // Detect global --obfuscate flag and propagate to the TUI via env so the
 // flag works regardless of where it appears in argv. The flag is stripped
 // before any per-command parsing so it never collides with subcommand args.
-const OBFUSCATE_FLAGS = new Set(["--obfuscate", "--redact", "-O"]);
-const obfuscateRequested = args.some((a) => OBFUSCATE_FLAGS.has(a));
-if (obfuscateRequested) {
+if (stripObfuscateFlags(args)) {
   process.env.PENSAR_OBFUSCATE = "1";
-  for (let i = args.length - 1; i >= 0; i--) {
-    if (OBFUSCATE_FLAGS.has(args[i]!)) args.splice(i, 1);
-  }
 }
 
 // Resolve diagnostic log level from CLI flags early, before any subsystem logs.
@@ -83,9 +80,9 @@ loadEnv({ quiet: true });
 // Helpers
 // ---------------------------------------------------------------------------
 
+// An empty value is still a value: `--output ""` must never select the default.
 function getArg(flag: string, argv = args): string | undefined {
-  const idx = argv.indexOf(flag);
-  return idx !== -1 ? argv[idx + 1] : undefined;
+  return readOptions(flag, argv)[0];
 }
 
 function getArgRequired(flag: string, argv = args): string {
@@ -98,17 +95,20 @@ function getArgRequired(flag: string, argv = args): string {
 }
 
 function hasFlag(flag: string, argv = args): boolean {
-  return argv.includes(flag);
+  return flagIsSet(argv, flag);
 }
 
 function getAllArgs(flag: string, argv = args): string[] {
-  const values: string[] = [];
-  for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === flag && argv[i + 1]) {
-      values.push(argv[i + 1]!);
-    }
+  return readOptions(flag, argv).filter(Boolean);
+}
+
+function readOptions(flag: string, argv: readonly string[]): string[] {
+  try {
+    return readOptionValues(argv, flag);
+  } catch (error) {
+    console.error(`Error: ${(error as Error).message}`);
+    process.exit(1);
   }
-  return values;
 }
 
 function nativeRolloutEvidenceOutput(): string | undefined {
