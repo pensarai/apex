@@ -118,8 +118,8 @@ export function normalizeBedrockToolInput(
 }
 
 export function sanitizeBedrockPrompt(
-  prompt: LanguageModelV3Prompt,
-): LanguageModelV3Prompt {
+  prompt: LanguageModelV4Prompt,
+): LanguageModelV4Prompt {
   let changed = false;
   const nextPrompt = prompt.flatMap((message) => {
     if (message.role !== "assistant" || !Array.isArray(message.content)) {
@@ -504,7 +504,7 @@ export function getProviderModel(
       providerModel = wrapLanguageModel({
         model: bedrock(model),
         middleware: {
-          specificationVersion: "v3",
+          specificationVersion: "v4",
           transformParams: async ({ params }) => {
             let prompt = sanitizeBedrockPrompt(params.prompt);
             if (hoistToolResultImages) {
