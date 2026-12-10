@@ -114,9 +114,7 @@ export {
 } from "./playwrightMcp";
 export { probeAuthEndpoints } from "./probeAuthEndpoints";
 export { profileCodebase } from "./profileCodebase";
-// Reporting / benchmark tools
 // export { generateReport } from "./generateReport";
-export { provideComparisonResults } from "./provideComparisonResults";
 // Filesystem / search tools
 export { queryWhiteboxCatalog } from "./queryWhiteboxCatalog";
 export { type ReadFileResult, readFile } from "./readFile";
@@ -285,7 +283,6 @@ import type { ApexToolset, ToolMetadata } from "./metadata";
 import { probeAuthEndpoints } from "./probeAuthEndpoints";
 import { profileCodebase } from "./profileCodebase";
 // import { generateReport } from "./generateReport";
-import { provideComparisonResults } from "./provideComparisonResults";
 import { queryWhiteboxCatalog } from "./queryWhiteboxCatalog";
 import { readFile } from "./readFile";
 import { readSkill } from "./readSkill";
@@ -836,14 +833,6 @@ export const TOOL_REGISTRY = [
     needs: ["network"],
   },
 
-  // Reporting / benchmark tools
-  {
-    name: "provide_comparison_results",
-    factory: provideComparisonResults,
-    effect: "write",
-    toolset: "reporting",
-  },
-
   // Memory tools (persistent cross-session knowledge)
   {
     name: "add_memory",
@@ -1214,7 +1203,6 @@ export const ALL_TOOL_NAMES: ToolName[] = [
   "stop_callback_listener",
   "read_callback_hits",
   // "generate_report",
-  "provide_comparison_results",
   // Memory
   "add_memory",
   "list_memories",
@@ -1262,7 +1250,6 @@ const PLAN_MODE_DENIED_TOOLSETS: ReadonlySet<ApexToolset> = new Set([
 // Historical exceptions the effect rule alone would decide the other way.
 const PLAN_MODE_OVERRIDES: Partial<Record<ToolName, boolean>> = {
   add_memory: true,
-  provide_comparison_results: true,
   review_topology: false,
   validate_discovery_completeness: false,
 };

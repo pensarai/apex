@@ -97,7 +97,6 @@ export {
   PlaywrightMcpSession,
   parseStorageStateResult,
   probeAuthEndpoints,
-  provideComparisonResults,
   REPORT_ERROR_TOOL_NAME,
   RESPONSE_TOOL_NAME,
   ReportErrorReasonSchema,

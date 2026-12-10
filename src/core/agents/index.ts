@@ -1,6 +1,5 @@
 import type { AnyAgentConfig } from "../registry/agentConfig";
 import { authenticationAgentConfig } from "./authentication-agent/config";
-import { benchmarkComparisonConfig } from "./benchmark-comparison/config";
 import { blackboxAttackSurfaceConfig } from "./blackbox-attack-surface/config";
 import { codeAgentConfig } from "./code-agent/config";
 import { findingJudgeConfig } from "./finding-judge/config";
@@ -18,7 +17,6 @@ import { whiteboxAttackSurfaceConfig } from "./whitebox-attack-surface/config";
 // configs would be a type cycle. The map below must match it exactly.
 export const APEX_AGENT_NAMES = [
   "authentication-agent",
-  "benchmark-comparison",
   "blackbox-attack-surface",
   "code-agent",
   "finding-judge",
@@ -37,7 +35,6 @@ export type ApexAgentName = (typeof APEX_AGENT_NAMES)[number];
 
 export const APEX_AGENTS = {
   "authentication-agent": authenticationAgentConfig,
-  "benchmark-comparison": benchmarkComparisonConfig,
   "blackbox-attack-surface": blackboxAttackSurfaceConfig,
   "code-agent": codeAgentConfig,
   "finding-judge": findingJudgeConfig,

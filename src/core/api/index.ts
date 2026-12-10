@@ -98,7 +98,6 @@ export type { AttackSurfaceInput } from "./attackSurface";
 export { runAttackSurfaceAgent } from "./attackSurface";
 export type { AuthenticationAgentInput } from "./authentication";
 export { runAuthenticationAgent } from "./authentication";
-export { runBenchmarkComparisonAgent } from "./benchmark";
 export { runPentestAgent } from "./blackboxPentest";
 export {
   getPensarApiUrl,
