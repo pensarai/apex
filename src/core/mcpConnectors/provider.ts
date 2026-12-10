@@ -285,10 +285,44 @@ function redactSecrets(
         })
       : Object.values(server.env).map((value) => value.trim()),
   );
-  return values
-    .filter((value) => value.length >= 4)
-    .sort((a, b) => b.length - a.length)
-    .reduce((out, value) => out.replaceAll(value, "[redacted]"), text);
+  let out = "";
+  let at = 0;
+  for (const [start, stop] of mergedMatches(
+    text,
+    values.filter((value) => value.length >= 4),
+  )) {
+    out += `${text.slice(at, start)}[redacted]`;
+    at = stop;
+  }
+  return out + text.slice(at);
+}
+
+/**
+ * Where `values` occur in `text`, overlapping matches merged into one stretch,
+ * so redacting one value can't leave part of an overlapping one.
+ */
+function mergedMatches(
+  text: string,
+  values: readonly string[],
+): [number, number][] {
+  const found: [number, number][] = [];
+  for (const value of values) {
+    for (
+      let at = text.indexOf(value);
+      at !== -1;
+      at = text.indexOf(value, at + 1)
+    ) {
+      found.push([at, at + value.length]);
+    }
+  }
+  found.sort((a, b) => a[0] - b[0]);
+  const merged: [number, number][] = [];
+  for (const [start, stop] of found) {
+    const last = merged.at(-1);
+    if (last && start < last[1]) last[1] = Math.max(last[1], stop);
+    else merged.push([start, stop]);
+  }
+  return merged;
 }
 
 /**

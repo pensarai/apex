@@ -419,6 +419,27 @@ describe("createLocalMcpProvider over stdio", () => {
     expect(result).toEqual({ output: "key [redacted]" });
   });
 
+  it("redacts overlapping configured values as one stretch", async () => {
+    const p = provider(
+      config({
+        vault: stdioServer(
+          "ok",
+          { echo: READ_ONLY },
+          { VAULT_KEY: "AAAA-BBBB" },
+        ),
+        docs: stdioServer("ok", { echo: READ_ONLY }, { DOCS_KEY: "BBBB-CCCC" }),
+      }),
+    );
+    await p.list();
+    const result = await p.invoke({
+      connectionId: "docs",
+      tool: "echo",
+      input: { text: "key AAAA-BBBB-CCCC end" },
+      toolCallId: "c1",
+    });
+    expect(result).toEqual({ output: "key [redacted] end" });
+  });
+
   it("refuses a tool outside the allowlist", async () => {
     const p = provider(
       config({ docs: stdioServer("ok", { echo: READ_ONLY }) }),
