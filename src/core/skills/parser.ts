@@ -10,14 +10,15 @@ function splitFrontmatter(raw: string): {
   body: string;
 } | null {
   const trimmed = raw.trimStart();
-  if (!trimmed.startsWith("---")) return null;
-
-  const endIdx = trimmed.indexOf("---", 3);
-  if (endIdx === -1) return null;
+  const match =
+    /^---[ \t]*(?:#[^\r\n]*)?\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(
+      trimmed,
+    );
+  if (!match) return null;
 
   return {
-    block: trimmed.slice(3, endIdx).trim(),
-    body: trimmed.slice(endIdx + 3).trim(),
+    block: match[1].trim(),
+    body: trimmed.slice(match[0].length).trim(),
   };
 }
 

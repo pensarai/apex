@@ -9,6 +9,13 @@ export type {
   SkillSource,
 } from "./types";
 
+/** Slugs of the skills bundled with Apex. */
+export const APEX_SKILL_NAMES = [
+  "pentest",
+  "threat-model",
+  "prompt-injection",
+] as const;
+
 /** Create a new SkillsRegistry instance. */
 export function createSkillsRegistry(): SkillsRegistry {
   return new SkillsRegistry();
