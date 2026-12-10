@@ -239,6 +239,8 @@ export function createSubagentSessionHelpers(setState: SetState) {
     toolCallId: string,
     toolName: string,
   ) => {
+    // A reused id starts over rather than append to the earlier call's text.
+    toolArgsDeltaBuffers.delete(toolCallId);
     setState((prev) => {
       const session = prev.get(id);
       if (!session) return prev;
@@ -281,7 +283,7 @@ export function createSubagentSessionHelpers(setState: SetState) {
       const session = prev.get(id);
       if (!session) return prev;
 
-      const idx = session.messages.findIndex(
+      const idx = session.messages.findLastIndex(
         (m) => m.role === "tool" && m.toolCallId === toolCallId,
       );
       if (idx === -1) return prev;
@@ -310,7 +312,7 @@ export function createSubagentSessionHelpers(setState: SetState) {
       const session = prev.get(id);
       if (!session) return prev;
 
-      const idx = session.messages.findIndex(
+      const idx = session.messages.findLastIndex(
         (m) => m.role === "tool" && m.toolCallId === toolCallId,
       );
 
@@ -350,7 +352,7 @@ export function createSubagentSessionHelpers(setState: SetState) {
       const session = prev.get(id);
       if (!session) return prev;
 
-      const idx = session.messages.findIndex(
+      const idx = session.messages.findLastIndex(
         (m) => m.role === "tool" && m.toolCallId === toolCallId,
       );
       if (idx === -1) return prev;

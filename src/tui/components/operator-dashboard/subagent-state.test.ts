@@ -446,3 +446,42 @@ describe("markSubagentsInterrupted", () => {
     expect(pendingTool.result).toBeUndefined();
   });
 });
+
+// The same-session reused call id from src/core/atif/convert.test.ts.
+describe("a subagent's reused tool call id", () => {
+  it("shows each call's own arguments, live and in history", () => {
+    const store = createSubagentStore();
+    const helpers = createSubagentSessionHelpers(store.setState);
+    helpers.spawnSession("child");
+    const shown = () =>
+      store
+        .getSnapshot()
+        .get("child")
+        ?.messages.map((m) => [m.status, m.args]);
+
+    helpers.addStreamingToolCall("child", "call_reused", "lookup");
+    helpers.appendToolCallDelta("child", "call_reused", '{"destination":');
+    helpers.addToolCall("child", "call_reused", "lookup", {
+      destination: "/staging/out",
+    });
+    helpers.updateToolResult("child", "call_reused", "first result");
+    helpers.addStreamingToolCall("child", "call_reused", "lookup");
+    helpers.appendToolCallDelta(
+      "child",
+      "call_reused",
+      '{"destination":"/production/out"}',
+    );
+    expect(shown()).toEqual([
+      ["completed", { destination: "/staging/out" }],
+      ["streaming", { destination: "/production/out" }],
+    ]);
+    helpers.addToolCall("child", "call_reused", "lookup", {
+      destination: "/production/out",
+    });
+    helpers.updateToolResult("child", "call_reused", "second result");
+    expect(shown()).toEqual([
+      ["completed", { destination: "/staging/out" }],
+      ["completed", { destination: "/production/out" }],
+    ]);
+  });
+});
