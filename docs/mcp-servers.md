@@ -85,9 +85,10 @@ different configured values in the same place look alike.
 One rule is added for connector calls: a header or env value that the config
 gives any server is masked as `****` wherever it appears in the call, with
 none of its characters shown (`/headers` still shows a secret's last 4
-characters). This covers the value as sent (trimmed),
-a header's value after its scheme (`Bearer …`), a value inside a JSON document
-sent as a string, a multiline value and a value sent as a number. Values
+characters). It matches the same forms as redaction (see
+[Failures](#failures)): the value as configured (trimmed), a header's value
+after its scheme (`Bearer …`), and each of those as `JSON.stringify` writes it
+inside a JSON string, in text or a number, multiline values included. Values
 shorter than 4 characters aren't masked. While a call streams, text that could
 be the start of a configured value is held back until the rest arrives, and it
 stays held back if the call is interrupted or fails.
@@ -98,13 +99,12 @@ other identifying text.
 
 Two limits of this masking:
 
-- It matches a value as sent and in the form `JSON.stringify` gives it, not
-  every encoding of it. A value written with other escapes, such as `\u0041`
-  for `A` inside a JSON document sent as a string, isn't matched: matching
-  every encoding has no bound. The model never sees a configured value, since
-  everything it gets from a server is redacted, so an argument it writes can
-  hold one only if it learned the value elsewhere. Masking the display is a
-  second layer, not the guarantee.
+- It matches only those forms, not every encoding of a value. A value written
+  with other escapes, such as `\u0041` for `A` inside a JSON document sent as
+  a string, isn't matched: matching every encoding has no bound. Redaction of
+  what the model gets matches the same forms, so the model sees a configured
+  value only if a server returns it in another encoding, or the model learned
+  it elsewhere. Masking the display is a second layer, not the guarantee.
 - A row's label is cut to 50 characters before `--obfuscate` runs, as it is for
   every Apex tool, so a long email address cut short can show its local part.
   `--obfuscate` is opt-in, best-effort protection for screenshots.
@@ -128,7 +128,8 @@ first time a session uses MCP, readable only by you. If that file is deleted,
 sessions recorded before then resume without MCP.
 
 A session started by a headless command keeps only its read-only tools in the
-TUI, even with auto-approve on.
+TUI, even with auto-approve on. Every configured server's values are still
+redacted from what it gets, including those of a server it gets no tool from.
 
 ## Failures
 
