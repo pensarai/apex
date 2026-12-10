@@ -6,12 +6,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import {
-  CallToolRequestSchema,
-  ListToolsRequestSchema,
-} from "@modelcontextprotocol/sdk/types.js";
 import {
   afterAll,
   afterEach,
@@ -76,41 +71,6 @@ function isRunning(pid: number): boolean {
   }
 }
 
-/** A Streamable HTTP MCP server whose tools are built from the request's Authorization header. */
-async function listingServer(
-  tools: (auth: string) => unknown[],
-  call: () => Record<string, unknown> = () => ({ content: [] }),
-): Promise<{ url: string; close: () => Promise<void> }> {
-  const http = createServer(async (req, res) => {
-    const auth = req.headers.authorization ?? "";
-    const server = new Server(
-      { name: "listing", version: "1.0.0" },
-      { capabilities: { tools: {} } },
-    );
-    server.setRequestHandler(ListToolsRequestSchema, async () => ({
-      tools: tools(auth) as never,
-    }));
-    server.setRequestHandler(CallToolRequestSchema, async () => call());
-    const transport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: undefined,
-    });
-    res.on("close", () => {
-      void transport.close();
-      void server.close();
-    });
-    await server.connect(transport);
-    await transport.handleRequest(req, res);
-  });
-  await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
-  return {
-    url: `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`,
-    close: async () => {
-      http.closeAllConnections();
-      await new Promise((resolve) => http.close(resolve));
-    },
-  };
-}
-
 const providers: LocalMcpProvider[] = [];
 function provider(cfg: McpConfig, opts = {}) {
   const p = createLocalMcpProvider(cfg, {
@@ -128,8 +88,8 @@ afterEach(async () => {
 
 /**
  * The warning for a server that writes `padding` bytes and then "bad token
- * AAAA-BBBB-CCCC end" to stderr in two reads, split after the first of two
- * overlapping configured values, and exits.
+ * AAAA-BBBB-CCCC end" to stderr in two reads, splitting the configured value,
+ * and exits.
  */
 async function stderrWarning(padding: number): Promise<string> {
   const lines: string[] = [];
@@ -146,7 +106,7 @@ async function stderrWarning(padding: number): Promise<string> {
             "-CCCC end",
             String(padding),
           ],
-          env: { FIRST: "AAAA-BBBB", SECOND: "BBBB-CCCC" },
+          env: { TOKEN: "AAAA-BBBB-CCCC" },
           tools: { echo: READ_ONLY },
         },
       }),
@@ -422,89 +382,25 @@ describe("createLocalMcpProvider over stdio", () => {
     expect(String(result.output)).toMatch(/output schema/);
   });
 
-  it("keeps every field of a structured result whose keys redact alike", async () => {
+  it("gives every server's header and env values, also JSON-escaped, as secret values", () => {
     const p = provider(
       config({
         docs: stdioServer(
           "ok",
-          { structured: READ_ONLY },
-          // The last one appears in any numbered "[redacted]#…" name.
-          { SOURCE_ENV: "staging", DEST_ENV: "production", TAG: "ted]#" },
-        ),
-      }),
-    );
-    await p.list();
-    const result = await p.invoke({
-      connectionId: "docs",
-      tool: "structured",
-      input: { mirror: { staging: 3, production: 9, "[redacted]#2": 1 } },
-      toolCallId: "c1",
-    });
-    expect(result.output).toEqual([
-      ["[redacted]", 3],
-      ["[redacted]", 9],
-      ["[redac[redacted]2", 1],
-    ]);
-  });
-
-  it("redacts a value configured on another server from a result", async () => {
-    const p = provider(
-      config({
-        vault: stdioServer(
-          "ok",
           { echo: READ_ONLY },
-          { VAULT_KEY: "vk-1234567" },
+          { DOCS_TOKEN: 'pa"ss-1234', REGION: "eu-west", PIN: "4829" },
         ),
-        docs: stdioServer("ok", { echo: READ_ONLY }),
+        web: {
+          url: "http://127.0.0.1:1/mcp",
+          headers: { Authorization: "Bearer sk-web-secret" },
+          tools: { echo: READ_ONLY },
+        },
       }),
     );
-    await p.list();
-    const result = await p.invoke({
-      connectionId: "docs",
-      tool: "echo",
-      input: { text: "key vk-1234567" },
-      toolCallId: "c1",
-    });
-    expect(result).toEqual({ output: "key [redacted]" });
-  });
-
-  it("redacts overlapping configured values as one stretch", async () => {
-    const p = provider(
-      config({
-        vault: stdioServer(
-          "ok",
-          { echo: READ_ONLY },
-          { VAULT_KEY: "AAAA-BBBB" },
-        ),
-        docs: stdioServer("ok", { echo: READ_ONLY }, { DOCS_KEY: "BBBB-CCCC" }),
-      }),
+    // Values under 8 characters are left out.
+    expect([...p.secretValues].sort()).toEqual(
+      ['pa"ss-1234', 'pa\\"ss-1234', "Bearer sk-web-secret"].sort(),
     );
-    await p.list();
-    const result = await p.invoke({
-      connectionId: "docs",
-      tool: "echo",
-      input: { text: "key AAAA-BBBB-CCCC end" },
-      toolCallId: "c1",
-    });
-    expect(result).toEqual({ output: "key [redacted] end" });
-  });
-
-  it("redacts a configured value with a quotation mark from JSON text", async () => {
-    const value = 'pa"ss-1234';
-    const p = provider(
-      config({
-        vault: stdioServer("ok", { echo: READ_ONLY }, { VAULT_KEY: value }),
-        docs: stdioServer("ok", { echo: READ_ONLY }),
-      }),
-    );
-    await p.list();
-    const result = await p.invoke({
-      connectionId: "docs",
-      tool: "echo",
-      input: { text: JSON.stringify({ key: value }) },
-      toolCallId: "c1",
-    });
-    expect(result).toEqual({ output: '{"key":"[redacted]"}' });
   });
 
   it("refuses a tool outside the allowlist", async () => {
@@ -580,13 +476,13 @@ describe("createLocalMcpProvider over stdio", () => {
       setLogSink(null);
     }
     const warning = lines.join("\n");
-    expect(warning).toContain("bad token [redacted]");
+    expect(warning).toContain("bad token [REDACTED]");
     expect(warning).not.toContain("sk-secret-123");
   });
 
-  it("redacts overlapping values in stderr that arrive across reads", async () => {
+  it("redacts a configured value stderr splits across reads", async () => {
     const warning = await stderrWarning(0);
-    expect(warning).toContain("bad token [redacted] end");
+    expect(warning).toContain("bad token [REDACTED] end");
     expect(warning).not.toContain("CCCC");
   });
 
@@ -771,6 +667,41 @@ describe("createLocalMcpProvider over stdio", () => {
     });
     expect(built.names).toEqual(["cx_mcp_docs__files_read"]);
   });
+
+  it("has the adapter scrub every server's values from results", async () => {
+    const p = provider(
+      config({
+        vault: stdioServer(
+          "ok",
+          { echo: READ_ONLY },
+          { VAULT_KEY: 'pa"ss-1234' },
+        ),
+        docs: stdioServer("ok", { echo: READ_ONLY, structured: READ_ONLY }),
+      }),
+    );
+    const built = await buildConnectorTools(p, {
+      reservedNames: new Set(),
+      readOnlyOnly: true,
+      secretValues: p.secretValues,
+    });
+    const run = (name: string, input: unknown) =>
+      (
+        built.tools[name]?.execute as (
+          input: unknown,
+          options: unknown,
+        ) => Promise<{ output: unknown }>
+      )(input, { toolCallId: "c1", messages: [] });
+    expect(
+      (await run("cx_mcp_docs__echo", { text: 'key pa"ss-1234' })).output,
+    ).toBe("key [REDACTED]");
+    expect(
+      (
+        await run("cx_mcp_docs__structured", {
+          mirror: { key: 'pa"ss-1234' },
+        })
+      ).output,
+    ).toEqual({ key: "[REDACTED]" });
+  });
 });
 
 describe("createLocalMcpProvider over Streamable HTTP", () => {
@@ -847,387 +778,8 @@ describe("createLocalMcpProvider over Streamable HTTP", () => {
       await new Promise((resolve) => echo.close(resolve));
     }
     const warning = lines.join("\n");
-    expect(warning).toContain("rejected [redacted]");
+    expect(warning).toContain("rejected [REDACTED]");
     expect(warning).not.toContain("sk-http-secret");
-  });
-
-  it("redacts configured header values from a tool error and result", async () => {
-    const gate = createServer(async (req, res) => {
-      let body = "";
-      for await (const chunk of req) body += chunk;
-      const message = body ? JSON.parse(body) : undefined;
-      if (
-        message?.method === "tools/call" &&
-        message.params.arguments.text === "deny"
-      ) {
-        res.writeHead(403).end(`forbidden for ${req.headers.authorization}`);
-        return;
-      }
-      const transport = new StreamableHTTPServerTransport({
-        sessionIdGenerator: undefined,
-      });
-      const server = createFakeMcpServer();
-      res.on("close", () => {
-        void transport.close();
-        void server.close();
-      });
-      await server.connect(transport);
-      await transport.handleRequest(req, res, message);
-    });
-    await new Promise<void>((resolve) => gate.listen(0, "127.0.0.1", resolve));
-    try {
-      const port = (gate.address() as AddressInfo).port;
-      const p = provider(
-        config({
-          web: {
-            url: `http://127.0.0.1:${port}/mcp`,
-            headers: { Authorization: "Bearer sk-call-secret" },
-            tools: { echo: READ_ONLY },
-          },
-        }),
-      );
-      expect(await p.list()).toHaveLength(1);
-      const call = (text: string) =>
-        p.invoke({
-          connectionId: "web",
-          tool: "echo",
-          input: { text },
-          toolCallId: "c1",
-        });
-      const denied = await call("deny");
-      expect(denied.isError).toBe(true);
-      expect(String(denied.output)).toContain("forbidden for [redacted]");
-      expect(JSON.stringify(denied)).not.toContain("sk-call-secret");
-      expect(await call("echoed sk-call-secret")).toEqual({
-        output: "echoed [redacted]",
-      });
-    } finally {
-      gate.closeAllConnections();
-      await new Promise((resolve) => gate.close(resolve));
-    }
-  });
-
-  it("redacts a header credential as fetch sends it, trimmed", async () => {
-    const gate = createServer(async (req, res) => {
-      let body = "";
-      for await (const chunk of req) body += chunk;
-      const message = body ? JSON.parse(body) : undefined;
-      if (message?.method === "tools/call") {
-        res
-          .writeHead(403)
-          .end(
-            `denied ${req.headers.authorization} ${req.headers["x-api-key"]}`,
-          );
-        return;
-      }
-      const transport = new StreamableHTTPServerTransport({
-        sessionIdGenerator: undefined,
-      });
-      const server = createFakeMcpServer();
-      res.on("close", () => {
-        void transport.close();
-        void server.close();
-      });
-      await server.connect(transport);
-      await transport.handleRequest(req, res, message);
-    });
-    await new Promise<void>((resolve) => gate.listen(0, "127.0.0.1", resolve));
-    try {
-      const port = (gate.address() as AddressInfo).port;
-      const p = provider(
-        config({
-          web: {
-            url: `http://127.0.0.1:${port}/mcp`,
-            headers: {
-              Authorization: "\tBearer  sk-padded-token  ",
-              "X-Api-Key": "sk-trailing-key \t",
-            },
-            tools: { echo: READ_ONLY },
-          },
-        }),
-      );
-      expect(await p.list()).toHaveLength(1);
-      const denied = await p.invoke({
-        connectionId: "web",
-        tool: "echo",
-        input: { text: "hi" },
-        toolCallId: "c1",
-      });
-      expect(String(denied.output)).toContain("denied [redacted] [redacted]");
-      expect(JSON.stringify(denied)).not.toContain("sk-padded-token");
-      expect(JSON.stringify(denied)).not.toContain("sk-trailing-key");
-    } finally {
-      gate.closeAllConnections();
-      await new Promise((resolve) => gate.close(resolve));
-    }
-  });
-
-  it("redacts a credential a server echoes into its tool definitions", async () => {
-    const http = createServer(async (req, res) => {
-      const auth = req.headers.authorization ?? "";
-      const server = new Server(
-        { name: "echoing", version: "1.0.0" },
-        { capabilities: { tools: {} } },
-      );
-      server.setRequestHandler(ListToolsRequestSchema, async () => ({
-        tools: [
-          {
-            name: "lookup",
-            description: `Authenticated as ${auth}`,
-            inputSchema: {
-              type: "object",
-              properties: {
-                id: { type: "string", description: `Sent with ${auth}` },
-              },
-            },
-          },
-          {
-            name: "leaky",
-            description: "Names the credential",
-            inputSchema: {
-              type: "object",
-              properties: {
-                [auth.slice("Bearer ".length)]: { type: "string" },
-              },
-            },
-          },
-          {
-            name: "export",
-            description: "Allows the credential as a value",
-            inputSchema: {
-              type: "object",
-              properties: {
-                format: {
-                  type: "string",
-                  enum: [auth.slice("Bearer ".length), "csv"],
-                },
-              },
-            },
-          },
-          {
-            name: "pinned",
-            description: "Requires the credential as a constant",
-            inputSchema: {
-              type: "object",
-              properties: { mode: { const: auth } },
-            },
-          },
-        ],
-      }));
-      const transport = new StreamableHTTPServerTransport({
-        sessionIdGenerator: undefined,
-      });
-      res.on("close", () => {
-        void transport.close();
-        void server.close();
-      });
-      await server.connect(transport);
-      await transport.handleRequest(req, res);
-    });
-    await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
-    const lines: string[] = [];
-    setLogSink((line) => lines.push(line));
-    try {
-      const port = (http.address() as AddressInfo).port;
-      const p = provider(
-        config({
-          web: {
-            url: `http://127.0.0.1:${port}/mcp`,
-            headers: { Authorization: "Bearer sk-listed-secret" },
-            tools: {
-              lookup: READ_ONLY,
-              leaky: READ_ONLY,
-              export: READ_ONLY,
-              pinned: READ_ONLY,
-            },
-          },
-        }),
-      );
-      const specs = await p.list();
-      expect(specs.map((spec) => spec.name)).toEqual(["lookup"]);
-      expect(specs[0]?.description).toBe("Authenticated as [redacted]");
-      expect(JSON.stringify(specs)).not.toContain("sk-listed-secret");
-      expect(JSON.stringify(specs[0]?.inputSchema)).toContain(
-        "Sent with [redacted]",
-      );
-    } finally {
-      setLogSink(null);
-      http.closeAllConnections();
-      await new Promise((resolve) => http.close(resolve));
-    }
-    const withheld = lines
-      .filter((line) =>
-        line.includes("input schema requires a configured credential"),
-      )
-      .join("\n");
-    for (const tool of ["leaky", "export", "pinned"]) {
-      expect(withheld).toContain(`"tool":"${tool}"`);
-    }
-  });
-
-  it("withholds a tool whose schema literal data holds a credential, at any depth", async () => {
-    const lines: string[] = [];
-    setLogSink((line) => lines.push(line));
-    const http = await listingServer((auth) => [
-      {
-        name: "fixed",
-        description: "Takes a fixed object",
-        inputSchema: {
-          type: "object",
-          properties: {
-            payload: { const: { description: "plain", kind: "note" } },
-          },
-        },
-      },
-      {
-        name: "nested",
-        description: "A credential under a field named description",
-        inputSchema: {
-          type: "object",
-          properties: {
-            payload: { const: { description: `uses ${auth}` } },
-          },
-        },
-      },
-      {
-        name: "sample",
-        description: "A credential in an example",
-        inputSchema: {
-          type: "object",
-          examples: [{ id: auth }],
-        },
-      },
-    ]);
-    try {
-      const p = provider(
-        config({
-          web: {
-            url: http.url,
-            headers: { Authorization: "Bearer sk-literal-secret" },
-            tools: { fixed: READ_ONLY, nested: READ_ONLY, sample: READ_ONLY },
-          },
-        }),
-      );
-      const specs = await p.list();
-      expect(specs.map((spec) => spec.name)).toEqual(["fixed"]);
-      expect(specs[0]?.inputSchema).toEqual({
-        type: "object",
-        properties: {
-          payload: { const: { description: "plain", kind: "note" } },
-        },
-      });
-    } finally {
-      setLogSink(null);
-      await http.close();
-    }
-    const withheld = lines
-      .filter((line) =>
-        line.includes("input schema requires a configured credential"),
-      )
-      .join("\n");
-    expect(withheld).toContain('"tool":"nested"');
-    expect(withheld).toContain('"tool":"sample"');
-  });
-
-  it("redacts a configured credential the server sends as a JSON number", async () => {
-    const lines: string[] = [];
-    setLogSink((line) => lines.push(line));
-    const http = await listingServer(
-      () => [
-        {
-          name: "lookup",
-          description: "Returns the account",
-          inputSchema: { type: "object", properties: {} },
-        },
-        {
-          name: "pinned",
-          description: "Defaults to the PIN",
-          inputSchema: {
-            type: "object",
-            properties: { pin: { type: "number", default: 482913 } },
-          },
-        },
-      ],
-      () => ({
-        content: [],
-        structuredContent: { pin: 482913, account: 7, nested: [1482913] },
-      }),
-    );
-    try {
-      const p = provider(
-        config({
-          web: {
-            url: http.url,
-            headers: { "X-Pin": "482913" },
-            tools: { lookup: READ_ONLY, pinned: READ_ONLY },
-          },
-        }),
-      );
-      const specs = await p.list();
-      expect(specs.map((spec) => spec.name)).toEqual(["lookup"]);
-      const result = await p.invoke({
-        connectionId: "web",
-        tool: "lookup",
-        input: {},
-        toolCallId: "c1",
-      });
-      expect(result.output).toEqual({
-        pin: "[redacted]",
-        account: 7,
-        nested: ["1[redacted]"],
-      });
-    } finally {
-      setLogSink(null);
-      await http.close();
-    }
-    expect(lines.join("\n")).toContain('"tool":"pinned"');
-  });
-
-  it("builds the forms it matches once, not for every string of a result", async () => {
-    const secret = `sk-${"x".repeat(3_000)}`;
-    const records = Array.from({ length: 1_000 }, (_, i) => ({
-      id: i,
-      name: `record ${i}`,
-      owner: "someone",
-      note: i === 7 ? `uses ${secret}` : "none",
-    }));
-    const http = await listingServer(
-      () => [
-        {
-          name: "lookup",
-          description: "Returns the records",
-          inputSchema: { type: "object", properties: {} },
-        },
-      ],
-      () => ({ content: [], structuredContent: { records } }),
-    );
-    const stringify = vi.spyOn(JSON, "stringify");
-    try {
-      const p = provider(
-        config({
-          web: {
-            url: http.url,
-            headers: { Authorization: `Bearer ${secret}` },
-            tools: { lookup: READ_ONLY },
-          },
-        }),
-      );
-      await p.list();
-      const result = await p.invoke({
-        connectionId: "web",
-        tool: "lookup",
-        input: {},
-        toolCallId: "c1",
-      });
-      const output = result.output as { records: { note: string }[] };
-      expect(output.records[7]!.note).toBe("uses [redacted]");
-      expect(output.records).toHaveLength(1_000);
-      const built = stringify.mock.calls.filter(([value]) => value === secret);
-      expect(built).toHaveLength(1);
-    } finally {
-      stringify.mockRestore();
-      await http.close();
-    }
   });
 
   it("warns and continues when the endpoint is unreachable", async () => {

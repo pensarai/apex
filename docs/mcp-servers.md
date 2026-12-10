@@ -78,23 +78,23 @@ It finds the processes a launcher such as `npx` started by listing processes
 Windows also `taskkill`, Apex still kills the process it started, but a server
 that process launched may keep running after Apex exits.
 
-Configured header and `env` values are replaced with `[redacted]` in tool
-descriptions, input schema descriptions and titles, tool results and errors
-(numbers included), and in logs. A tool whose input schema uses a configured
-value anywhere else (as a property name, or in literal data such as an `enum`,
-`const`, `default` or example, at any depth) is left out, with a warning. Every
-server's configured values are redacted from every server's text, so a server
-that echoes another server's credential doesn't reveal it.
+Configured header and `env` values are added to the run's secret values, the
+list Apex already scrubs from `execute_command` output and documented findings.
+Every connector result and error, every tool description, and shell output
+pass through that rule, so a command such as `cat ~/.pensar/mcp.json` shows
+`[REDACTED]` in place of the values. Apex's own MCP warnings in the logs are
+scrubbed of them too.
 
-Redaction matches two forms of each value: the value as configured (trimmed,
-and a header's value also after its scheme, such as `Bearer`), and the value
-as `JSON.stringify` writes it inside a JSON string, where a quotation mark,
-backslash or control character is escaped. Other encodings aren't matched.
-Values shorter than 4 characters aren't redacted.
+This is best effort. Apex matches each value exactly as configured, and as
+`JSON.stringify` writes it inside a JSON string, where a quotation mark,
+backslash or control character is escaped. Values shorter than 8 characters
+aren't matched, so they can't mask unrelated text. A value that a server or
+command transforms (encodes, splits or reformats) isn't matched, and input
+schemas aren't changed.
 
 A failed stdio server's warning includes its stderr when it wrote at most
-16 KiB: the whole output is redacted, then only its last 2,048 characters
-(UTF-16 code units) are kept, trimmed. When it wrote more, the warning says
+16 KiB: the whole output is scrubbed of configured values, then only its last
+2,048 characters (UTF-16 code units) are kept, trimmed. When it wrote more, the warning says
 `stderr exceeded 16 KiB; omitted` instead, since a value cut at the limit
 couldn't be matched.
 

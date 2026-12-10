@@ -11,6 +11,7 @@ import type {
 } from "../connectors";
 import { getCurrentVersion } from "../installation";
 import { createLogger } from "../logger/structured";
+import { redactSecretValues } from "../tools/backends/helpers";
 import { scopedLogger } from "../util/lazyLogger";
 import {
   type McpConfig,
@@ -32,6 +33,8 @@ export const DEFAULT_CLOSE_TIMEOUT_MS = 2_000;
 const MAX_TOOL_PAGES = 20;
 const STDERR_TAIL_BYTES = 2_048;
 const STDERR_READ_BYTES = 16_384;
+/** GitLab's minimum for a masked variable. */
+const MIN_SECRET_LENGTH = 8;
 
 export interface LocalMcpProviderOptions {
   connectTimeoutMs?: number;
@@ -42,13 +45,14 @@ export interface LocalMcpProviderOptions {
 }
 
 export interface LocalMcpProvider extends ConnectorToolProvider {
+  secretValues: string[];
   close(): Promise<void>;
 }
 
 interface Connection {
   server: McpServerConfig;
-  /** Every configured server: all their values are redacted from this one's text. */
-  servers: readonly McpServerConfig[];
+  /** Every configured server's values, redacted from this one's warnings. */
+  secretValues: string[];
   client: Client;
   transport: Transport;
   child?: ChildProcess;
@@ -71,6 +75,7 @@ export function createLocalMcpProvider(
     options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
   const callTimeoutMs = options.callTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS;
   const closeTimeoutMs = options.closeTimeoutMs ?? DEFAULT_CLOSE_TIMEOUT_MS;
+  const secretValues = mcpSecretValues(config.servers);
 
   let closed = false;
   const opened = new Set<Connection>();
@@ -92,7 +97,7 @@ export function createLocalMcpProvider(
   ): Promise<ConnectorToolSpec[]> => {
     let conn: Connection | undefined;
     try {
-      conn = openConnection(server, config.servers);
+      conn = openConnection(server, secretValues);
       opened.add(conn);
       await withTimeout(
         conn.client.connect(conn.transport),
@@ -109,16 +114,16 @@ export function createLocalMcpProvider(
         return [];
       }
       connections.set(server.name, conn);
-      return allowlistedSpecs(server, offered, config.servers);
+      return allowlistedSpecs(server, offered);
     } catch (error) {
       if (conn) await release(conn);
       if (closed) return [];
       const tail = conn?.stderrTail();
       log.warn("MCP server unavailable; continuing without its tools", {
         server: server.name,
-        error: redactSecrets(
+        error: redactSecretValues(
           error instanceof Error ? error.message : String(error),
-          config.servers,
+          secretValues,
         ),
         ...(tail ? { stderr: tail } : {}),
       });
@@ -158,18 +163,11 @@ export function createLocalMcpProvider(
       if (call.abortSignal?.aborted) throw error;
       // Returned, not thrown, so the remote's text is framed and capped like any result.
       return {
-        output: redactSecrets(
-          error instanceof Error ? error.message : String(error),
-          config.servers,
-        ),
+        output: error instanceof Error ? error.message : String(error),
         isError: true,
       };
     }
-    const converted = toConnectorResult(result);
-    return {
-      ...converted,
-      output: redactOutput(converted.output, config.servers),
-    };
+    return toConnectorResult(result);
   };
 
   // Exit handlers can't await, so a process exiting before `close` still
@@ -197,12 +195,12 @@ export function createLocalMcpProvider(
   if (options.abortSignal?.aborted) void close();
   else options.abortSignal?.addEventListener("abort", onAbort, { once: true });
 
-  return { list, invoke, close };
+  return { list, invoke, close, secretValues };
 }
 
 function openConnection(
   server: McpServerConfig,
-  servers: readonly McpServerConfig[],
+  secretValues: string[],
 ): Connection {
   const client = new Client({
     name: "pensar-apex",
@@ -214,7 +212,7 @@ function openConnection(
     });
     const conn: Connection = {
       server,
-      servers,
+      secretValues,
       client,
       transport,
       stderrTail: () => "",
@@ -247,13 +245,16 @@ function openConnection(
   });
   const conn: Connection = {
     server,
-    servers,
+    secretValues,
     client,
     transport,
     stderrTail: () =>
       read > STDERR_READ_BYTES
         ? `stderr exceeded ${STDERR_READ_BYTES / 1024} KiB; omitted`
-        : redactSecrets(Buffer.concat(chunks).toString("utf8"), servers)
+        : redactSecretValues(
+            Buffer.concat(chunks).toString("utf8"),
+            secretValues,
+          )
             .slice(-STDERR_TAIL_BYTES)
             .trim(),
     alive: true,
@@ -270,201 +271,21 @@ function openConnection(
 }
 
 /**
- * `text` with every value the config gives `servers` replaced: env vars and
- * headers hold their credentials.
+ * Every server's configured header and `env` values, each also as it appears
+ * inside a JSON string. Values shorter than {@link MIN_SECRET_LENGTH} are left
+ * out so they can't mask unrelated text.
  */
-function redactSecrets(
-  text: string,
-  servers: readonly McpServerConfig[],
-): string {
-  let out = "";
-  let at = 0;
-  for (const [start, stop] of mergedMatches(text, secretForms(servers))) {
-    out += `${text.slice(at, start)}[redacted]`;
-    at = stop;
-  }
-  return out + text.slice(at);
-}
-
-// Built once per config: a large result redacts every key and string in it.
-const formsByServers = new WeakMap<readonly McpServerConfig[], string[]>();
-
-/**
- * What `redactSecrets` matches. Values are matched as sent, trimmed the way
- * fetch trims a header, and a header's credential also without its scheme
- * ("Bearer …"); each also as `matchedForms` spells it. Very short values are
- * left.
- */
-function secretForms(servers: readonly McpServerConfig[]): string[] {
-  let forms = formsByServers.get(servers);
-  if (!forms) {
-    const values = servers.flatMap((server) =>
-      server.transport === "http"
-        ? Object.values(server.headers).flatMap((value) => {
-            const sent = value.trim();
-            const scheme = sent.search(/\s/);
-            return scheme === -1 ? [sent] : [sent, sent.slice(scheme).trim()];
-          })
-        : Object.values(server.env).map((value) => value.trim()),
-    );
-    forms = matchedForms(values.filter((value) => value.length >= 4));
-    formsByServers.set(servers, forms);
-  }
-  return forms;
-}
-
-/**
- * `values` as written, and as each appears inside a JSON string: a value with
- * a quotation mark, backslash or control character is escaped there.
- */
-function matchedForms(values: readonly string[]): string[] {
+function mcpSecretValues(servers: readonly McpServerConfig[]): string[] {
+  const values = servers.flatMap((server) =>
+    Object.values(server.transport === "http" ? server.headers : server.env),
+  );
   return [
     ...new Set(
-      values.flatMap((value) => [value, JSON.stringify(value).slice(1, -1)]),
+      values
+        .filter((value) => value.length >= MIN_SECRET_LENGTH)
+        .flatMap((value) => [value, JSON.stringify(value).slice(1, -1)]),
     ),
   ];
-}
-
-/**
- * Where `values` occur in `text`, overlapping matches merged into one stretch,
- * so redacting one value can't leave part of an overlapping one.
- */
-function mergedMatches(
-  text: string,
-  values: readonly string[],
-): [number, number][] {
-  const found: [number, number][] = [];
-  for (const value of values) {
-    for (
-      let at = text.indexOf(value);
-      at !== -1;
-      at = text.indexOf(value, at + 1)
-    ) {
-      found.push([at, at + value.length]);
-    }
-  }
-  found.sort((a, b) => a[0] - b[0]);
-  const merged: [number, number][] = [];
-  for (const [start, stop] of found) {
-    const last = merged.at(-1);
-    if (last && start < last[1]) last[1] = Math.max(last[1], stop);
-    else merged.push([start, stop]);
-  }
-  return merged;
-}
-
-/**
- * `redactSecrets` applied to every string and number in a tool result, keys
- * included. An object whose keys redact alike becomes a list of `[key, value]`
- * pairs.
- */
-function redactOutput(
-  value: unknown,
-  servers: readonly McpServerConfig[],
-): unknown {
-  if (typeof value === "string") return redactSecrets(value, servers);
-  if (typeof value === "number") {
-    const text = String(value);
-    const redacted = redactSecrets(text, servers);
-    return redacted === text ? value : redacted;
-  }
-  if (Array.isArray(value)) return value.map((v) => redactOutput(v, servers));
-  if (value && typeof value === "object") {
-    const entries = Object.entries(value).map(
-      ([key, v]) =>
-        [redactSecrets(key, servers), redactOutput(v, servers)] as const,
-    );
-    // Two keys can redact to one name: keep both as pairs rather than drop one.
-    const names = new Set(entries.map(([key]) => key));
-    return names.size < entries.length ? entries : Object.fromEntries(entries);
-  }
-  return value;
-}
-
-// Free text for the model; the server never validates against it.
-const SCHEMA_ANNOTATIONS = new Set(["description", "title", "$comment"]);
-// Keywords whose value maps names (which the model sends back) to schemas.
-const SCHEMA_MAPS = new Set([
-  "properties",
-  "patternProperties",
-  "dependentSchemas",
-  "$defs",
-  "definitions",
-]);
-// Keywords whose value is a schema, or a list of schemas.
-const SUBSCHEMAS = new Set([
-  "items",
-  "prefixItems",
-  "additionalItems",
-  "additionalProperties",
-  "unevaluatedItems",
-  "unevaluatedProperties",
-  "propertyNames",
-  "contains",
-  "not",
-  "if",
-  "then",
-  "else",
-  "allOf",
-  "anyOf",
-  "oneOf",
-]);
-
-/**
- * `schema` with credentials redacted from its annotations, or undefined when
- * one is anywhere else: a property name, or literal data such as an enum,
- * const, default or pattern, at any depth. Literal data is never rewritten:
- * that would advertise a contract the server rejects.
- */
-function redactSchema(
-  schema: unknown,
-  servers: readonly McpServerConfig[],
-): unknown | undefined {
-  let usesCredential = false;
-  const literal = (value: unknown): void => {
-    if (typeof value === "string" || typeof value === "number") {
-      const text = String(value);
-      if (redactSecrets(text, servers) !== text) usesCredential = true;
-    } else if (Array.isArray(value)) {
-      value.forEach(literal);
-    } else if (value && typeof value === "object") {
-      for (const [key, inner] of Object.entries(value)) {
-        literal(key);
-        literal(inner);
-      }
-    }
-  };
-  const walk = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(walk);
-    if (!value || typeof value !== "object") {
-      literal(value);
-      return value;
-    }
-    return Object.fromEntries(
-      Object.entries(value).map(([key, inner]) => {
-        literal(key);
-        if (SCHEMA_ANNOTATIONS.has(key)) {
-          return [key, redactOutput(inner, servers)];
-        }
-        if (SCHEMA_MAPS.has(key) && inner && typeof inner === "object") {
-          return [
-            key,
-            Object.fromEntries(
-              Object.entries(inner).map(([name, sub]) => {
-                literal(name);
-                return [name, walk(sub)];
-              }),
-            ),
-          ];
-        }
-        if (SUBSCHEMAS.has(key)) return [key, walk(inner)];
-        literal(inner);
-        return [key, inner];
-      }),
-    );
-  };
-  const redacted = walk(schema);
-  return usesCredential ? undefined : redacted;
 }
 
 /**
@@ -501,7 +322,7 @@ async function settleBy(promise: Promise<unknown>, deadline: number) {
 
 /** Tells a stateful HTTP server the session is over; `close` alone doesn't. */
 async function endSession(conn: Connection, deadline: number): Promise<void> {
-  const { transport, server, servers } = conn;
+  const { transport, server, secretValues } = conn;
   if (!(transport instanceof StreamableHTTPClientTransport)) return;
   if (!transport.sessionId) return;
   // A failed initialize has already closed the transport, which aborts its
@@ -515,9 +336,9 @@ async function endSession(conn: Connection, deadline: number): Promise<void> {
     transport.terminateSession().catch((error: unknown) => {
       log.warn("MCP server's HTTP session could not be ended", {
         server: server.name,
-        error: redactSecrets(
+        error: redactSecretValues(
           error instanceof Error ? error.message : String(error),
-          servers,
+          secretValues,
         ),
       });
     }),
@@ -558,7 +379,6 @@ async function listAllTools(client: Client): Promise<OfferedTool[]> {
 function allowlistedSpecs(
   server: McpServerConfig,
   offered: readonly OfferedTool[],
-  servers: readonly McpServerConfig[],
 ): ConnectorToolSpec[] {
   const byName = new Map(offered.map((tool) => [tool.name, tool]));
   const specs: ConnectorToolSpec[] = [];
@@ -570,14 +390,6 @@ function allowlistedSpecs(
         server: server.name,
         tool: name,
       });
-      continue;
-    }
-    const inputSchema = redactSchema(tool.inputSchema, servers);
-    if (!inputSchema) {
-      log.warn(
-        "MCP tool's input schema requires a configured credential; leaving it out",
-        { server: server.name, tool: name },
-      );
       continue;
     }
     const hints = tool.annotations;
@@ -594,8 +406,8 @@ function allowlistedSpecs(
       connector: mcpConnectorKey(server.name),
       connectionId: server.name,
       name,
-      description: redactSecrets(tool.description ?? "", servers),
-      inputSchema: inputSchema as Record<string, unknown>,
+      description: tool.description ?? "",
+      inputSchema: tool.inputSchema as Record<string, unknown>,
       readOnly: policy.readOnly,
     });
   }

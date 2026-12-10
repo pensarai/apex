@@ -1,5 +1,6 @@
 import { type JSONSchema7, jsonSchema, type ToolSet, tool } from "ai";
 import { createLogger } from "../logger/structured";
+import { redactSecretValues } from "../tools/backends/helpers";
 import { scopedLogger } from "../util/lazyLogger";
 import { connectorToolName } from "./names";
 import type {
@@ -45,7 +46,12 @@ export interface ConnectorTools {
  */
 export async function buildConnectorTools(
   provider: ConnectorToolProvider,
-  opts: { reservedNames: ReadonlySet<string>; readOnlyOnly: boolean },
+  opts: {
+    reservedNames: ReadonlySet<string>;
+    readOnlyOnly: boolean;
+    /** The run's secret values, scrubbed from every description and result. */
+    secretValues?: string[];
+  },
 ): Promise<ConnectorTools> {
   let specs: readonly ConnectorToolSpec[];
   try {
@@ -96,8 +102,12 @@ export async function buildConnectorTools(
       drop("its maxOutputBytes is not a positive integer");
       continue;
     }
-    tools[name] = createConnectorTool(provider, spec);
-    kept.push({ name, spec });
+    const redacted = {
+      ...spec,
+      description: redactSecretValues(spec.description, opts.secretValues),
+    };
+    tools[name] = createConnectorTool(provider, redacted, opts.secretValues);
+    kept.push({ name, spec: redacted });
   }
   return {
     tools,
@@ -109,6 +119,7 @@ export async function buildConnectorTools(
 function createConnectorTool(
   provider: ConnectorToolProvider,
   spec: ConnectorToolSpec,
+  secretValues: string[] | undefined,
 ) {
   const limit = Math.min(
     spec.maxOutputBytes ?? DEFAULT_CONNECTOR_OUTPUT_BYTES,
@@ -127,7 +138,7 @@ function createConnectorTool(
         toolCallId: options.toolCallId,
         abortSignal: options.abortSignal,
       });
-      return frameConnectorResult(spec, result, limit);
+      return frameConnectorResult(spec, result, limit, secretValues);
     },
   });
 }
@@ -136,7 +147,9 @@ function frameConnectorResult(
   spec: Pick<ConnectorToolSpec, "connector" | "connectionId" | "name">,
   result: ConnectorToolResult,
   limit: number,
+  secretValues: string[] | undefined,
 ): FramedConnectorResult {
+  const output = redactOutput(result.output ?? null, secretValues);
   const framed: FramedConnectorResult = {
     untrusted: true,
     source: {
@@ -145,9 +158,9 @@ function frameConnectorResult(
       tool: spec.name,
     },
     ...(result.isError ? { isError: true as const } : {}),
-    output: result.output ?? null,
+    output,
   };
-  const json = JSON.stringify(framed.output);
+  const json = JSON.stringify(output);
   const bytes = Buffer.byteLength(json);
   if (bytes <= limit) return framed;
   return {
@@ -155,6 +168,26 @@ function frameConnectorResult(
     truncated: { bytes, limit },
     output: longestPrefixWithin(json, limit),
   };
+}
+
+/**
+ * `output` with the secret values replaced in its JSON text. Both a value and
+ * its JSON-escaped form are expected in `secretValues`. When a replacement
+ * leaves text that no longer parses, the redacted text is returned as a string.
+ */
+function redactOutput(output: unknown, secretValues: string[] | undefined) {
+  if (!secretValues?.length) return output;
+  if (typeof output === "string")
+    return redactSecretValues(output, secretValues);
+  const json = JSON.stringify(output);
+  if (json === undefined) return output;
+  const redacted = redactSecretValues(json, secretValues);
+  if (redacted === json) return output;
+  try {
+    return JSON.parse(redacted) as unknown;
+  } catch {
+    return redacted;
+  }
 }
 
 /** The longest prefix of `text` whose JSON string form fits in `limit` bytes; escaping counts. */

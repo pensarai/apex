@@ -48,6 +48,12 @@ export interface ConnectorToolProvider {
    */
   list(): Promise<readonly ConnectorToolSpec[]>;
   invoke(call: ConnectorToolCall): Promise<ConnectorToolResult>;
+  /**
+   * Credentials the host configured for these tools, such as API tokens. Added
+   * to the run's secret values, so connector results and shell output are
+   * scrubbed of them.
+   */
+  secretValues?: readonly string[];
   /** Narrows to the given exposed tool names for a child agent. */
   select?(names: readonly string[]): ConnectorToolProvider;
   close?(): Promise<void>;

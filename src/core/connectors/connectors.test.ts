@@ -227,6 +227,74 @@ describe("buildConnectorTools", () => {
     expect(result.truncated.limit).toBe(MAX_CONNECTOR_OUTPUT_BYTES);
   });
 
+  it("scrubs the run's secret values from descriptions and results before the cap", async () => {
+    const secret = "sk-0123456789";
+    const escaped = 'q"uoted-secret';
+    const p = provider(
+      [
+        spec({
+          description: `Authenticated as ${secret}.`,
+          maxOutputBytes: 40,
+        }),
+      ],
+      {
+        note: `uses ${secret}`,
+        key: escaped,
+        [secret]: 1,
+        more: "x".repeat(20),
+      },
+    );
+    const { tools } = await buildConnectorTools(p, {
+      ...unattended,
+      secretValues: [secret, escaped, JSON.stringify(escaped).slice(1, -1)],
+    });
+    expect(tools.cx_tickets__search?.description).toContain(
+      "Authenticated as [REDACTED].",
+    );
+    const result = await run(tools, "cx_tickets__search");
+    expect(JSON.stringify(result)).not.toContain(secret);
+    expect(JSON.stringify(result)).not.toContain("uoted");
+    expect((result.truncated as { bytes: number }).bytes).toBe(
+      Buffer.byteLength(
+        JSON.stringify({
+          note: "uses [REDACTED]",
+          key: "[REDACTED]",
+          "[REDACTED]": 1,
+          more: "x".repeat(20),
+        }),
+      ),
+    );
+  });
+
+  it("scrubs a string result, and returns a structured one whose text no longer parses as text", async () => {
+    const tricky = 'abcdef","m';
+    const forms = [tricky, JSON.stringify(tricky).slice(1, -1)];
+    const asString = await buildConnectorTools(
+      provider([spec()], `x ${tricky} y`),
+      { ...unattended, secretValues: forms },
+    );
+    expect((await run(asString.tools, "cx_tickets__search")).output).toBe(
+      "x [REDACTED] y",
+    );
+    // The raw form spans the JSON structure of {"k":"abcdef","m":"b"}.
+    const asObject = await buildConnectorTools(
+      provider([spec()], { k: "abcdef", m: "b" }),
+      { ...unattended, secretValues: forms },
+    );
+    expect((await run(asObject.tools, "cx_tickets__search")).output).toBe(
+      '{"k":"[REDACTED]":"b"}',
+    );
+  });
+
+  it("leaves results alone with no secret values", async () => {
+    const output = { hits: [{ id: 1 }] };
+    const { tools } = await buildConnectorTools(provider([spec()], output), {
+      ...unattended,
+      secretValues: [],
+    });
+    expect((await run(tools, "cx_tickets__search")).output).toBe(output);
+  });
+
   it("drops tools that can change the external system when only read-only tools are allowed", async () => {
     const specs = [spec(), spec({ name: "comment", readOnly: false })];
     expect(
@@ -369,6 +437,14 @@ describe("selectConnectorTools", () => {
     });
     expect((await grandchild?.list())?.map((s) => s.name)).toEqual(["get"]);
     expect(select).toHaveBeenLastCalledWith(["cx_tickets__get"]);
+  });
+
+  it("keeps the parent's secret values on a narrowed provider", () => {
+    const parent = { ...provider([spec()]), secretValues: ["sk-0123456789"] };
+    expect(
+      selectConnectorTools(parent, { tools: ["cx_tickets__search"] })
+        ?.secretValues,
+    ).toEqual(["sk-0123456789"]);
   });
 
   it("closes only what select created", async () => {
