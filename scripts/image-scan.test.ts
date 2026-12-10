@@ -118,8 +118,7 @@ const report = (...matches: GrypeMatch[]) => ({
 });
 
 // Grype 0.122.1 report and CycloneDX SBOM pairs, each from one scan, trimmed:
-// the Kali base with and without `--distro debian:14`, the benchmark's DinD
-// base (Alpine 3.24), openSUSE Tumbleweed, busybox, hello-world, and
+// the Kali base with and without `--distro debian:14`, openSUSE Tumbleweed, busybox, hello-world, and
 // debian:12-slim with its os-release files removed.
 const readFixture = (file: string) =>
   JSON.parse(
@@ -135,7 +134,7 @@ const asked: string[] = [];
 const grypeDb = (args: string[]) => {
   const query = args[args.indexOf("--distro") + 1] ?? "";
   asked.push(query);
-  return ["debian:14", "alpine:3.24"].includes(query)
+  return ["debian:14"].includes(query)
     ? { status: 0, stderr: "" }
     : { status: 1, stderr: NOT_PRESENT };
 };
@@ -177,10 +176,6 @@ describe("the OS coverage check", () => {
 
   it("passes Kali with --distro debian:14", () => {
     expect(verdictOf("kali-debian-14").passed).toBe(true);
-  });
-
-  it("passes the Alpine benchmark base", () => {
-    expect(verdictOf("benchmark-alpine").passed).toBe(true);
   });
 
   it("passes images without OS packages, whatever their distro reads as", () => {
@@ -231,7 +226,6 @@ describe("osPackageCount", () => {
 
 describe("distroQuery", () => {
   it("asks for major.minor, since Grype rejects a patch version", () => {
-    expect(distroQuery(fixture("benchmark-alpine"))).toBe("alpine:3.24");
     expect(distroQuery(fixture("kali-no-distro"))).toBe("debian:2026.3");
     expect(distroQuery(fixture("kali-debian-14"))).toBe("debian:14");
   });

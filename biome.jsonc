@@ -12,7 +12,6 @@
       "!dist",
       "!bin",
       "!node_modules",
-      "!benchmarks",
       "!sst-env.d.ts",
       "!*.tgz"
     ]

@@ -43,12 +43,6 @@ export const IMAGES: Image[] = [
     distro: "debian:14",
   },
   {
-    name: "benchmark",
-    dockerfile: "container/benchmark/Dockerfile",
-    context: "container/benchmark",
-    inputs: ["container/benchmark/Dockerfile"],
-  },
-  {
     name: "offsec-camoufox",
     dockerfile: "scripts/offsec-camoufox.Dockerfile",
     context: "scripts",
