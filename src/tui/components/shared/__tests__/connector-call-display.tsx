@@ -6,12 +6,14 @@ import { parseMcpConfig } from "../../../../core/mcpConnectors";
 import { setObfuscationEnabled } from "../../../../core/obfuscation";
 import type { PendingApproval } from "../../../../core/operator";
 import { SessionMcpServersProvider } from "../../../context/connectors";
+import { TerminalDimensionsProvider } from "../../../context/dimensions";
 import { installObfuscationTextPatch } from "../../../obfuscation/patch";
 import { createSessionMcpServers } from "../../../session-mcp";
 import { registerBuiltinThemes, ThemeProvider } from "../../../theme";
 import type { DisplayMessage } from "../../agent-display";
 import { InlineApprovalPrompt } from "../../chat/approval-inline";
 import { MessageList } from "../../chat/message-list";
+import { SubagentHub } from "../../operator-dashboard/subagent-hub";
 import { ToolRenderer } from "../tool-renderer";
 
 registerBuiltinThemes();
@@ -166,3 +168,35 @@ assert.equal(
   listFrame,
 );
 assert.ok(!listFrame.includes("tenant-configured-value"), listFrame);
+
+// The subagent list's last-activity line, with obfuscation on.
+const hubFrame = await render(
+  <TerminalDimensionsProvider>
+    <SessionMcpServersProvider value={servers}>
+      <SubagentHub
+        sorted={[
+          {
+            id: "child",
+            name: "child",
+            status: "running",
+            spawnedAt: new Date(0),
+            input: null,
+            messages: [
+              row("call-child", "pending", {
+                title: "Mail alice@acme-corp.com about tenant-configured-value",
+              }),
+            ],
+          },
+        ]}
+        onSelect={() => {}}
+      />
+    </SessionMcpServersProvider>
+  </TerminalDimensionsProvider>,
+);
+assert.ok(
+  hubFrame.includes(`${toolName} Mail [EMAIL_1] about ****alue`),
+  hubFrame,
+);
+for (const raw of ["tenant-configured-value", "alice@"]) {
+  assert.ok(!hubFrame.includes(raw), hubFrame);
+}
