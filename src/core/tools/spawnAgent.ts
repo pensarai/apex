@@ -13,6 +13,23 @@ import { assertUrlInScope, ScopeViolationError } from "./scopeGuard";
 import { workerInheritsGrpc } from "./spawnPentestAgent";
 import type { ToolContext } from "./types";
 
+/**
+ * The `input` field the model sees: the spawnable agents' own input schemas
+ * (a union when several take input), optional only when some agent takes none.
+ * A generic record would reach the model as an object that allows no keys.
+ */
+function spawnInputSchema(
+  agents: readonly AnyAgentConfig[],
+): z.ZodType | undefined {
+  const schemas = agents.flatMap((agent) => (agent.input ? [agent.input] : []));
+  if (schemas.length === 0) return undefined;
+  const input =
+    schemas.length === 1
+      ? schemas[0]
+      : z.union(schemas as [z.ZodType, z.ZodType, ...z.ZodType[]]);
+  return agents.some((agent) => !agent.input) ? input.optional() : input;
+}
+
 function describeAgent(config: AnyAgentConfig): string {
   const input = config.input
     ? ` Input: ${JSON.stringify(z.toJSONSchema(config.input, { io: "input" }))}`
@@ -29,6 +46,7 @@ export function spawnAgent(ctx: ToolContext) {
   const agents = ctx.spawnableAgents ?? [];
   const names = agents.map((agent) => agent.name) as [string, ...string[]];
   const byName = new Map(agents.map((agent) => [agent.name, agent]));
+  const inputSchema = spawnInputSchema(agents);
 
   return tool({
     description: `Run another agent on one task and wait for its result.
@@ -43,17 +61,19 @@ ${agents.map(describeAgent).join("\n")}`,
         .string()
         .min(1)
         .describe("Detailed description of what the agent should accomplish"),
-      input: z
-        .record(z.string(), z.unknown())
-        .optional()
-        .describe("The agent's input fields, matching its input schema"),
+      ...(inputSchema && {
+        input: inputSchema.describe("The agent's input fields"),
+      }),
       toolCallDescription: z
         .string()
         .describe(
           "A concise, human-readable description of what this tool call is doing",
         ),
     }),
-    execute: async ({ agent, task, input }, { toolCallId }) => {
+    execute: async (
+      { agent, task, input }: { agent: string; task: string; input?: unknown },
+      { toolCallId },
+    ) => {
       const config = byName.get(agent);
       if (!config) {
         return {

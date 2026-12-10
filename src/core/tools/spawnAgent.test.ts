@@ -1,3 +1,4 @@
+import { asSchema } from "ai";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { AgentEventBus } from "../eventBus";
@@ -108,6 +109,29 @@ describe("spawn_agent", () => {
     expect(tool.description).toContain(
       "- reviewer: Reviews a write-up. Takes no input.",
     );
+  });
+
+  it("shows the model the spawnable agent's input fields, not an empty object", async () => {
+    const { tool } = fixture();
+    const json = (await asSchema(tool.inputSchema).jsonSchema) as {
+      required?: string[];
+      properties: Record<string, { properties?: Record<string, unknown> }>;
+    };
+    expect(Object.keys(json.properties.input?.properties ?? {})).toEqual([
+      "target",
+      "context",
+    ]);
+    expect(json.required).not.toContain("input");
+  });
+
+  it("omits input when no spawnable agent takes any", async () => {
+    const tool = spawnAgent({
+      spawnableAgents: [reviewer],
+    } as unknown as ToolContext);
+    const json = (await asSchema(tool.inputSchema).jsonSchema) as {
+      properties: Record<string, unknown>;
+    };
+    expect(json.properties).not.toHaveProperty("input");
   });
 
   it("rejects input that does not match the child's schema without spawning", async () => {
