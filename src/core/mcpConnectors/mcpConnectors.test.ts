@@ -1183,6 +1183,53 @@ describe("createLocalMcpProvider over Streamable HTTP", () => {
     expect(lines.join("\n")).toContain('"tool":"pinned"');
   });
 
+  it("builds the forms it matches once, not for every string of a result", async () => {
+    const secret = `sk-${"x".repeat(3_000)}`;
+    const records = Array.from({ length: 1_000 }, (_, i) => ({
+      id: i,
+      name: `record ${i}`,
+      owner: "someone",
+      note: i === 7 ? `uses ${secret}` : "none",
+    }));
+    const http = await listingServer(
+      () => [
+        {
+          name: "lookup",
+          description: "Returns the records",
+          inputSchema: { type: "object", properties: {} },
+        },
+      ],
+      () => ({ content: [], structuredContent: { records } }),
+    );
+    const stringify = vi.spyOn(JSON, "stringify");
+    try {
+      const p = provider(
+        config({
+          web: {
+            url: http.url,
+            headers: { Authorization: `Bearer ${secret}` },
+            tools: { lookup: READ_ONLY },
+          },
+        }),
+      );
+      await p.list();
+      const result = await p.invoke({
+        connectionId: "web",
+        tool: "lookup",
+        input: {},
+        toolCallId: "c1",
+      });
+      const output = result.output as { records: { note: string }[] };
+      expect(output.records[7]!.note).toBe("uses [redacted]");
+      expect(output.records).toHaveLength(1_000);
+      const built = stringify.mock.calls.filter(([value]) => value === secret);
+      expect(built).toHaveLength(1);
+    } finally {
+      stringify.mockRestore();
+      await http.close();
+    }
+  });
+
   it("warns and continues when the endpoint is unreachable", async () => {
     const p = provider(
       config({

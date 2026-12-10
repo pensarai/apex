@@ -271,34 +271,46 @@ function openConnection(
 
 /**
  * `text` with every value the config gives `servers` replaced: env vars and
- * headers hold their credentials. Values are matched as sent, trimmed the way
- * fetch trims a header, and a header's credential also without its scheme
- * ("Bearer …"); each also as `matchedForms` spells it. Very short values are
- * left.
+ * headers hold their credentials.
  */
 function redactSecrets(
   text: string,
   servers: readonly McpServerConfig[],
 ): string {
-  const values = servers.flatMap((server) =>
-    server.transport === "http"
-      ? Object.values(server.headers).flatMap((value) => {
-          const sent = value.trim();
-          const scheme = sent.search(/\s/);
-          return scheme === -1 ? [sent] : [sent, sent.slice(scheme).trim()];
-        })
-      : Object.values(server.env).map((value) => value.trim()),
-  );
   let out = "";
   let at = 0;
-  for (const [start, stop] of mergedMatches(
-    text,
-    matchedForms(values.filter((value) => value.length >= 4)),
-  )) {
+  for (const [start, stop] of mergedMatches(text, secretForms(servers))) {
     out += `${text.slice(at, start)}[redacted]`;
     at = stop;
   }
   return out + text.slice(at);
+}
+
+// Built once per config: a large result redacts every key and string in it.
+const formsByServers = new WeakMap<readonly McpServerConfig[], string[]>();
+
+/**
+ * What `redactSecrets` matches. Values are matched as sent, trimmed the way
+ * fetch trims a header, and a header's credential also without its scheme
+ * ("Bearer …"); each also as `matchedForms` spells it. Very short values are
+ * left.
+ */
+function secretForms(servers: readonly McpServerConfig[]): string[] {
+  let forms = formsByServers.get(servers);
+  if (!forms) {
+    const values = servers.flatMap((server) =>
+      server.transport === "http"
+        ? Object.values(server.headers).flatMap((value) => {
+            const sent = value.trim();
+            const scheme = sent.search(/\s/);
+            return scheme === -1 ? [sent] : [sent, sent.slice(scheme).trim()];
+          })
+        : Object.values(server.env).map((value) => value.trim()),
+    );
+    forms = matchedForms(values.filter((value) => value.length >= 4));
+    formsByServers.set(servers, forms);
+  }
+  return forms;
 }
 
 /**
