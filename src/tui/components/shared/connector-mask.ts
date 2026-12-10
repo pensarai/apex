@@ -1,5 +1,5 @@
 import { isConnectorToolName } from "../../../core/connectors";
-import { mergedMatches } from "../../../core/mcpConnectors";
+import { matchedForms, mergedMatches } from "../../../core/mcpConnectors";
 
 /**
  * Masks the header and env values mcp.json configures wherever they appear in
@@ -27,10 +27,8 @@ export interface ConnectorMask {
 
 /** `values` from `configuredValues`. */
 export function createConnectorMask(values: readonly string[]): ConnectorMask {
-  // A value inside a JSON document sent as a string appears escaped.
-  const forms = [
-    ...new Set(values.flatMap((value) => [value, escaped(value)])),
-  ];
+  // The forms model-facing redaction matches.
+  const forms = matchedForms(values);
   const applies = (toolName: string) =>
     forms.length > 0 && isConnectorToolName(toolName);
   return {
@@ -61,10 +59,6 @@ export function createConnectorMask(values: readonly string[]): ConnectorMask {
 }
 
 export const noConnectorMask = createConnectorMask([]);
-
-function escaped(value: string): string {
-  return JSON.stringify(value).slice(1, -1);
-}
 
 function maskValue(
   value: unknown,

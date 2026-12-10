@@ -418,7 +418,7 @@ function secretForms(servers: readonly McpServerConfig[]): string[] {
  * `values` as written, and as each appears inside a JSON string: a value with
  * a quotation mark, backslash or control character is escaped there.
  */
-function matchedForms(values: readonly string[]): string[] {
+export function matchedForms(values: readonly string[]): string[] {
   return [
     ...new Set(
       values

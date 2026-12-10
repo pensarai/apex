@@ -10,5 +10,6 @@ export {
   createLocalMcpProvider,
   type LocalMcpProvider,
   type LocalMcpProviderOptions,
+  matchedForms,
   mergedMatches,
 } from "./provider";
