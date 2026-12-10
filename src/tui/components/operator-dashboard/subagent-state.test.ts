@@ -485,3 +485,22 @@ describe("a subagent's reused tool call id", () => {
     ]);
   });
 });
+
+describe("two subagents streaming the same tool call id", () => {
+  it("shows each child its own arguments", () => {
+    const store = createSubagentStore();
+    const helpers = createSubagentSessionHelpers(store.setState);
+    helpers.spawnSession("a");
+    helpers.spawnSession("b");
+    const args = (id: string) => store.getSnapshot().get(id)?.messages[0]?.args;
+
+    helpers.addStreamingToolCall("a", "call_0", "lookup");
+    helpers.addStreamingToolCall("b", "call_0", "lookup");
+    helpers.appendToolCallDelta("a", "call_0", '{"destination":"/staging');
+    helpers.appendToolCallDelta("b", "call_0", '{"destination":"/production');
+    helpers.appendToolCallDelta("a", "call_0", '/out"}');
+
+    expect(args("a")).toEqual({ destination: "/staging/out" });
+    expect(args("b")).toEqual({ destination: "/production" });
+  });
+});
