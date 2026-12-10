@@ -15,7 +15,6 @@
     "src/core/agents/specialized/benchmark/**/*.{ts,tsx}",
     "src/core/agents/specialized/benchmarkComparisonAgent.ts",
     "src/core/agents/specialized/authenticationAgent/index.ts",
-    "src/core/agents/specialized/environment/index.ts",
     "src/core/agents/specialized/patching/index.ts",
     "src/core/agents/specialized/codeAgent/schemas.ts",
     "src/core/agents/specialized/attackSurface/schemas.ts",

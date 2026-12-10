@@ -3,7 +3,6 @@ import { authenticationAgentConfig } from "./authentication-agent/config";
 import { benchmarkComparisonConfig } from "./benchmark-comparison/config";
 import { blackboxAttackSurfaceConfig } from "./blackbox-attack-surface/config";
 import { codeAgentConfig } from "./code-agent/config";
-import { environmentAgentConfig } from "./environment-agent/config";
 import { findingJudgeConfig } from "./finding-judge/config";
 import { generalizedAttackSurfaceConfig } from "./generalized-attack-surface/config";
 import { patchingAgentConfig } from "./patching-agent/config";
@@ -22,7 +21,6 @@ export const APEX_AGENT_NAMES = [
   "benchmark-comparison",
   "blackbox-attack-surface",
   "code-agent",
-  "environment-agent",
   "finding-judge",
   "generalized-attack-surface",
   "patching-agent",
@@ -42,7 +40,6 @@ export const APEX_AGENTS = {
   "benchmark-comparison": benchmarkComparisonConfig,
   "blackbox-attack-surface": blackboxAttackSurfaceConfig,
   "code-agent": codeAgentConfig,
-  "environment-agent": environmentAgentConfig,
   "finding-judge": findingJudgeConfig,
   "generalized-attack-surface": generalizedAttackSurfaceConfig,
   "patching-agent": patchingAgentConfig,
