@@ -134,17 +134,29 @@ export function killProcesses(
   timeoutMs: number,
 ) {
   if (isRunning(child)) {
-    if (process.platform === "win32" && child.pid) {
-      spawnSync(TASKKILL, taskkillArgs(child.pid), {
-        stdio: "ignore",
-        timeout: timeoutMs,
-        windowsHide: true,
-      });
-    } else {
+    if (
+      process.platform !== "win32" ||
+      !child.pid ||
+      !taskkillSync(child.pid, timeoutMs)
+    ) {
       killChild(child);
     }
   }
   killPids(descendants);
+}
+
+/** Whether taskkill ran and succeeded; a sandbox can refuse it. */
+function taskkillSync(pid: number, timeoutMs: number): boolean {
+  try {
+    const result = spawnSync(TASKKILL, taskkillArgs(pid), {
+      stdio: "ignore",
+      timeout: timeoutMs,
+      windowsHide: true,
+    });
+    return !result.error && result.status === 0;
+  } catch {
+    return false;
+  }
 }
 
 /** {@link killProcesses} without blocking the event loop. */

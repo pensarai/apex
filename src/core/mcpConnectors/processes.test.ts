@@ -36,6 +36,35 @@ describe("process tree on Windows", () => {
     expect(kill.mock.calls.map(([pid]) => pid)).toEqual([200, 300]);
   });
 
+  it.each([
+    ["refused", () => ({ error: new Error("spawn EPERM") })],
+    [
+      "refused by a throw",
+      () => {
+        throw Object.assign(new Error("spawn EPERM"), { code: "EPERM" });
+      },
+    ],
+    ["unsuccessful", () => ({ status: 1 })],
+  ])("kills the child itself on exit when taskkill is %s", (_, taskkill) => {
+    vi.stubGlobal("process", { ...process, platform: "win32" });
+    childProcess.spawnSync.mockReset().mockImplementation(taskkill);
+    const child = { pid: 100, exitCode: null, signalCode: null, kill: vi.fn() };
+    killProcesses(child as unknown as ChildProcess, [], 2_000);
+
+    expect(childProcess.spawnSync).toHaveBeenCalledTimes(1);
+    expect(child.kill).toHaveBeenCalledWith("SIGKILL");
+  });
+
+  it("leaves the child to taskkill on exit when it succeeds", () => {
+    vi.stubGlobal("process", { ...process, platform: "win32" });
+    childProcess.spawnSync.mockReset().mockReturnValue({ status: 0 });
+    const child = { pid: 100, exitCode: null, signalCode: null, kill: vi.fn() };
+    killProcesses(child as unknown as ChildProcess, [], 2_000);
+
+    expect(childProcess.spawnSync).toHaveBeenCalledTimes(1);
+    expect(child.kill).not.toHaveBeenCalled();
+  });
+
   it("skips an older process whose dead parent's id a launcher reused", () => {
     vi.stubGlobal("process", { ...process, platform: "win32" });
     // 300 outlived its parent, also numbered 100, long before the launcher started.
