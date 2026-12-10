@@ -2,11 +2,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { addMemory as addTool } from "../agents/offSecAgent/tools/addMemory";
-import { getMemory as getTool } from "../agents/offSecAgent/tools/getMemory";
-import { listMemories as listTool } from "../agents/offSecAgent/tools/listMemories";
-import type { ToolContext } from "../agents/offSecAgent/tools/types";
 import { SessionInfoObject } from "../session";
+import { addMemory as addTool } from "../tools/addMemory";
+import { getMemory as getTool } from "../tools/getMemory";
+import { listMemories as listTool } from "../tools/listMemories";
+import type { ToolContext } from "../tools/types";
 import {
   addMemory,
   addMemoryWithId,

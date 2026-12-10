@@ -75,34 +75,34 @@
       "types": "./build/lib/core/agents/offSecAgent/index.d.ts"
     },
     "./agents/offSecAgent/tools": {
-      "default": "./build/lib/core/agents/offSecAgent/tools/index.js",
-      "import": "./build/lib/core/agents/offSecAgent/tools/index.js",
-      "types": "./build/lib/core/agents/offSecAgent/tools/index.d.ts"
+      "default": "./build/lib/core/tools/index.js",
+      "import": "./build/lib/core/tools/index.js",
+      "types": "./build/lib/core/tools/index.d.ts"
     },
     "./agents/offSecAgent/tools/email/adapters": {
-      "default": "./build/lib/core/agents/offSecAgent/tools/email/adapters.js",
-      "import": "./build/lib/core/agents/offSecAgent/tools/email/adapters.js",
-      "types": "./build/lib/core/agents/offSecAgent/tools/email/adapters.d.ts"
+      "default": "./build/lib/core/tools/email/adapters.js",
+      "import": "./build/lib/core/tools/email/adapters.js",
+      "types": "./build/lib/core/tools/email/adapters.d.ts"
     },
     "./agents/offSecAgent/tools/email/types": {
-      "default": "./build/lib/core/agents/offSecAgent/tools/email/types.js",
-      "import": "./build/lib/core/agents/offSecAgent/tools/email/types.js",
-      "types": "./build/lib/core/agents/offSecAgent/tools/email/types.d.ts"
+      "default": "./build/lib/core/tools/email/types.js",
+      "import": "./build/lib/core/tools/email/types.js",
+      "types": "./build/lib/core/tools/email/types.d.ts"
     },
     "./agents/offSecAgent/tools/smsInbox": {
-      "default": "./build/lib/core/agents/offSecAgent/tools/smsInbox.js",
-      "import": "./build/lib/core/agents/offSecAgent/tools/smsInbox.js",
-      "types": "./build/lib/core/agents/offSecAgent/tools/smsInbox.d.ts"
+      "default": "./build/lib/core/tools/smsInbox.js",
+      "import": "./build/lib/core/tools/smsInbox.js",
+      "types": "./build/lib/core/tools/smsInbox.d.ts"
     },
     "./agents/offSecAgent/tools/topologyMermaid": {
-      "default": "./build/lib/core/agents/offSecAgent/tools/topologyMermaid.js",
-      "import": "./build/lib/core/agents/offSecAgent/tools/topologyMermaid.js",
-      "types": "./build/lib/core/agents/offSecAgent/tools/topologyMermaid.d.ts"
+      "default": "./build/lib/core/tools/topologyMermaid.js",
+      "import": "./build/lib/core/tools/topologyMermaid.js",
+      "types": "./build/lib/core/tools/topologyMermaid.d.ts"
     },
     "./agents/offSecAgent/tools/topologyRecords": {
-      "default": "./build/lib/core/agents/offSecAgent/tools/topologyRecords.js",
-      "import": "./build/lib/core/agents/offSecAgent/tools/topologyRecords.js",
-      "types": "./build/lib/core/agents/offSecAgent/tools/topologyRecords.d.ts"
+      "default": "./build/lib/core/tools/topologyRecords.js",
+      "import": "./build/lib/core/tools/topologyRecords.js",
+      "types": "./build/lib/core/tools/topologyRecords.d.ts"
     },
     "./agents/offSecAgent/types": {
       "default": "./build/lib/core/agents/offSecAgent/types.js",
@@ -292,7 +292,7 @@
     "./package.json": "./package.json",
     "./src/*": "./src/*.ts",
     "./src/core/agents/offSecAgent": "./src/core/agents/offSecAgent/index.ts",
-    "./src/core/agents/offSecAgent/tools": "./src/core/agents/offSecAgent/tools/index.ts",
+    "./src/core/agents/offSecAgent/tools": "./src/core/tools/index.ts",
     "./src/core/agents/specialized/authenticationAgent": "./src/core/agents/specialized/authenticationAgent/index.ts",
     "./src/core/agents/specialized/findingJudge": "./src/core/agents/specialized/findingJudge/index.ts",
     "./src/core/agents/specialized/patching": "./src/core/agents/specialized/patching/index.ts",

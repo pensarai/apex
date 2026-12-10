@@ -31,13 +31,13 @@ import {
 } from "../../ai/native-rollout-evidence";
 import { AgentEventBus } from "../../eventBus";
 import type { SessionInfo } from "../../session";
+import type { PlaywrightMcpSession } from "../../tools";
 import { inProcessSeams } from "../../workflows/seams";
 import {
   createInProcessSubagentSpawner,
   inProcessSubagentSpawner,
   runSpawnedPentestWorker,
 } from "./subagentSpawner";
-import type { PlaywrightMcpSession } from "./tools";
 import type { AgentHooks } from "./types";
 
 function createDrain() {

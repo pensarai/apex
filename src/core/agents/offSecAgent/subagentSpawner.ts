@@ -26,6 +26,7 @@ import type { AttackSurfaceRegistry } from "../../findings/attackSurfaceRegistry
 import type { FindingsRegistry } from "../../findings/registry";
 import { createLogger } from "../../logger/structured";
 import type { SessionInfo } from "../../session";
+import type { PlaywrightMcpSession, UnifiedSandbox } from "../../tools";
 import type { CallbackBackend, ToolBackends } from "../../tools/backends/types";
 import { scopedLogger } from "../../util/lazyLogger";
 import { runWithBoundedConcurrency } from "../../utils/concurrency";
@@ -46,7 +47,6 @@ import type {
   TargetedPentestAgent,
 } from "../specialized/pentest/agent";
 import { inheritRuntime } from "./inheritRuntime";
-import type { PlaywrightMcpSession, UnifiedSandbox } from "./tools";
 import type {
   AgentHooks,
   FindingPolicy,

@@ -19,7 +19,6 @@ import {
   type SubagentSpawner,
   spawnBatch,
 } from "../agents/offSecAgent/subagentSpawner";
-import { endpointAssetFileName } from "../agents/offSecAgent/tools/endpointAssetFileName";
 import type { DocumentedEndpointRecord } from "../agents/specialized/attackSurface/schemas";
 import { CodeAgent } from "../agents/specialized/codeAgent/agent";
 import {
@@ -54,6 +53,7 @@ import { createLogger } from "../logger/structured";
 import type { SessionInfo } from "../session";
 import { collectCommand } from "../tools/backends/collectCommand";
 import type { ToolBackends } from "../tools/backends/types";
+import { endpointAssetFileName } from "../tools/endpointAssetFileName";
 import { scopedLogger } from "../util/lazyLogger";
 import {
   assertDepth,

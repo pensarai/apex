@@ -1,0 +1,74 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { SubagentSpawner } from "../agents/offSecAgent/subagentSpawner";
+import { LocalBackends } from "./backends/local";
+import { spawnCodingAgent } from "./spawnCodingAgent";
+import { generateThreatModelForEndpoint } from "./threatModelGenerator";
+import type { ToolContext } from "./types";
+
+const options = { toolCallId: "parent-call", messages: [] };
+function context(): ToolContext {
+  const ctx = {
+    agentCwd: "/workspace",
+    model: "test-model",
+    target: "https://example.com",
+    session: {
+      id: "test",
+      rootPath: "/workspace",
+      targets: ["https://example.com"],
+    },
+  } as ToolContext;
+  ctx.backends = LocalBackends(ctx);
+  return ctx;
+}
+afterEach(() => vi.unstubAllGlobals());
+
+describe("remaining runtime backend consumers", () => {
+  it("forwards the execution backend to coding children", async () => {
+    const ctx = context();
+    ctx.sandbox = { type: "linux", execute: vi.fn() };
+    ctx.environmentVariables = { EPISODE: "isolated" };
+    ctx.secretValues = ["episode-secret"];
+    const spawn = vi.fn().mockResolvedValue({ text: "done" });
+    ctx.subagentSpawner = {
+      spawn,
+      spawnMany: async <T, R>(
+        items: readonly T[],
+        fn: (item: T, index: number) => Promise<R>,
+      ) => Promise.all(items.map(fn)),
+    } as unknown as SubagentSpawner;
+    expect(
+      await spawnCodingAgent(ctx).execute!(
+        {
+          tasks: [
+            {
+              name: "review",
+              codebasePath: "/workspace",
+              objective: "review files",
+            },
+          ],
+          toolCallDescription: "test",
+        },
+        options,
+      ),
+    ).toMatchObject({ success: true, results: [{ output: "done" }] });
+    expect(spawn.mock.calls[0][0].runtime.backends).toBe(ctx.backends);
+    expect(spawn.mock.calls[0][0].runtime.sandbox).toBe(ctx.sandbox);
+    expect(spawn.mock.calls[0][0].runtime.environmentVariables).toBe(
+      ctx.environmentVariables,
+    );
+    expect(spawn.mock.calls[0][0].runtime.secretValues).toBe(ctx.secretValues);
+  });
+
+  it("forwards the execution backend to endpoint analysis children", async () => {
+    const ctx = context();
+    const spawn = vi.fn().mockResolvedValue(undefined);
+    ctx.subagentSpawner = { spawn } as unknown as SubagentSpawner;
+    await generateThreatModelForEndpoint(ctx, {
+      appName: "Example",
+      routePath: "/items",
+      description: "Reads items",
+    });
+    expect(spawn).toHaveBeenCalledOnce();
+    expect(spawn.mock.calls[0][0].runtime.backends).toBe(ctx.backends);
+  });
+});

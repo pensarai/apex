@@ -6,8 +6,8 @@ import type {
   RunOpts,
   ToolBackends,
 } from "../../tools/backends/types";
-import type { UnifiedSandbox } from "./tools/sandbox";
-import type { ToolContext } from "./tools/types";
+import type { UnifiedSandbox } from "../../tools/sandbox";
+import type { ToolContext } from "../../tools/types";
 
 /**
  * Runtime execution facts, probed through the agent's actual command backend

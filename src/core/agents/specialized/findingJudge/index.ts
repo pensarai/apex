@@ -8,12 +8,12 @@
 
 import type { AIModel } from "../../../ai";
 import { createLogger } from "../../../logger/structured";
+import type { ToolContext } from "../../../tools";
 import { scopedLogger } from "../../../util/lazyLogger";
 import {
   type InheritedRuntime,
   inheritRuntime,
 } from "../../offSecAgent/inheritRuntime";
-import type { ToolContext } from "../../offSecAgent/tools";
 import type {
   FindingJudgeAgentOutput,
   FindingJudgeInput,
