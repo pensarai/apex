@@ -31,7 +31,6 @@ export const DEFAULT_CALL_TIMEOUT_MS = 120_000;
 export const DEFAULT_CLOSE_TIMEOUT_MS = 2_000;
 const MAX_TOOL_PAGES = 20;
 const STDERR_TAIL_BYTES = 2_048;
-// Read past the tail so a configured value is redacted whole, not cut in half.
 const STDERR_READ_BYTES = 16_384;
 
 export interface LocalMcpProviderOptions {
@@ -237,14 +236,15 @@ function openConnection(
     cwd: server.cwd,
     stderr: "pipe",
   });
-  let recent = "";
-  // Drained so a chatty server can't fill the pipe and stall; kept for the warning.
+  // Drained so a chatty server can't fill the pipe and stall; kept whole for
+  // the warning, which redacts it once. Past the limit none of it is kept: a
+  // cut could split a configured value out of redaction.
+  const chunks: Buffer[] = [];
+  let read = 0;
   transport.stderr?.on("data", (chunk: Buffer) => {
-    recent += chunk.toString("utf8");
-    if (recent.length > STDERR_READ_BYTES) {
-      // Redacted before the cut, so the cut can't split a value out of redaction.
-      recent = redactSecrets(recent, servers).slice(-STDERR_READ_BYTES);
-    }
+    read += chunk.length;
+    if (read > STDERR_READ_BYTES) chunks.length = 0;
+    else chunks.push(chunk);
   });
   const conn: Connection = {
     server,
@@ -252,7 +252,11 @@ function openConnection(
     client,
     transport,
     stderrTail: () =>
-      redactSecrets(recent, servers).slice(-STDERR_TAIL_BYTES).trim(),
+      read > STDERR_READ_BYTES
+        ? `stderr exceeded ${STDERR_READ_BYTES / 1024} KiB; omitted`
+        : redactSecrets(Buffer.concat(chunks).toString("utf8"), servers)
+            .slice(-STDERR_TAIL_BYTES)
+            .trim(),
     alive: true,
   };
   const start = transport.start.bind(transport);

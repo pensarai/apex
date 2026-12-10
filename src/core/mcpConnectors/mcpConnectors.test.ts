@@ -109,6 +109,38 @@ afterEach(async () => {
   await Promise.all(providers.splice(0).map((p) => p.close()));
 });
 
+/**
+ * The warning for a server that writes `padding` bytes and then "bad token
+ * AAAA-BBBB-CCCC end" to stderr in two reads, split after the first of two
+ * overlapping configured values, and exits.
+ */
+async function stderrWarning(padding: number): Promise<string> {
+  const lines: string[] = [];
+  setLogSink((line) => lines.push(line));
+  try {
+    const p = provider(
+      config({
+        docs: {
+          command: process.execPath,
+          args: [
+            FAKE_SERVER,
+            "leak-split",
+            "AAAA-BBBB",
+            "-CCCC end",
+            String(padding),
+          ],
+          env: { FIRST: "AAAA-BBBB", SECOND: "BBBB-CCCC" },
+          tools: { echo: READ_ONLY },
+        },
+      }),
+    );
+    expect(await p.list()).toEqual([]);
+  } finally {
+    setLogSink(null);
+  }
+  return lines.join("\n");
+}
+
 describe("parseMcpConfig", () => {
   it("accepts stdio and HTTP servers and orders them by name", () => {
     const cfg = config({
@@ -517,27 +549,18 @@ describe("createLocalMcpProvider over stdio", () => {
     expect(warning).not.toContain("sk-secret-123");
   });
 
-  it("redacts a multiline env value from stderr past the read buffer", async () => {
-    const lines: string[] = [];
-    setLogSink((line) => lines.push(line));
-    try {
-      const p = provider(
-        config({
-          docs: stdioServer(
-            "leak-long",
-            { echo: READ_ONLY },
-            { DOCS_TOKEN: "first-half\nsecond-half" },
-          ),
-        }),
-      );
-      expect(await p.list()).toEqual([]);
-    } finally {
-      setLogSink(null);
-    }
-    const warning = lines.join("\n");
-    expect(warning).toContain("[redacted]");
-    expect(warning).not.toContain("second-half");
-    expect(warning).not.toContain("first-half");
+  it("redacts overlapping values in stderr that arrive across reads", async () => {
+    const warning = await stderrWarning(0);
+    expect(warning).toContain("bad token [redacted] end");
+    expect(warning).not.toContain("CCCC");
+  });
+
+  it("leaves stderr past 16 KiB out of the warning", async () => {
+    const warning = await stderrWarning(20_000);
+    expect(warning).toContain("stderr exceeded 16 KiB; omitted");
+    expect(warning).toContain('"server":"docs"');
+    expect(warning).not.toContain("CCCC");
+    expect(warning).not.toContain("xxxx");
   });
 
   it("skips an allowlisted tool the server does not offer", async () => {

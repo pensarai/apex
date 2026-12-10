@@ -134,12 +134,12 @@ async function main() {
     process.stderr.write(`bad token ${process.env.DOCS_TOKEN}\n`);
     process.exit(1);
   }
-  if (mode === "leak-long") {
-    // Over the read buffer, with the multiline value's first line arriving alone.
-    const [first, ...rest] = (process.env.DOCS_TOKEN ?? "").split("\n");
-    process.stderr.write(`${"x".repeat(20_000)} bad token ${first}\n`);
+  if (mode === "leak-split") {
+    // Writes "bad token <first><rest>" in two reads after `padding` bytes.
+    const [, , , first, rest, padding] = process.argv;
+    process.stderr.write(`${"x".repeat(Number(padding))} bad token ${first}`);
     setTimeout(() => {
-      process.stderr.write(`${rest.join("\n")}\n`, () => process.exit(1));
+      process.stderr.write(`${rest}\n`, () => process.exit(1));
     }, 50);
     return;
   }
