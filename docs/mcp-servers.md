@@ -78,7 +78,9 @@ status line, streaming preview, subagent list, approval prompt and history,
 and `--obfuscate` applies to all of them. The approval prompt also lists every
 argument the server receives in full, `toolCallDescription` included, so two
 calls that differ only in a later argument, such as a
-destination, never look the same.
+destination, never look the same. The exception is a difference that lies only
+in configured values: each shows as `****` (see below), so two calls that send
+different configured values in the same place look alike.
 
 One rule is added for connector calls: a header or env value that the config
 gives any server is masked as `****` wherever it appears in the call, with
