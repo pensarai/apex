@@ -207,7 +207,7 @@ describe("pensar -p with MCP servers", () => {
     expect(output()).not.toContain("MCP config");
   });
 
-  it("records the MCP config on the session and keeps it in the Herdr restart command", async () => {
+  it("keeps the MCP config in the Herdr restart command, not on the session", async () => {
     const { child, output, root, config } = await startOperator(
       {
         docs: {
@@ -235,11 +235,7 @@ describe("pensar -p with MCP servers", () => {
         "utf8",
       ),
     );
-    expect(saved.config.mcp).toEqual({
-      configPath: config,
-      fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
-      readOnlyOnly: true,
-    });
+    expect(saved.config).not.toHaveProperty("mcp");
     child.kill("SIGINT");
     await exited(child);
   });

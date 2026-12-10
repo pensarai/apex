@@ -15,7 +15,6 @@ import packageJson from "../package.json";
 import { type AIModel, buildAuthConfig } from "./core/ai";
 import { setCurrentCommand } from "./core/api/clientIdentity";
 import { resolveCliLogLevel } from "./core/cli/logLevelArgs";
-import type { SessionMcp } from "./core/cli/mcp";
 import {
   mcpLaunchArgs,
   parseMcpFlags,
@@ -106,24 +105,15 @@ function hasFlag(flag: string, argv = args): boolean {
 
 /** The run's MCP connectors, or an exit with the config error before anything starts. */
 async function openMcpConnectorsOrExit() {
-  const { openCliMcpConnectors, sessionMcpRecord } = await import(
-    "./core/cli/mcp"
-  );
+  const { openCliMcpConnectors } = await import("./core/cli/mcp");
   try {
-    const flags = parseMcpFlags(args);
-    const mcp = await openCliMcpConnectors(flags);
+    const mcp = await openCliMcpConnectors(parseMcpFlags(args));
     cliMcpProvider = mcp?.provider;
-    headlessSessionMcp = sessionMcpRecord(flags, mcp?.config, true);
     return mcp;
   } catch (error) {
     console.error(`Error: ${(error as Error).message}`);
     process.exit(1);
   }
-}
-
-/** The session config entry that keeps a restore to this run's MCP servers. */
-function headlessMcpSessionConfig() {
-  return headlessSessionMcp ? { mcp: headlessSessionMcp } : {};
 }
 
 function getAllArgs(flag: string, argv = args): string[] {
@@ -466,7 +456,6 @@ Model:   ${model}${reasoning ? `\nReasoning: ${reasoning}` : ""}${taskDriven ? "
         ? { nativeRolloutEvidence: { outputDirectory: evidenceOutput } }
         : {}),
       ...(headers !== undefined ? { headers } : {}),
-      ...headlessMcpSessionConfig(),
     },
   });
   console.log(`PENSAR_SESSION_PATH:${session.rootPath}`);
@@ -579,13 +568,9 @@ ${objectivesList}
   const session = await sessions.create({
     name: "Targeted Pentest",
     targets: [target],
-    ...(headers !== undefined ||
-    evidenceOutput ||
-    reasoning !== undefined ||
-    headlessSessionMcp
+    ...(headers !== undefined || evidenceOutput || reasoning !== undefined
       ? {
           config: {
-            ...headlessMcpSessionConfig(),
             ...(reasoning !== undefined
               ? { modelReasoning: { model, setting: reasoning } }
               : {}),
@@ -736,7 +721,6 @@ ${sep}\n`);
         requireApproval: false,
         enableSuggestions: false,
       },
-      ...headlessMcpSessionConfig(),
       ...(headers !== undefined ? { headers } : {}),
       ...(evidenceOutput
         ? { nativeRolloutEvidence: { outputDirectory: evidenceOutput } }
@@ -866,7 +850,6 @@ const headlessHerdr =
 let headlessHerdrSession: HerdrReport["session"];
 // Closed on a signal too, which exits without reaching the run's finally.
 let cliMcpProvider: { close(): Promise<void> } | undefined;
-let headlessSessionMcp: SessionMcp | undefined;
 
 // Standalone CLI entrypoint: own the optional OTel runtime. No-op unless an
 // OTLP endpoint is configured; the TUI branch below takes over the process

@@ -631,6 +631,7 @@ describe("createLocalMcpProvider over stdio", () => {
       const built = await buildConnectorTools(p, {
         reservedNames: new Set(),
         readOnlyOnly: true,
+        secretValues: p.secretValues,
       });
       const before = Number(
         (
@@ -661,7 +662,7 @@ describe("createLocalMcpProvider over stdio", () => {
         isError: true,
         truncated: { limit: 32 * 1024 },
       });
-      expect(String(framed.output)).toContain("init diagnostic [redacted]");
+      expect(String(framed.output)).toContain("init diagnostic [REDACTED]");
       expect(JSON.stringify(framed)).not.toContain("sk-reconnect-secret");
     } finally {
       await rm(marker, { force: true });

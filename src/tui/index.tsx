@@ -725,7 +725,6 @@ export async function startTui(options: TuiOptions = {}) {
     await loadCliMcpConfig(mcpFlags),
     mcpFlags,
   );
-  if (!options.sessionId) mcpServers.newSessionRecord();
 
   registerBuiltinThemes();
 

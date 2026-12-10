@@ -1,13 +1,9 @@
-import assert from "node:assert";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
-import { mcpSessionKeyPath } from "../core/cli/mcp";
-import { connectorToolName } from "../core/connectors";
+import { afterEach, describe, expect, it } from "vitest";
 import { parseMcpConfig } from "../core/mcpConnectors";
-import { createSessionMcpServers } from "./session-mcp";
+import { createSessionMcpServers, resumedOperatorMode } from "./session-mcp";
 
 const FAKE_SERVER = fileURLToPath(
   new URL(
@@ -16,35 +12,23 @@ const FAKE_SERVER = fileURLToPath(
   ),
 );
 const CONFIG_PATH = join(tmpdir(), "mcp.json");
-const config = parseMcpConfig(
-  {
-    mcpServers: {
-      docs: {
-        command: process.execPath,
-        args: [FAKE_SERVER, "ok"],
-        tools: { pid: { readOnly: true }, write_note: { readOnly: false } },
+const configWith = (tools: Record<string, { readOnly: boolean }>) =>
+  parseMcpConfig(
+    {
+      mcpServers: {
+        docs: { command: process.execPath, args: [FAKE_SERVER, "ok"], tools },
       },
     },
-  },
-  CONFIG_PATH,
+    CONFIG_PATH,
+  );
+
+const servers = createSessionMcpServers(
+  configWith({ pid: { readOnly: true }, write_note: { readOnly: false } }),
+  { disabled: false },
 );
-
-// The session record's key is made under the home directory.
-const home = mkdtempSync(join(tmpdir(), "session-mcp-home-"));
-vi.stubEnv("HOME", home);
-vi.stubEnv("USERPROFILE", home);
-afterAll(() => {
-  vi.unstubAllEnvs();
-  rmSync(home, { recursive: true, force: true });
-});
-
-const servers = createSessionMcpServers(config, { disabled: false });
 afterEach(() => servers.closeAll());
 
-const fingerprintOf = (record: ReturnType<typeof servers.newSessionRecord>) =>
-  record && "fingerprint" in record ? record.fingerprint : "";
-
-const pid = async (provider: ReturnType<typeof servers.openForNewSession>) =>
+const pid = async (provider: ReturnType<typeof servers.openForSession>) =>
   (
     await provider!.invoke({
       connectionId: "docs",
@@ -56,144 +40,56 @@ const pid = async (provider: ReturnType<typeof servers.openForNewSession>) =>
 
 describe("createSessionMcpServers", () => {
   it("never shares a live MCP connection between two Apex sessions", async () => {
-    const sessionA = servers.openForNewSession();
-    const sessionB = servers.openForRestoredSession(
-      servers.newSessionRecord(),
-    ).provider;
+    const sessionA = servers.openForSession();
+    const sessionB = servers.openForSession();
     await Promise.all([sessionA!.list(), sessionB!.list()]);
     expect(await pid(sessionA)).not.toBe(await pid(sessionB));
 
     await sessionA!.close();
-    const sessionC = servers.openForNewSession();
+    const sessionC = servers.openForSession();
     await sessionC!.list();
     expect(await pid(sessionC)).not.toBe(await pid(sessionB));
     expect(await pid(sessionB)).toBeTruthy();
   });
 
-  it("gives a session restored from a headless start only the read-only tools", async () => {
-    const { provider } = servers.openForRestoredSession({
-      configPath: CONFIG_PATH,
-      fingerprint: fingerprintOf(servers.newSessionRecord()),
-      readOnlyOnly: true,
-    });
-    expect((await provider!.list()).map((spec) => spec.name)).toEqual(["pid"]);
-    await expect(
-      provider!.invoke({
-        connectionId: "docs",
-        tool: "write_note",
-        input: {},
-        toolCallId: "c1",
-      }),
-    ).rejects.toThrow(/not available/);
+  it("gives every session, resumed or new, all the tools of this launch's config", async () => {
+    const provider = servers.openForSession();
+    expect((await provider!.list()).map((spec) => spec.name)).toEqual([
+      "pid",
+      "write_note",
+    ]);
   });
 
-  it("redacts a write-only server's values from a session restored from a headless start", async () => {
-    const servers = createSessionMcpServers(
-      parseMcpConfig(
-        {
-          mcpServers: {
-            docs: {
-              command: process.execPath,
-              args: [FAKE_SERVER, "ok"],
-              tools: { echo: { readOnly: true } },
-            },
-            notes: {
-              command: process.execPath,
-              args: [FAKE_SERVER, "ok"],
-              env: { NOTES_TOKEN: "nt-secret-1234" },
-              tools: { write_note: { readOnly: false } },
-            },
-          },
-        },
-        CONFIG_PATH,
-      ),
-      { disabled: false },
-    );
-    try {
-      const { provider } = servers.openForRestoredSession({
-        configPath: CONFIG_PATH,
-        fingerprint: fingerprintOf(servers.newSessionRecord()),
-        readOnlyOnly: true,
-      });
-      expect((await provider!.list()).map((spec) => spec.name)).toEqual([
-        "echo",
-      ]);
-      const result = await provider!.invoke({
-        connectionId: "docs",
-        tool: "echo",
-        input: { text: "token nt-secret-1234" },
-        toolCallId: "c1",
-      });
-      expect(result.output).toBe("token [redacted]");
-    } finally {
-      await servers.closeAll();
-    }
-  });
-
-  it("records the MCP choice on new sessions only when MCP is in use", () => {
-    expect(servers.newSessionRecord()).toEqual({
-      configPath: CONFIG_PATH,
-      fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
-    });
+  it("opens nothing without MCP, and keeps --no-mcp for a restart", () => {
     const none = createSessionMcpServers(undefined, { disabled: false });
-    expect(none.newSessionRecord()).toBeUndefined();
-    expect(none.openForNewSession()).toBeUndefined();
+    expect(none.openForSession()).toBeUndefined();
     expect(none.launchArgs).toEqual([]);
+    expect(none.hasWriteTools).toBe(false);
     expect(
-      createSessionMcpServers(undefined, { disabled: true }).newSessionRecord(),
-    ).toEqual({ disabled: true });
+      createSessionMcpServers(undefined, { disabled: true }).launchArgs,
+    ).toEqual(["--no-mcp"]);
+  });
+});
+
+describe("resumedOperatorMode", () => {
+  it("resumes an auto session in manual when MCP gives it write tools", () => {
+    expect(servers.hasWriteTools).toBe(true);
+    expect(resumedOperatorMode("auto", servers)).toBe("manual");
+    expect(resumedOperatorMode("manual", servers)).toBe("manual");
+    expect(resumedOperatorMode("plan", servers)).toBe("plan");
   });
 
-  it("resumes without MCP when the session key is unreadable", () => {
-    const record = servers.newSessionRecord();
-    const key = readFileSync(mcpSessionKeyPath(), "utf8");
-    writeFileSync(mcpSessionKeyPath(), "not a key");
-    try {
-      const resumed = createSessionMcpServers(config, { disabled: false });
-      expect(resumed.openForRestoredSession(record)).toEqual({
-        notice: expect.stringContaining("has changed since it started"),
-      });
-      expect(() => resumed.newSessionRecord()).toThrow(/session key/);
-    } finally {
-      writeFileSync(mcpSessionKeyPath(), key);
-    }
-  });
-
-  it("masks every server's configured values in a connector call, as /headers does", () => {
-    const servers = createSessionMcpServers(
-      parseMcpConfig(
-        {
-          mcpServers: {
-            web: {
-              url: "https://mcp.example.test/mcp",
-              headers: { Authorization: " Bearer  sk-header-secret " },
-              tools: { search: { readOnly: true } },
-            },
-            docs: {
-              command: "docs-mcp",
-              env: { DOCS_TOKEN: "sk-env-secret\n" },
-              tools: { read: { readOnly: true } },
-            },
-          },
-        },
-        CONFIG_PATH,
-      ),
+  it("restores the saved mode with read-only MCP tools or none", () => {
+    const readOnly = createSessionMcpServers(
+      configWith({ pid: { readOnly: true } }),
       { disabled: false },
     );
-    const toolName = connectorToolName("mcp:web", "search");
-    assert(toolName);
-    expect(
-      servers.mask.args(toolName, {
-        query: "to Bearer  sk-header-secret and sk-env-secret",
-      }),
-    ).toEqual({ query: "to **** and ****" });
-    const args = { query: "sk-env-secret" };
-    expect(servers.mask.args("execute_command", args)).toBe(args);
-    expect(
-      createSessionMcpServers(undefined, { disabled: false }).mask.args(
-        toolName,
-        args,
-      ),
-    ).toBe(args);
+    const none = createSessionMcpServers(undefined, { disabled: false });
+    for (const mcp of [readOnly, none]) {
+      expect(mcp.hasWriteTools).toBe(false);
+      for (const mode of ["auto", "manual", "plan"] as const) {
+        expect(resumedOperatorMode(mode, mcp)).toBe(mode);
+      }
+    }
   });
 });

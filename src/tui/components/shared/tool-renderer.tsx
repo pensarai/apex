@@ -6,7 +6,6 @@
  */
 
 import { memo, useState } from "react";
-import { useSessionMcpServers } from "../../context/connectors";
 import { useObfuscation } from "../../context/obfuscation";
 import { useTheme } from "../../theme";
 import type { DisplayMessage } from "../agent-display";
@@ -50,7 +49,6 @@ export const ToolRenderer = memo(function ToolRenderer({
   // toggles. Plain string children are handled centrally by the
   // TextNodeRenderable patch and don't require this subscription.
   useObfuscation();
-  const { mask } = useSessionMcpServers();
   const [showOutput, setShowOutput] = useState(false);
 
   // Type guard ensures we have a tool message
@@ -75,11 +73,8 @@ export const ToolRenderer = memo(function ToolRenderer({
   const isPending = message.status === "pending" || isStreaming;
   const isCompleted = message.status === "completed";
   const isError = message.status === "error";
-  const { toolName, result } = message;
-  // An interrupted call's arguments can stop partway through a value.
-  const unfinished = isStreaming || isError;
-  const args = mask.args(toolName, message.args ?? {}, unfinished);
-  const logs = mask.lines(toolName, message.logs, unfinished);
+  const { toolName, result, logs } = message;
+  const args = message.args ?? {};
   const isCompacting = toolName === "summarize_conversation";
 
   const summary =

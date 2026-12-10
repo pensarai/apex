@@ -107,6 +107,7 @@ import { useFocus } from "../../context/focus";
 import { useHerdr } from "../../context/herdr";
 import { useObfuscation } from "../../context/obfuscation";
 import { useRoute } from "../../context/route";
+import { MANUAL_FOR_MCP_NOTICE, resumedOperatorMode } from "../../session-mcp";
 import { useTheme } from "../../theme";
 import { openFileInDefaultApp } from "../../utils/open-file.js";
 import type { DisplayMessage, WorkflowData } from "../agent-display";
@@ -419,13 +420,7 @@ export default function OperatorDashboard({
       const pending = gate.getPendingApprovals();
       setPendingApprovals(pending);
       if (event.decision === "approved") {
-        const { toolName, args } = event.approval;
-        setLastApprovedAction(
-          deriveApprovedActionLabel({
-            ...event.approval,
-            args: mcpServers.mask.args(toolName, args ?? {}),
-          }),
-        );
+        setLastApprovedAction(deriveApprovedActionLabel(event.approval));
       }
       if (pending.length === 0) {
         setStatus("running");
@@ -439,7 +434,7 @@ export default function OperatorDashboard({
       gate.off("approval-needed", onApprovalNeeded);
       gate.off("approval-resolved", onApprovalResolved);
     };
-  }, [mcpServers]);
+  }, []);
 
   const restoredReasoningSession = useRef<string | null>(null);
   const savedReasoning = session?.config?.modelReasoning;
@@ -482,12 +477,16 @@ export default function OperatorDashboard({
     };
     async function loadSession() {
       try {
-        let mcpNotice: string | undefined;
+        // A resume loads MCP from this launch's flags, like a new session.
+        adoptMcpProvider(mcpServers.openForSession());
         if (sessionId) {
           const s = await sessions.get(sessionId);
-          const mcp = mcpServers.openForRestoredSession(s.config?.mcp);
-          adoptMcpProvider(mcp.provider);
-          mcpNotice = mcp.notice;
+          let manualForMcp = false;
+          const resumedMode = (saved: OperatorMode) => {
+            const mode = resumedOperatorMode(saved, mcpServers);
+            manualForMcp = mode !== saved;
+            return mode;
+          };
           setSession(s);
           goalRef.current = readGoalFile(s.rootPath);
           const resumeAction = getOperatorResumeAction(goalRef.current, s);
@@ -499,8 +498,9 @@ export default function OperatorDashboard({
           if (hasState) {
             const savedState = await sessions.loadOperatorState(sessionId);
             if (savedState) {
-              const restoredMode =
-                (savedState.mode as OperatorMode) || "manual";
+              const restoredMode = resumedMode(
+                (savedState.mode as OperatorMode) || "manual",
+              );
               setOperatorMode(restoredMode);
               setOperatorState((prev) => ({
                 ...prev,
@@ -569,8 +569,9 @@ export default function OperatorDashboard({
             }
           } else if (s.config?.operatorSettings) {
             const settings = s.config.operatorSettings;
-            const settingsMode =
-              (settings.initialMode as OperatorMode) || "manual";
+            const settingsMode = resumedMode(
+              (settings.initialMode as OperatorMode) || "manual",
+            );
             setOperatorMode(settingsMode);
             const requireApproval = settingsMode === "manual";
             const initialState = createInitialOperatorState(
@@ -580,11 +581,14 @@ export default function OperatorDashboard({
             setOperatorState(initialState);
             approvalGateRef.current.updateConfig({ requireApproval });
           }
-          if (mcpNotice) {
-            const content = mcpNotice;
+          if (manualForMcp) {
             setMessages((prev) => [
               ...prev,
-              { role: "system", content, createdAt: new Date() },
+              {
+                role: "system",
+                content: MANUAL_FOR_MCP_NOTICE,
+                createdAt: new Date(),
+              },
             ]);
           }
           if (resumeAction === "retired-workflow") {
@@ -601,7 +605,6 @@ export default function OperatorDashboard({
         } else {
           // New session — just set up operator config; the agent creates the
           // session on the first runAgent call.
-          adoptMcpProvider(mcpServers.openForNewSession());
           const newMode = initialConfig?.operatorMode ?? "manual";
           setOperatorMode(newMode);
           const requireApproval = newMode === "manual";
@@ -1103,7 +1106,6 @@ export default function OperatorDashboard({
           });
         } else {
           // First call — let the agent factory create the session
-          const mcpRecord = mcpServers.newSessionRecord();
           const sessionConfig: SessionConfig = {
             sessionType: "web-app",
             mode: "operator",
@@ -1118,7 +1120,6 @@ export default function OperatorDashboard({
             ...(initialConfig?.headers !== undefined
               ? { headers: { ...initialConfig.headers } }
               : {}),
-            ...(mcpRecord ? { mcp: mcpRecord } : {}),
             promptInjectionLibrarySource:
               initialConfig?.promptInjectionLibrarySource ??
               (route.data.type === "operator"
@@ -1282,7 +1283,6 @@ export default function OperatorDashboard({
       session,
       model.id,
       config.data,
-      mcpServers,
       operatorState,
       operatorMode,
       agentMode,

@@ -61,7 +61,8 @@ tools in all.
 | `--no-mcp`            | Use no MCP servers, even if `~/.pensar/mcp.json` exists |
 
 They work with `pentest`, `targeted-pentest` and `-p`, after the command name,
-and when starting the TUI: `pensar --no-mcp` or `pensar --resume <id> --mcp-config <file>`.
+and when starting the TUI: `pensar --no-mcp` or
+`pensar --resume <id> --mcp-config <file>`.
 
 ## What runs get
 
@@ -75,61 +76,21 @@ server warnings go to `~/.pensar/error.log`.
 
 The TUI shows a connector call like any other tool call: the same tool row,
 status line, streaming preview, subagent list, approval prompt and history,
-and `--obfuscate` applies to all of them. The approval prompt also lists every
-argument the server receives in full, `toolCallDescription` included, so two
-calls that differ only in a later argument, such as a
-destination, never look the same. The exception is a difference that lies only
-in configured values: each shows as `****` (see below), so two calls that send
-different configured values in the same place look alike.
-
-One rule is added for connector calls: a header or env value that the config
-gives any server is masked as `****` wherever it appears in the call, with
-none of its characters shown (`/headers` still shows a secret's last 4
-characters). It matches the same forms as redaction (see
-[Failures](#failures)): the value as configured (trimmed), a header's value
-after its scheme (`Bearer …`), and each of those as `JSON.stringify` writes it
-inside a JSON string, in text or a number, multiline values included. Values
-shorter than 4 characters aren't masked. While a call streams, text that could
-be the start of a configured value is held back until the rest arrives, and it
-stays held back if the call is interrupted or fails.
-Masking uses the config Apex loaded at startup, so a session resumed with
-`--no-mcp`, or after a value changed, shows its earlier calls with the values
-they sent. Nothing else in a call is hidden; turn on `--obfuscate` to hide targets and
-other identifying text.
-
-Two limits of this masking:
-
-- It matches only those forms, not every encoding of a value. A value written
-  with other escapes, such as `\u0041` for `A` inside a JSON document sent as
-  a string, isn't matched: matching every encoding has no bound. Redaction of
-  what the model gets matches the same forms, so the model sees a configured
-  value only if a server returns it in another encoding, or the model learned
-  it elsewhere. Masking the display is a second layer, not the guarantee.
-- A row's label is cut to 50 characters before `--obfuscate` runs, as it is for
-  every Apex tool, so a long email address cut short can show its local part.
-  `--obfuscate` is opt-in, best-effort protection for screenshots.
+and `--obfuscate` applies to all of them. Results are shown as the agent gets
+them, with configured values already redacted (see [Failures](#failures)), as
+for `execute_command`. The approval prompt also lists every argument the server
+receives in full, `toolCallDescription` included, so two calls that differ only
+in a later argument, such as a destination, never look the same.
 
 Each TUI session opens its own connections to the servers, so one session never
 sees another's server state.
 
-A session keeps the config it started with. When you resume it, with
-`pensar --resume <id>` or a Herdr restore, it gets MCP tools only if Apex
-loaded that same config file and the file still has the same servers,
-endpoints or commands, allowlists, read-only marks, and header and env values.
-Headers compare as they are sent: a header name's case doesn't matter, and the
-order of a repeated header's values does.
-Otherwise, or if it started with `--no-mcp` or without a config, it runs without
-them and says so. So changing only a token also turns MCP off for the sessions
-that started with the old one.
-
-The session record holds no header or env value. It holds a hash of them keyed
-by `~/.pensar/mcp-session.key`, a random key Apex creates on this machine the
-first time a session uses MCP, readable only by you. If that file is deleted,
-sessions recorded before then resume without MCP.
-
-A session started by a headless command keeps only its read-only tools in the
-TUI, even with auto-approve on. Every configured server's values are still
-redacted from what it gets, including those of a server it gets no tool from.
+A resumed session, from `pensar --resume <id>` or a Herdr restore, loads MCP
+servers from its own flags, like a new session: `~/.pensar/mcp.json`, or the
+`--mcp-config` or `--no-mcp` it was resumed with. Herdr's restart command keeps
+the MCP flags the session was started with. If the config gives the session
+tools that aren't read-only, a session saved in auto-approve resumes with
+approvals on, and says so; otherwise it resumes in the mode it was saved in.
 
 ## Failures
 

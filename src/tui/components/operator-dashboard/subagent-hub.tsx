@@ -9,12 +9,10 @@ import type { ScrollBoxRenderable } from "@opentui/core";
 import { useKeyboard } from "@opentui/react";
 import type React from "react";
 import { memo, useEffect, useRef, useState } from "react";
-import { useSessionMcpServers } from "../../context/connectors";
 import { useDimensions } from "../../context/dimensions";
 import { useTheme } from "../../theme";
 import { scrollToIndex } from "../../utils/scroll";
 import { AsciiSpinner, getToolDisplayLabel } from "../shared";
-import type { ConnectorMask } from "../shared/connector-mask";
 import { SUBAGENT_STATUS_ORDER, type SubagentSession } from "./subagent-state";
 
 // ---------------------------------------------------------------------------
@@ -43,11 +41,7 @@ function countToolCalls(session: SubagentSession): number {
 }
 
 /** Extract a one-line summary of the most recent activity. */
-function getLastActivity(
-  session: SubagentSession,
-  maxLen: number,
-  mask: ConnectorMask,
-): string {
+function getLastActivity(session: SubagentSession, maxLen: number): string {
   const msgs = session.messages;
   if (msgs.length === 0) return "";
 
@@ -63,11 +57,7 @@ function getLastActivity(
           : "\u2713";
       const label = getToolDisplayLabel(
         m.toolName,
-        mask.args(
-          m.toolName,
-          (m.args as Record<string, unknown>) ?? {},
-          m.status === "streaming" || m.status === "error",
-        ),
+        (m.args as Record<string, unknown>) ?? {},
       );
       const line = `${icon} ${label}`;
       return line.length > maxLen ? `${line.slice(0, maxLen - 1)}\u2026` : line;
@@ -104,7 +94,6 @@ const SubagentHubCard = memo(function SubagentHubCard({
   focused,
 }: SubagentHubCardProps) {
   const { colors } = useTheme();
-  const { mask } = useSessionMcpServers();
   const { width: termWidth } = useDimensions();
 
   const toolCalls = countToolCalls(session);
@@ -141,7 +130,7 @@ const SubagentHubCard = memo(function SubagentHubCard({
   const toolLabel = `${toolCalls} tool call${toolCalls !== 1 ? "s" : ""}`;
   // Max width for the activity line: dialog width minus padding/indent
   const activityMaxLen = Math.max(30, termWidth - 16);
-  const lastActivity = getLastActivity(session, activityMaxLen, mask);
+  const lastActivity = getLastActivity(session, activityMaxLen);
 
   return (
     <box flexDirection="column">

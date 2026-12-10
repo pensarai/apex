@@ -45,11 +45,6 @@ export interface LocalMcpProviderOptions {
   closeTimeoutMs?: number;
   /** Closes the provider when aborted. */
   abortSignal?: AbortSignal;
-  /**
-   * Loads only the tools marked read-only, from the servers that keep one.
-   * Every configured server's values are still redacted.
-   */
-  readOnlyOnly?: boolean;
 }
 
 export interface LocalMcpProvider extends ConnectorToolProvider {
@@ -147,12 +142,9 @@ export function createLocalMcpProvider(
 
   const list = () => {
     if (closed) return Promise.resolve([]);
-    specs ??= Promise.all(
-      (options.readOnlyOnly
-        ? readOnlyServers(config.servers)
-        : config.servers
-      ).map(loadServer),
-    ).then((all) => all.flat());
+    specs ??= Promise.all(config.servers.map(loadServer)).then((all) =>
+      all.flat(),
+    );
     return specs;
   };
 
@@ -179,7 +171,7 @@ export function createLocalMcpProvider(
             `MCP server ${conn.server.name} is no longer connected`,
           );
         }
-        return errorResult(error, config.servers);
+        return errorResult(error);
       }
     }
     let result: CallResult;
@@ -194,7 +186,7 @@ export function createLocalMcpProvider(
       );
     } catch (error) {
       if (call.abortSignal?.aborted) throw error;
-      return errorResult(error, config.servers);
+      return errorResult(error);
     }
     return toConnectorResult(result);
   };
@@ -210,7 +202,7 @@ export function createLocalMcpProvider(
         if (closed) {
           throw new Error(`MCP server ${server.name} is no longer connected`);
         }
-        const fresh = openConnection(server, config.servers);
+        const fresh = openConnection(server, secretValues);
         opened.add(fresh);
         try {
           // A replacement validates output like the first connection did.
@@ -262,18 +254,6 @@ export function createLocalMcpProvider(
   else options.abortSignal?.addEventListener("abort", onAbort, { once: true });
 
   return { list, invoke, close, secretValues };
-}
-
-/** `servers` with only their read-only tools, and only those that keep one. */
-function readOnlyServers(
-  servers: readonly McpServerConfig[],
-): McpServerConfig[] {
-  return servers.flatMap((server) => {
-    const tools = Object.fromEntries(
-      Object.entries(server.tools).filter(([, policy]) => policy.readOnly),
-    );
-    return Object.keys(tools).length > 0 ? [{ ...server, tools }] : [];
-  });
 }
 
 function openConnection(
@@ -360,65 +340,10 @@ function openConnection(
  * inside a JSON string. Values shorter than {@link MIN_SECRET_LENGTH} are left
  * out so they can't mask unrelated text.
  */
-function redactSecrets(
-  text: string,
-  servers: readonly McpServerConfig[],
-): string {
-  let out = "";
-  let at = 0;
-  for (const [start, stop] of mergedMatches(text, secretForms(servers))) {
-    out += `${text.slice(at, start)}[redacted]`;
-    at = stop;
-  }
-  return out + text.slice(at);
-}
-
-/**
- * Where `values` occur in `text`, overlapping matches merged into one stretch,
- * so redacting one value can't leave part of an overlapping one.
- */
-export function mergedMatches(
-  text: string,
-  values: readonly string[],
-): [number, number][] {
-  const found: [number, number][] = [];
-  for (const value of values) {
-    for (
-      let at = text.indexOf(value);
-      at !== -1;
-      at = text.indexOf(value, at + 1)
-    ) {
-      found.push([at, at + value.length]);
-    }
-  }
-  found.sort((a, b) => a[0] - b[0]);
-  const merged: [number, number][] = [];
-  for (const [start, stop] of found) {
-    const last = merged.at(-1);
-    if (last && start < last[1]) last[1] = Math.max(last[1], stop);
-    else merged.push([start, stop]);
-  }
-  return merged;
-}
-
-// Built once per config: a large result redacts every key and string in it.
-const formsByServers = new WeakMap<readonly McpServerConfig[], string[]>();
-
-/** What `redactSecrets` matches: `configuredValues`, each as `matchedForms` spells it. */
-function secretForms(servers: readonly McpServerConfig[]): string[] {
-  let forms = formsByServers.get(servers);
-  if (!forms) {
-    forms = matchedForms(configuredValues(servers));
-    formsByServers.set(servers, forms);
-  }
-  return forms;
-}
-
-/**
- * `values` as written, and as each appears inside a JSON string: a value with
- * a quotation mark, backslash or control character is escaped there.
- */
-export function matchedForms(values: readonly string[]): string[] {
+function mcpSecretValues(servers: readonly McpServerConfig[]): string[] {
+  const values = servers.flatMap((server) =>
+    Object.values(server.transport === "http" ? server.headers : server.env),
+  );
   return [
     ...new Set(
       values
@@ -426,143 +351,6 @@ export function matchedForms(values: readonly string[]): string[] {
         .flatMap((value) => [value, JSON.stringify(value).slice(1, -1)]),
     ),
   ];
-}
-
-/**
- * The header and env values the config gives `servers`, longest first.
- * Values are matched as sent, trimmed the way fetch trims a header, and a
- * header's credential also without its scheme ("Bearer …"). Very short values
- * are left.
- */
-export function configuredValues(
-  servers: readonly McpServerConfig[],
-): string[] {
-  return servers
-    .flatMap((server) =>
-      server.transport === "http"
-        ? Object.values(server.headers).flatMap((value) => {
-            const sent = value.trim();
-            const scheme = sent.search(/\s/);
-            return scheme === -1 ? [sent] : [sent, sent.slice(scheme).trim()];
-          })
-        : Object.values(server.env).map((value) => value.trim()),
-    )
-    .filter((value) => value.length >= 4)
-    .sort((a, b) => b.length - a.length);
-}
-
-/**
- * `redactSecrets` applied to every string and number in a tool result, keys
- * included. An object whose keys redact alike becomes a list of `[key, value]`
- * pairs.
- */
-function redactOutput(
-  value: unknown,
-  servers: readonly McpServerConfig[],
-): unknown {
-  if (typeof value === "string") return redactSecrets(value, servers);
-  if (typeof value === "number") {
-    const text = String(value);
-    const redacted = redactSecrets(text, servers);
-    return redacted === text ? value : redacted;
-  }
-  if (Array.isArray(value)) return value.map((v) => redactOutput(v, servers));
-  if (value && typeof value === "object") {
-    const entries = Object.entries(value).map(
-      ([key, v]) =>
-        [redactSecrets(key, servers), redactOutput(v, servers)] as const,
-    );
-    // Two keys can redact to one name: keep both as pairs rather than drop one.
-    const names = new Set(entries.map(([key]) => key));
-    return names.size < entries.length ? entries : Object.fromEntries(entries);
-  }
-  return value;
-}
-
-// Free text for the model; the server never validates against it.
-const SCHEMA_ANNOTATIONS = new Set(["description", "title", "$comment"]);
-// Keywords whose value maps names (which the model sends back) to schemas.
-const SCHEMA_MAPS = new Set([
-  "properties",
-  "patternProperties",
-  "dependentSchemas",
-  "$defs",
-  "definitions",
-]);
-// Keywords whose value is a schema, or a list of schemas.
-const SUBSCHEMAS = new Set([
-  "items",
-  "prefixItems",
-  "additionalItems",
-  "additionalProperties",
-  "unevaluatedItems",
-  "unevaluatedProperties",
-  "propertyNames",
-  "contains",
-  "not",
-  "if",
-  "then",
-  "else",
-  "allOf",
-  "anyOf",
-  "oneOf",
-]);
-
-/**
- * `schema` with credentials redacted from its annotations, or undefined when
- * one is anywhere else: a property name, or literal data such as an enum,
- * const, default or pattern, at any depth. Literal data is never rewritten:
- * that would advertise a contract the server rejects.
- */
-function redactSchema(
-  schema: unknown,
-  servers: readonly McpServerConfig[],
-): unknown | undefined {
-  let usesCredential = false;
-  const literal = (value: unknown): void => {
-    if (typeof value === "string" || typeof value === "number") {
-      const text = String(value);
-      if (redactSecrets(text, servers) !== text) usesCredential = true;
-    } else if (Array.isArray(value)) {
-      value.forEach(literal);
-    } else if (value && typeof value === "object") {
-      for (const [key, inner] of Object.entries(value)) {
-        literal(key);
-        literal(inner);
-      }
-    }
-  };
-  const walk = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(walk);
-    if (!value || typeof value !== "object") {
-      literal(value);
-      return value;
-    }
-    return Object.fromEntries(
-      Object.entries(value).map(([key, inner]) => {
-        literal(key);
-        if (SCHEMA_ANNOTATIONS.has(key)) {
-          return [key, redactOutput(inner, servers)];
-        }
-        if (SCHEMA_MAPS.has(key) && inner && typeof inner === "object") {
-          return [
-            key,
-            Object.fromEntries(
-              Object.entries(inner).map(([name, sub]) => {
-                literal(name);
-                return [name, walk(sub)];
-              }),
-            ),
-          ];
-        }
-        if (SUBSCHEMAS.has(key)) return [key, walk(inner)];
-        literal(inner);
-        return [key, inner];
-      }),
-    );
-  };
-  const redacted = walk(schema);
-  return usesCredential ? undefined : redacted;
 }
 
 /**
@@ -693,16 +481,10 @@ function allowlistedSpecs(
 
 type CallResult = Awaited<ReturnType<Client["callTool"]>>;
 
-/** Returned, not thrown, so the remote's text is framed and capped like any result. */
-function errorResult(
-  error: unknown,
-  servers: readonly McpServerConfig[],
-): ConnectorToolResult {
+/** Returned, not thrown, so the remote's text is framed, capped and redacted like any result. */
+function errorResult(error: unknown): ConnectorToolResult {
   return {
-    output: redactSecrets(
-      error instanceof Error ? error.message : String(error),
-      servers,
-    ),
+    output: error instanceof Error ? error.message : String(error),
     isError: true,
   };
 }

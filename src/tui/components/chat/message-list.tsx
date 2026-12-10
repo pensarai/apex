@@ -9,7 +9,6 @@ import type { BoxRenderable } from "@opentui/core";
 import { memo } from "react";
 import type { PendingModelLoad } from "../../../core/eventBus";
 import type { PendingApproval } from "../../../core/operator";
-import { useSessionMcpServers } from "../../context/connectors";
 import { useTheme } from "../../theme";
 import type { DisplayMessage } from "../agent-display";
 import {
@@ -60,7 +59,6 @@ function getLoadingState(
 interface PendingToolInfo {
   toolName: string;
   args: Record<string, unknown>;
-  streaming: boolean;
 }
 
 /** Most recent pending or streaming tool message in the last 5, or null. */
@@ -74,11 +72,7 @@ function getPendingToolInfo(
       (msg.status === "pending" || msg.status === "streaming") &&
       msg.toolName
     ) {
-      return {
-        toolName: msg.toolName,
-        args: msg.args ?? {},
-        streaming: msg.status === "streaming",
-      };
+      return { toolName: msg.toolName, args: msg.args ?? {} };
     }
   }
   return null;
@@ -133,7 +127,6 @@ export const MessageList = memo(function MessageList({
   lastApprovedAction = null,
 }: MessageListProps) {
   const { colors } = useTheme();
-  const { mask } = useSessionMcpServers();
   const hasMessages = messages.length > 0;
   const lastMessage = messages[messages.length - 1];
   const isLastAssistant = lastMessage?.role === "assistant";
@@ -260,14 +253,7 @@ export const MessageList = memo(function MessageList({
           const pendingToolInfo = getPendingToolInfo(messages);
           const pendingToolName = pendingToolInfo?.toolName ?? null;
           const liveLabel = pendingToolInfo
-            ? deriveActionLabel(
-                pendingToolInfo.toolName,
-                mask.args(
-                  pendingToolInfo.toolName,
-                  pendingToolInfo.args,
-                  pendingToolInfo.streaming,
-                ),
-              )
+            ? deriveActionLabel(pendingToolInfo.toolName, pendingToolInfo.args)
             : null;
           return (
             <LoadingIndicator
