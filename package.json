@@ -29,7 +29,6 @@
     "@playwright/mcp": "0.0.54",
     "ai": "6.0.208",
     "camoufox-js": "0.13.0",
-    "glob": "13.0.6",
     "highlight.js": "11.11.1",
     "imapflow": "2.12.1",
     "mailparser": "3.14.5",

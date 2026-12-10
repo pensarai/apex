@@ -286,10 +286,8 @@ export const DocumentedEndpointRecordSchema = DocumentEndpointSchema.extend({
 });
 
 // Type exports
-export type AppType = z.infer<typeof AppTypeEnum>;
 export type EndpointType = z.infer<typeof EndpointTypeEnum>;
 export type RiskLevel = z.infer<typeof RiskLevelEnum>;
-export type DocumentAppInput = z.infer<typeof DocumentAppSchema>;
 export type DocumentedAppRecord = z.infer<typeof DocumentedAppRecordSchema>;
 export type DocumentEndpointInput = z.infer<typeof DocumentEndpointSchema>;
 export type DocumentedEndpointRecord = z.infer<
