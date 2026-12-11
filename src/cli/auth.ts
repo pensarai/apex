@@ -8,6 +8,7 @@
  *
  * Subcommands:
  *   pensar login           Start the login flow (or show status if already connected)
+ *   pensar login --with-api-key  Store a Console API key read from stdin (agents, CI)
  *   pensar login status    Show current connection status
  *   pensar login logout    Disconnect from Pensar Console
  *
@@ -28,6 +29,7 @@ import {
   pollWorkspaceSelection,
   selectWorkspace,
   startDeviceFlow,
+  validateGateway,
 } from "../core/auth";
 import { config } from "../core/config";
 import { markCommandFailed } from "./command-exit";
@@ -256,6 +258,80 @@ async function handleWorkspaces(
   );
 }
 
+const API_KEY_STDIN_EXAMPLE =
+  "printenv PENSAR_API_KEY | pensar login --with-api-key";
+
+async function readStdin(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks).toString("utf8").trim();
+}
+
+/** Agents and CI authenticate with a scoped, expiring Console API key instead of a browser session. */
+async function loginWithApiKey(): Promise<void> {
+  if (process.stdin.isTTY) {
+    throw new Error(
+      `--with-api-key reads the key from stdin so it stays out of shell history:\n  ${API_KEY_STDIN_EXAMPLE}`,
+    );
+  }
+  const apiKey = await readStdin();
+  if (!apiKey) {
+    throw new Error(
+      `No API key received on stdin.\n  ${API_KEY_STDIN_EXAMPLE}`,
+    );
+  }
+  // Never echo the input: a malformed key would otherwise surface in CI logs.
+  if (!/^[\x21-\x7e]+$/.test(apiKey)) {
+    throw new Error(
+      "The API key on stdin must be a single line of printable characters.",
+    );
+  }
+
+  const response = await fetch(`${getPensarApiUrl()}/auth/validate`, {
+    headers: { Authorization: `Bearer ${apiKey}` },
+  });
+  if (response.status === 401 || response.status === 403) {
+    throw new Error(
+      "Pensar Console rejected this API key. Check that it has not expired or been revoked.",
+    );
+  }
+  if (!response.ok) {
+    throw new Error(`Could not validate the API key (${response.status}).`);
+  }
+  const { workspace } = (await response.json()) as {
+    workspace?: { id: string; name: string; slug: string };
+  };
+
+  // An API key replaces any browser session; the gateway signing key and URL are re-issued for it.
+  await config.update({
+    pensarAPIKey: apiKey,
+    accessToken: null,
+    refreshToken: null,
+    gatewaySigningKey: null,
+    gatewayUrl: null,
+    workspaceId: workspace?.id ?? null,
+    workspaceSlug: workspace?.slug ?? null,
+  });
+
+  const gateway = await validateGateway().catch(() => null);
+
+  console.log("✓ Connected to Pensar Console with an API key");
+  if (workspace) {
+    console.log(`  Workspace: ${workspace.name} (${workspace.slug})`);
+  }
+  if (gateway) {
+    console.log(`  Credits: $${gateway.credits.balance.toFixed(2)}`);
+  }
+}
+
+function unattendedLoginHint(): string {
+  return process.stdin.isTTY
+    ? ""
+    : `\n\nFor agents and CI, create an API key in Console (Settings → API keys) and run:\n  ${API_KEY_STDIN_EXAMPLE}\nor set PENSAR_API_KEY in the environment.`;
+}
+
 async function logout(): Promise<void> {
   const appConfig = await config.get();
 
@@ -273,7 +349,7 @@ async function status(): Promise<void> {
 
   if (!isConnected(appConfig)) {
     console.log(
-      "Not connected to Pensar Console.\n\nRun `pensar login` to connect.",
+      `Not connected to Pensar Console.\n\nRun \`pensar login\` to connect.${unattendedLoginHint()}`,
     );
     return;
   }
@@ -285,7 +361,7 @@ async function status(): Promise<void> {
   });
   if (!validToken) {
     console.log(
-      "Your Pensar Console session has expired.\n\nRun `pensar login` to reconnect.",
+      `Your Pensar Console session has expired.\n\nRun \`pensar login\` to reconnect.${unattendedLoginHint()}`,
     );
     return;
   }
@@ -330,6 +406,9 @@ function showHelp(): void {
 
 Usage:
   pensar login             Login to Pensar Console (or show status if connected)
+  pensar login --with-api-key
+                           Store a Console API key read from stdin, for agents
+                           and CI: ${API_KEY_STDIN_EXAMPLE}
   pensar login status      Show connection status
   pensar login logout      Disconnect from Pensar Console
 
@@ -345,7 +424,8 @@ Options:
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
-  const subcommand = args[0];
+  const withApiKey = args.includes("--with-api-key");
+  const subcommand = args.find((arg) => arg !== "--with-api-key");
 
   if (subcommand === "help" || subcommand === "--help" || subcommand === "-h") {
     showHelp();
@@ -353,7 +433,9 @@ async function main(): Promise<void> {
   }
 
   try {
-    if (!subcommand || subcommand === "login") {
+    if (withApiKey && (!subcommand || subcommand === "login")) {
+      await loginWithApiKey();
+    } else if (!subcommand || subcommand === "login") {
       await login();
     } else if (subcommand === "logout") {
       await logout();
