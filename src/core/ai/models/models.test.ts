@@ -567,6 +567,8 @@ describe("inputModalities & modelSupportsImages", () => {
     "gemini-2.5-pro",
     "google/gemini-3-pro-preview",
     "z-ai/glm-5.4",
+    "global.zai.glm-5.4",
+    "us.zai.glm-5.4",
     "us.amazon.nova-pro-v1:0",
     "moonshotai.kimi-k2.5",
     "qwen/qwen3.8-max-0902",

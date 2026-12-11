@@ -260,6 +260,7 @@ const INPUT_MODALITIES: Record<string, readonly InputModality[]> = {
   "deepseek.": TEXT,
   "qwen.qwen3-coder": TEXT,
   "moonshotai.kimi": TEXT_IMAGE,
+  "zai.glm-5.4": TEXT_IMAGE_VIDEO,
   "zai.glm-5.3": TEXT,
   "zai.glm-5": TEXT,
 };
