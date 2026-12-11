@@ -91,6 +91,7 @@ const mockedScoreFindingWithCVSS = vi.mocked(scoreFindingWithCVSS);
 
 type DocumentToolResult = {
   success: boolean;
+  filepath?: string;
   error?: string;
   judgeRejected?: boolean;
   judgeReasoning?: string;
@@ -504,7 +505,7 @@ describe("documentVulnerability judge handling", () => {
       },
     });
     mockedScoreFindingWithCVSS.mockClear();
-    const result = await documentVulnerability(
+    const result = (await documentVulnerability(
       makeToolContext(rootPath),
     ).execute?.(
       {
@@ -513,7 +514,7 @@ describe("documentVulnerability judge handling", () => {
         impact: "Write access to a room if the caller already knows its ID.",
       },
       { toolCallId: "test", messages: [] },
-    );
+    )) as DocumentToolResult;
 
     expect(result).toMatchObject({ success: true });
     expect(mockedScoreFindingWithCVSS).toHaveBeenCalledWith(
@@ -529,6 +530,11 @@ describe("documentVulnerability judge handling", () => {
       undefined,
       expect.anything(),
       expect.anything(),
+    );
+    const report = readFileSync(result.filepath!, "utf8");
+    expect(report).toContain(`**Verified effect:** ${impactAssessment.effect}`);
+    expect(report).toContain(
+      "**Prerequisites:**\n\n- Authenticated account\n- Known non-listable room ID",
     );
   });
 

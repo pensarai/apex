@@ -972,6 +972,14 @@ ${finding.evidenceFiles.map((ef) => `- **[${ef.type}]** \`${ef.path}\` — ${ef.
         `**Session:** ${session.id}`,
       ];
 
+      const verifiedImpactSection = demonstratedImpact
+        ? `\n\n**Verified effect:** ${demonstratedImpact.effect}${
+            demonstratedImpact.prerequisites.length
+              ? `\n\n**Prerequisites:**\n\n${demonstratedImpact.prerequisites.map((prerequisite) => `- ${prerequisite}`).join("\n")}`
+              : ""
+          }`
+        : "";
+
       const markdown = `# ${finding.title}
 
 ${headerLines.join("  \n")}
@@ -982,7 +990,7 @@ ${finding.description}
 
 ## Impact
 
-${finding.impact}
+${finding.impact}${verifiedImpactSection}
 
 ${cvssSection}
 
