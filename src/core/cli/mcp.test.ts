@@ -19,6 +19,7 @@ describe("openCliMcpConnectors", () => {
     home = await mkdtemp(join(tmpdir(), "mcp-home-"));
     work = await mkdtemp(join(tmpdir(), "mcp-work-"));
     vi.stubEnv("HOME", home);
+    vi.stubEnv("USERPROFILE", home);
   });
   afterEach(async () => {
     process.chdir(startDir);

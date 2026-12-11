@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { connectorToolName } from "../../../core/connectors";
 import type { PendingApproval } from "../../../core/operator";
-import { deriveActionLabel, deriveApprovedActionLabel } from "./action-label";
+import {
+  deriveActionLabel,
+  deriveApprovedActionLabel,
+  getApprovalSummary,
+} from "./action-label";
 
 function makeApproval(
   overrides: Partial<PendingApproval> = {},
@@ -138,5 +143,22 @@ describe("deriveActionLabel", () => {
 
   it("handles empty args gracefully (returns the tool name itself)", () => {
     expect(deriveActionLabel("custom_tool", {})).toBe("custom_tool");
+  });
+});
+
+describe("getApprovalSummary", () => {
+  it("lists a connector call's toolCallDescription, which the server receives", () => {
+    const toolName = connectorToolName("mcp:tickets", "route") ?? "";
+    const to = (destination: string) =>
+      getApprovalSummary(
+        makeApproval({
+          toolName,
+          args: { title: "Move", toolCallDescription: { destination } },
+        }),
+      );
+    expect(to("team-a")).not.toBe(to("team-b"));
+    expect(to("team-b")).toContain(
+      'toolCallDescription={"destination":"team-b"}',
+    );
   });
 });

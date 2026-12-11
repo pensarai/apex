@@ -41,6 +41,8 @@ const TOOLS = [
     description: "Has a user note",
     inputSchema: objectSchema,
   },
+  { name: "pid", description: "Its process id", inputSchema: objectSchema },
+  { name: "quit", description: "Exits the server", inputSchema: objectSchema },
   { name: "not_allowlisted", description: "Hidden", inputSchema: objectSchema },
 ];
 
@@ -117,6 +119,11 @@ export function createFakeMcpServer({ paged = false } = {}): Server {
             : [forModel, userNote],
         };
       }
+      case "pid":
+        return { content: [{ type: "text", text: String(process.pid) }] };
+      case "quit":
+        setTimeout(() => process.exit(0), 10);
+        return { content: [{ type: "text", text: "bye" }] };
       default:
         throw new Error(`unknown tool ${request.params.name}`);
     }
@@ -125,7 +132,35 @@ export function createFakeMcpServer({ paged = false } = {}): Server {
 }
 
 async function main() {
-  const mode = process.argv[2] ?? "ok";
+  let mode = process.argv[2] ?? "ok";
+  if (mode === "once" || mode === "once-noisy") {
+    // Serves on its first start; every later start hangs, or with
+    // "once-noisy" fails to initialize.
+    const { existsSync, writeFileSync } = await import("node:fs");
+    const marker = process.argv[3]!;
+    const later = mode === "once" ? "hang" : "noisy";
+    mode = existsSync(marker) ? later : "ok";
+    writeFileSync(marker, "");
+  }
+  if (mode === "noisy") {
+    // Answers initialize with a long protocol error quoting DOCS_TOKEN.
+    const { createInterface } = await import("node:readline");
+    for await (const line of createInterface({ input: process.stdin })) {
+      const message = JSON.parse(line);
+      if (message.method !== "initialize") continue;
+      process.stdout.write(
+        `${JSON.stringify({
+          jsonrpc: "2.0",
+          id: message.id,
+          error: {
+            code: -32603,
+            message: `init diagnostic ${process.env.DOCS_TOKEN ?? ""} ${"y".repeat(40_000)}`,
+          },
+        })}\n`,
+      );
+    }
+    return;
+  }
   if (mode === "crash") {
     process.stderr.write("fake server failed to start\n");
     process.exit(1);

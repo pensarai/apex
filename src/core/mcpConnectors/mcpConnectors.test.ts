@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server as HttpServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -571,6 +572,223 @@ describe("createLocalMcpProvider over stdio", () => {
     });
   });
 
+  it("reconnects a server that went away before the next call", async () => {
+    const p = provider(
+      config({ docs: stdioServer("ok", { pid: READ_ONLY, quit: READ_ONLY }) }),
+    );
+    await p.list();
+    const call = (tool: string) =>
+      p.invoke({ connectionId: "docs", tool, input: {}, toolCallId: "c1" });
+    const before = Number((await call("pid")).output);
+    await call("quit");
+    await vi.waitFor(() => expect(isRunning(before)).toBe(false), {
+      timeout: 10_000,
+    });
+    const [first, second] = await vi.waitFor(
+      async () => Promise.all([call("pid"), call("pid")]),
+      { timeout: 10_000 },
+    );
+    expect(Number(first.output)).not.toBe(before);
+    expect(second.output).toBe(first.output);
+  });
+
+  it("validates a replacement's output like the first connection's", async () => {
+    const p = provider(
+      config({
+        docs: stdioServer("paged", {
+          typed: READ_ONLY,
+          pid: READ_ONLY,
+          quit: READ_ONLY,
+        }),
+      }),
+    );
+    await p.list();
+    const call = (tool: string) =>
+      p.invoke({ connectionId: "docs", tool, input: {}, toolCallId: "c1" });
+    const before = Number((await call("pid")).output);
+    await call("quit");
+    await vi.waitFor(() => expect(isRunning(before)).toBe(false), {
+      timeout: 10_000,
+    });
+    const result = await call("typed");
+    expect(result.isError).toBe(true);
+    expect(String(result.output)).toMatch(/output schema/);
+  });
+
+  it("frames, caps and redacts a replacement's initialization error", async () => {
+    const marker = join(tmpdir(), `mcp-once-${randomUUID()}`);
+    const p = provider(
+      config({
+        docs: {
+          command: process.execPath,
+          args: [FAKE_SERVER, "once-noisy", marker],
+          env: { DOCS_TOKEN: "sk-reconnect-secret" },
+          tools: { pid: READ_ONLY, quit: READ_ONLY },
+        },
+      }),
+    );
+    try {
+      const built = await buildConnectorTools(p, {
+        reservedNames: new Set(),
+        readOnlyOnly: true,
+        secretValues: p.secretValues,
+      });
+      const before = Number(
+        (
+          await p.invoke({
+            connectionId: "docs",
+            tool: "pid",
+            input: {},
+            toolCallId: "c1",
+          })
+        ).output,
+      );
+      await p.invoke({
+        connectionId: "docs",
+        tool: "quit",
+        input: {},
+        toolCallId: "c2",
+      });
+      await vi.waitFor(() => expect(isRunning(before)).toBe(false), {
+        timeout: 10_000,
+      });
+      const framed = await built.tools.cx_mcp_docs__pid!.execute!(
+        {},
+        { toolCallId: "c3", messages: [] },
+      );
+      expect(framed).toMatchObject({
+        untrusted: true,
+        source: { connector: "mcp:docs", connectionId: "docs", tool: "pid" },
+        isError: true,
+        truncated: { limit: 32 * 1024 },
+      });
+      expect(String(framed.output)).toContain("init diagnostic [REDACTED]");
+      expect(JSON.stringify(framed)).not.toContain("sk-reconnect-secret");
+    } finally {
+      await rm(marker, { force: true });
+    }
+  });
+
+  /** A server that went away after serving once; every restart hangs. */
+  async function droppedServer() {
+    const marker = join(tmpdir(), `mcp-once-${randomUUID()}`);
+    const p = provider(
+      config({
+        docs: {
+          command: process.execPath,
+          args: [FAKE_SERVER, "once", marker],
+          tools: { pid: READ_ONLY, quit: READ_ONLY },
+        },
+      }),
+    );
+    await p.list();
+    const call = (tool: string, abortSignal?: AbortSignal) =>
+      p.invoke({
+        connectionId: "docs",
+        tool,
+        input: {},
+        toolCallId: "c1",
+        abortSignal,
+      });
+    const before = Number((await call("pid")).output);
+    await call("quit");
+    await vi.waitFor(() => expect(isRunning(before)).toBe(false), {
+      timeout: 10_000,
+    });
+    return { p, call, marker };
+  }
+
+  it("reports only that it closed when close lands during a failed reconnect", async () => {
+    const { p, call, marker } = await droppedServer();
+    try {
+      const reconnecting = call("pid").catch((error: Error) => error);
+      // The replacement is up and never answers initialize.
+      await vi.waitFor(
+        () => execFileSync("pgrep", ["-f", `${FAKE_SERVER} once ${marker}`]),
+        { timeout: 10_000 },
+      );
+      await p.close();
+      const error = await reconnecting;
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toBe(
+        "MCP server docs is no longer connected",
+      );
+    } finally {
+      await rm(marker, { force: true });
+    }
+  });
+
+  it("stops waiting for a reconnect when the call is cancelled", async () => {
+    const { call, marker } = await droppedServer();
+    try {
+      const controller = new AbortController();
+      const started = Date.now();
+      const reconnecting = call("pid", controller.signal).catch(
+        (error: unknown) => error,
+      );
+      setTimeout(() => controller.abort(), 200);
+      await reconnecting;
+      expect(Date.now() - started).toBeLessThan(3_000);
+    } finally {
+      await rm(marker, { force: true });
+    }
+  });
+
+  it("starts no reconnect for a call already cancelled", async () => {
+    const { call, marker } = await droppedServer();
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      // A replacement would write the marker again as it starts.
+      await rm(marker);
+      const cancelled = new AbortController();
+      cancelled.abort(new Error("cancelled by the user"));
+      await expect(call("pid", cancelled.signal)).rejects.toThrow(
+        "cancelled by the user",
+      );
+      // Long enough for a replacement to have started.
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      expect(existsSync(marker)).toBe(false);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      await rm(marker, { force: true });
+    }
+  });
+
+  it("launches no replacement once close has started", async () => {
+    const marker = join(tmpdir(), `mcp-once-${randomUUID()}`);
+    const p = provider(
+      config({
+        docs: {
+          command: process.execPath,
+          args: [FAKE_SERVER, "once", marker],
+          tools: { pid: READ_ONLY, quit: READ_ONLY },
+        },
+      }),
+    );
+    await p.list();
+    const call = (tool: string) =>
+      p.invoke({ connectionId: "docs", tool, input: {}, toolCallId: "c1" });
+    const before = Number((await call("pid")).output);
+    await call("quit");
+    await vi.waitFor(() => expect(isRunning(before)).toBe(false), {
+      timeout: 10_000,
+    });
+    const reconnecting = call("pid").catch((error: unknown) => error);
+    await p.close();
+    await vi.waitFor(
+      () =>
+        expect(() =>
+          execFileSync("pgrep", ["-f", `${FAKE_SERVER} once ${marker}`]),
+        ).toThrow(),
+      { timeout: 2_000 },
+    );
+    expect(await reconnecting).toBeInstanceOf(Error);
+    await rm(marker, { force: true });
+  });
+
   it("closes a server still connecting, and refuses calls after close", async () => {
     const p = provider(
       config({ hung: stdioServer("hang", { echo: READ_ONLY }) }),
@@ -811,6 +1029,51 @@ describe("createLocalMcpProvider over stateful Streamable HTTP", () => {
       expect(await p.list()).toHaveLength(1);
       await p.close();
       expect(methods).toContain("DELETE");
+    } finally {
+      http.closeAllConnections();
+      await new Promise((resolve) => http.close(resolve));
+    }
+  });
+
+  it("starts a new session after the server expires the old one", async () => {
+    const sessions = new Map<string, StreamableHTTPServerTransport>();
+    const http = createServer(async (req, res) => {
+      const id = req.headers["mcp-session-id"];
+      if (typeof id === "string") {
+        const existing = sessions.get(id);
+        if (!existing) {
+          res.writeHead(404).end("session expired");
+          return;
+        }
+        await existing.handleRequest(req, res);
+        return;
+      }
+      const transport: StreamableHTTPServerTransport =
+        new StreamableHTTPServerTransport({
+          sessionIdGenerator: () => randomUUID(),
+          onsessioninitialized: (sid) => {
+            sessions.set(sid, transport);
+          },
+        });
+      await createFakeMcpServer().connect(transport);
+      await transport.handleRequest(req, res);
+    });
+    await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+    try {
+      const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`;
+      const p = provider(config({ web: { url, tools: { echo: READ_ONLY } } }));
+      await p.list();
+      const echo = (text: string) =>
+        p.invoke({
+          connectionId: "web",
+          tool: "echo",
+          input: { text },
+          toolCallId: "c1",
+        });
+      expect(await echo("one")).toEqual({ output: "one" });
+      sessions.clear();
+      expect((await echo("two")).isError).toBe(true);
+      expect(await echo("three")).toEqual({ output: "three" });
     } finally {
       http.closeAllConnections();
       await new Promise((resolve) => http.close(resolve));

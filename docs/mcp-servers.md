@@ -60,12 +60,37 @@ tools in all.
 | `--mcp-config <file>` | Read this file instead of `~/.pensar/mcp.json`          |
 | `--no-mcp`            | Use no MCP servers, even if `~/.pensar/mcp.json` exists |
 
-They work with `pentest`, `targeted-pentest` and `-p`, after the command name.
+They work with `pentest`, `targeted-pentest` and `-p`, after the command name,
+and when starting the TUI: `pensar --no-mcp` or
+`pensar --resume <id> --mcp-config <file>`.
 
 ## What runs get
 
 Headless commands (`pentest`, `targeted-pentest`, `-p`) have no approval gate,
 so their agents get only the tools marked `"readOnly": true`.
+
+The TUI operator has an approval gate, so it also gets the other allowlisted
+tools. With approvals on, each call waits for you to approve it; switching to
+auto-approve covers them too. Plan mode gets only read-only tools. In the TUI,
+server warnings go to `~/.pensar/error.log`.
+
+The TUI shows a connector call like any other tool call: the same tool row,
+status line, streaming preview, subagent list, approval prompt and history,
+and `--obfuscate` applies to all of them. Results are shown as the agent gets
+them, with configured values already redacted (see [Failures](#failures)), as
+for `execute_command`. The approval prompt also lists every argument the server
+receives in full, `toolCallDescription` included, so two calls that differ only
+in a later argument, such as a destination, never look the same.
+
+Each TUI session opens its own connections to the servers, so one session never
+sees another's server state.
+
+A resumed session, from `pensar --resume <id>` or a Herdr restore, loads MCP
+servers from its own flags, like a new session: `~/.pensar/mcp.json`, or the
+`--mcp-config` or `--no-mcp` it was resumed with. Herdr's restart command keeps
+the MCP flags the session was started with. If the config gives the session
+tools that aren't read-only, a session saved in auto-approve resumes with
+approvals on, and says so; otherwise it resumes in the mode it was saved in.
 
 ## Failures
 

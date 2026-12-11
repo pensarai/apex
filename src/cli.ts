@@ -15,7 +15,11 @@ import packageJson from "../package.json";
 import { type AIModel, buildAuthConfig } from "./core/ai";
 import { setCurrentCommand } from "./core/api/clientIdentity";
 import { resolveCliLogLevel } from "./core/cli/logLevelArgs";
-import { parseMcpFlags } from "./core/cli/mcpFlags";
+import {
+  mcpLaunchArgs,
+  parseMcpFlags,
+  withoutMcpFlags,
+} from "./core/cli/mcpFlags";
 import { resolveExplicitCliModel } from "./core/cli/model";
 import { stripObfuscateFlags } from "./core/cli/obfuscateArgs";
 import { flagIsSet, readOptionValues } from "./core/cli/optionValues";
@@ -150,6 +154,7 @@ async function createInstrumentedBus(
       "--model",
       model,
       ...(process.env.PENSAR_OBFUSCATE === "1" ? ["--obfuscate"] : []),
+      ...mcpLaunchArgs(parseMcpFlags(args)),
     ],
   };
   reportHerdrState("working");
@@ -829,7 +834,8 @@ async function runUpgrade() {
 // Router
 // ---------------------------------------------------------------------------
 
-const tuiRequested = args.length === 0 || command === "--resume";
+const tuiArgs = withoutMcpFlags(args);
+const tuiRequested = tuiArgs.length === 0 || tuiArgs[0] === "--resume";
 const headlessHerdr =
   !tuiRequested &&
   process.stdin.isTTY &&

@@ -1,7 +1,10 @@
 import type { ChildProcess } from "node:child_process";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import {
+  StreamableHTTPClientTransport,
+  StreamableHTTPError,
+} from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type {
   ConnectorToolCall,
@@ -80,6 +83,7 @@ export function createLocalMcpProvider(
   let closed = false;
   const opened = new Set<Connection>();
   const connections = new Map<string, Connection>();
+  const reconnecting = new Map<string, Promise<Connection>>();
   let specs: Promise<ConnectorToolSpec[]> | undefined;
 
   // Once per connection: a shutdown during a failed start's cleanup waits on
@@ -92,6 +96,20 @@ export function createLocalMcpProvider(
     return conn.released;
   };
 
+  /** Connects, then lists the tools, which also loads their output validators. */
+  const start = async (conn: Connection): Promise<OfferedTool[]> => {
+    await withTimeout(
+      conn.client.connect(conn.transport),
+      connectTimeoutMs,
+      `did not connect within ${connectTimeoutMs} ms`,
+    );
+    return withTimeout(
+      listAllTools(conn.client),
+      connectTimeoutMs,
+      `did not list its tools within ${connectTimeoutMs} ms`,
+    );
+  };
+
   const loadServer = async (
     server: McpServerConfig,
   ): Promise<ConnectorToolSpec[]> => {
@@ -99,16 +117,7 @@ export function createLocalMcpProvider(
     try {
       conn = openConnection(server, secretValues);
       opened.add(conn);
-      await withTimeout(
-        conn.client.connect(conn.transport),
-        connectTimeoutMs,
-        `did not connect within ${connectTimeoutMs} ms`,
-      );
-      const offered = await withTimeout(
-        listAllTools(conn.client),
-        connectTimeoutMs,
-        `did not list its tools within ${connectTimeoutMs} ms`,
-      );
+      const offered = await start(conn);
       if (closed) {
         await release(conn);
         return [];
@@ -142,12 +151,28 @@ export function createLocalMcpProvider(
   const invoke = async (
     call: ConnectorToolCall,
   ): Promise<ConnectorToolResult> => {
-    const conn = connections.get(call.connectionId);
+    let conn = connections.get(call.connectionId);
     if (!conn || !Object.hasOwn(conn.server.tools, call.tool)) {
       throw new Error(`MCP tool ${call.tool} is not available to this run`);
     }
-    if (closed || !conn.alive) {
+    if (closed) {
       throw new Error(`MCP server ${conn.server.name} is no longer connected`);
+    }
+    if (!conn.alive) {
+      // Checked first: a cancelled call must not start a reconnect it won't wait for.
+      call.abortSignal?.throwIfAborted();
+      try {
+        conn = await untilAborted(reconnect(conn), call.abortSignal);
+      } catch (error) {
+        if (call.abortSignal?.aborted) throw error;
+        // The error may quote the server; once closing, report only that.
+        if (closed) {
+          throw new Error(
+            `MCP server ${conn.server.name} is no longer connected`,
+          );
+        }
+        return errorResult(error);
+      }
     }
     let result: CallResult;
     try {
@@ -161,13 +186,46 @@ export function createLocalMcpProvider(
       );
     } catch (error) {
       if (call.abortSignal?.aborted) throw error;
-      // Returned, not thrown, so the remote's text is framed and capped like any result.
-      return {
-        output: error instanceof Error ? error.message : String(error),
-        isError: true,
-      };
+      return errorResult(error);
     }
     return toConnectorResult(result);
+  };
+
+  /** One fresh connection for a server that went away; shared by concurrent calls. */
+  const reconnect = (dead: Connection): Promise<Connection> => {
+    const { server } = dead;
+    let pending = reconnecting.get(server.name);
+    if (!pending) {
+      pending = (async () => {
+        await release(dead);
+        // close() may have listed the open connections while this waited.
+        if (closed) {
+          throw new Error(`MCP server ${server.name} is no longer connected`);
+        }
+        const fresh = openConnection(server, secretValues);
+        opened.add(fresh);
+        try {
+          // A replacement validates output like the first connection did.
+          await start(fresh);
+        } catch (error) {
+          await release(fresh);
+          throw new Error(
+            `MCP server ${server.name} disconnected and could not reconnect: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+        if (closed) {
+          await release(fresh);
+          throw new Error(`MCP server ${server.name} is no longer connected`);
+        }
+        connections.set(server.name, fresh);
+        return fresh;
+      })().finally(() => reconnecting.delete(server.name));
+      // Callers that stopped waiting leave it unobserved; a failure must not
+      // reach the process's unhandled-rejection handler.
+      pending.catch(() => {});
+      reconnecting.set(server.name, pending);
+    }
+    return pending;
   };
 
   // Exit handlers can't await, so a process exiting before `close` still
@@ -220,6 +278,13 @@ function openConnection(
     };
     client.onclose = () => {
       conn.alive = false;
+    };
+    // A 404 means the server ended the session; the SDK reports it without
+    // closing, and the next call needs a new session.
+    client.onerror = (error) => {
+      if (error instanceof StreamableHTTPError && error.code === 404) {
+        conn.alive = false;
+      }
     };
     return conn;
   }
@@ -415,6 +480,14 @@ function allowlistedSpecs(
 }
 
 type CallResult = Awaited<ReturnType<Client["callTool"]>>;
+
+/** Returned, not thrown, so the remote's text is framed, capped and redacted like any result. */
+function errorResult(error: unknown): ConnectorToolResult {
+  return {
+    output: error instanceof Error ? error.message : String(error),
+    isError: true,
+  };
+}
 type ContentItem = { type: string; [key: string]: unknown };
 
 function toConnectorResult(result: CallResult): ConnectorToolResult {
@@ -456,6 +529,23 @@ function describeContent(item: ContentItem): unknown {
         note: "binary content omitted",
       };
   }
+}
+
+/** `promise`, or a rejection as soon as `signal` aborts; the work itself goes on. */
+function untilAborted<T>(
+  promise: Promise<T>,
+  signal: AbortSignal | undefined,
+): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(signal.reason);
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  return Promise.race([promise, aborted]).finally(() =>
+    signal.removeEventListener("abort", onAbort!),
+  );
 }
 
 function withTimeout<T>(

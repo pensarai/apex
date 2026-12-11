@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { optionValueIndexes } from "./optionValues";
 
 export interface McpFlags {
@@ -33,4 +34,31 @@ export function parseMcpFlags(args: readonly string[]): McpFlags {
     throw new Error("Use either --mcp-config or --no-mcp, not both");
   }
   return { disabled, configPath: paths[0] };
+}
+
+/** `args` without the MCP flags and the --mcp-config value. */
+export function withoutMcpFlags(args: readonly string[]): string[] {
+  const rest: string[] = [];
+  const optionValues = optionValueIndexes(args);
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (optionValues.has(i)) {
+      rest.push(arg);
+    } else if (arg === "--mcp-config") {
+      i++;
+    } else if (arg !== "--no-mcp" && !arg.startsWith("--mcp-config=")) {
+      rest.push(arg);
+    }
+  }
+  return rest;
+}
+
+export function hasMcpFlags(args: readonly string[]): boolean {
+  return withoutMcpFlags(args).length !== args.length;
+}
+
+/** The flags that make a restart read the same MCP config. */
+export function mcpLaunchArgs(flags: McpFlags): string[] {
+  if (flags.disabled) return ["--no-mcp"];
+  return flags.configPath ? ["--mcp-config", resolve(flags.configPath)] : [];
 }
