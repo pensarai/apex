@@ -35,7 +35,7 @@ Each task needs:
 - target (optional): the origin/host the goal concerns
 - codebasePath (optional): a cloned-repo path the goal concerns
 
-Returns an array of results with each worker's text output.`,
+Returns each worker's summary and any follow-ups for the parent. Review the results before finalizing and call this tool again for material in-scope gaps that need separate investigation.`,
     inputSchema: z.object({
       tasks: z
         .array(
@@ -136,13 +136,13 @@ Returns an array of results with each worker's text output.`,
 
       const failed = results.filter((r) => r.error);
       return {
+        message: `Recon worker batch finished. ${total - failed.length}/${total} succeeded.${
+          failed.length > 0 ? ` ${failed.length} failed.` : ""
+        } Review each worker result for follow-ups and coverage gaps. Investigate material gaps yourself or delegate unresolved in-scope gaps to focused workers before finalizing.`,
         success: failed.length === 0,
         totalTasks: total,
         failedTasks: failed.length,
         results,
-        message: `Recon workers complete. ${total - failed.length}/${total} succeeded.${
-          failed.length > 0 ? ` ${failed.length} failed.` : ""
-        }`,
       };
     },
   });
