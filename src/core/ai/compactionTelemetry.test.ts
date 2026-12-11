@@ -872,4 +872,26 @@ describe("compaction observability", () => {
         ),
     ).toContain(reset?.spanContext().spanId);
   });
+
+  it("delegates steps and totalUsage from createSummarizationStream to the resumed stream", async () => {
+    state.model = model();
+    const stream = createSummarizationStream(
+      [{ role: "user", content: "history" }],
+      {
+        prompt: "continue",
+        model: MODEL,
+        silent: true,
+      },
+      state.model,
+    );
+
+    await drain(stream);
+
+    const steps = await stream.steps;
+    const totalUsage = await stream.totalUsage;
+    expect(Array.isArray(steps)).toBe(true);
+    expect(steps.length).toBeGreaterThan(0);
+    expect(totalUsage).toBeDefined();
+    expect(typeof totalUsage.totalTokens).toBe("number");
+  });
 });
