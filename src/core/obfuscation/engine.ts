@@ -223,6 +223,16 @@ const ORG_STOPWORDS = new Set<string>([
  * pattern can opt out of redacting specific matches (e.g. anything that
  * looks like a source-code filename).
  */
+interface ObfuscateOptions {
+  aliases?: boolean;
+  /**
+   * True when redacting an in-progress editor buffer as the user types.
+   * Defers trailing-`::` IPv6 redaction at end-of-input so typing `fe80::1`
+   * does not redact `fe80::` prematurely and leave `1` visible.
+   */
+  liveInput?: boolean;
+}
+
 interface Pattern {
   category: ObfuscationCategory;
   /** Regex with the global flag set. */
@@ -231,7 +241,7 @@ interface Pattern {
    * Optional filter: return null to keep the original substring,
    * otherwise return the substring to track + replace.
    */
-  pick?: (match: RegExpExecArray) => string | null;
+  pick?: (match: RegExpExecArray, options?: ObfuscateOptions) => string | null;
 }
 
 const URL_REGEX =
@@ -257,10 +267,62 @@ const IPV4_REGEX =
 const IPV4_DASHED_REGEX =
   /(?<![0-9])(?<!\d-)(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(?:-(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}(?![0-9])(?!-\d)/g;
 
-// Match both full and compressed (`fe80::1`, `2001:db8::8a2e`) IPv6 forms.
-// Compressed: contains `::`. Full: has 7 colons separating 8 hex groups.
-const IPV6_REGEX =
-  /\b(?:(?:[0-9a-fA-F]{1,4}:){1,7}:[0-9a-fA-F]{0,4}|(?:[0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F]{1,4}|::(?:[0-9a-fA-F]{1,4})|[0-9a-fA-F]{1,4}::(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4})*)?)\b/g;
+// Match full 8-group, compressed (`::1`, `fe80::1`, `2001:db8::`,
+// `2001:db8:85a3::8a2e:370:7334`), and IPv4-mapped (`::ffff:192.0.2.1`,
+// `2001:db8::192.0.2.1`) IPv6 addresses. Uses lookarounds instead of `\b`
+// because `:` is a non-word char, while allowing label delimiters like
+// `host:fe80::1` and rejecting C++/Rust paths (`std::beef`) and `HH:MM:SS`.
+const IPV4_TAIL =
+  "(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)(?:\\.(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)){3}";
+const IPV6_REGEX = new RegExp(
+  "(?<![A-Za-z0-9_])(?<!::)(?<![0-9a-fA-F]:)" +
+    "(?:" +
+    `(?:(?:[0-9a-fA-F]{1,4}:){6}|(?:[0-9a-fA-F]{1,4}:){1,5}:(?:[0-9a-fA-F]{1,4}:){0,4}|::(?:[0-9a-fA-F]{1,4}:){0,5})${IPV4_TAIL}` +
+    "|(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}" +
+    "|(?:[0-9a-fA-F]{1,4}:){1,7}:(?:[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6})?" +
+    "|::[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4}){0,6}" +
+    ")" +
+    "(?![A-Za-z0-9_])(?!::)(?!:[0-9a-fA-F])(?!\\.\\d)",
+  "g",
+);
+
+function pickIpv6(
+  m: RegExpExecArray,
+  options?: ObfuscateOptions,
+): string | null {
+  const candidate = m[0];
+  const input = m.input;
+  const start = m.index;
+  const end = start + candidate.length;
+
+  if (candidate.includes(":::")) return null;
+  if (candidate.startsWith("::") && start > 0 && input[start - 1] === ":") {
+    return null;
+  }
+  if (candidate.endsWith("::") && input[end] === ":") {
+    return null;
+  }
+  // In live-edit mode, wait for a delimiter after trailing `::` so typing
+  // `fe80::1` doesn't prematurely redact `fe80::` and leave `1` visible.
+  if (options?.liveInput && candidate.endsWith("::") && end === input.length) {
+    return null;
+  }
+  // Disambiguate globally qualified C++ calls like `::add(1, 2)`.
+  if (/^::[0-9a-fA-F]{1,4}$/.test(candidate) && input[end] === "(") {
+    return null;
+  }
+
+  const doubleColons = candidate.split("::").length - 1;
+  if (doubleColons > 1) return null;
+  if (doubleColons === 0) return candidate;
+
+  const [left, right] = candidate.split("::");
+  const leftGroups = left ? left.split(":").length : 0;
+  const rightParts = right ? right.split(":") : [];
+  const hasIpv4Tail = rightParts[rightParts.length - 1]?.includes(".") ?? false;
+  const rightGroups = hasIpv4Tail ? rightParts.length + 1 : rightParts.length;
+  return leftGroups + rightGroups <= 7 ? candidate : null;
+}
 
 const MAC_REGEX = /\b(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}\b/g;
 
@@ -376,7 +438,11 @@ const PATTERNS: Pattern[] = [
   { category: "TOKEN", regex: TOKEN_REGEX },
   { category: "UUID", regex: UUID_REGEX },
   { category: "MAC", regex: MAC_REGEX },
-  { category: "IPV6", regex: IPV6_REGEX },
+  {
+    category: "IPV6",
+    regex: IPV6_REGEX,
+    pick: pickIpv6,
+  },
   { category: "IPV4", regex: IPV4_REGEX },
   { category: "IPV4", regex: IPV4_DASHED_REGEX },
   {
@@ -586,21 +652,20 @@ export function resetObfuscation(): void {
  * (`acme.com`), corrupting the user's input. Display surfaces
  * (renderer, tool output) keep aliasing on since they never round-trip.
  */
-export function obfuscate(
-  input: string,
-  options?: { aliases?: boolean },
-): string {
+export function obfuscate(input: string, options?: ObfuscateOptions): string {
   if (!STATE.enabled) return input;
   if (!input) return input;
 
   let output = input;
   for (const pattern of PATTERNS) {
     const regex = new RegExp(pattern.regex.source, pattern.regex.flags);
-    output = output.replace(regex, (match, ..._rest) => {
+    output = output.replace(regex, (match, ...rest) => {
+      const offset =
+        rest.find((arg): arg is number => typeof arg === "number") ?? 0;
       const arr = [match] as unknown as RegExpExecArray;
-      arr.index = 0;
+      arr.index = offset;
       arr.input = output;
-      const tracked = pattern.pick ? pattern.pick(arr) : match;
+      const tracked = pattern.pick ? pattern.pick(arr, options) : match;
       if (tracked === null) return match;
       return placeholderFor(tracked, pattern.category);
     });
@@ -630,13 +695,12 @@ export function obfuscate(
  */
 export function deobfuscate(input: string): string {
   if (!input || STATE.mapping.size === 0) return input;
-  // Sort by descending index per category so longer placeholders
-  // (`[HOST_10]`) are tried before their prefixes (`[HOST_1]`). Both are
-  // unique strings, but ordering keeps the regex shape simple if we
-  // ever switch to a single combined pass.
-  const entries = Array.from(STATE.mapping.entries()).sort(
-    ([, a], [, b]) => b.index - a.index,
-  );
+  // Reverse insertion order so outer placeholders (like `[PATH_1]` containing
+  // `[UUID_1]`) expand before the inner placeholders they absorbed. A single
+  // pass suffices because inner placeholders are always registered before any
+  // outer pattern can match them, and avoids re-expanding literal text that
+  // happened to spell its own placeholder (e.g. `/api/[PATH_1]`).
+  const entries = Array.from(STATE.mapping.entries()).reverse();
   let output = input;
   for (const [original, { category, index }] of entries) {
     const placeholder = `[${category}_${index}]`;

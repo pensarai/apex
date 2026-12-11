@@ -257,11 +257,37 @@ describe("obfuscation engine", () => {
     expect(out).toContain("[MAC_1]");
   });
 
-  it("redacts compressed IPv6 addresses", () => {
-    const out = obfuscate("Bound to fe80::1 and 2001:db8::8a2e:370:7334");
-    expect(out).toContain("[IPV6_1]");
-    expect(out).toContain("[IPV6_2]");
+  it("redacts compressed, loopback, trailing-::, label-adjacent, and IPv4-mapped IPv6 addresses without suffix leaks", () => {
+    const out = obfuscate(
+      "Bound to fe80::1, ::1, [::1]:8080, 2001:db8::, 2001:db8:85a3::8a2e:370:7334, ::ffff:192.0.2.1, 2001:db8::192.0.2.1, and host:fe80::2: ok",
+    );
     expect(out).not.toContain("fe80::1");
+    expect(out).not.toContain("fe80::2");
+    expect(out).not.toContain("::1");
+    expect(out).not.toContain("2001:db8");
+    expect(out).not.toContain("7334");
+    expect(out).not.toContain("192.0.2.1");
+    expect(out).toContain("[[IPV6_2]]:8080");
+  });
+
+  it("redacts trailing :: at end of completed messages while deferring in liveInput mode", () => {
+    expect(obfuscate("Bound to fd12:3456:789a::")).toBe("Bound to [IPV6_1]");
+
+    resetObfuscation();
+    expect(
+      obfuscate("Connect to fe80::", { aliases: false, liveInput: true }),
+    ).toBe("Connect to fe80::");
+    const completed = obfuscate("Connect to fe80::1", {
+      aliases: false,
+      liveInput: true,
+    });
+    expect(completed).toBe("Connect to [IPV6_1]");
+  });
+
+  it("does not corrupt HH:MM:SS timestamps, namespace :: paths, or global ::call() expressions as IPv6", () => {
+    const text =
+      "Log at 14:30:05 and 2026-04-28 12:34:56.789 in std::beef; call ::add(1, 2)";
+    expect(obfuscate(text)).toBe(text);
   });
 
   it("redacts a credit card number that passes Luhn", () => {
@@ -304,6 +330,22 @@ describe("obfuscation engine", () => {
   it("deobfuscate is a no-op when nothing has been obfuscated", () => {
     resetObfuscation();
     expect(deobfuscate("plain text [HOST_1]")).toBe("plain text [HOST_1]");
+  });
+
+  it("deobfuscate restores nested placeholders folded into paths without repeating literal self-placeholders", () => {
+    const original =
+      "Check /core/documents/550e8400-e29b-41d4-a716-446655440000 and /nodes/10.0.0.5/status";
+    const redacted = obfuscate(original, { aliases: false });
+    expect(redacted).toContain("[PATH_1]");
+    expect(redacted).not.toContain("550e8400");
+    expect(redacted).not.toContain("10.0.0.5");
+    expect(deobfuscate(redacted)).toBe(original);
+
+    resetObfuscation();
+    const literalSelf = "Look up /api/[PATH_1]";
+    const selfRedacted = obfuscate(literalSelf, { aliases: false });
+    expect(selfRedacted).toBe("Look up [PATH_1]");
+    expect(deobfuscate(selfRedacted)).toBe(literalSelf);
   });
 
   it("deobfuscate works even when obfuscation is disabled", () => {
