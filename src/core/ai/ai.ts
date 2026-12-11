@@ -94,6 +94,7 @@ import {
 } from "./reasoning";
 import { STREAM_DEBUG } from "./streamTelemetry";
 import { isStreamTransportError } from "./streamTransportError";
+import { unwrapStringifiedResponseResult } from "./stringifiedResponseResult";
 import {
   type AIAuthConfig,
   CompactionRejectedError,
@@ -2647,6 +2648,17 @@ function streamResponseWithinOperation(
           attemptSignal.throwIfAborted();
           const { toolCall, inputSchema, tools, error } = options;
           opts.onInvalidToolCall?.(toolCall.toolName);
+          const responseInputSchema =
+            toolCall.toolName === RESPONSE_TOOL_NAME
+              ? tools[RESPONSE_TOOL_NAME]?.inputSchema
+              : undefined;
+          if (responseInputSchema) {
+            const unwrapped = await unwrapStringifiedResponseResult(
+              toolCall.input,
+              responseInputSchema,
+            );
+            if (unwrapped) return { ...toolCall, input: unwrapped };
+          }
           if (opts.primaryModelOnly) return null;
           // [response-debug] Log when repair fires for `response` (streamed args failed Zod validation), bypassing `silent`.
           if (RESPONSE_DEBUG && toolCall.toolName === RESPONSE_TOOL_NAME) {
