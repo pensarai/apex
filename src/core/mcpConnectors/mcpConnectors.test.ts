@@ -654,7 +654,7 @@ describe("createLocalMcpProvider over stdio", () => {
       });
       const framed = await built.tools.cx_mcp_docs__pid!.execute!(
         {},
-        { toolCallId: "c3", messages: [] },
+        { toolCallId: "c3", messages: [], context: {} },
       );
       expect(framed).toMatchObject({
         untrusted: true,
@@ -846,7 +846,7 @@ describe("createLocalMcpProvider over stdio", () => {
     });
     const framed = await built.tools.cx_mcp_docs__throws!.execute!(
       {},
-      { toolCallId: "c1", messages: [] },
+      { toolCallId: "c1", messages: [], context: {} },
     );
     expect(framed).toMatchObject({
       untrusted: true,
@@ -908,7 +908,7 @@ describe("createLocalMcpProvider over stdio", () => {
           input: unknown,
           options: unknown,
         ) => Promise<{ output: unknown }>
-      )(input, { toolCallId: "c1", messages: [] });
+      )(input, { toolCallId: "c1", messages: [], context: {} });
     expect(
       (await run("cx_mcp_docs__echo", { text: 'key pa"ss-1234' })).output,
     ).toBe("key [REDACTED]");
