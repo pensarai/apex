@@ -334,6 +334,27 @@ describe("connector tools in the harness", () => {
     expect(result).toMatchObject({ untrusted: true, output: { hits: 2 } });
   });
 
+  it("adds the provider's secret values to the run's, for shell output and connector results", async () => {
+    const provider = {
+      ...connectorProvider(),
+      secretValues: ["sk-mcp-0123456"],
+      invoke: vi.fn(async () => ({ output: "token sk-mcp-0123456" })),
+    };
+    const agent = makeAgent({
+      toolProtocol: "direct",
+      secretValues: ["caller-secret"],
+      connectorTools: provider,
+    });
+    const call = await streamCall(agent);
+    expect(
+      (agent as unknown as { toolCtx: { secretValues?: string[] } }).toolCtx
+        .secretValues,
+    ).toEqual(["caller-secret", "sk-mcp-0123456"]);
+    expect(
+      await execute(call.tools, "cx_tickets__search", { query: "x" }),
+    ).toMatchObject({ output: "token [REDACTED]" });
+  });
+
   it("presents connector tools directly in code mode, never inside exec", async () => {
     const call = await streamCall(
       makeAgent({

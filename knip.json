@@ -28,6 +28,7 @@
     "src/core/session/index.ts",
     "src/core/evalRuntime.ts",
     "src/core/connectors/index.ts",
+    "src/core/mcpConnectors/testfixtures/fakeMcpServer.ts",
     "src/core/workflows/whiteboxAttackSurface.ts"
   ],
   "project": ["src/**/*.{ts,tsx}", "scripts/**/*.ts", "loader-demo.tsx"],

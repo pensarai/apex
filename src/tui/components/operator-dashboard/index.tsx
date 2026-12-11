@@ -40,6 +40,7 @@ import {
   createOffensiveSecurityAgentClient,
   type RunAgentResult,
 } from "../../../core/api";
+import type { ConnectorToolProvider } from "../../../core/connectors";
 import {
   continuationMessage,
   createFileGoalHost,
@@ -66,6 +67,7 @@ import {
   isSensitiveHeaderName,
   renderHeaderValue,
 } from "../../../core/http/types";
+import type { LocalMcpProvider } from "../../../core/mcpConnectors";
 import type { OperatorMode, PendingApproval } from "../../../core/operator";
 import {
   ApprovalGate,
@@ -99,11 +101,13 @@ import {
 import { useAgent } from "../../context/agent";
 import { useCommand } from "../../context/command";
 import { useConfig } from "../../context/config";
+import { useSessionMcpServers } from "../../context/connectors";
 import { useDialog } from "../../context/dialog";
 import { useFocus } from "../../context/focus";
 import { useHerdr } from "../../context/herdr";
 import { useObfuscation } from "../../context/obfuscation";
 import { useRoute } from "../../context/route";
+import { MANUAL_FOR_MCP_NOTICE, resumedOperatorMode } from "../../session-mcp";
 import { useTheme } from "../../theme";
 import { openFileInDefaultApp } from "../../utils/open-file.js";
 import type { DisplayMessage, WorkflowData } from "../agent-display";
@@ -191,6 +195,12 @@ export default function OperatorDashboard({
   );
   const route = useRoute();
   const config = useConfig();
+  const mcpServers = useSessionMcpServers();
+  const mcpLaunchArgs = mcpServers.launchArgs;
+  // This session's own MCP provider, opened when the session loads.
+  const connectorToolsRef = useRef<ConnectorToolProvider | undefined>(
+    undefined,
+  );
   const {
     model,
     setModel,
@@ -455,10 +465,28 @@ export default function OperatorDashboard({
   // Load existing session or initialise operator state for a new one.
   // New sessions are created lazily by the agent on the first runAgent call.
   useEffect(() => {
+    let cancelled = false;
+    let mcpProvider: LocalMcpProvider | undefined;
+    const adoptMcpProvider = (provider: LocalMcpProvider | undefined) => {
+      if (cancelled) {
+        void provider?.close();
+        return;
+      }
+      mcpProvider = provider;
+      connectorToolsRef.current = provider;
+    };
     async function loadSession() {
       try {
+        // A resume loads MCP from this launch's flags, like a new session.
+        adoptMcpProvider(mcpServers.openForSession());
         if (sessionId) {
           const s = await sessions.get(sessionId);
+          let manualForMcp = false;
+          const resumedMode = (saved: OperatorMode) => {
+            const mode = resumedOperatorMode(saved, mcpServers);
+            manualForMcp = mode !== saved;
+            return mode;
+          };
           setSession(s);
           goalRef.current = readGoalFile(s.rootPath);
           const resumeAction = getOperatorResumeAction(goalRef.current, s);
@@ -470,8 +498,9 @@ export default function OperatorDashboard({
           if (hasState) {
             const savedState = await sessions.loadOperatorState(sessionId);
             if (savedState) {
-              const restoredMode =
-                (savedState.mode as OperatorMode) || "manual";
+              const restoredMode = resumedMode(
+                (savedState.mode as OperatorMode) || "manual",
+              );
               setOperatorMode(restoredMode);
               setOperatorState((prev) => ({
                 ...prev,
@@ -540,8 +569,9 @@ export default function OperatorDashboard({
             }
           } else if (s.config?.operatorSettings) {
             const settings = s.config.operatorSettings;
-            const settingsMode =
-              (settings.initialMode as OperatorMode) || "manual";
+            const settingsMode = resumedMode(
+              (settings.initialMode as OperatorMode) || "manual",
+            );
             setOperatorMode(settingsMode);
             const requireApproval = settingsMode === "manual";
             const initialState = createInitialOperatorState(
@@ -550,6 +580,16 @@ export default function OperatorDashboard({
             );
             setOperatorState(initialState);
             approvalGateRef.current.updateConfig({ requireApproval });
+          }
+          if (manualForMcp) {
+            setMessages((prev) => [
+              ...prev,
+              {
+                role: "system",
+                content: MANUAL_FOR_MCP_NOTICE,
+                createdAt: new Date(),
+              },
+            ]);
           }
           if (resumeAction === "retired-workflow") {
             setMessages((prev) => [
@@ -579,7 +619,15 @@ export default function OperatorDashboard({
       }
     }
     loadSession();
+    return () => {
+      cancelled = true;
+      if (connectorToolsRef.current === mcpProvider) {
+        connectorToolsRef.current = undefined;
+      }
+      void mcpProvider?.close();
+    };
   }, [
+    mcpServers,
     sessionId,
     subagentStore.setState,
     initialConfig?.operatorMode,
@@ -639,6 +687,7 @@ export default function OperatorDashboard({
         sessionId: herdrSessionId,
         modelId: model.id,
         obfuscateEnabled,
+        launchArgs: mcpLaunchArgs,
       }),
     );
   }, [
@@ -651,15 +700,16 @@ export default function OperatorDashboard({
     herdrSessionId,
     model.id,
     obfuscateEnabled,
+    mcpLaunchArgs,
   ]);
 
   // Leaving the dashboard returns the user to home: reset the resume argv
   // instead of releasing — the process still owns the pane.
   useEffect(() => {
     return () => {
-      herdr.report(buildHomeHerdrReport(obfuscateRef.current));
+      herdr.report(buildHomeHerdrReport(obfuscateRef.current, mcpLaunchArgs));
     };
-  }, [herdr]);
+  }, [herdr, mcpLaunchArgs]);
 
   // ---------------------------------------------------------------------------
   // Display event adapter — root display projections (partial text, tool-arg
@@ -985,6 +1035,9 @@ export default function OperatorDashboard({
         mode: agentMode,
         authConfig: buildAuthConfig(config.data),
         approvalGate: approvalGateRef.current,
+        ...(connectorToolsRef.current
+          ? { connectorTools: connectorToolsRef.current }
+          : {}),
         commandCancelHandle: cancelHandleRef.current,
         skillsRegistry,
         reasoning,

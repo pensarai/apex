@@ -177,6 +177,13 @@ it with `--model-provider <id> --model <model>`, or choose its declared models i
 the operator's `/models` picker. See [custom inference setup](docs/custom-inference.md)
 for GLM settings, headless job configuration, and a live connection test.
 
+### MCP servers
+
+Give agents tools from MCP servers (stdio or Streamable HTTP) by listing them in
+`~/.pensar/mcp.json`, with an allowlist of tools and which of them are read-only.
+Use `--mcp-config <file>` to read another file, or `--no-mcp` to skip it. See
+[MCP servers](docs/mcp-servers.md).
+
 ### Web search
 
 Use your own Exa API key for direct web search with any model provider:

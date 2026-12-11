@@ -151,7 +151,8 @@ const SubagentHubCard = memo(function SubagentHubCard({
 
       {/* Line 3: last activity (always rendered to keep card height stable) */}
       <box flexDirection="row" paddingLeft={4} height={1} overflow="hidden">
-        <text fg={colors.textMuted} content={lastActivity || " "} />
+        {/* Children, not `content`, so the obfuscation hooks see the text. */}
+        <text fg={colors.textMuted}>{lastActivity || " "}</text>
       </box>
     </box>
   );

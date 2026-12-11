@@ -1,3 +1,4 @@
+import { isConnectorToolName } from "../../../core/connectors";
 import type { PendingApproval } from "../../../core/operator";
 import { getToolSummary } from "./tool-registry";
 
@@ -15,4 +16,21 @@ export function deriveActionLabel(
 
 export function deriveApprovedActionLabel(approval: PendingApproval): string {
   return deriveActionLabel(approval.toolName, approval.args);
+}
+
+/**
+ * What the approval prompt shows for a call. A connector tool shows every
+ * argument it forwards to the server, toolCallDescription included, in full,
+ * so two writes that differ only past the first one (a destination, say) never
+ * look the same.
+ */
+export function getApprovalSummary(approval: PendingApproval): string {
+  const args = approval.args ?? {};
+  if (!isConnectorToolName(approval.toolName)) {
+    return getToolSummary(approval.toolName, args);
+  }
+  const shown = Object.entries(args).map(
+    ([name, value]) => `${name}=${JSON.stringify(value) ?? String(value)}`,
+  );
+  return [approval.toolName, ...shown].join(" ");
 }
