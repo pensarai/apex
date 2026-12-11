@@ -93,6 +93,12 @@ function strictScope(ctx: ToolContext): boolean {
   return ctx.session.config?.scopeConstraints?.strictScope === true;
 }
 
+function hasConfiguredTargets(ctx: ToolContext): boolean {
+  return (resolverSessionFromCtx(ctx).targets ?? []).some(
+    (target) => target.trim().length > 0,
+  );
+}
+
 /**
  * Extract the hostname from a URL string. Returns `null` for unparseable URLs.
  */
@@ -113,7 +119,8 @@ export function assertUrlInScope(url: string, ctx: ToolContext): void {
   if (
     allowedHosts.length === 0 &&
     allowedPorts.length === 0 &&
-    !strictScope(ctx)
+    !strictScope(ctx) &&
+    !hasConfiguredTargets(ctx)
   ) {
     return;
   }
@@ -172,7 +179,8 @@ export function assertFindingEndpointInScope(
   if (
     allowedHosts.length === 0 &&
     allowedPorts.length === 0 &&
-    !strictScope(ctx)
+    !strictScope(ctx) &&
+    !hasConfiguredTargets(ctx)
   ) {
     return;
   }
@@ -441,7 +449,13 @@ export function extractHostsFromCommand(command: string): string[] {
  */
 export function assertCommandInScope(command: string, ctx: ToolContext): void {
   const allowedHosts = getAllowedHosts(ctx);
-  if (allowedHosts.length === 0 && !strictScope(ctx)) return;
+  if (
+    allowedHosts.length === 0 &&
+    !strictScope(ctx) &&
+    !hasConfiguredTargets(ctx)
+  ) {
+    return;
+  }
 
   const commandHosts = extractHostsFromCommand(command);
   const scope = resolverSessionFromCtx(ctx);

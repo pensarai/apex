@@ -446,6 +446,31 @@ describe("assertUrlInScope", () => {
       ScopeViolationError,
     );
   });
+
+  it("fails closed when configured targets are hostless or unparseable", () => {
+    const hostlessSnmp = makeCtx({ target: "snmp://" });
+    expect(() => assertUrlInScope("https://evil.com", hostlessSnmp)).toThrow(
+      ScopeViolationError,
+    );
+    expect(() =>
+      assertRequestInScope("https://evil.com", hostlessSnmp),
+    ).toThrow(ScopeViolationError);
+    expect(() =>
+      assertFindingEndpointInScope("https://evil.com/path", hostlessSnmp),
+    ).toThrow(ScopeViolationError);
+    expect(() =>
+      assertCommandInScope("curl https://evil.com", hostlessSnmp),
+    ).toThrow(ScopeViolationError);
+    expect(() =>
+      assertCommandInScope("snmpwalk -v2c -c public snmp://", hostlessSnmp),
+    ).toThrow(ScopeViolationError);
+
+    const invalidHttpSession = makeCtx();
+    invalidHttpSession.session.targets = ["https://"];
+    expect(() =>
+      assertUrlInScope("https://evil.com", invalidHttpSession),
+    ).toThrow(ScopeViolationError);
+  });
 });
 
 // ---------------------------------------------------------------------------
