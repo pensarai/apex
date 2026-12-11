@@ -453,6 +453,7 @@ describe("documentVulnerability judge handling", () => {
       impact:
         "An authenticated user can take over sessions without knowing their IDs.",
       status: "partial",
+      valid: true,
       effect:
         "A caller wrote and read its own test data; no other session was affected.",
       prerequisites: ["Authenticated account", "Known session ID"],
@@ -462,29 +463,52 @@ describe("documentVulnerability judge handling", () => {
       impact:
         "The server returning the client's state compromises the client's session.",
       status: "not-demonstrated",
+      valid: false,
+      effect: "Only expected authorization-server behavior was observed.",
+      prerequisites: ["Authorization request includes client state"],
+    },
+    {
+      title: "OAuth authorization server fails to validate state",
+      impact:
+        "The server returning the client's state compromises the client's session.",
+      status: "not-demonstrated",
+      valid: true,
       effect: "",
       prerequisites: [],
     },
-  ] as const)("does not file $title even when valid is true", async ({
+  ] as const)("rejects $title (valid: $valid) and reports assessed details", async ({
     title,
     impact,
     status,
+    valid,
     effect,
     prerequisites,
   }) => {
     mockedJudgeFinding.mockResolvedValue({
       ...makeAcceptedJudgeResult(),
+      valid,
       impactAssessment: { status, effect, prerequisites: [...prerequisites] },
     });
     mockedScoreFindingWithCVSS.mockClear();
     const ctx = makeToolContext(rootPath);
 
-    const result = await documentVulnerability(ctx).execute?.(
+    const result = (await documentVulnerability(ctx).execute?.(
       { ...makeDocumentInput(), title, impact },
       { toolCallId: "test", messages: [] },
-    );
+    )) as DocumentToolResult;
 
     expect(result).toMatchObject({ success: false, judgeRejected: true });
+    expect(result.judgeReasoning).toBe(
+      [
+        valid
+          ? `The evidence does not establish the claimed security impact. ${makeAcceptedJudgeResult().reasoning}`
+          : makeAcceptedJudgeResult().reasoning,
+        ...(effect ? [`Observed effect: ${effect}`] : []),
+        ...(prerequisites.length
+          ? [`Prerequisites: ${prerequisites.join("; ")}`]
+          : []),
+      ].join("\n"),
+    );
     expect(mockedScoreFindingWithCVSS).not.toHaveBeenCalled();
     expect(readdirSync(ctx.session.findingsPath)).toEqual([]);
   });

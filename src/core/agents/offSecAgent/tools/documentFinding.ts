@@ -684,10 +684,27 @@ async function runDocumentVulnerability(
       (isVulnerability && !demonstratedImpact)
     ) {
       await cleanupPocFiles(ctx, filename);
-      const reason =
+      const reasons = [
         judgeResult.valid && !judgeResult.error
           ? `The evidence does not establish the claimed security impact. ${judgeResult.reasoning}`
-          : judgeResult.reasoning;
+          : judgeResult.reasoning,
+      ];
+      if (
+        isVulnerability &&
+        !judgeResult.error &&
+        impactAssessment &&
+        impactAssessment.status !== "demonstrated"
+      ) {
+        if (impactAssessment.effect.trim()) {
+          reasons.push(`Observed effect: ${impactAssessment.effect}`);
+        }
+        if (impactAssessment.prerequisites.length) {
+          reasons.push(
+            `Prerequisites: ${impactAssessment.prerequisites.join("; ")}`,
+          );
+        }
+      }
+      const reason = reasons.join("\n");
       return {
         success: false,
         judgeRejected: true,
