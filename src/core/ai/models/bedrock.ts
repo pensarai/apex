@@ -730,4 +730,16 @@ export const BEDROCK_MODELS: ModelInfo[] = [
     contextLength: 1048576,
     inputModalities: ["text"],
   },
+  {
+    id: "global.zai.glm-5.4",
+    name: "GLM 5.4 (Global)",
+    provider: "bedrock",
+    contextLength: 1048576,
+  },
+  {
+    id: "us.zai.glm-5.4",
+    name: "GLM 5.4 (US)",
+    provider: "bedrock",
+    contextLength: 1048576,
+  },
 ];
