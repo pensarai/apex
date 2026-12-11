@@ -1,6 +1,7 @@
 import { createCliRenderer, FrameBufferRenderable, RGBA } from "@opentui/core";
 import { createRoot, extend } from "@opentui/react";
 import { useEffect, useState } from "react";
+import { loadCliMcpConfig } from "../core/cli/mcp";
 import { parseTuiArgs, type TuiOptions } from "../core/cli/tuiArgs";
 import { config } from "../core/config";
 import type { Config } from "../core/config/config";
@@ -20,7 +21,6 @@ import { type SessionConfig, sessions } from "../core/session";
 import { setupAutoCopy } from "./auto-copy";
 import { createClipboardManager } from "./clipboard";
 import { ChatApp } from "./components/chat";
-import AdvancedSettings from "./components/commands/advanced-settings";
 import AuthFlow from "./components/commands/auth-flow";
 import CreditsFlow from "./components/commands/credits-flow";
 import HelpDialog from "./components/commands/help-dialog";
@@ -48,6 +48,7 @@ import {
 import { AgentProvider } from "./context/agent";
 import { CommandProvider } from "./context/command";
 import { ConfigProvider, useConfig } from "./context/config";
+import { SessionMcpServersProvider } from "./context/connectors";
 import { DialogProvider, useDialog } from "./context/dialog";
 import { TerminalDimensionsProvider } from "./context/dimensions";
 import { FocusProvider, useFocus } from "./context/focus";
@@ -64,6 +65,7 @@ import {
 import { SessionProvider } from "./context/session";
 import { ToastProvider, useToast } from "./context/toast";
 import { installObfuscationTextPatch } from "./obfuscation/patch";
+import { createSessionMcpServers } from "./session-mcp";
 import { cleanupTerminalFocusMode } from "./terminal-focus";
 import {
   type ColorMode,
@@ -106,7 +108,6 @@ function App({ appConfig, onExit, initialSessionId }: AppProps) {
   const [showSessionsDialog, setShowSessionsDialog] = useState(false);
   const [showShortcutsDialog, setShowShortcutsDialog] = useState(false);
   const [showThemeDialog, setShowThemeDialog] = useState(false);
-  const [showAdvancedDialog, setShowAdvancedDialog] = useState(false);
   const [showAuthDialog, setShowAuthDialog] = useState(false);
   const [showModelDialog, setShowModelDialog] = useState(false);
   const [showProvidersDialog, setShowProvidersDialog] = useState(false);
@@ -142,7 +143,6 @@ function App({ appConfig, onExit, initialSessionId }: AppProps) {
                     onExit={onExit}
                     onOpenSessionsDialog={() => setShowSessionsDialog(true)}
                     onOpenThemeDialog={() => setShowThemeDialog(true)}
-                    onOpenAdvancedDialog={() => setShowAdvancedDialog(true)}
                     onOpenModelDialog={() => setShowModelDialog(true)}
                     onOpenProvidersDialog={() => setShowProvidersDialog(true)}
                     onOpenCreditsDialog={() => setShowCreditsDialog(true)}
@@ -178,8 +178,6 @@ function App({ appConfig, onExit, initialSessionId }: AppProps) {
                         setShowShortcutsDialog={setShowShortcutsDialog}
                         showThemeDialog={showThemeDialog}
                         setShowThemeDialog={setShowThemeDialog}
-                        showAdvancedDialog={showAdvancedDialog}
-                        setShowAdvancedDialog={setShowAdvancedDialog}
                         showModelDialog={showModelDialog}
                         setShowModelDialog={setShowModelDialog}
                         showProvidersDialog={showProvidersDialog}
@@ -225,8 +223,6 @@ function AppContent({
   setShowShortcutsDialog,
   showThemeDialog,
   setShowThemeDialog,
-  showAdvancedDialog,
-  setShowAdvancedDialog,
   showModelDialog,
   setShowModelDialog,
   showProvidersDialog,
@@ -259,8 +255,6 @@ function AppContent({
   setShowShortcutsDialog: (show: boolean) => void;
   showThemeDialog: boolean;
   setShowThemeDialog: (show: boolean) => void;
-  showAdvancedDialog: boolean;
-  setShowAdvancedDialog: (show: boolean) => void;
   showModelDialog: boolean;
   setShowModelDialog: (show: boolean) => void;
   showProvidersDialog: boolean;
@@ -359,7 +353,6 @@ function AppContent({
   // Track external dialog state so operator input unfocuses while a dialog overlay is open
   const anyExternalDialog =
     showThemeDialog ||
-    showAdvancedDialog ||
     showModelDialog ||
     showProvidersDialog ||
     showCreditsDialog ||
@@ -402,12 +395,6 @@ function AppContent({
 
   const handleCloseThemeDialog = () => {
     setShowThemeDialog(false);
-    setInputKey((prev) => prev + 1);
-    refocusPrompt();
-  };
-
-  const handleCloseAdvancedDialog = () => {
-    setShowAdvancedDialog(false);
     setInputKey((prev) => prev + 1);
     refocusPrompt();
   };
@@ -502,8 +489,6 @@ function AppContent({
       initialConfig: {
         requireApproval: false,
         target,
-        strikeMode: false,
-        lanceMode: false,
         sandbox: isBlackbox,
         headers: sessionConfig.headers,
       },
@@ -545,10 +530,6 @@ function AppContent({
       )}
 
       {showThemeDialog && <ThemePicker onClose={handleCloseThemeDialog} />}
-
-      {showAdvancedDialog && (
-        <AdvancedSettings onClose={handleCloseAdvancedDialog} />
-      )}
 
       {showModelDialog && (
         <ModelPickerDialog onClose={handleCloseModelDialog} />
@@ -738,6 +719,13 @@ export async function startTui(options: TuiOptions = {}) {
     }
   }
 
+  // Before the TUI takes the screen, so a config error prints plainly.
+  const mcpFlags = options.mcp ?? { disabled: false };
+  const mcpServers = createSessionMcpServers(
+    await loadCliMcpConfig(mcpFlags),
+    mcpFlags,
+  );
+
   registerBuiltinThemes();
 
   const themeName = appConfig.theme ?? "apex";
@@ -779,6 +767,7 @@ export async function startTui(options: TuiOptions = {}) {
         const [result] = await Promise.all([
           observabilityRuntime.shutdown().catch(() => "completed" as const),
           herdr.release(),
+          mcpServers.closeAll(),
         ]);
         return result;
       },
@@ -808,6 +797,7 @@ export async function startTui(options: TuiOptions = {}) {
     if (model) resumeArgv.push("--model", model.id);
   }
   if (obfuscateEnabled) resumeArgv.push("--obfuscate");
+  resumeArgv.push(...mcpServers.launchArgs);
   herdr.report({
     state: options.sessionId ? "working" : "idle",
     session: { id: options.sessionId, resumeArgv },
@@ -825,11 +815,13 @@ export async function startTui(options: TuiOptions = {}) {
           <ToastProvider>
             <ErrorBoundary>
               <HerdrProvider reporter={herdr}>
-                <App
-                  appConfig={appConfig}
-                  onExit={cleanup}
-                  initialSessionId={options.sessionId}
-                />
+                <SessionMcpServersProvider value={mcpServers}>
+                  <App
+                    appConfig={appConfig}
+                    onExit={cleanup}
+                    initialSessionId={options.sessionId}
+                  />
+                </SessionMcpServersProvider>
               </HerdrProvider>
             </ErrorBoundary>
             <ToastContainer />

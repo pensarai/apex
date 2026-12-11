@@ -42,6 +42,11 @@ import { resolveEffectiveHeaders, targetFetch } from "../../http/targetHeaders";
 import type { HeaderRecord } from "../../http/types";
 import { collectCommand } from "./collectCommand";
 import {
+  allowsLocalDesktop,
+  createLocalDesktop,
+  nativeDesktopBrowserHeadless,
+} from "./desktop";
+import {
   CAPS,
   normalizeExecuteCommandTimeout,
   redactSecretValues,
@@ -322,7 +327,7 @@ export function LocalBackends(
           join(ctx.session.rootPath, "evidence"),
           undefined,
           ctx.abortSignal,
-          undefined,
+          nativeDesktopBrowserHeadless(ctx),
           undefined,
           undefined,
           ctx.browserSession,
@@ -399,6 +404,9 @@ export function LocalBackends(
     },
   };
 
+  const desktop = allowsLocalDesktop(ctx)
+    ? createLocalDesktop(ctx.display)
+    : undefined;
   return {
     fs,
     command,
@@ -406,6 +414,19 @@ export function LocalBackends(
     http,
     browser,
     inbox,
+    ...(desktop && {
+      desktop: {
+        async perform(action, signal) {
+          if (!allowsLocalDesktop(ctx)) {
+            throw new Error(
+              "Scoped computer use requires a dedicated desktop with restricted egress.",
+            );
+          }
+          await checkPolicy("desktop", action.action, action);
+          return desktop.perform(action, signal);
+        },
+      },
+    }),
     ...(ctx.callbacks ? { callbacks: ctx.callbacks } : {}),
     ...(ctx.sandbox ? { sandboxed: true } : {}),
   };

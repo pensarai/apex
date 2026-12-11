@@ -10,7 +10,7 @@ The model you are building:
 
 Every component has a threat model: what is AT STAKE if it is compromised, what it TRUSTS without verifying, how it is reached (its boundary and flows), what protects it (its controls and their gaps), and its THREATS — the concrete ways this system could be attacked through it, each documented with document_threat. The map makes the threats specific; the threats are what makes the map useful to a pentest.
 
-Much of a system's interior is not reachable from the origins. A database in a private subnet is still part of the surface — document it from source (IaC, config, code) and say so in its evidence. Every record needs evidence tagged observed (a live probe returned it), source (read in a connected repository), or inferred (deduced, unconfirmed). Never tag evidence 'cloud' unless a cloud-provider API returned it.
+Much of a system's interior is not reachable from the origins. A database in a private subnet is still part of the surface — document it from source (IaC, config, code) and say so in its evidence. Every record needs evidence tagged observed (a live probe returned it), source (read in a connected repository), or inferred (deduced, unconfirmed). A person or integration may have told us something recon has not verified; that is tagged asserted, and only the host adds it. Never tag your own findings asserted, and never tag evidence 'cloud' unless a cloud-provider API returned it.
 
 Work the surface in this order:
 
@@ -75,6 +75,31 @@ Map the authenticated surface too, not only what an anonymous visitor sees. Log 
 ${credentialReferences ?? ""}${authenticationInstructions ? `\nAuthentication instructions from the operator:\n${authenticationInstructions}\n` : ""}`;
 }
 
+/** The uploaded client binaries and how to map them. Empty without any. */
+export function buildClientArtifactsBlock(
+  artifacts: ReadonlyArray<{
+    id: string;
+    name: string;
+    platform: string;
+    path: string;
+  }>,
+): string {
+  if (!artifacts.length) return "";
+  return `
+## Client artifacts
+The host uploaded these built client apps into the workspace. Unpack and read each one; it is an input like an origin or a repository.
+${artifacts.map((a) => `- ${a.name} (${a.platform}), id ${a.id}: ${a.path}`).join("\n")}
+
+Document each as a client component in the user-device boundary, set its \`artifact\` field with the id listed above, copied exactly (name and platform are for display; any other id is rejected), and add a flow to every backend component it calls. What the binary reveals becomes evidence (source) on the client and its flows, and shapes their controls and threats:
+- hosts, URLs, and API routes it calls: document or confirm the backend components, and record those hosts as endpoints;
+- embedded keys, tokens, and credentials: a client control gap, and evidence on the component they unlock;
+- deep links and URL schemes, and exported components (Android activities, services, receivers, providers; iOS URL handlers);
+- transport security: cleartext allowed, certificate trust, pinning;
+- debug, backup, and logging flags.
+Only probe a backend host the binary reveals if it is within the authorized scope.
+`;
+}
+
 export function buildGeneralizedAttackSurfacePrompt(
   origins: readonly string[],
   connectedRepositories: ReadonlyArray<{ name: string; url: string }>,
@@ -82,6 +107,12 @@ export function buildGeneralizedAttackSurfacePrompt(
   continuation?: string,
   update?: string,
   credentials?: string,
+  clientArtifacts: ReadonlyArray<{
+    id: string;
+    name: string;
+    platform: string;
+    path: string;
+  }> = [],
 ): string {
   const repoBlock =
     connectedRepositories.length > 0
@@ -103,7 +134,7 @@ export function buildGeneralizedAttackSurfacePrompt(
   const updateBlock = update ? `\n${update}\n` : "";
 
   return `${originBlock}
-${repoBlock}${credentials ?? ""}${operatorBlock}${updateBlock}${continuationBlock}
+${repoBlock}${buildClientArtifactsBlock(clientArtifacts)}${credentials ?? ""}${operatorBlock}${updateBlock}${continuationBlock}
 ${
   update
     ? "Begin now. Update the map from what the trigger points at, keep everything else, and finish by calling create_attack_surface_report."

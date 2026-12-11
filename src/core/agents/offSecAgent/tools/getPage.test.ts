@@ -499,7 +499,6 @@ describe("getPage research broker", () => {
     process.env.PENSAR_API_KEY = "service-key";
     vi.spyOn(config, "get").mockResolvedValue({
       responsibleUseAccepted: true,
-      strikeMode: false,
       pensarAPIKey: "service-key",
     });
     const fetchMock = vi.fn(
@@ -544,7 +543,6 @@ describe("getPage research broker", () => {
     process.env.PENSAR_API_URL = "https://api.pensar.test";
     vi.spyOn(config, "get").mockResolvedValue({
       responsibleUseAccepted: true,
-      strikeMode: false,
       pensarAPIKey: "cfg-key",
     });
     const fetchMock = vi.fn(

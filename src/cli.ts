@@ -15,8 +15,18 @@ import packageJson from "../package.json";
 import { type AIModel, buildAuthConfig } from "./core/ai";
 import { setCurrentCommand } from "./core/api/clientIdentity";
 import { resolveCliLogLevel } from "./core/cli/logLevelArgs";
+import {
+  mcpLaunchArgs,
+  parseMcpFlags,
+  withoutMcpFlags,
+} from "./core/cli/mcpFlags";
 import { resolveExplicitCliModel } from "./core/cli/model";
-import { resolvePentestMode } from "./core/cli/pentestMode";
+import { stripObfuscateFlags } from "./core/cli/obfuscateArgs";
+import { flagIsSet, readOptionValues } from "./core/cli/optionValues";
+import {
+  assertSupportedPentestOptions,
+  resolvePentestMode,
+} from "./core/cli/pentestMode";
 import { parseTuiArgs } from "./core/cli/tuiArgs";
 import { AgentEventBus } from "./core/eventBus";
 import { getCurrentVersion, upgrade } from "./core/installation";
@@ -43,13 +53,8 @@ const version = packageJson.version;
 // Detect global --obfuscate flag and propagate to the TUI via env so the
 // flag works regardless of where it appears in argv. The flag is stripped
 // before any per-command parsing so it never collides with subcommand args.
-const OBFUSCATE_FLAGS = new Set(["--obfuscate", "--redact", "-O"]);
-const obfuscateRequested = args.some((a) => OBFUSCATE_FLAGS.has(a));
-if (obfuscateRequested) {
+if (stripObfuscateFlags(args)) {
   process.env.PENSAR_OBFUSCATE = "1";
-  for (let i = args.length - 1; i >= 0; i--) {
-    if (OBFUSCATE_FLAGS.has(args[i]!)) args.splice(i, 1);
-  }
 }
 
 // Resolve diagnostic log level from CLI flags early, before any subsystem logs.
@@ -80,9 +85,9 @@ loadEnv({ quiet: true });
 // Helpers
 // ---------------------------------------------------------------------------
 
+// An empty value is still a value: `--output ""` must never select the default.
 function getArg(flag: string, argv = args): string | undefined {
-  const idx = argv.indexOf(flag);
-  return idx !== -1 ? argv[idx + 1] : undefined;
+  return readOptions(flag, argv)[0];
 }
 
 function getArgRequired(flag: string, argv = args): string {
@@ -95,17 +100,33 @@ function getArgRequired(flag: string, argv = args): string {
 }
 
 function hasFlag(flag: string, argv = args): boolean {
-  return argv.includes(flag);
+  return flagIsSet(argv, flag);
+}
+
+/** The run's MCP connectors, or an exit with the config error before anything starts. */
+async function openMcpConnectorsOrExit() {
+  const { openCliMcpConnectors } = await import("./core/cli/mcp");
+  try {
+    const mcp = await openCliMcpConnectors(parseMcpFlags(args));
+    cliMcpProvider = mcp?.provider;
+    return mcp;
+  } catch (error) {
+    console.error(`Error: ${(error as Error).message}`);
+    process.exit(1);
+  }
 }
 
 function getAllArgs(flag: string, argv = args): string[] {
-  const values: string[] = [];
-  for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === flag && argv[i + 1]) {
-      values.push(argv[i + 1]!);
-    }
+  return readOptions(flag, argv).filter(Boolean);
+}
+
+function readOptions(flag: string, argv: readonly string[]): string[] {
+  try {
+    return readOptionValues(argv, flag);
+  } catch (error) {
+    console.error(`Error: ${(error as Error).message}`);
+    process.exit(1);
   }
-  return values;
 }
 
 function nativeRolloutEvidenceOutput(): string | undefined {
@@ -133,6 +154,7 @@ async function createInstrumentedBus(
       "--model",
       model,
       ...(process.env.PENSAR_OBFUSCATE === "1" ? ["--obfuscate"] : []),
+      ...mcpLaunchArgs(parseMcpFlags(args)),
     ],
   };
   reportHerdrState("working");
@@ -276,9 +298,10 @@ Usage:
   pensar uninstall                    Uninstall Pensar (keeps sessions, memories, skills)
   pensar apps                         Manage the attack surface (apps & endpoints)
   pensar pentests                     List and manage pentests
+  pensar topology                     Read and edit the system topology
   pensar agent-runs                   Record and inspect local agent runs
   pensar targets                      List pentest targets and view their agent logs
-  pensar incidents                    Read alerts, raw events, and triage logs
+  pensar incidents                    Read incidents and record decisions
   pensar issues                       List and manage security issues
   pensar fixes                        View security fixes
   pensar knowledge                    Read and edit the workspace knowledge base
@@ -303,6 +326,8 @@ operator options (-p):
   --no-global-headers        Skip the global defaultHeaders snapshot
   --native-rollout-evidence <directory>
                              Capture this invocation's model-boundary evidence
+  --mcp-config <file>        MCP servers to use instead of ~/.pensar/mcp.json
+  --no-mcp                   Use no MCP servers
 
 pentest options:
   --target <url>           (required) Target URL / domain / IP
@@ -310,13 +335,6 @@ pentest options:
   --mode <mode>            Pentest mode: exfil (pivoting & flag extraction)
   --model <model>          AI model (default: auto-selected from configured provider)
   --task-driven             Enable task-driven architecture (experimental)
-  --lance                 Minimal offensive-capability mode (requires --prompt)
-  --max-steps <n>          Lance step budget (default: 200)
-  --max-tokens <n>         Lance input + output token budget
-  --timeout-ms <ms>        Lance time budget; choose one budget type
-  --deadline-at <epoch-ms> Lance absolute harness deadline
-  --fast-strike            Single-operator fast strike: skip attack-surface/swarm
-                           phases, one tight recon→exploit loop against the target
   --external-findings      Return findings without Apex's in-run finding judge
   --prompt <text|@file>    Guidance for the pentest agent (inline text or @filepath)
   --threat-model <text|@file>  Threat model to guide the pentest (inline or @filepath)
@@ -325,6 +343,8 @@ pentest options:
   --no-global-headers      Skip the global defaultHeaders snapshot
   --native-rollout-evidence <directory>
                            Capture this invocation's model-boundary evidence
+  --mcp-config <file>      MCP servers to use instead of ~/.pensar/mcp.json
+  --no-mcp                 Use no MCP servers
 
 targeted-pentest options:
   --target <url>          (required) Target URL / domain / IP
@@ -335,6 +355,8 @@ targeted-pentest options:
   --no-global-headers     Skip the global defaultHeaders snapshot
   --native-rollout-evidence <directory>
                           Capture this invocation's model-boundary evidence
+  --mcp-config <file>     MCP servers to use instead of ~/.pensar/mcp.json
+  --no-mcp                Use no MCP servers
 
 threat-model options:
   --output, -o <path>  Output file path (default: ./threat-model.md)
@@ -382,6 +404,7 @@ async function runPentest() {
   const { sessions } = await import("./core/session");
   const { config: appConfig } = await import("./core/config");
 
+  assertSupportedPentestOptions(args);
   const target = getArgRequired("--target");
   const cwd = getArg("--cwd");
   const mode = getArg("--mode");
@@ -389,17 +412,6 @@ async function runPentest() {
   const threatModelRaw = getArg("--threat-model");
   const enableThinking = hasFlag("--extended-thinking");
   const taskDriven = hasFlag("--task-driven");
-  const fastStrike = hasFlag("--fast-strike");
-  const lance = hasFlag("--lance");
-  const { parseLanceBudget } = await import("./cli/lance-budget");
-  const lanceOptions = parseLanceBudget(args);
-  if (lance && (fastStrike || taskDriven || threatModelRaw)) {
-    throw new Error(
-      "Lance cannot be combined with Strike, task-driven, or threat-model workflows",
-    );
-  }
-  if (lance && !promptRaw)
-    throw new Error("Lance requires a specific objective via --prompt");
   const externalFindings = hasFlag("--external-findings");
   const evidenceOutput = nativeRolloutEvidenceOutput();
 
@@ -415,27 +427,22 @@ async function runPentest() {
   const reasoning = resolveCliReasoning(args, model, pensarConfig);
   const headers = await resolveCliHeaders();
   const { exfilMode, warning: modeWarning } = resolvePentestMode(mode);
+  const mcp = await openMcpConnectorsOrExit();
 
   if (modeWarning) {
     console.warn(modeWarning);
   }
 
-  if (taskDriven && fastStrike) {
-    console.warn(
-      "Warning: --task-driven has no effect with --fast-strike (task tools are excluded).",
-    );
-  }
-
   const sep = "=".repeat(60);
   console.log(`${sep}
-${lance ? "LANCE" : "PENTEST ORCHESTRATION"}
+PENTEST ORCHESTRATION
 ${sep}
 Target:  ${target}${cwd ? `\nCwd:     ${cwd} (whitebox)` : ""}${exfilMode ? "\nMode:    exfil" : ""}
-Model:   ${model}${reasoning ? `\nReasoning: ${reasoning}` : ""}${taskDriven ? "\nTask-driven: enabled" : ""}${fastStrike ? "\nFast strike: enabled" : ""}${externalFindings ? "\nFindings: external evaluation" : ""}${headers ? `\nHeaders: ${Object.keys(headers).length} configured` : ""}
+Model:   ${model}${reasoning ? `\nReasoning: ${reasoning}` : ""}${taskDriven ? "\nTask-driven: enabled" : ""}${externalFindings ? "\nFindings: external evaluation" : ""}${headers ? `\nHeaders: ${Object.keys(headers).length} configured` : ""}${mcp ? `\nMCP:     ${mcp.summary}` : ""}
 `);
 
   const session = await sessions.create({
-    name: lance ? "Lance" : cwd ? "Whitebox Pentest" : "Blackbox Pentest",
+    name: cwd ? "Whitebox Pentest" : "Blackbox Pentest",
     targets: [target],
     config: {
       ...(reasoning !== undefined
@@ -452,22 +459,6 @@ Model:   ${model}${reasoning ? `\nReasoning: ${reasoning}` : ""}${taskDriven ? "
     },
   });
   console.log(`PENSAR_SESSION_PATH:${session.rootPath}`);
-
-  if (lance) {
-    const { runCliLance } = await import("./cli/lance");
-    await runCliLance({
-      prompt: resolvedPrompt!,
-      model,
-      reasoning,
-      target,
-      session,
-      enableThinking,
-      authConfig: buildAuthConfig(pensarConfig),
-      findingPolicy: externalFindings ? "external" : pensarConfig.findingPolicy,
-      lance: lanceOptions,
-    });
-    return;
-  }
 
   const { runPentestAgent } = await import("./core/api/blackboxPentest");
 
@@ -488,9 +479,6 @@ Model:   ${model}${reasoning ? `\nReasoning: ${reasoning}` : ""}${taskDriven ? "
           reportPath,
           reportedFindings,
           objectiveResults,
-          submissionJson,
-          solved,
-          summary,
         } = await runPentestAgent({
           target,
           ...(cwd ? { cwd } : {}),
@@ -499,10 +487,10 @@ Model:   ${model}${reasoning ? `\nReasoning: ${reasoning}` : ""}${taskDriven ? "
           reasoning,
           enableThinking,
           ...(externalFindings ? { findingPolicy: "external" as const } : {}),
-          ...(fastStrike ? { fastStrike: true } : {}),
           surfaceIntegrationEnabled: pensarConfig.surfaceIntegrationEnabled,
           authConfig: buildAuthConfig(pensarConfig),
           eventBus: pentestBus,
+          ...(mcp ? { hooks: { connectorTools: mcp.provider } } : {}),
         });
 
         if (externalFindings) {
@@ -517,9 +505,6 @@ Evaluation: external`);
               {
                 reportedFindings: reportedFindings ?? [],
                 ...(objectiveResults ? { objectiveResults } : {}),
-                ...(submissionJson ? { submissionJson } : {}),
-                ...(solved === undefined ? {} : { solved }),
-                ...(summary === undefined ? {} : { summary }),
               },
               null,
               2,
@@ -535,6 +520,7 @@ Path:      ${findingsPath}
 POCs:      ${pocsPath}${reportPath ? `\nReport:    ${reportPath}` : ""}`);
         }
       } finally {
+        await mcp?.provider.close();
         await wandbCleanup();
       }
     },
@@ -563,6 +549,7 @@ async function runTargetedPentest() {
     console.error("Error: at least one --objective is required");
     process.exit(1);
   }
+  const mcp = await openMcpConnectorsOrExit();
 
   const sep = "=".repeat(60);
   const objectivesList = objectives
@@ -572,7 +559,7 @@ async function runTargetedPentest() {
 TARGETED PENTEST
 ${sep}
 Target:  ${target}
-Model:   ${model}
+Model:   ${model}${mcp ? `\nMCP:     ${mcp.summary}` : ""}
 Objectives:
 ${objectivesList}
 `);
@@ -616,6 +603,7 @@ ${objectivesList}
             reasoning,
             authConfig: buildAuthConfig(pensarConfig),
             eventBus: targetedBus,
+            ...(mcp ? { connectorTools: mcp.provider } : {}),
           });
 
         console.log(`
@@ -626,6 +614,7 @@ Findings:  ${findings.length}
 Path:      ${findingsPath}
 POCs:      ${pocsPath}`);
       } finally {
+        await mcp?.provider.close();
         await wandbCleanup();
       }
     },
@@ -708,12 +697,13 @@ async function runOperator() {
   const pensarConfig = await appConfig.get();
   const model = await resolveCliModel();
   const reasoning = resolveCliReasoning(args, model, pensarConfig);
+  const mcp = await openMcpConnectorsOrExit();
 
   const sep = "─".repeat(60);
   console.log(`${sep}
 OPERATOR SESSION
 ${sep}
-Model:   ${model}${target ? `\nTarget:  ${target}` : ""}
+Model:   ${model}${target ? `\nTarget:  ${target}` : ""}${mcp ? `\nMCP:     ${mcp.summary}` : ""}
 ${sep}\n`);
 
   const headers = await resolveCliHeaders();
@@ -758,11 +748,21 @@ ${sep}\n`);
         output: process.stdout,
       });
 
+      // Closing stdin never calls a pending question's callback; treat it as exit.
+      let inputClosed = false;
+      rl.once("close", () => {
+        inputClosed = true;
+      });
+
       const askFollowUp = (): Promise<string | null> =>
         new Promise((resolve) => {
           reportHerdrState("idle");
           process.stdout.write(`\n${sep}\n`);
+          if (inputClosed) return resolve(null);
+          const onClose = () => resolve(null);
+          rl.once("close", onClose);
           rl.question("follow-up (empty to exit): ", (answer) => {
+            rl.off("close", onClose);
             const trimmed = answer.trim();
             resolve(trimmed || null);
           });
@@ -783,6 +783,7 @@ ${sep}\n`);
             eventBus: bus,
             session,
             messages,
+            ...(mcp ? { connectorTools: mcp.provider } : {}),
           });
 
           // Read back persisted messages for the next turn
@@ -805,6 +806,7 @@ ${sep}\n`);
         }
       } finally {
         rl.close();
+        await mcp?.provider.close();
         await wandbCleanup();
       }
 
@@ -832,7 +834,8 @@ async function runUpgrade() {
 // Router
 // ---------------------------------------------------------------------------
 
-const tuiRequested = args.length === 0 || command === "--resume";
+const tuiArgs = withoutMcpFlags(args);
+const tuiRequested = tuiArgs.length === 0 || tuiArgs[0] === "--resume";
 const headlessHerdr =
   !tuiRequested &&
   process.stdin.isTTY &&
@@ -845,6 +848,8 @@ const headlessHerdr =
     ? createHerdrReporter()
     : null;
 let headlessHerdrSession: HerdrReport["session"];
+// Closed on a signal too, which exits without reaching the run's finally.
+let cliMcpProvider: { close(): Promise<void> } | undefined;
 
 // Standalone CLI entrypoint: own the optional OTel runtime. No-op unless an
 // OTLP endpoint is configured; the TUI branch below takes over the process
@@ -857,6 +862,7 @@ const standaloneRuntime = observabilityRuntime && {
     const [result] = await Promise.all([
       observabilityRuntime.shutdown().catch(() => "completed" as const),
       headlessHerdr?.release(),
+      cliMcpProvider?.close(),
     ]);
     return result;
   },
@@ -919,6 +925,9 @@ try {
   } else if (command === "apps") {
     process.argv = [process.argv[0], process.argv[1], ...args.slice(1)];
     await import("./cli/apps");
+  } else if (command === "topology") {
+    process.argv = [process.argv[0], process.argv[1], ...args.slice(1)];
+    await import("./cli/topology");
   } else if (command === "pentests") {
     process.argv = [process.argv[0], process.argv[1], ...args.slice(1)];
     await import("./cli/pentests");

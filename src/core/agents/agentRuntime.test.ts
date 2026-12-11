@@ -54,6 +54,7 @@ function buildHooks() {
     emailAdapterFor: vi.fn(() => null),
     abortSignal: new AbortController().signal,
     extraTools: { extra_tool: {} },
+    connectorTools: { list: vi.fn(), invoke: vi.fn() },
     toolProtocol: "schema-code",
     directTools: ["direct_tool"],
     nestedTools: ["nested_tool"],
@@ -64,6 +65,23 @@ function buildHooks() {
 }
 
 describe("AgentRuntime — hook forwarding", () => {
+  it("forwards semantic response validation without replacing it with schema repair", () => {
+    constructorCalls.length = 0;
+    const validate = () => "Investigate the missing impact.";
+    const definition = defineAgent<FakeOpts, void>({
+      name: "test-agent",
+      role: "analyst",
+      prompt: () => "Investigate",
+      activeTools: () => ["response"],
+      validateResponse: () => validate,
+    });
+    new AgentRuntime(definition, {
+      model: "test-model",
+      session: {} as never,
+      objective: "x",
+    });
+    expect(constructorCalls[0]?.validateResponse).toBe(validate);
+  });
   it("spreads every AgentHooks field from opts into the OffensiveSecurityAgent constructor", () => {
     constructorCalls.length = 0;
     const hooks = buildHooks();
@@ -238,6 +256,7 @@ describe("assembleAgentHooks — compile-time completeness", () => {
         "emailAdapterFor",
         "abortSignal",
         "extraTools",
+        "connectorTools",
         "toolProtocol",
         "directTools",
         "nestedTools",
@@ -266,6 +285,7 @@ describe("assembleAgentHooks — compile-time completeness", () => {
       callbacks: undefined,
       abortSignal: undefined,
       extraTools: undefined,
+      connectorTools: undefined,
       sandbox: undefined,
       findingPolicy: undefined,
       toolProtocol: undefined,

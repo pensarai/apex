@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentHooks } from "../agents/offSecAgent";
+import { inheritRuntime } from "../agents/offSecAgent/inheritRuntime";
 import type { AppInfo } from "../agents/specialized/whiteboxAttackSurface";
 import type { AIModel } from "../ai";
 import { AgentEventBus } from "../eventBus";
@@ -237,6 +238,35 @@ describe("runWhiteboxAttackSurfaceWorkflow — AgentHooks", () => {
     expect(childContexts).toHaveLength(2);
     expect(mocks.codeAgentInputs[0]?.toolExecutionContext).toBe(sharedContext);
     expect(childContexts).toEqual([appContext, appContext]);
+  });
+
+  it("gives discovery children every inherited runtime field except the tool protocol", async () => {
+    const hooks = Object.fromEntries(
+      Object.keys(inheritRuntime({})).map((key) => [key, { sentinel: key }]),
+    ) as AgentHooks;
+    const runtimes: Record<string, unknown>[] = [];
+    await runWhiteboxAttackSurfaceWorkflow({
+      codebasePath: "/repo",
+      model: "test-model",
+      session,
+      surfaceIntegrationEnabled: false,
+      subagentSpawner: {
+        ...codeSpawner,
+        spawn: (request) => {
+          runtimes.push(request.runtime as unknown as Record<string, unknown>);
+          return codeSpawner.spawn(request);
+        },
+      },
+      hooks,
+    });
+    expect(runtimes.length).toBeGreaterThan(0);
+    for (const runtime of runtimes)
+      for (const key of Object.keys(inheritRuntime({})) as Array<
+        keyof AgentHooks
+      >)
+        expect(runtime[key], key).toBe(
+          key === "toolProtocol" ? undefined : hooks[key],
+        );
   });
 
   it("reaches the Phase 1 apps-discovery agent with the caller's own AgentHooks object", async () => {

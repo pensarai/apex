@@ -23,8 +23,6 @@ export {
 } from "./browserTools";
 // Out-of-band hits on host-owned test domains (the callbacks backend).
 export { readCallbackHits } from "./callbackHits";
-// Callback helper tools — narrow nonce-correlated listener surface over the
-// whitebox job infra (Fast Strike blind/out-of-band testing).
 export {
   CallbackListenerRegistry,
   pollCallbackListener,
@@ -39,7 +37,7 @@ export { cloneRepository } from "./cloneRepository";
 export { completeAuthentication } from "./completeAuthentication";
 export { crawlAuthenticated } from "./crawlAuthenticated";
 export { createAttackSurfaceReport } from "./createAttackSurfaceReport";
-export { createFile } from "./createFile";
+export { type CreateFileResult, createFile } from "./createFile";
 // Task decomposition tools
 export { createTask } from "./createTask";
 export { delegateAuth } from "./delegateAuth";
@@ -67,7 +65,7 @@ export {
   SEND_EMAIL_TOOL_NAME,
 } from "./email";
 export { endpointAssetFileName } from "./endpointAssetFileName";
-export { executeCommand } from "./executeCommand";
+export { type ExecuteCommandResult, executeCommand } from "./executeCommand";
 export { extractJsEndpoints } from "./extractJsEndpoints";
 export { getMemory } from "./getMemory";
 export { getPage } from "./getPage";
@@ -121,7 +119,7 @@ export { profileCodebase } from "./profileCodebase";
 export { provideComparisonResults } from "./provideComparisonResults";
 // Filesystem / search tools
 export { queryWhiteboxCatalog } from "./queryWhiteboxCatalog";
-export { readFile } from "./readFile";
+export { type ReadFileResult, readFile } from "./readFile";
 // Skill tools
 export { readSkill } from "./readSkill";
 // Terminal blocking-error tool — ends the run and surfaces a failure.
@@ -238,6 +236,7 @@ import {
 import { checkpointState } from "./checkpointState";
 import { cloneRepository } from "./cloneRepository";
 import { completeAuthentication } from "./completeAuthentication";
+import { computerUse, hasDesktop } from "./computerUse";
 import { crawlAuthenticated } from "./crawlAuthenticated";
 import { createAttackSurfaceReport } from "./createAttackSurfaceReport";
 import { createFile } from "./createFile";
@@ -367,6 +366,7 @@ const TOOL_REGISTRY = [
   browserEntry("browser_evaluate"),
   browserEntry("browser_console"),
   browserEntry("browser_get_cookies"),
+  { name: "computer_use", factory: computerUse, available: hasDesktop },
 
   // Core pentest tools
   { name: "execute_command", factory: executeCommand },
@@ -442,8 +442,6 @@ const TOOL_REGISTRY = [
   { name: "stop_whitebox_job", factory: stopWhiteboxJob },
   { name: "read_whitebox_artifact", factory: readWhiteboxArtifact },
 
-  // Callback helper tools (Fast Strike blind/out-of-band testing) — a
-  // constrained generated listener over the job infra, not arbitrary jobs.
   // A host-owned callback domain replaces the local listener: one callback
   // mechanism per session, never both.
   {
@@ -678,6 +676,7 @@ export const ALL_TOOL_NAMES: ToolName[] = [
   "browser_evaluate",
   "browser_console",
   "browser_get_cookies",
+  "computer_use",
   // Core pentest
   "execute_command",
   "command_job",
@@ -760,48 +759,6 @@ export const ALL_TOOL_NAMES: ToolName[] = [
   // Plan mode
   "write_plan",
   "submit_plan",
-  ASK_USER_QUESTIONS_TOOL_NAME,
-];
-
-/** Orchestration/ceremony tools excluded from fast-strike mode (registry minus this list). */
-export const FAST_STRIKE_EXCLUDED_TOOL_NAMES: ToolName[] = [
-  // Sub-agents / workflow
-  "run_attack_surface",
-  "spawn_pentest_swarm",
-  "spawn_pentest_agent",
-  "spawn_coding_agent",
-  "spawn_recon_agent",
-  "run_pentest_workflow",
-  "delegate_to_auth_subagent",
-  // Generalized recon only
-  "clone_repository",
-  "document_boundary",
-  "document_component",
-  "document_flow",
-  "review_topology",
-  "retire_record",
-  "merge_records",
-  "update_record",
-  "document_control",
-  "document_threat",
-  // Whitebox jobs
-  "run_whitebox_scan",
-  "create_whitebox_candidate",
-  "update_whitebox_candidate",
-  "list_whitebox_candidates",
-  "start_whitebox_job",
-  "poll_whitebox_job",
-  "stop_whitebox_job",
-  "read_whitebox_artifact",
-  // Planning / tasks
-  "write_plan",
-  "submit_plan",
-  "create_task",
-  "update_task",
-  "list_tasks",
-  // Reporting / interactive
-  "create_attack_surface_report",
-  "provide_comparison_results",
   ASK_USER_QUESTIONS_TOOL_NAME,
 ];
 

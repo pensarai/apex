@@ -152,6 +152,10 @@ export function buildUpdateBrief(
   const topology = loadTopology(sessionRoot);
   const mermaid = topologyToMermaid(readDocumentedTopology(sessionRoot));
   const counts = `${topology.boundaries.length} boundaries, ${topology.components.length} components, ${topology.flows.length} flows, ${topology.controls.length} controls`;
+  const excluded = topology.excluded ?? [];
+  const excludedBlock = excluded.length
+    ? `\nExcluded from the map and from testing (do not re-add):\n${list(excluded.map((e) => `${e.kind}: ${e.record.name ?? e.record.title ?? `${e.record.from} → ${e.record.to}`}`))}\n`
+    : "";
   let work: string;
   if (update.trigger.kind === "commit") {
     const scope = scopeCommit(topology, update.trigger.changedFiles);
@@ -204,7 +208,7 @@ This session starts from the map an earlier run produced (${counts}); every reco
 Current map:
 \`\`\`mermaid
 ${mermaid}\`\`\`
-
+${excludedBlock}
 ${work}
 
 Rules for an update:
@@ -214,6 +218,8 @@ Rules for an update:
 - Document what is new with document_*, as usual, with its flows, controls, and threats.
 - Threats follow the change: threat-model a new component, update or retire the threats a change opens, closes, or alters, and leave the rest alone.
 - Remove something only with retire_record and evidence that it is gone. Never retire a record because you did not look at it again.
+- Asserted records (evidence tagged asserted, with assertedBy) came from a person or integration and are not yet verified. Refine them with more evidence, but never silently overwrite or retire one. When what you find contradicts an asserted claim, leave the claim as written and record the conflict with update_record's conflicts field.
+- Excluded records are out of the map and out of testing. Never probe, document, or threat-model one, and never re-add it under a new name or id.
 - Leave everything else untouched; records you do not revisit stay as they are.
 - Finish as usual: review_topology, then create_attack_surface_report.`;
 }
@@ -228,9 +234,10 @@ export interface UpdateStart {
 export function startUpdate(
   update: ReconUpdate,
   sessionRoot: string,
+  hasClientArtifacts = false,
 ): UpdateStart {
   seedFromBaseline(sessionRoot, update.baselineSessionRoot);
-  if (update.trigger.kind === "commit") {
+  if (update.trigger.kind === "commit" && !hasClientArtifacts) {
     const scope = scopeCommit(
       loadTopology(sessionRoot),
       update.trigger.changedFiles,

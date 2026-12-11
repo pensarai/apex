@@ -12,6 +12,7 @@ export const CODE_MODE_DIRECT_TOOL_NAMES = [
   "document_endpoint",
   "checkpoint_state",
   "browser_screenshot",
+  "computer_use",
   "ask_user_questions",
   "report_error",
   "complete_authentication",

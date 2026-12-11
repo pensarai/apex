@@ -4,7 +4,6 @@ import path from "node:path";
 import type { ModelMessage } from "ai";
 import z from "zod";
 import { generateRandomName, generateSessionName } from "../../util/name";
-import { lanceBudgetSchema } from "../agents/lanceBudget";
 import type { AIAuthConfig, AIModel } from "../ai";
 import { CredentialManager } from "../credentials";
 import * as Identifier from "../id/id";
@@ -95,11 +94,8 @@ const OperatorSettingsObject = z.object({
   initialMode: z.enum(["plan", "manual", "auto"]).default("manual"),
   requireApproval: z.boolean().default(true),
   enableSuggestions: z.boolean().default(true),
-  /** Run the top-level operator as a focused solo researcher without orchestration tools. */
-  strikeMode: z.boolean().optional(),
-  lanceMode: z.boolean().optional(),
-  lanceBudget: lanceBudgetSchema.optional(),
-  findingPolicy: z.enum(["native", "external"]).optional(),
+  /** Explicitly adopted when an operator continues a retired workflow. */
+  workflow: z.literal("standard").optional(),
 });
 
 export type OperatorSettings = z.infer<typeof OperatorSettingsObject>;
@@ -1008,13 +1004,25 @@ function fixToolOutputs(messages: ModelMessage[]): ModelMessage[] {
 // Runtime Operator Settings Update
 // ============================================================================
 
+/** Persist the supported operator workflow after a user continues a retired session. */
+async function adoptOperatorWorkflow(id: string): Promise<SessionInfo> {
+  return update(id, (session) => {
+    session.config ??= {};
+    session.config.mode = "operator";
+    session.config.operatorSettings = OperatorSettingsObject.parse({
+      ...session.config.operatorSettings,
+      workflow: "standard",
+    });
+  });
+}
+
 /**
  * Update operator settings for a running session
  * This persists the changes to the session config
  */
 export async function updateOperatorSettings(
   sessionId: string,
-  settings: Partial<OperatorSettings>,
+  settings: Partial<Omit<OperatorSettings, "workflow">>,
 ): Promise<SessionInfo> {
   return await update(sessionId, (session) => {
     if (!session.config) {
@@ -1025,8 +1033,6 @@ export async function updateOperatorSettings(
         initialMode: "manual",
         requireApproval: true,
         enableSuggestions: true,
-        strikeMode: false,
-        findingPolicy: "native",
       };
     }
 
@@ -1041,20 +1047,6 @@ export async function updateOperatorSettings(
     if (settings.enableSuggestions !== undefined) {
       session.config.operatorSettings.enableSuggestions =
         settings.enableSuggestions;
-    }
-    if (settings.lanceBudget !== undefined) {
-      session.config.operatorSettings.lanceBudget = lanceBudgetSchema.parse(
-        settings.lanceBudget,
-      );
-    }
-    if (settings.lanceMode !== undefined) {
-      session.config.operatorSettings.lanceMode = settings.lanceMode;
-    }
-    if (settings.strikeMode !== undefined) {
-      session.config.operatorSettings.strikeMode = settings.strikeMode;
-    }
-    if (settings.findingPolicy !== undefined) {
-      session.config.operatorSettings.findingPolicy = settings.findingPolicy;
     }
   });
 }
@@ -1129,6 +1121,7 @@ export const sessions = {
   loadOperatorState,
   hasOperatorState,
   getResumeMessages,
+  adoptOperatorWorkflow,
   updateOperatorSettings,
   updateSessionHeaders,
   updateModelReasoning,

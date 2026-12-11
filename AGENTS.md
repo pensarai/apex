@@ -1,5 +1,63 @@
 # AGENTS.md
 
+**This is the root instruction file for every coding agent working in this repo.** `CLAUDE.md` is a symlink to it, so Claude Code, Cursor, Codex and anything else that looks for one name or the other all load the same rules. Rules for one area or one kind of change live in `docs/agents/`, listed under [Topic files](#topic-files). Add a rule once, in the file for its topic; never copy it into a second file.
+
+## Repo contract
+
+The facts shared skills and agents read to work in this repo.
+
+| Key        | Value                                                                                                                                                                                                                                     |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Trunk      | `canary`, the default branch. PRs branch from and target it; each push to it publishes a prerelease. Releases publish from `release`.                                                                                                     |
+| Bootstrap  | `bun install`, with Bun on `PATH` (see [Environment](#environment))                                                                                                                                                                       |
+| Validation | `bun run test`, `bun run tsc`, `bun run lint`, `bun run format:check`, from the repo root. Add `bun run test:tui` for `src/tui/` changes, `bun run knip` for dependency or export changes, `bun run build` for CLI or build-path changes. |
+| Format     | `bun run format` (Biome on JS/TS/JSON/CSS, Prettier on Markdown/YAML)                                                                                                                                                                     |
+| Worktrees  | `../apex-worktrees/<branch>` beside the main checkout, with each `/` in the branch name replaced by `-`. Never inside the repo.                                                                                                           |
+| Issues     | GitHub issues in `pensarai/apex` (see [CONTRIBUTING.md](./CONTRIBUTING.md)). PRs link one with `Fixes #N` only when they complete it.                                                                                                     |
+| Review     | [`REVIEW.md`](REVIEW.md): what reviewers and review agents check and how they report it                                                                                                                                                   |
+
+## Non-negotiables
+
+The rules that keep getting re-decided, and where the detail lives. Each is enforced by a check or by a documented contract; read the linked section before working in that area.
+
+|                                                                                                                                               |                                                                                                 |
+| --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| **Actions pinned to a SHA, images to a digest, jobs least-privilege**; `zizmor` enforces it                                                   | [GitHub Actions](docs/agents/github-actions.md#github-actions--pinned-to-a-commit-sha)          |
+| **Dependencies are declared at an exact version**; `check:dependency-pins` enforces it                                                        | [Dependencies](docs/agents/dependencies.md#dependencies--exact-versions)                        |
+| **Upgrades come from Renovate**: no hand bumps in feature PRs, no bypassing the 7/14-day wait, a human merges every bot PR                    | [Upgrades — Renovate](docs/agents/dependencies.md#upgrades--renovate)                           |
+| **No PR adds a critical, high or malware advisory**; exceptions need a reason                                                                 | [Vulnerable dependencies](docs/agents/dependencies.md#vulnerable-dependencies--the-osv-gate)    |
+| **An advisory in merged code fails the daily scan's run**; it is public, so it shows only counts: fix or accept the finding without naming it | [Daily scan](docs/agents/dependencies.md#advisories-in-what-is-already-merged--the-daily-scan)  |
+| **Dockerfiles pin every input**: images by digest, downloads only through `ADD --checksum`; `check:dockerfile-pins` enforces it               | [Docker images](docs/agents/docker-images.md#docker-images--pinned-bases-and-checked-downloads) |
+| **Every image a PR changes is scanned**: a fixable critical or high fails it; exceptions in `.grype.yaml`                                     | [Image scanning](docs/agents/docker-images.md#image-scanning--grype)                            |
+| **Every release ships `checksums.txt` and attestations**; npm publishes only from the release workflows, with provenance                      | [Releases](docs/agents/releases.md#releases--verifiable-assets-and-npm-provenance)              |
+| **Module barrels, not folder barrels**; cross-module imports go through the barrel, and Biome's `noRestrictedImports` enforces the list       | [Barrel files](#barrel-files)                                                                   |
+| **A dependent PR stack is linked natively** with `gh stack link <bottom> … <top>`                                                             | [PR stacks](.agent-instructions/skills/pr/stacks.md#link-the-native-stack)                      |
+| **`src/` imports only `src/`, packages and `package.json`**, so a consumer can ship `src/` alone; `check:src-imports` enforces it             | [`check-src-imports.ts`](scripts/check-src-imports.ts)                                          |
+
+## Topic files
+
+Rules that apply to one area or one kind of change live in `docs/agents/<topic>.md`, one file per topic, and each file opens with a line saying when it applies. Not in nested `AGENTS.md` files. **Before you change an area, open its topic file and follow it.** Nothing loads these files for you: agent tools read instruction files differently and there is no standard, so this index is how you find them. The non-negotiables above stay in this file so they are always loaded; the topic file holds the detail, and this file still applies everywhere. Look a change up by topic or by the paths it touches, and open every file that matches.
+
+**By topic**
+
+| Topic                                                                   | File                                                 |
+| ----------------------------------------------------------------------- | ---------------------------------------------------- |
+| Terminal UI: dialogs, views, layout, colors, streaming display          | [`tui.md`](docs/agents/tui.md)                       |
+| GitHub Actions                                                          | [`github-actions.md`](docs/agents/github-actions.md) |
+| Releases: checksums, attestations, npm provenance, the Homebrew formula | [`releases.md`](docs/agents/releases.md)             |
+| Docker images and the image scan                                        | [`docker-images.md`](docs/agents/docker-images.md)   |
+| Dependencies, Renovate upgrades and the osv gate                        | [`dependencies.md`](docs/agents/dependencies.md)     |
+
+**By path**
+
+| Changing                                                                                                                                                  | Open                                                                                           |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `src/tui/`                                                                                                                                                | [`tui.md`](docs/agents/tui.md)                                                                 |
+| `.github/`                                                                                                                                                | [`github-actions.md`](docs/agents/github-actions.md)                                           |
+| `.github/workflows/release.yml`, `.github/workflows/prerelease.yml`                                                                                       | [`releases.md`](docs/agents/releases.md), [`github-actions.md`](docs/agents/github-actions.md) |
+| A `Dockerfile`, `Dockerfile.*` or `*.Dockerfile`, a file one copies in, `.grype.yaml`, `scripts/image-scan.ts`                                            | [`docker-images.md`](docs/agents/docker-images.md)                                             |
+| `package.json`, `bun.lock` or another lockfile, `bunfig.toml`, `osv-scanner.toml`, `.github/renovate.json5`, a `# renovate:` comment or a pinned download | [`dependencies.md`](docs/agents/dependencies.md)                                               |
+
 ## Working in this repo
 
 ### Overview
@@ -78,7 +136,7 @@ See `package.json` `scripts` for the full list.
 ### Testing notes
 
 - Unit tests (`src/core/installation/`, `src/core/findings/`, `src/core/credentials/`) and AI stream tests (`src/core/ai/ai.test.ts`) run without API keys.
-- Integration tests (`src/tests/auth.test.ts`, `src/tests/attackSurface.test.ts`, `src/core/api/attackSurface.test.ts`) require an `ANTHROPIC_API_KEY` (or other AI provider key) and make real network calls to external services with 2-minute timeouts. They are currently skipped via `describe.skip` because they depend on a live staging server and LLM API calls.
+- Integration tests (the `describe.skip` suites in `src/tests/`, and `src/core/api/attackSurface.test.ts`) require an `ANTHROPIC_API_KEY` (or other AI provider key) and make real network calls to external services (the default test timeout is two minutes; some tests set longer). They are currently skipped via `describe.skip` because they depend on a live staging server and LLM API calls.
 - Some auth tests also require `TEST_AUTH_USERNAME` and `TEST_AUTH_PASSWORD` environment variables.
 - Tests use vitest with the `node` environment and a 120-second default timeout (see `vitest.config.ts`).
 - When making code changes, always run `bun run test` — all tests should pass (or be skipped) before committing.
@@ -92,7 +150,7 @@ See `package.json` `scripts` for the full list.
 - `src/core/credentials/` — Credential management
 - `src/core/findings/` — Vulnerability findings registry
 - `src/core/session/` — Session management
-- `src/cli/` — Headless CLI commands (auth, uninstall)
+- `src/cli/` — Headless CLI commands
 - `src/tests/` — Integration tests (many require live services)
 - `src/tui/` — Terminal UI components
 
@@ -100,50 +158,16 @@ See `package.json` `scripts` for the full list.
 
 The CI pipeline (`.github/workflows/ci.yml`) runs these jobs in parallel on every PR and push to `main`/`canary`:
 
-- **Lint** — Biome (lint + format + organize imports for JS/TS/JSON/CSS) + Prettier (Markdown/YAML only)
-- **TypeCheck** — `tsc --noEmit`
-- **Test** — `bun run test` (vitest)
-- **Build** — full build + smoke test
+- **lint** — `bun run lint`, `bun run format:check` (Biome for JS/TS/JSON/CSS, Prettier for Markdown/YAML) and `bun run check:dependency-pins`
+- **dead-code** — `bun run knip`
+- **typecheck** — `tsc --noEmit`
+- **test** — `bun run test` (vitest) and `bun run test:tui`
+- **build** — full build + smoke test
+- **Windows tool contracts** — the Windows-specific tool tests on `windows-latest`
+- **vulnerable-dependencies** — the osv gate (PRs only; see [`dependencies.md`](docs/agents/dependencies.md#vulnerable-dependencies--the-osv-gate))
 - **zizmor** — static analysis of the workflows themselves
 
-### GitHub Actions — pinned to a commit SHA
-
-A tag such as `@v4` can be repointed by whoever controls the action's repository, and the next run then executes their code with this repository's release credentials. So nothing a workflow runs is referenced by a movable name. The `zizmor` job in `.github/workflows/ci.yml` enforces this on every PR (config: `.github/zizmor.yml`).
-
-- **Actions are pinned to a full commit SHA with the full version in a comment**: `uses: owner/repo@<40-character SHA> # v4.2.2`. This includes GitHub's own `actions/*`. The comment must be the release the SHA belongs to (`# v4` is rejected); upgrade tooling and the advisory check read the version from it.
-- **Container images** (`container:`, `services.*.image`, `docker://`) carry a digest: `name:tag@sha256:<digest>`.
-- **Find the SHA from the release tag**: `gh api repos/<owner>/<repo>/git/ref/tags/<tag> --jq .object`. When `.type` is `tag`, follow it with `gh api repos/<owner>/<repo>/git/tags/<sha> --jq .object.sha`. Pin a release that has been out for at least 7 days.
-- **Reach for `gh` or a few lines of shell before adding a third-party action.** Every action is code that runs with the job's token.
-- **Check locally** with `zizmor --pedantic .` (`brew install zizmor`). Set `GH_TOKEN` to include the checks that need the GitHub API.
-- **Permissions start empty.** Every workflow sets `permissions: {}`, and each job lists only what it uses. Each write, `id-token` or non-`contents` grant carries a comment saying what needs it: `contents: write # creates the release and its tag`.
-- **Expressions never go inside a script.** Pass `${{ … }}` values to `run:` steps through `env:` and quote them (`"$VERSION"`). Default variables like `$GITHUB_EVENT_NAME` and `$GITHUB_SHA` are already in the environment.
-- **Checkouts set `persist-credentials: false`** unless a later step runs git against the remote. Prefer `gh api` or `gh release` for tags and releases, which need no saved credential.
-- **In-repo actions and workflows use the self-repository form**, `uses: $/.github/workflows/build.yml`, not `./`. An action that runs files from the checkout stays `./`, with an inline ignore saying why.
-- **CI workflows set a `concurrency` group** that cancels superseded PR runs. A workflow where every event must run (a release, a publish, an event handler) uses a shared group with `queue: max`, so runs go one at a time and none is dropped. Without `queue: max` a group keeps only one pending run and cancels the older one, so `cancel-in-progress: false` alone is not a queue.
-- **Never disable an audit or add an ignore to get a check green.** Each ignore in `.github/zizmor.yml` or inline `# zizmor: ignore[...]` comment says why the finding is safe. A new one needs the same, and a review. Otherwise fix the finding, or ask.
-
-### Dependencies — exact versions
-
-`bun.lock` pins what CI installs. `package.json` pins what we ask for: every version is exact, so a version only changes when a diff says so. A range such as `^1.2.3` lets `bun add <pkg>`, `bun update` or a regenerated lockfile pull a release nobody chose, and a compromised release arrives the same way. `bun run check:dependency-pins` enforces this in the CI lint job.
-
-- **Versions are exact**: `"left-pad": "1.3.0"`, never `^`, `~`, `*`, `latest` or a tag. This covers `dependencies`, `devDependencies`, `optionalDependencies` and `overrides`. `bun add <pkg>` writes an exact version because `bunfig.toml` sets `exact = true`; do not remove that setting.
-- **The one exception is a package in this repository's own workspace**, which is referenced with `workspace:*`. The check rejects an exact version there, because `*` and version numbers also match a same-named package on the public registry. There are no workspace packages today.
-- **`peerDependencies` stay ranges.** They describe what a consumer may bring, not what we install.
-- **This package is published.** Everyone who installs it gets its `dependencies` at exactly these versions, so keep them few, and ship a release when one of them needs a security fix.
-- **To change a version**, edit it (or `bun add <pkg>@<version>`), run `bun install`, and read the `bun.lock` diff: it should show that package and what it pulled in, nothing else.
-- **Do not work around the release-age gate.** `bunfig.toml` refuses packages published too recently (`minimumReleaseAge`). If an install fails on it, pick an older version; do not lower the setting or add an exclusion without asking.
-- **Before adding a dependency**, check that a few lines of our own code would not do, that the package is maintained and widely used, and whether it runs an install script. Bun runs install scripts only for trusted packages. With no `trustedDependencies` in `package.json`, as here today, those are the packages on Bun's built-in default list (`bun pm default-trusted`). Defining `trustedDependencies` replaces that list, so the first time one is added, also list every default-trusted package we still need. A trusted package runs code on every machine that installs, so say why in the PR.
-- **Run tools from the lockfile**: after `bun install`, `bunx <tool>` runs the installed, pinned version of a package we depend on. If the package is not installed, `bunx` downloads whatever version is current, so install first or name the version (`bunx <tool>@<version>`). Do not `bunx` or `npx` a package that is not in `bun.lock`.
-
-### Vulnerable dependencies — the osv gate
-
-The `vulnerable-dependencies` CI job runs `scripts/osv-gate.ts` on every PR. It scans each gated lockfile (`GATED_LOCKFILES`: `bun.lock` today) and the merge base's copy in one offline `osv-scanner` run, so all of them match the same advisory database under the same exceptions, and fails when the PR introduces a critical or high advisory (CVSS 7.0 and up) or any malware advisory, dev dependencies included. GitHub's dependency graph reads only `package.json`, so a clean Dependabot page does not mean a clean lockfile; this gate reads every locked package. Run it locally with `bun run check:osv-gate` (needs `osv-scanner` on your `PATH`).
-
-- **Introduced means new to that package.** An advisory already on that package version at the base does not block, and neither does an affected version that replaces one the PR removed, so upgrading to a less vulnerable version passes. Adding a second affected version beside one already there blocks. Advisories already in the lockfile and the licenses of added packages appear in the job summary only. An introduced advisory with no score is a warning, unless it is malware, which always blocks.
-- **The gate checks that `osv-scanner` read every package.** It reads each lockfile itself and fails when a registry package in the PR's copy is missing from the scanner's result, because a package the scanner never read is never checked for advisories. It counts each name and version once, and does not count workspace, link, file or Git entries, or Bun tarballs. A package that osv-scanner reports a `[[PackageOverrides]]` entry with `ignore = true` left out is excepted, so the scanner's own matching decides (a `group` filter matches nothing in a `bun.lock`, which has no dependency groups). A shortfall in the merge base's copy is a warning in the job summary only. A lockfile entry the gate cannot read also fails it: regenerate the lockfile with the package manager instead of editing it by hand.
-- **A new lockfile is gated by adding it to `GATED_LOCKFILES`** in `scripts/osv-gate.ts`. A lockfile the PR adds has no base, so every advisory in it counts as introduced.
-- **Fix the dependency first**: upgrade, choose another package, or pin a patched transitive in `overrides`. A blocking advisory with no fixed version still blocks.
-- **An exception is an `[[IgnoredVulns]]` entry in `osv-scanner.toml`** with the advisory `id` and a `reason` that says why it is safe here (not reachable, dev-only path, no fix and accepted). The gate fails on an entry without a reason, and on a `[[PackageOverrides]]` entry that ignores a package or its vulnerabilities without one. `ignoreUntil` is optional. Write the file as those two tables with one-line `key = value` entries: the gate rejects top-level keys, inline tables, other tables, multi-line values and a key set twice in one entry rather than guess what `osv-scanner` makes of them. Never add one just to get the check green; it is reviewed like any other change.
+The **Image scan** workflow (`.github/workflows/image-scan.yml`, PRs only) builds and scans each container image a PR changes; see [`docs/agents/docker-images.md`](docs/agents/docker-images.md).
 
 ### TUI startup flow
 
@@ -154,26 +178,6 @@ On first launch, the TUI shows a "Responsible Use Disclosure" screen that must b
 - Bun must be on `PATH`. After installing via `curl -fsSL https://bun.sh/install | bash`, add `$HOME/.bun/bin` to PATH.
 - No database or Docker required for development or running the TUI.
 - AI provider API key (e.g. `ANTHROPIC_API_KEY`) is needed for pentesting features and integration tests, but not for basic TUI operation or unit tests.
-
-### UI/UX conventions
-
-**Reuse shared components.** Before building inline UI for controls, indicators, or dialog chrome, check `src/tui/components/shared/` for existing components. If you see the same pattern implemented inline in 2+ places, extract it into a shared component rather than duplicating it — duplication is how conventions silently diverge.
-
-**Dialog shortcut controls.** Use the `DialogControls` component (`src/tui/components/shared/dialog-controls.tsx`) for keyboard hint bars at the bottom of dialogs. It supports three variants: `default` (muted — for secondary actions), `primary` (bright — for the main CTA), and `danger` (red — for irreversible actions like Delete/Disconnect). Ordering: primary action first, secondary actions next, danger actions after, Esc always last. `[Esc] Close` is rendered automatically by the `Dialog` component's top-right chrome — don't add it to the controls array. Only show non-obvious shortcuts; intuitive actions like ↑/↓ navigation don't need hints. Key capitalization: Title Case for named keys (`Enter`, `Esc`, `Tab`), uppercase for single letters (`D`, `R`, `M`), arrows as `↑/↓`.
-
-**Consistency over novelty.** When adding a new dialog or view, match the patterns of existing ones. Don't invent new shortcut formatting, separator styles, color schemes, or layouts. Open a few existing dialogs as reference before starting — small inconsistencies compound quickly across a codebase.
-
-**Dialogs, not routes.** Commands that show supplementary information (settings, model selection, help, credits, skills) must open as dialog overlays, not full-page route navigation. Full-page routes break the user's context and are reserved for primary workflows (pentest, operator mode). Use the `DialogLayout` component for consistent structure.
-
-**Terminal size resilience.** Layouts must degrade gracefully on small terminals. All text containers must set `overflow="hidden"`. Fixed-height elements (headers, footers, control bars) must use `flexShrink={0}`. Use terminal dimensions (`stdout.columns`, `stdout.rows`) to compute available space and hide non-essential decorative elements (animations, verbose help text) when space is tight. Never assume a minimum terminal size.
-
-**Theme-aware colors.** All color values must respect the current `ColorMode` (dark/light). Never hardcode RGBA values for a single theme. Use dual-palette maps keyed by `ColorMode` (see `syntax-highlight.ts` for the pattern). This applies to syntax highlighting, status indicators, and any styled text output.
-
-**Stable React keys.** Never include mutable content (message text, streaming output) in React `key` props. Use stable identifiers like `role + timestamp`, tool call IDs, or array indices. Content-derived keys cause unmount/remount on every frame during streaming, which resets scroll position and causes visual flicker.
-
-**No state toggling in streaming callbacks.** Avoid calling `setState` to toggle visual indicators (like "Thinking...") directly in high-frequency streaming callbacks (`onTextDelta`, `onToolCallStreaming`). This causes per-frame flicker. Instead, derive display state from the underlying data model (e.g., check if the last message is a tool result rather than toggling a boolean).
-
-**Scrollbars.** Don't pass `scrollbarOptions={{ visible: true }}` — opentui auto-shows the bar when content overflows the viewport and hides it otherwise. Forcing `visible: true` paints a full-track thumb when content fits, which reads as a stray colored block. Style with `trackOptions: { foregroundColor: colors.textMuted, backgroundColor: colors.backgroundElement }` so the thumb stays subtle and theme-aware (don't use `colors.primary` — too loud). Never explicitly hide scrollbars in scrollable regions.
 
 ### Code hygiene
 
@@ -198,7 +202,7 @@ Anti-patterns:
 - **Half-bypassed barrels** — barrel exists; some callers use it, others reach past it. Pick one direction per module.
 - **Mixed-direction imports** — same file imports both `from "./mod"` and `from "./mod/internals"`. Never. One direction per dependency edge.
 
-Enforced via the `import-x/no-internal-modules` ESLint rule in `eslint.config.js`. The `forbid` list there is the source of truth for which directories are kept module barriers — adding a new kept barrel means adding a new entry to that list. Test files (`*.test.ts`) are exempt.
+Enforced via Biome's `noRestrictedImports` rule in `biome.jsonc`, scoped to `src/`. The `patterns` list there is the source of truth for which directories are kept module barriers — adding a new kept barrel means adding a new entry to that list. Test files (`*.test.ts`) are exempt.
 
 `src/cli.ts`'s `await import("./core/api/<feature>")` calls are a documented exception (see header comment in `src/core/api/index.ts`): they stay direct so `bun build --splitting` produces per-feature chunks.
 
@@ -209,6 +213,10 @@ Team-shared development-agent skills live at `.agents/skills/<name>/`. Use `/cre
 Before pull-request or merge-request work, read and follow `.agents/skills/pr/SKILL.md` (`/pr` in coding agents that discover repo `.agents` skills). It covers creating or updating PRs, preserving stack topology and formatting, babysitting CI, handling review or Bugbot findings, resolving conflicts, and performing explicitly authorized merges. The skill is the source of truth for the workflow; verify live GitHub state and operate on the latest head SHA.
 
 When writing or editing comments, JSDoc, or TODOs, read and follow `.agents/skills/code-comments/SKILL.md` (`/code-comments` in coding agents that discover repo `.agents` skills). Comment only what the code cannot say; do not narrate mechanics or add ceremony.
+
+### Review guidelines
+
+When you review a pull request in this repo, or are asked to, follow [`REVIEW.md`](REVIEW.md): what to report, the P1–P3 severities, how to review code behind a feature flag, and the comment format. It applies to every reviewer, Codex included.
 
 ### Gotchas
 

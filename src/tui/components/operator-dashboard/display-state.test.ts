@@ -367,3 +367,30 @@ describe("mergeCommandOutput", () => {
     expect(withLogs.logs).toEqual(["a"]);
   });
 });
+
+// The same-session reused call id from src/core/atif/convert.test.ts.
+describe("a reused tool call id", () => {
+  it("shows each call's own arguments, live and in history", () => {
+    let messages = startStreamingToolCall([], "call_reused", "lookup");
+    messages = applyToolCall(messages, "call_reused", "lookup", {
+      destination: "/staging/out",
+    });
+    messages = applyToolResult(messages, "call_reused", "first result");
+    messages = startStreamingToolCall(messages, "call_reused", "lookup");
+    messages = applyToolCallDelta(messages, "call_reused", {
+      destination: "/production/out",
+    });
+    expect(messages.map((m) => [m.status, m.args])).toEqual([
+      ["completed", { destination: "/staging/out" }],
+      ["streaming", { destination: "/production/out" }],
+    ]);
+    messages = applyToolCall(messages, "call_reused", "lookup", {
+      destination: "/production/out",
+    });
+    messages = applyToolResult(messages, "call_reused", "second result");
+    expect(messages.map((m) => [m.status, m.args, m.result])).toEqual([
+      ["completed", { destination: "/staging/out" }, "first result"],
+      ["completed", { destination: "/production/out" }, "second result"],
+    ]);
+  });
+});

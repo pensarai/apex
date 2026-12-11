@@ -119,6 +119,13 @@ export type ToolContext = {
   findingsRegistry?: FindingsRegistry;
 
   /**
+   * Titles of findings this run has documented, including those returned by
+   * spawned workers. The pentest response validator reads it to check that a
+   * `vulnerable` objective cites a real finding.
+   */
+  documentedFindingTitles?: Set<string>;
+
+  /**
    * Shared attack surface registry for cross-agent asset dedup.
    * When present, `document_endpoint` checks for duplicates before writing.
    */
@@ -286,4 +293,7 @@ export type ToolContext = {
 
   /** Streamed-id factory inherited by spawned children. Unset → random ULIDs. */
   streamIdFactory?: StreamIdFactory;
+
+  /** Connector tools inherited by spawned children. Unset → none. */
+  connectorTools?: AgentHooks["connectorTools"];
 };

@@ -28,6 +28,7 @@ import type {
   UsageRecorder,
 } from "../../ai";
 import type { CodeCellResult } from "../../code-mode";
+import type { ConnectorToolProvider } from "../../connectors";
 import type { CredentialManager } from "../../credentials";
 import type { AgentEventBus } from "../../eventBus";
 import type { AttackSurfaceRegistry } from "../../findings/attackSurfaceRegistry";
@@ -109,7 +110,8 @@ export type Finding = Omit<
  * @typeParam TResult - The type returned by `consume()`. Defaults to `void`.
  */
 /** Agent operating mode that controls which tools are available. */
-export type AgentMode = "default" | "plan" | "fast-strike" | "lance";
+export const AgentModeSchema = z.enum(["default", "plan"]);
+export type AgentMode = z.infer<typeof AgentModeSchema>;
 
 /** Selects Apex's native finding judge or a caller-owned evaluation boundary. */
 export type FindingPolicy = "native" | "external";
@@ -205,6 +207,9 @@ export interface AgentHooks {
   /** Additional tools merged on top of the built-in toolset. */
   extraTools?: ToolSet;
 
+  /** Tools from external systems, inherited by spawned agents. Unset → no connector tools. */
+  connectorTools?: ConnectorToolProvider;
+
   /** When set, tools route execution through this sandbox instead of running locally. */
   sandbox?: UnifiedSandbox;
 }
@@ -225,7 +230,6 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
    *
    * - `"default"` — all tools in `activeTools` are available (default)
    * - `"plan"` — only read-only / non-mutating tools are available
-   * - `"fast-strike"` — live registry minus {@link FAST_STRIKE_EXCLUDED_TOOL_NAMES}; ignores `activeTools`
    *
    * When set to `"plan"`, the agent's `activeTools` are intersected with
    * {@link PLAN_MODE_TOOL_NAMES} so that mutation tools (create_file,
@@ -237,7 +241,6 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
   mode?: AgentMode;
   /** Opts into the general agent harness's compaction and step-cap handling. */
   harness?: AgentHarness;
-  lance?: import("../lance").LanceOptions;
 
   /** Session providing paths for findings, POCs, logs, etc. */
   session: SessionInfo;
@@ -369,6 +372,9 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
    */
   findingsRegistry?: FindingsRegistry;
 
+  /** Collects titles of findings documented by this agent and its spawned workers. */
+  documentedFindingTitles?: Set<string>;
+
   /**
    * Shared attack surface registry for cross-agent asset dedup.
    * When present, `document_endpoint` checks for duplicates before writing.
@@ -446,6 +452,10 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
    * `activeTools` to get typed structured output from `consume()`.
    */
   responseSchema?: z.ZodSchema;
+  /** Semantic validation runs in the tool so the original agent can correct its response. */
+  validateResponse?: (result: unknown) => string | undefined;
+  /** Allow two in-context corrections when the model ends without a result. */
+  recoverIncompleteResponse?: boolean;
 
   /**
    * Skills registry for on-demand skill loading.

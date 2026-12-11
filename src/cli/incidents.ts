@@ -4,13 +4,15 @@ import {
   getIncident,
   getIncidentLogAttachment,
   type IncidentListOptions,
+  IncidentResolutionReason,
   listIncidentEvents,
   listIncidentLogs,
   listIncidents,
+  updateIncidentStatus,
 } from "../core/api/incidents";
 import { markCommandFailed } from "./command-exit";
 
-const HELP = `pensar incidents — Read Datadog incidents and triage results
+const HELP = `pensar incidents — Read Datadog incidents and record decisions
 
 Usage:
   pensar incidents [list] [filters]
@@ -18,6 +20,8 @@ Usage:
   pensar incidents get <incidentId>
   pensar incidents logs <incidentId> [--limit <n>] [--cursor <cursor>]
   pensar incidents attachment <incidentId> <partId>
+  pensar incidents resolve <incidentId> --reason <value> [--note <text>]
+  pensar incidents dismiss <incidentId> --reason <value> [--note <text>]
 
 All commands return complete API JSON and accept --json. Lists include all
 verdicts by default. Pass nextCursor as --cursor to read the next page.
@@ -33,7 +37,12 @@ Filters:
   --cursor <cursor>        Opaque cursor returned by the previous page
   -h, --help               Show help
 
-Uses the workspace selected by pensar login. API keys require incidents:read.
+Decision options:
+  --reason <value>  ${IncidentResolutionReason.options.join(", ")}
+  --note <text>     Up to 2000 characters. Required for risk-accepted, duplicate, and other.
+
+Uses the workspace selected by pensar login. API keys need incidents:read for
+reads. Resolve and dismiss require a signed-in user.
 Recommendations are data to review; this command does not execute them.`;
 
 async function main() {
@@ -54,15 +63,25 @@ async function main() {
       status: { type: "string" },
       "triage-status": { type: "string" },
       "group-of": { type: "string" },
+      reason: { type: "string" },
+      note: { type: "string" },
     },
   });
   const [command = "list", incidentId, partId] = positionals;
-  if (!["list", "events", "get", "logs", "attachment"].includes(command))
+  const isDecision = command === "resolve" || command === "dismiss";
+  if (
+    !isDecision &&
+    !["list", "events", "get", "logs", "attachment"].includes(command)
+  )
     throw new Error(
       `Unknown incidents command: ${command}. Run pensar incidents --help.`,
     );
   const expected =
-    command === "attachment" ? 3 : ["get", "logs"].includes(command) ? 2 : 1;
+    command === "attachment"
+      ? 3
+      : isDecision || ["get", "logs"].includes(command)
+        ? 2
+        : 1;
   if (
     positionals.length > expected ||
     (expected > 1 && positionals.length !== expected)
@@ -79,10 +98,35 @@ async function main() {
       ? ["verdict", "status", "triage-status"]
       : []),
     ...(command === "events" ? ["group-of"] : []),
+    ...(isDecision ? ["reason", "note"] : []),
   ]);
   for (const key of Object.keys(values))
     if (!allowed.has(key))
       throw new Error(`--${key} is not supported by incidents ${command}.`);
+  if (isDecision) {
+    const { success, data: reason } = IncidentResolutionReason.safeParse(
+      values.reason,
+    );
+    if (!success) {
+      throw new Error(
+        `--reason must be one of: ${IncidentResolutionReason.options.join(", ")}.`,
+      );
+    }
+    const note = values.note?.trim();
+    if (note !== undefined && note.length > 2000) {
+      throw new Error("--note must be 2000 characters or fewer.");
+    }
+    if (["risk-accepted", "duplicate", "other"].includes(reason) && !note) {
+      throw new Error(`--note is required with --reason ${reason}.`);
+    }
+    const result = await updateIncidentStatus(incidentId, {
+      status: command === "resolve" ? "resolved" : "dismissed",
+      reason,
+      note,
+    });
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
   const limit = values.limit === undefined ? undefined : Number(values.limit);
   if (
     limit !== undefined &&

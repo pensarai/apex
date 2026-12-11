@@ -40,3 +40,36 @@ describe("buildCredentialsBlock", () => {
     ).toContain("## Credentials");
   });
 });
+
+describe("client artifacts", () => {
+  const artifacts = [
+    {
+      id: "art_1",
+      name: "Shop",
+      platform: "android",
+      path: "uploads/shop.apk",
+    },
+  ];
+
+  it("lists each uploaded binary and how to map it", () => {
+    const prompt = buildGeneralizedAttackSurfacePrompt(
+      ["https://app.acme.example"],
+      [],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      artifacts,
+    );
+    expect(prompt).toContain("## Client artifacts");
+    expect(prompt).toContain("Shop (android), id art_1: uploads/shop.apk");
+    expect(prompt).toContain("user-device boundary");
+    expect(prompt).toContain("`artifact` field");
+  });
+
+  it("adds nothing without artifacts", () => {
+    expect(
+      buildGeneralizedAttackSurfacePrompt(["https://a.example"], [], undefined),
+    ).not.toContain("Client artifacts");
+  });
+});

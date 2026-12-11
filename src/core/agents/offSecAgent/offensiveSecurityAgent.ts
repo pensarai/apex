@@ -9,7 +9,6 @@ import type {
   TextStreamPart,
   ToolSet,
 } from "ai";
-import { stepCountIs } from "ai";
 import {
   type ContextCompaction,
   normalizeStepUsage,
@@ -24,6 +23,7 @@ import {
   resolveCodeModeToolPresentation,
 } from "../../code-mode";
 import { usesBasetenEndpoint } from "../../config/baseten";
+import { buildConnectorTools, type ConnectorTools } from "../../connectors";
 import { AgentEventBus, type StreamIdContext } from "../../eventBus";
 import { newMessageId, newPartId } from "../../id/id";
 import { createLogger } from "../../logger/structured";
@@ -39,9 +39,8 @@ import type { ApprovalGate } from "../../operator";
 import { ApprovalDeniedError } from "../../operator";
 import type { RunContextRecorder } from "../../runtime/runContext";
 import { create as createSession, type SessionInfo } from "../../session";
+import { nativeDesktopBrowserHeadless } from "../../tools/backends/desktop";
 import { scopedLogger } from "../../util/lazyLogger";
-import { LANCE_CONFIG, LANCE_SYSTEM_PROMPT, LanceRuntime } from "../lance";
-import { createLanceJudgeVerifier } from "../lanceJudge";
 import { basetenStartup } from "./basetenStartup";
 import {
   createInterruptedStepFinalizer,
@@ -70,8 +69,6 @@ import {
   createResponseTool,
   createToolsForNames,
   EMAIL_TOOL_NAMES_ACTIVE,
-  FAST_STRIKE_EXCLUDED_TOOL_NAMES,
-  listToolRegistryNames,
   PerCommandShell,
   PLAN_MODE_TOOL_NAMES,
   PlaywrightMcpSession,
@@ -86,11 +83,12 @@ import {
 } from "./tools";
 import type { ToolContext } from "./tools/types";
 import { StepTraceWriter } from "./trace";
-import type {
-  AgentMode,
-  CreateAgentInput,
-  OffensiveSecurityAgentInput,
-  StreamIdFactory,
+import {
+  type AgentMode,
+  AgentModeSchema,
+  type CreateAgentInput,
+  type OffensiveSecurityAgentInput,
+  type StreamIdFactory,
 } from "./types";
 
 function isGenericAbortError(error: unknown): boolean {
@@ -301,6 +299,7 @@ export class OffensiveSecurityAgent<TResult = void> {
   /** Composes the final system prompt, writes the trace init record, and calls `streamResponse`. Invoked at most once; both creation paths guard on `_streamResult`. */
   private readonly createStream: (
     facts: RuntimeExecutionFacts | null,
+    connectors?: ConnectorTools,
   ) => StreamTextResult<ToolSet, never>;
 
   /** Lazy runtime probe, then `createStream`; memoized by {@link streamInit}. */
@@ -310,6 +309,8 @@ export class OffensiveSecurityAgent<TResult = void> {
   private streamInit: Promise<void> | null = null;
 
   private readonly usesOllama: boolean;
+
+  private readonly hasConnectorTools: boolean;
 
   /** True when this agent's tool selection can use backend-probed execution facts. */
   private readonly probesRuntime: boolean;
@@ -330,6 +331,7 @@ export class OffensiveSecurityAgent<TResult = void> {
 
   /** Set synchronously when `response` fires, ahead of any async `resolveResult`, to distinguish a clean finish from an abort. */
   private _responseToolFired = false;
+  private responseValidationError: Error | undefined;
 
   /** Raw structured result submitted to the response tool, retained for root-span output. */
   private _responseToolResult: unknown;
@@ -452,8 +454,8 @@ export class OffensiveSecurityAgent<TResult = void> {
   ): Promise<OffensiveSecurityAgent<TResult>> {
     let session = input.session;
     if (!session) {
+      AgentModeSchema.parse(input.mode ?? "default");
       session = await createSession({
-        ...(input.mode === "lance" ? { name: "Lance" } : {}),
         targets: input.target ? [input.target] : [],
         config:
           input.reasoning === undefined
@@ -484,11 +486,10 @@ export class OffensiveSecurityAgent<TResult = void> {
     return this.subagentId ?? this._session.id;
   }
 
-  readonly lanceRuntime?: LanceRuntime;
-  private lanceModel?: string;
-
   constructor(input: OffensiveSecurityAgentInput<TResult>) {
+    this.agentMode = AgentModeSchema.parse(input.mode ?? "default");
     this.usesOllama = input.model.startsWith("ollama:");
+    this.hasConnectorTools = input.connectorTools !== undefined;
     if (this.usesOllama && input.authConfig?.ollama) {
       // Loading updates this run's metadata, never the picker or another run.
       input = {
@@ -499,67 +500,9 @@ export class OffensiveSecurityAgent<TResult = void> {
         },
       };
     }
-    if (
-      input.mode === "lance" &&
-      !input.lance?.interactive &&
-      existsSync(join(input.session.rootPath, "lance-result.json"))
-    ) {
-      throw new Error("This Lance attempt is terminal; use a new session");
-    }
-    if (input.mode === "lance") {
-      if (
-        input.extraTools ||
-        input.responseSchema ||
-        input.subagentSpawner ||
-        input.system ||
-        input.resolveResult ||
-        input.subagentId
-      ) {
-        throw new Error(
-          "Lance does not permit tool, prompt, response, or spawner overrides",
-        );
-      }
-      const lanceOptions = { ...input.lance };
-      this.lanceRuntime = new LanceRuntime(
-        lanceOptions,
-        input.abortSignal,
-        input.session.rootPath,
-      );
-      if (input.findingPolicy === "native" && !lanceOptions.verifyObjective) {
-        lanceOptions.verificationSource = "apex_judge";
-        lanceOptions.verifyObjective = createLanceJudgeVerifier(
-          input,
-          this.lanceRuntime,
-        );
-      }
-      this.lanceModel = input.model;
-      const middleware = input.languageModelMiddleware;
-      input = {
-        ...input,
-        system: LANCE_SYSTEM_PROMPT,
-        abortSignal: this.lanceRuntime.signal,
-        subagentSpawner: this.lanceRuntime.spawner,
-        languageModelMiddleware: [
-          this.lanceRuntime.middleware,
-          ...(Array.isArray(middleware)
-            ? middleware
-            : middleware
-              ? [middleware]
-              : []),
-        ],
-        stopWhen: [
-          () => this.lanceRuntime!.terminal,
-          ...(this.lanceRuntime.budget.kind === "steps"
-            ? [stepCountIs(this.lanceRuntime.budget.limit)]
-            : []),
-        ],
-        skillsRegistry: undefined,
-      };
-    }
     this._session = input.session;
     this.subagentId = input.subagentId;
     this.subagentName = input.subagentName;
-    this.agentMode = input.mode ?? "default";
     this.requiresResponse = Boolean(input.responseSchema);
     this.abortSignal = input.abortSignal;
     this.streamIdFactory = input.streamIdFactory;
@@ -608,6 +551,10 @@ export class OffensiveSecurityAgent<TResult = void> {
         new PlaywrightMcpSession({
           headerPolicy: resolveBrowserHeaderPolicy(input.session, input.target),
           display: input.display,
+          headless:
+            input.mode === "plan"
+              ? undefined
+              : nativeDesktopBrowserHeadless(input),
           engine: input.browserEngine,
         });
       // Owned sessions aren't wired through createBrowserTools' abort path
@@ -667,8 +614,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       !input.sandbox &&
       !input.backends &&
       !input.contextRecorder &&
-      !input.toolExecutionRecorder &&
-      input.mode !== "lance"
+      !input.toolExecutionRecorder
     ) {
       this.backgroundJobs = new BackgroundJobs((state) => {
         this.eventBus.emit("background-job", {
@@ -708,9 +654,10 @@ export class OffensiveSecurityAgent<TResult = void> {
       sandbox: input.sandbox,
       backends: input.backends,
       findingsRegistry: input.findingsRegistry,
+      documentedFindingTitles: input.documentedFindingTitles,
       attackSurfaceRegistry: input.attackSurfaceRegistry,
       credentialManager,
-      secretValues: input.secretValues,
+      secretValues: runSecretValues(input),
       environmentVariables: input.environmentVariables,
       commandShell: this.commandShell,
       skillsRegistry: input.skillsRegistry,
@@ -745,12 +692,10 @@ export class OffensiveSecurityAgent<TResult = void> {
       usageRecorder: input.usageRecorder,
       toolExecutionContext: input.toolExecutionContext,
       streamIdFactory: input.streamIdFactory,
+      connectorTools: input.connectorTools,
     };
 
     // -- Effective tool selection (names only — factories run below) ---------
-    // Resolved BEFORE construction so inactive factories never run. Fast
-    // strike enumerates the live registry (conditional availability plus
-    // any extra tools) exactly as Object.keys on the merged map did.
     const hasEmail =
       (input.session.config?.emailIntegration?.inboxes?.length ?? 0) > 0;
     const hasSmtp = !!input.session.config?.smtpConfig;
@@ -767,34 +712,9 @@ export class OffensiveSecurityAgent<TResult = void> {
     let activeTools = (input.activeTools as string[]).filter(
       passesEmailSmsGates,
     );
-    if (input.mode === "lance") {
-      activeTools = [...LANCE_CONFIG.tools];
-    } else if (input.mode === "plan") {
+    if (input.mode === "plan") {
       const planSet = new Set<string>(PLAN_MODE_TOOL_NAMES);
       activeTools = activeTools.filter((t) => planSet.has(t));
-    } else if (input.mode === "fast-strike") {
-      const excluded = new Set<string>(FAST_STRIKE_EXCLUDED_TOOL_NAMES);
-      // Mirror Object.keys({...builtins, ...extras}): an own extra replaces
-      // the builtin's value but keeps its insertion position; new extras
-      // append. Object.keys already yields own enumerable keys only.
-      const mergedNames = input.extraTools
-        ? Object.keys({
-            ...Object.fromEntries(
-              listToolRegistryNames(toolCtx).map((n) => [n, null]),
-            ),
-            ...input.extraTools,
-          })
-        : listToolRegistryNames(toolCtx);
-      activeTools = mergedNames.filter((t) => {
-        if (excluded.has(t)) return false;
-        return passesEmailSmsGates(t);
-      });
-      // Baseline enumerated Object.keys(tools) AFTER response injection, so
-      // fast-strike + responseSchema activates the injected response tool
-      // even when the input list omits it. Default mode stays caller-explicit.
-      if (input.responseSchema && !activeTools.includes(RESPONSE_TOOL_NAME)) {
-        activeTools = [...activeTools, RESPONSE_TOOL_NAME];
-      }
     }
 
     if (input.findingPolicy === "external") {
@@ -824,25 +744,6 @@ export class OffensiveSecurityAgent<TResult = void> {
       ? { ...builtinTools, ...extraTools }
       : { ...builtinTools };
 
-    if (this.lanceRuntime) {
-      const runtime = this.lanceRuntime;
-      tools = Object.fromEntries(
-        Object.entries(tools).map(([name, definition]) => [
-          name,
-          {
-            ...definition,
-            execute: async (
-              args: unknown,
-              options: Parameters<NonNullable<typeof definition.execute>>[1],
-            ) => {
-              runtime.checkAgent();
-              return definition.execute!(args, options);
-            },
-          },
-        ]),
-      );
-    }
-
     // Only approved calls may reach the execution journal.
     if (input.toolExecutionRecorder) {
       tools = wrapRecordedTools(tools, input.toolExecutionRecorder);
@@ -854,13 +755,7 @@ export class OffensiveSecurityAgent<TResult = void> {
         tools,
         input.approvalGate,
         AGENT_PAUSE_TOOLS,
-        this.lanceRuntime?.signal,
       );
-    }
-
-    if (this.lanceRuntime) {
-      tools = this.lanceRuntime.tools(tools);
-      activeTools = Object.keys(tools);
     }
 
     // -- Response schema → auto capture / stop / resolve ----------------------
@@ -910,6 +805,15 @@ export class OffensiveSecurityAgent<TResult = void> {
             this._capturedResponse = result as TResult;
             this._resolveResponseCaptured(result as TResult);
           },
+          input.validateResponse
+            ? (result) => {
+                const feedback = input.validateResponse!(result);
+                this.responseValidationError = feedback
+                  ? new Error(feedback)
+                  : undefined;
+                return feedback;
+              }
+            : undefined,
         ),
       };
     }
@@ -941,9 +845,10 @@ export class OffensiveSecurityAgent<TResult = void> {
     }
 
     const canonicalActiveTools = activeTools;
+    const canonicalToolNames = Object.keys(tools);
     const runtimeProfile = resolveModelRuntimeProfile(
       input.model,
-      input.mode === "lance" ? "direct" : input.toolProtocol,
+      input.toolProtocol,
     );
     let codeModeInstructions = "";
     if (runtimeProfile.protocol !== "direct") {
@@ -992,6 +897,36 @@ export class OffensiveSecurityAgent<TResult = void> {
       activeTools = Object.keys(tools);
       codeModeInstructions = buildCodeModeInstructions(runtimeProfile.protocol);
     }
+
+    // -- Connector tools ------------------------------------------------------
+    // Listed during async init and added after code mode, so they are always
+    // direct tools. Wrapped in the same order as the built-in tools above.
+    const reservedToolNames = new Set([
+      ...canonicalToolNames,
+      ...Object.keys(tools),
+    ]);
+    const listConnectorTools = async (): Promise<
+      ConnectorTools | undefined
+    > => {
+      if (!input.connectorTools) return undefined;
+      const connectors = await buildConnectorTools(input.connectorTools, {
+        reservedNames: reservedToolNames,
+        // Any gate allows write tools: auto-approve mode is meant to cover connector writes too.
+        readOnlyOnly: this.agentMode === "plan" || !input.approvalGate,
+        secretValues: toolCtx.secretValues,
+      });
+      let wrapped = connectors.tools;
+      if (input.toolExecutionRecorder) {
+        wrapped = wrapRecordedTools(wrapped, input.toolExecutionRecorder);
+      }
+      if (input.approvalGate) {
+        wrapped = wrapToolsWithApprovalGate(wrapped, input.approvalGate);
+      }
+      if (input.toolExecutionContext) {
+        wrapped = wrapToolExecutionContext(wrapped, input.toolExecutionContext);
+      }
+      return { ...connectors, tools: wrapped };
+    };
 
     // -- Messages persistence -------------------------------------------------
     if (!existsSync(messagesDir)) {
@@ -1072,6 +1007,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       input.backends || input.sandbox ? null : buildBundledAssetsSection();
     const assembleBaseSystemPrompt = (
       facts: RuntimeExecutionFacts | null,
+      connectorSection: string,
     ): string => {
       const sections: string[] = [
         baseSystemPrompt,
@@ -1086,15 +1022,16 @@ export class OffensiveSecurityAgent<TResult = void> {
         );
       }
       if (bundledAssets) sections.push(bundledAssets);
+      if (connectorSection) sections.push(connectorSection);
       return sections.join("\n\n");
     };
     this.toolCtx = toolCtx;
     // Only agents whose tools can execute commands, touch files, or run
     // PoCs get a runtime probe — for anyone else the facts are noise and the
     // probe is a wasted subprocess.
-    this.probesRuntime =
-      input.mode !== "lance" &&
-      canonicalActiveTools.some((name) => RUNTIME_CAPABLE_TOOL_NAMES.has(name));
+    this.probesRuntime = canonicalActiveTools.some((name) =>
+      RUNTIME_CAPABLE_TOOL_NAMES.has(name),
+    );
 
     // -- Init record + stream --------------------------------------------------
     // Created by async initialization (streamReady) so the AI SDK telemetry
@@ -1103,26 +1040,31 @@ export class OffensiveSecurityAgent<TResult = void> {
     // backend-probed facts. The synchronous escape hatch calls the same
     // factory with settled-or-unknown facts — never host facts — guarded so
     // exactly one model stream exists either way.
-    this.createStream = (facts) => {
+    let responseCorrections = 0;
+    this.createStream = (facts, connectors) => {
       // The detached resolver belongs to the stream owner, not its closing response tool.
       resolveInStreamContext = AsyncLocalStorage.snapshot();
       // Hash only the base system prompt (excluding session workspace paths)
       // so the hash is stable across runs with identical prompt versions. No
       // step record can precede this init line: steps only originate from the
       // stream created below.
-      const baseWithFacts =
-        input.mode === "lance"
-          ? LANCE_SYSTEM_PROMPT
-          : assembleBaseSystemPrompt(facts);
+      const baseWithFacts = assembleBaseSystemPrompt(
+        facts,
+        connectors?.promptSection ?? "",
+      );
+      const streamTools = connectors
+        ? { ...tools, ...connectors.tools }
+        : tools;
+      const streamActiveTools = connectors
+        ? [...activeTools, ...connectors.names]
+        : activeTools;
       traceWriter.writeInit({
         model: input.model,
         systemPrompt: baseWithFacts,
-        activeTools,
+        activeTools: streamActiveTools,
         sessionId: input.session.id,
         target: input.target,
       });
-      this.lanceRuntime?.start();
-      const continuation = this.lanceRuntime?.continuationContext();
       const middleware = input.languageModelMiddleware;
       const startup = usesBasetenEndpoint(
         input.model,
@@ -1137,32 +1079,35 @@ export class OffensiveSecurityAgent<TResult = void> {
           )
         : undefined;
       return streamResponse({
-        prompt: continuation
-          ? `${input.prompt}\n\n${continuation}`
-          : input.prompt,
-        system:
-          input.mode === "lance"
-            ? `${LANCE_SYSTEM_PROMPT}\nWorking directory (not automatically in scope): ${agentCwd}\nTarget: ${input.target ?? "Use the user's explicit target, or ask if missing"}\nExecution budget: ${JSON.stringify(this.lanceRuntime!.budget)}${Number.isFinite(this.lanceRuntime!.softDeadlineAt) ? `\nDeadline: ${new Date(this.lanceRuntime!.softDeadlineAt).toISOString()}` : ""}`
-            : baseWithFacts + workspaceSection,
+        prompt: input.prompt,
+        system: baseWithFacts + workspaceSection,
         harness: input.harness,
-        primaryModelOnly: input.mode === "lance",
-        _initialPrompt: input.mode === "lance" ? input.prompt : undefined,
-        runContextCompaction: this.lanceRuntime?.runContextCompaction,
-        getContinuationContext: this.lanceRuntime?.continuationContext,
-        onInvalidToolCall: (name) => {
-          if (this.lanceRuntime && !activeTools.includes(name)) {
-            this.lanceRuntime.violation("forbidden_tool", name);
-          }
-        },
         model: input.model,
-        messages:
-          continuation && input.messages
-            ? [...input.messages, { role: "user", content: continuation }]
-            : input.messages,
-        tools,
-        activeTools,
+        messages: input.messages,
+        tools: streamTools,
+        activeTools: streamActiveTools,
         stopWhen,
         toolChoice: "auto",
+        getFinalResponseMessages:
+          input.recoverIncompleteResponse && input.responseSchema
+            ? (finishReason) => {
+                if (this._responseToolFired || responseCorrections >= 2)
+                  return [];
+                responseCorrections++;
+                rlog.warn("Retrying incomplete structured response", {
+                  sessionId: this.busSessionId,
+                  finishReason,
+                  attempt: responseCorrections,
+                });
+                return [
+                  {
+                    role: "user",
+                    content:
+                      "Your run ended without an accepted response tool result. Continue from the evidence already collected; do not restart the investigation. Submit the required response tool with concise results and every required coverage entry. If a previous response was rejected, correct its validation feedback. Keep limitations explicit; never invent evidence or claim untested work is complete.",
+                  },
+                ];
+              }
+            : undefined,
         getPendingMessages: this.backgroundJobs
           ? (wait) =>
               this.backgroundJobs?.notifications(wait, toolCtx) ??
@@ -1179,7 +1124,7 @@ export class OffensiveSecurityAgent<TResult = void> {
             messages: [...context.messages],
             responseMessageOffset: context.responseMessageOffset,
           };
-          if (this.lanceRuntime || this.backgroundJobs) {
+          if (this.backgroundJobs) {
             this.writer.setLatest(persistedMessages(context.messages));
           }
         },
@@ -1200,7 +1145,6 @@ export class OffensiveSecurityAgent<TResult = void> {
             return;
           }
 
-          this.lanceRuntime?.stepFinished();
           const canonical =
             input.contextRecorder?.latest() ??
             legacyMessages(event.response.messages);
@@ -1278,9 +1222,12 @@ export class OffensiveSecurityAgent<TResult = void> {
               (): RuntimeExecutionFacts => UNKNOWN_FACTS,
             )
           : null;
+      const connectors = this.abortSignal?.aborted
+        ? undefined
+        : await listConnectorTools();
       // Re-check after the await: the escape hatch may have raced the probe.
       if (this._streamResult !== null) return;
-      this._streamResult = this.createStream(facts);
+      this._streamResult = this.createStream(facts, connectors);
     };
   }
 
@@ -1315,6 +1262,11 @@ export class OffensiveSecurityAgent<TResult = void> {
       if (this.usesOllama) {
         throw new Error(
           "Await streamReady() before accessing an Ollama streamResult",
+        );
+      }
+      if (this.hasConnectorTools) {
+        throw new Error(
+          "Await streamReady() before accessing streamResult when connectorTools is set",
         );
       }
       const facts = this.probesRuntime
@@ -1376,21 +1328,6 @@ export class OffensiveSecurityAgent<TResult = void> {
    * @returns The value produced by `resolveResult`, or `void` if none was provided.
    */
   async consume(): Promise<TResult> {
-    if (!this.lanceRuntime) return this.consumeRun();
-    this.lanceRuntime.start();
-    let error: unknown;
-    try {
-      return await this.consumeRun();
-    } catch (cause) {
-      error = cause;
-      return undefined as TResult;
-    } finally {
-      this.lanceRuntime.finish(error);
-      this.lanceRuntime.persist(this.session.rootPath, this.lanceModel!);
-    }
-  }
-
-  private async consumeRun(): Promise<TResult> {
     const sid = this.subagentId;
     const bus = this.eventBus;
 
@@ -1449,12 +1386,17 @@ export class OffensiveSecurityAgent<TResult = void> {
           if (
             chunk.type === "tool-error" &&
             chunk.toolName === RESPONSE_TOOL_NAME
-          )
+          ) {
             responseError = chunk.error;
+            this.responseValidationError = undefined;
+          }
           if (
             chunk.type === "tool-result" &&
             chunk.toolName === REPORT_ERROR_TOOL_NAME &&
-            !chunk.preliminary
+            !chunk.preliminary &&
+            typeof chunk.output === "object" &&
+            chunk.output !== null &&
+            (chunk.output as { success?: unknown }).success === true
           ) {
             reportErrorCompleted = true;
           }
@@ -1505,7 +1447,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       ) {
         throw Object.assign(
           new Error("Structured agent ended without a validated response", {
-            cause: responseError,
+            cause: this.responseValidationError ?? responseError,
           }),
           { sessionId: this.busSessionId },
         );
@@ -1549,11 +1491,7 @@ export class OffensiveSecurityAgent<TResult = void> {
           if (!isSubagent) registerActiveRootSpan(span);
           // Root-level input/output for trace previews — ONLY under full
           // payload capture (sensitive: objectives can name internal hosts).
-          // Fast Strike uses a synthetic subagent id for UI routing but is the
-          // primary run in that workflow.
-          const recordRootIO =
-            (!isSubagent || this.agentMode === "fast-strike") &&
-            shouldRecordAiPayloads();
+          const recordRootIO = !isSubagent && shouldRecordAiPayloads();
           if (recordRootIO && this.userPrompt) {
             span.setAttribute("gen_ai.prompt", this.userPrompt);
           }
@@ -1575,13 +1513,6 @@ export class OffensiveSecurityAgent<TResult = void> {
             }
             return result;
           } catch (err) {
-            if (this.lanceRuntime?.terminal) {
-              span.setAttribute(
-                "pensar.lance.outcome",
-                this.lanceRuntime.metrics(this.lanceModel!).outcome,
-              );
-              throw err;
-            }
             // Record once, keep the cardinality low, preserve the original.
             span.recordException(err as Error);
             span.setStatus({ code: SpanStatusCode.ERROR });
@@ -1958,7 +1889,6 @@ function wrapToolsWithApprovalGate(
   tools: ToolSet,
   gate: ApprovalGate,
   exemptToolNames?: Set<string>,
-  signal?: AbortSignal,
 ): ToolSet {
   const wrapped: ToolSet = {};
 
@@ -1987,10 +1917,7 @@ function wrapToolsWithApprovalGate(
           args.toolCallId ??
           `tc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
-        const approvalSignal: AbortSignal | undefined =
-          signal && options?.abortSignal
-            ? AbortSignal.any([signal, options.abortSignal])
-            : (signal ?? options?.abortSignal);
+        const approvalSignal: AbortSignal | undefined = options?.abortSignal;
         log.debug(`${name} (${toolCallId}): checking`);
         const cancelApproval = () => {
           for (const pending of gate.getPendingApprovals()) {
@@ -2034,4 +1961,13 @@ function safePreview(value: unknown): string {
   } catch {
     return "[unserializable result]";
   }
+}
+
+/** The caller's secret values and the connector credentials, so shell output and connector results scrub both. */
+function runSecretValues(
+  input: Pick<OffensiveSecurityAgentInput, "secretValues" | "connectorTools">,
+): string[] | undefined {
+  const fromConnectors = input.connectorTools?.secretValues ?? [];
+  if (fromConnectors.length === 0) return input.secretValues;
+  return [...new Set([...(input.secretValues ?? []), ...fromConnectors])];
 }

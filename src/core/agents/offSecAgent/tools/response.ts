@@ -13,13 +13,18 @@ export const RESPONSE_TOOL_NAME = "response" as const;
 export function createResponseTool(
   responseSchema: z.ZodSchema,
   onResult: (result: unknown) => void,
+  validateResult?: (result: unknown) => string | undefined,
 ) {
   return tool({
-    description: `Submit your final structured response. Call this ONCE when you have completed your task and assembled all results. This ends your run — make sure all data is included.`,
+    description: validateResult
+      ? "Submit your final structured response. If validation returns feedback, correct the response using the full investigation in this conversation and submit again; the run ends only after validation succeeds."
+      : `Submit your final structured response. Call this ONCE when you have completed your task and assembled all results. This ends your run — make sure all data is included.`,
     inputSchema: z.object({
       result: responseSchema,
     }),
     execute: async ({ result }) => {
+      const feedback = validateResult?.(result);
+      if (feedback) return { success: false, message: feedback };
       onResult(result);
       return { success: true, message: "Response submitted." };
     },

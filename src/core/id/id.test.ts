@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  descending,
   isAttemptId,
   isIdempotencyKey,
   isMessageId,
@@ -19,6 +20,22 @@ import {
 const ITERATIONS = 100_000;
 
 describe("id minters", () => {
+  it("sorts newer IDs before older IDs", () => {
+    const older = newSessionId();
+    const newer = newSessionId();
+
+    expect(newer < older).toBe(true);
+  });
+
+  it("preserves supplied IDs with the expected prefix", () => {
+    const given = newSessionId();
+
+    expect(descending("session", given)).toBe(given);
+    expect(() => descending("message", given)).toThrow(
+      "does not start with msg",
+    );
+  });
+
   it("mint correct prefixes", () => {
     expect(newSessionId()).toMatch(/^ses_/);
     expect(newMessageId()).toMatch(/^msg_/);

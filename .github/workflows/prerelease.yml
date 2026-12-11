@@ -19,6 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write # creates the prerelease and its tag
+      id-token: write # signs the provenance attestation and the npm provenance statement
+      attestations: write # stores the attestation for `gh attestation verify`
 
     steps:
       - name: Checkout code
@@ -30,7 +32,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: latest
+          bun-version: 1.4.5
           no-cache: true
 
       - name: Install dependencies
@@ -64,6 +66,23 @@ jobs:
       - name: Create tarball
         run: npm pack
 
+      # pensarai-dot-com's install scripts download checksums.txt and check the
+      # binary against it, so keep its name, the sha256sum format
+      # ("<hex>  <asset name>") and a line for every release asset.
+      - name: Write checksums.txt
+        run: |
+          set -euo pipefail
+          sha256sum -- pensar-apex-*.tgz > checksums.txt
+          test "$(wc -l < checksums.txt)" -eq 1
+          cat checksums.txt
+
+      - name: Attest release assets
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            pensar-apex-*.tgz
+            checksums.txt
+
       # The release API creates the tag on this commit, so nothing is pushed
       # from the runner.
       - name: Create Prerelease
@@ -92,7 +111,7 @@ jobs:
           \`\`\`
 
           See [README.md](https://github.com/${GITHUB_REPOSITORY}/blob/canary/README.md) for full documentation."
-          gh release create "v${VERSION}" pensar-apex-*.tgz --target "$GITHUB_SHA" \
+          gh release create "v${VERSION}" pensar-apex-*.tgz checksums.txt --target "$GITHUB_SHA" \
             --title "v${VERSION}" --notes "$notes" --generate-notes --prerelease --latest=false
 
       # v4 caches only when `cache` is set, and it is not.
@@ -102,7 +121,8 @@ jobs:
           node-version: "22"
           registry-url: "https://registry.npmjs.org" # zizmor: ignore[cache-poisoning]
 
+      # --provenance links the npm version to this workflow run and commit.
       - name: Publish to npm with canary tag
-        run: npm publish --access public --tag canary
+        run: npm publish --access public --tag canary --provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

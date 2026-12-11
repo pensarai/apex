@@ -46,6 +46,12 @@ export const SiemTriageRemediationSchema = z.object({
   priority: z.enum(["immediate", "short-term", "long-term"]),
   action: z.string().min(1),
   rationale: z.string().min(1),
+  whatBreaks: z
+    .string()
+    .describe(
+      "Downstream impact, affected dependencies, evidence and uncertainty if this action is applied. Required for immediate actions.",
+    )
+    .optional(),
 });
 
 export const SiemTriageResultSchema = z.object({
@@ -62,6 +68,21 @@ export const SiemTriageResultSchema = z.object({
   remediation: z.array(SiemTriageRemediationSchema).min(1),
   detectionTuning: z.string().optional(),
 });
+
+export const SiemTriageResponseSchema = SiemTriageResultSchema.superRefine(
+  (result, ctx) => {
+    for (const [index, step] of result.remediation.entries()) {
+      if (step.priority === "immediate" && !step.whatBreaks?.trim()) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["remediation", index, "whatBreaks"],
+          message:
+            "Assess downstream impact and uncertainty for this immediate action.",
+        });
+      }
+    }
+  },
+);
 
 export type SiemTriageResult = z.infer<typeof SiemTriageResultSchema>;
 
@@ -239,7 +260,7 @@ Use this fixed methodology:
 ${investigate}${hasAws ? " For AWS activity, use inspect_incident_aws to corroborate the alert. Cite the account, region and observed event or group ID as workspace-context evidence. Current rules describe present configuration. An unavailable lookup or an empty or partial result cannot establish that an event never happened." : ""}
 4. CORRELATE — Check the trusted context. Activity is authorized Pensar testing (benign-true-positive) only when it overlaps a Pensar pentest window against the same asset AND the context attributes its source to Pensar. Timing alone is never enough: an attacker can be active during a pentest. A known open vulnerability on the targeted asset raises severity and the likelihood that an attack succeeded. Use web_search only for public threat intelligence (an IP's reputation, a CVE, a known tool signature) — never put customer data such as user names, internal hostnames or log lines into a search query.
 5. DECIDE — Choose the verdict and a confidence level backed by specific evidence.
-6. REMEDIATE — Recommend concrete, prioritized actions. For a true positive: containment first, then eradication and hardening. For a false or benign positive: how to tune the detection so it stops firing on this pattern, and set detectionTuning.
+6. REMEDIATE — Recommend concrete, prioritized actions. For a true positive: containment first, then eradication and hardening. For a false or benign positive: how to tune the detection so it stops firing on this pattern, and set detectionTuning. For every immediate action, include whatBreaks: use all available alert, log, cloud, inventory and correlated finding context to assess downstream disruption. Name affected services, users, dependencies, traffic, automation or detection coverage and the evidence supporting that assessment. Distinguish observed dependencies from plausible risks; state what cannot be verified and what to check before applying. If no disruption is identified, explain the evidence and remaining uncertainty rather than asserting the action is safe.
 
 Verdicts:
 - true-positive: the activity is real and malicious or unauthorized.
@@ -283,6 +304,10 @@ export const siemTriageDefinition = defineAgent<
       Boolean(opts.awsInvestigation),
     ),
   responseSchema: () => SiemTriageResultSchema,
+  validateResponse: () => (result) =>
+    SiemTriageResponseSchema.safeParse(result).success
+      ? undefined
+      : "Every immediate action needs a nonblank whatBreaks assessment. Use the full investigation in this conversation to assess downstream impact and uncertainty, then resubmit the response. Do not invent dependencies or change the runbook to avoid assessing it.",
   stopWhen: () => stepCountIs(MAX_STEPS),
   extraTools: (opts) =>
     opts.logSearch || opts.awsInvestigation

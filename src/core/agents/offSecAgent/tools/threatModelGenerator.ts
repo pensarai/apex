@@ -9,6 +9,7 @@ import type {
   GrpcEndpointMetadata,
 } from "../../specialized/attackSurface/grpcSchema";
 import type { RiskScore } from "../../specialized/whiteboxAttackSurface";
+import { inheritRuntime } from "../inheritRuntime";
 import type { ToolContext } from "./types";
 
 const log = scopedLogger(() => createLogger("threat-model-generator"));
@@ -377,12 +378,7 @@ export async function generateThreatModelForEndpoint(
           session: ctx.session,
           ...getModelSettings(ctx),
           abortSignal: childAbort.signal,
-          backends: ctx.backends,
-          languageModelMiddleware: ctx.languageModelMiddleware,
-          toolProtocol: ctx.toolProtocol,
-          usageRecorder: ctx.usageRecorder,
-          toolExecutionContext: ctx.toolExecutionContext,
-          streamIdFactory: ctx.streamIdFactory,
+          ...inheritRuntime(ctx),
         },
         parentBus: ctx.eventBus,
         subagentName,

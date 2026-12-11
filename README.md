@@ -39,12 +39,12 @@ Want to run from the cloud or integrate it with your CI/CD? See <a href="https:/
 
 ## Installation
 
-| Method                          | Command                                              |
-| ------------------------------- | ---------------------------------------------------- |
-| **Quick Install** (macOS/Linux) | `curl -fsSL https://pensarai.com/install.sh \| bash` |
-| **Homebrew**                    | `brew tap pensarai/tap && brew install apex`         |
-| **npm**                         | `npm install -g @pensar/apex`                        |
-| **Windows** (PowerShell)        | `irm https://www.pensarai.com/apex.ps1 \| iex`       |
+| Method                          | Command                                            |
+| ------------------------------- | -------------------------------------------------- |
+| **Quick Install** (macOS/Linux) | `curl -fsSL https://pensar.dev/install.sh \| bash` |
+| **Homebrew**                    | `brew tap pensarai/tap && brew install apex`       |
+| **npm**                         | `npm install -g @pensar/apex`                      |
+| **Windows** (PowerShell)        | `irm https://www.pensar.dev/apex.ps1 \| iex`       |
 
 ## Usage
 
@@ -53,6 +53,27 @@ Open the Apex TUI:
 ```bash
 pensar
 ```
+
+### Desktop computer use
+
+Set `APEX_COMPUTER_USE=1` in the environment that launches Apex to let a
+vision-capable agent see the desktop and use the mouse and keyboard. This works
+in local runs and in self-hosted VMs where Apex runs inside the interactive
+desktop session. Operator, pentest, recon, authentication, and vulnerability
+reproduction can use it for native dialogs such as file choosers.
+
+| Host    | Desktop requirements                                                                                                    |
+| ------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Linux   | X11 or Xvfb with the intended local `DISPLAY`, `xdotool`, and ImageMagick's `import` command                            |
+| macOS   | A logged-in session, Xcode Command Line Tools, and Screen Recording and Accessibility permissions for the launching app |
+| Windows | An unlocked interactive Windows session with Windows PowerShell                                                         |
+
+Apex uses the configured X display on Linux and the primary display of the
+logged-in session on macOS and Windows. Use `APEX_COMPUTER_USE=isolated` for
+a scoped engagement after provisioning a dedicated desktop with network access
+limited to the authorized engagement. Desktop input goes to the focused app
+and screenshots go to the configured model provider. SDK hosts with an external
+tool sandbox must supply a desktop backend confined to that execution session.
 
 ### Herdr
 
@@ -155,6 +176,13 @@ configuration or the `APEX_CUSTOM_PROVIDERS` worker environment variable. Select
 it with `--model-provider <id> --model <model>`, or choose its declared models in
 the operator's `/models` picker. See [custom inference setup](docs/custom-inference.md)
 for GLM settings, headless job configuration, and a live connection test.
+
+### MCP servers
+
+Give agents tools from MCP servers (stdio or Streamable HTTP) by listing them in
+`~/.pensar/mcp.json`, with an allowlist of tools and which of them are read-only.
+Use `--mcp-config <file>` to read another file, or `--no-mcp` to skip it. See
+[MCP servers](docs/mcp-servers.md).
 
 ### Web search
 

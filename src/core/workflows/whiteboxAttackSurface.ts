@@ -12,6 +12,7 @@ import type { StreamTextOnStepFinishCallback, ToolSet } from "ai";
 import pLimit from "p-limit";
 import { z } from "zod";
 import type { AgentHooks } from "../agents/offSecAgent";
+import { inheritRuntime } from "../agents/offSecAgent/inheritRuntime";
 import {
   inProcessSubagentSpawner,
   type SpawnOptions,
@@ -313,12 +314,10 @@ export async function runWhiteboxAttackSurfaceApp(
         reasoning,
         onStepFinish,
         onCacheMetrics,
-        backends: hooksForApp.backends,
         sandbox: hooksForApp.sandbox,
-        languageModelMiddleware: hooksForApp.languageModelMiddleware,
-        usageRecorder: hooksForApp.usageRecorder,
-        toolExecutionContext: hooksForApp.toolExecutionContext,
-        streamIdFactory: hooksForApp.streamIdFactory,
+        ...inheritRuntime(hooksForApp),
+        // Discovery children run with the default tool protocol, not the parent's.
+        toolProtocol: undefined,
       },
       subagentId,
       subagentName: TASK_TYPE_LABELS[type],

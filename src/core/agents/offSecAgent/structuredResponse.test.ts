@@ -1,7 +1,13 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { hasToolCall, simulateReadableStream, streamText } from "ai";
+import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
+import {
+  hasToolCall,
+  simulateReadableStream,
+  stepCountIs,
+  streamText,
+} from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -17,36 +23,56 @@ import {
 
 const observed = vi.hoisted(() => ({
   model: undefined as MockLanguageModelV3 | undefined,
+  useRecovery: false,
 }));
-vi.mock("../../ai", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../../ai")>()),
-  streamResponse: (request: Parameters<typeof streamResponse>[0]) => {
-    if (!observed.model) throw new Error("Missing fixture model");
-    return streamText({
-      model: observed.model,
-      tools: request.tools,
-      activeTools: request.activeTools,
-      stopWhen: request.stopWhen,
-      prompt: "Submit the fixture result",
-    });
-  },
-}));
+vi.mock("../../ai", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../ai")>();
+  return {
+    ...actual,
+    streamResponse: (request: Parameters<typeof streamResponse>[0]) => {
+      const model = observed.model;
+      if (!model) throw new Error("Missing fixture model");
+      if (observed.useRecovery)
+        return actual.streamResponse({
+          ...request,
+          model: "claude-haiku-4-5",
+          languageModelMiddleware: {
+            specificationVersion: "v3",
+            wrapStream: ({ params }) => model.doStream(params),
+          },
+        });
+      return streamText({
+        model,
+        tools: request.tools,
+        activeTools: request.activeTools,
+        stopWhen: request.stopWhen,
+        prompt: "Submit the fixture result",
+      });
+    },
+  };
+});
 
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0))
     rmSync(root, { recursive: true, force: true });
   observed.model = undefined;
+  observed.useRecovery = false;
 });
 
-function fixture(turns: Array<{ result: unknown } | "finish">) {
+function fixture(
+  turns: Array<{ result: unknown } | "finish">,
+  validateResponse?: (result: unknown) => string | undefined,
+  recoverIncompleteResponse = false,
+  stopWhen?: Parameters<typeof streamText>[0]["stopWhen"],
+) {
   let calls = 0;
   const model = new MockLanguageModelV3({
     doStream: async () => {
       const turn = turns[calls++];
       if (!turn) throw new Error("Unexpected fixture model turn");
       return {
-        stream: simulateReadableStream({
+        stream: simulateReadableStream<LanguageModelV3StreamPart>({
           chunks: [
             { type: "stream-start", warnings: [] },
             ...(turn === "finish"
@@ -100,16 +126,161 @@ function fixture(turns: Array<{ result: unknown } | "finish">) {
     toolProtocol: "direct",
     activeTools: ["response"],
     responseSchema: z.object({ done: z.boolean() }),
+    validateResponse,
+    recoverIncompleteResponse,
+    stopWhen,
   });
   return { agent, calls: () => calls };
 }
 
 describe("structured response through the SDK loop", () => {
+  it("corrects a prose-only ending in the same conversation", async () => {
+    const f = fixture(["finish", { result: { done: true } }], undefined, true);
+    observed.useRecovery = true;
+    await expect(f.agent.consume()).resolves.toEqual({ done: true });
+    await f.agent.drained;
+    expect(f.calls()).toBe(2);
+  });
+
+  it("bounds unsuccessful corrections and still fails loudly", async () => {
+    const f = fixture(["finish", "finish", "finish"], undefined, true);
+    observed.useRecovery = true;
+    await expect(f.agent.consume()).rejects.toThrow(
+      "Structured agent ended without a validated response",
+    );
+    await f.agent.drained;
+    expect(f.calls()).toBe(3);
+  });
+
+  it("does not extend an explicit step limit", async () => {
+    const f = fixture(["finish"], undefined, true, stepCountIs(1));
+    observed.useRecovery = true;
+    await expect(f.agent.consume()).rejects.toThrow(
+      "Structured agent ended without a validated response",
+    );
+    await f.agent.drained;
+    expect(f.calls()).toBe(1);
+  });
+
+  it("recovers an unfinished response after output truncation with retained context", async () => {
+    const f = fixture([], undefined, true);
+    observed.useRecovery = true;
+    const doStream = vi.fn().mockImplementation(async ({ prompt }) => ({
+      stream: simulateReadableStream<LanguageModelV3StreamPart>({
+        chunks:
+          doStream.mock.calls.length === 1
+            ? [
+                {
+                  type: "tool-input-start",
+                  id: "partial",
+                  toolName: "response",
+                },
+                {
+                  type: "tool-input-delta",
+                  id: "partial",
+                  delta: '{"result":',
+                },
+                {
+                  type: "finish",
+                  finishReason: { unified: "length", raw: "max_tokens" },
+                  usage: {
+                    inputTokens: {
+                      total: 1,
+                      noCache: 1,
+                      cacheRead: 0,
+                      cacheWrite: 0,
+                    },
+                    outputTokens: { total: 1, text: 1, reasoning: 0 },
+                  },
+                },
+              ]
+            : [
+                {
+                  type: "tool-call",
+                  toolCallId: "corrected",
+                  toolName: "response",
+                  input: JSON.stringify({ result: { done: true } }),
+                },
+                {
+                  type: "finish",
+                  finishReason: { unified: "tool-calls", raw: "tool_use" },
+                  usage: {
+                    inputTokens: {
+                      total: 1,
+                      noCache: 1,
+                      cacheRead: 0,
+                      cacheWrite: 0,
+                    },
+                    outputTokens: { total: 1, text: 1, reasoning: 0 },
+                  },
+                },
+              ],
+      }),
+      request: { body: JSON.stringify(prompt) },
+    }));
+    observed.model = new MockLanguageModelV3({ doStream });
+    await expect(f.agent.consume()).resolves.toEqual({ done: true });
+    await f.agent.drained;
+    expect(doStream).toHaveBeenCalledTimes(2);
+    const correctionPrompt = JSON.stringify(doStream.mock.calls[1][0].prompt);
+    expect(correctionPrompt).toContain("Submit the fixture result");
+    expect(correctionPrompt).toContain("do not restart the investigation");
+  });
+
+  it("keeps semantic validation active during final-response correction", async () => {
+    const f = fixture(
+      [{ result: { done: false } }, "finish", { result: { done: true } }],
+      (value) =>
+        (value as { done: boolean }).done ? undefined : "Finish the coverage",
+      true,
+    );
+    observed.useRecovery = true;
+    await expect(f.agent.consume()).resolves.toEqual({ done: true });
+    await f.agent.drained;
+    expect(f.calls()).toBe(3);
+  });
   it("continues after invalid response arguments and stops after valid capture", async () => {
     const f = fixture([{ result: {} }, { result: { done: true } }]);
     await expect(f.agent.consume()).resolves.toEqual({ done: true });
     await f.agent.drained;
     expect(f.calls()).toBe(2);
+  });
+
+  it("reports a newer schema failure instead of stale semantic feedback", async () => {
+    const f = fixture(
+      [{ result: { done: true } }, { result: {} }, "finish"],
+      () => "Earlier impact feedback",
+    );
+    const failure = await f.agent.consume().catch((error: unknown) => error);
+    await f.agent.drained;
+    expect(failure).toMatchObject({
+      cause: expect.stringContaining("Invalid input for tool response"),
+    });
+  });
+
+  it("reports the latest semantic rejection after an earlier schema failure", async () => {
+    const f = fixture(
+      [{ result: {} }, { result: { done: true } }, "finish"],
+      () => "Assess downstream impact using the investigation",
+    );
+    const failure = await f.agent.consume().catch((error: unknown) => error);
+    await f.agent.drained;
+    expect(failure).toMatchObject({
+      cause: { message: "Assess downstream impact using the investigation" },
+    });
+  });
+
+  it("preserves semantic feedback when the run ends before a correction", async () => {
+    const f = fixture(
+      [{ result: { done: true } }, "finish"],
+      () => "Assess downstream impact using the investigation",
+    );
+    const failure = await f.agent.consume().catch((error: unknown) => error);
+    await f.agent.drained;
+    expect(failure).toMatchObject({
+      message: "Structured agent ended without a validated response",
+      cause: { message: "Assess downstream impact using the investigation" },
+    });
   });
 
   it("rejects a finished run without validated output and preserves the tool error", async () => {
@@ -245,4 +416,69 @@ describe("report_error as a structured terminal result", () => {
     });
     expect(failure).not.toMatchObject({ name: "PentestReportedError" });
   });
+});
+
+it("rejects interrupted report_error input when recovery never submits a terminal result", async () => {
+  const reported = vi.fn();
+  const resolveResult = vi.fn(() => ({ done: true }));
+  const f = reportErrorAgent({ input: {}, onError: reported, resolveResult });
+  observed.useRecovery = true;
+  const doStream = vi
+    .fn()
+    .mockResolvedValueOnce({
+      stream: simulateReadableStream({
+        chunks: [
+          {
+            type: "tool-input-start",
+            id: "partial-error",
+            toolName: REPORT_ERROR_TOOL_NAME,
+          },
+          {
+            type: "tool-input-delta",
+            id: "partial-error",
+            delta: '{"reason":"blocked","message":',
+          },
+          {
+            type: "error",
+            error: Object.assign(new TypeError("socket reset"), {
+              code: "ECONNRESET",
+            }),
+          },
+        ],
+      }),
+    })
+    .mockResolvedValueOnce({
+      stream: simulateReadableStream({
+        chunks: [
+          { type: "text-start", id: "done" },
+          {
+            type: "text-delta",
+            id: "done",
+            delta: "Stopped without a response",
+          },
+          { type: "text-end", id: "done" },
+          {
+            type: "finish",
+            finishReason: { unified: "stop", raw: "stop" },
+            usage: {
+              inputTokens: {
+                total: 1,
+                noCache: 1,
+                cacheRead: 0,
+                cacheWrite: 0,
+              },
+              outputTokens: { total: 1, text: 1, reasoning: 0 },
+            },
+          },
+        ],
+      }),
+    });
+  observed.model = new MockLanguageModelV3({ doStream });
+  await expect(f.agent.consume()).rejects.toThrow(
+    "Structured agent ended without a validated response",
+  );
+  await f.agent.drained;
+  expect(doStream).toHaveBeenCalledTimes(2);
+  expect(reported).not.toHaveBeenCalled();
+  expect(resolveResult).not.toHaveBeenCalled();
 });

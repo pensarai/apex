@@ -8,6 +8,7 @@ import { createLogger } from "../../../logger/structured";
 import { scopedLogger } from "../../../util/lazyLogger";
 import type { AuthenticationResult } from "../../specialized/authenticationAgent/agent";
 import type { AuthCredentials } from "../../specialized/authenticationAgent/types";
+import { inheritRuntime } from "../inheritRuntime";
 import { assertUrlInScope } from "./scopeGuard";
 import type { ToolContext } from "./types";
 
@@ -307,14 +308,10 @@ IMPORTANT: Pass protectedEndpoints in authHints when you've discovered 401/403 e
             session: ctx.session,
             ...getModelSettings(ctx),
             abortSignal: ctx.abortSignal,
+            sandbox: ctx.sandbox,
             environmentVariables: ctx.environmentVariables,
             secretValues: ctx.secretValues,
-            backends: ctx.backends,
-            languageModelMiddleware: ctx.languageModelMiddleware,
-            toolProtocol: ctx.toolProtocol,
-            usageRecorder: ctx.usageRecorder,
-            toolExecutionContext: ctx.toolExecutionContext,
-            streamIdFactory: ctx.streamIdFactory,
+            ...inheritRuntime(ctx),
           },
           parentBus: ctx.eventBus,
           subagentName,

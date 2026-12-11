@@ -510,4 +510,10 @@ export const OPENROUTER_MODELS: ModelInfo[] = [
     provider: "openrouter",
     contextLength: 1048576,
   },
+  {
+    id: "z-ai/glm-5.4",
+    name: "GLM 5.4",
+    provider: "openrouter",
+    contextLength: 1048576,
+  },
 ];

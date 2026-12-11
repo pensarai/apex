@@ -82,6 +82,10 @@ const distinct = (a: TopologyRecord, b: TopologyRecord) => {
   return said(a, b) || said(b, a);
 };
 
+/** A hint to ask, not an identity: two accounts of one provider with no id to tell them apart. */
+export const UNDISTINGUISHED_ACCOUNT =
+  "a second account of the same provider with no account id to tell them apart";
+
 /** Why `a` and `b` (same kind) look like one thing, or undefined. */
 export function duplicateReason(
   kind: "boundary" | "component",
@@ -110,9 +114,7 @@ export function duplicateReason(
       !a.provider || !b.provider || a.provider === b.provider;
     const told = x.size > 0 && y.size > 0;
     if (sameProvider && !(told && [...x].every((id) => !y.has(id))))
-      return told
-        ? "they name the same account id"
-        : "a second account of the same provider with no account id to tell them apart";
+      return told ? "they name the same account id" : UNDISTINGUISHED_ACCOUNT;
   }
   return undefined;
 }

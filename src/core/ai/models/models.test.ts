@@ -14,6 +14,16 @@ import {
 } from "./index";
 
 describe("Bedrock catalog ids", () => {
+  it.each([
+    "global.zai.glm-5.3",
+    "us.zai.glm-5.3",
+  ])("routes %s to Bedrock with its context and output limits", (id) => {
+    expect(getModelInfo(id)).toMatchObject({
+      provider: "bedrock",
+      contextLength: 1_048_576,
+    });
+    expect(getMaxOutputTokens(id)).toBe(128_000);
+  });
   it("lists Sonnet 4.6 under the ids Bedrock accepts, which carry no -v1 suffix", () => {
     for (const id of [
       "anthropic.claude-sonnet-4-6",
@@ -85,13 +95,16 @@ describe("getMaxOutputTokens", () => {
     );
   });
 
-  it("registers GLM 5.3 with its OpenRouter limits", () => {
-    expect(getModelInfo("z-ai/glm-5.3")).toMatchObject({
-      name: "GLM 5.3",
+  it.each([
+    ["GLM 5.3", "z-ai/glm-5.3"],
+    ["GLM 5.4", "z-ai/glm-5.4"],
+  ])("registers %s with its OpenRouter limits", (name, id) => {
+    expect(getModelInfo(id)).toMatchObject({
+      name,
       provider: "openrouter",
       contextLength: 1_048_576,
     });
-    expect(getMaxOutputTokens("z-ai/glm-5.3")).toBe(131_072);
+    expect(getMaxOutputTokens(id)).toBe(131_072);
   });
 
   it("recognizes GLM 5 / 5.2's 131.1K max-output window", () => {

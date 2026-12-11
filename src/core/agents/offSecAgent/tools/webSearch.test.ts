@@ -21,7 +21,6 @@ describe("webSearch broker capabilities", () => {
   it("preserves direct Brave mode with a URL-bound local fetch capability", async () => {
     vi.spyOn(config, "get").mockResolvedValue({
       responsibleUseAccepted: true,
-      strikeMode: false,
       pensarAPIKey: "service-key",
       braveAPIKey: "brave-key",
       exaAPIKey: "exa-key",
@@ -75,7 +74,6 @@ describe("webSearch broker capabilities", () => {
   it("does not mint a capability for a malformed Brave result URL", async () => {
     vi.spyOn(config, "get").mockResolvedValue({
       responsibleUseAccepted: true,
-      strikeMode: false,
       braveAPIKey: "brave-key",
     });
     const fetchMock = vi.fn(
@@ -116,7 +114,6 @@ describe("webSearch broker capabilities", () => {
     process.env.PENSAR_API_URL = "https://api.pensar.test";
     vi.spyOn(config, "get").mockResolvedValue({
       responsibleUseAccepted: true,
-      strikeMode: false,
       pensarAPIKey: "service-key",
     });
     vi.stubGlobal(

@@ -8,14 +8,6 @@
 //    eliminate the split. The lint rule for module barriers exempts this.
 
 export type {
-  LanceMetrics,
-  LanceOptions,
-  ObjectiveCandidate,
-  ObjectiveVerification,
-} from "../agents/lance";
-export { LANCE_CONFIG, LANCE_DESCRIPTION } from "../agents/lance";
-export type { LanceBudget } from "../agents/lanceBudget";
-export type {
   FindingPolicy,
   OffensiveSecurityAgentInput,
 } from "../agents/offSecAgent";
@@ -140,8 +132,12 @@ export {
 } from "./incidents";
 export type {
   AgentLogEntry,
+  BulkUpdateIssuesInput,
+  BulkUpdateIssuesResult,
   ClosedDisposition,
   CommentAuthor,
+  CreateIssueInput,
+  CreateIssueResult,
   DispatchPentestInput,
   DispatchPentestResult,
   FixDetail,
@@ -162,10 +158,13 @@ export type {
   ScanSummary,
   SearchAgentLogsResult,
   SearchTargetLogsResult,
+  StaffIssueFields,
   UpdateIssueResult,
 } from "./issues";
 export {
+  bulkUpdateIssues,
   CLOSED_DISPOSITIONS,
+  createIssue,
   createIssueComment,
   dispatchPentest,
   getFix,
@@ -202,7 +201,6 @@ export {
   listKnowledge,
   updateKnowledge,
 } from "./knowledge";
-export { type RunLanceInput, runLance } from "./lance";
 export { serveLocalRunWorker } from "./localWorker";
 export type {
   OffensiveSecurityAgentClientInput,
@@ -245,6 +243,22 @@ export type {
   ThreatModelWorkflowResult,
 } from "./threatModel";
 export { runThreatModelWorkflow } from "./threatModel";
+export type {
+  AppTopology,
+  TopologyListFilters,
+  TopologyPage,
+  TopologyRecordVersion,
+} from "./topology";
+export {
+  createTopologyRecord,
+  excludeTopologyRecord,
+  getAppTopology,
+  getTopologyRecord,
+  listTopology,
+  listTopologyVersions,
+  restoreTopologyVersion,
+  updateTopologyRecord,
+} from "./topology";
 export type {
   TrajectoryEvidenceFile,
   TrajectoryExportErrorCode,

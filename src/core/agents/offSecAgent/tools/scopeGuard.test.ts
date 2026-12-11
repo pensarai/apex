@@ -267,6 +267,10 @@ describe("extractHostname", () => {
     );
   });
 
+  it("extracts the host from an SNMP URL", () => {
+    expect(extractHostname("snmp://18.215.69.208:161")).toBe("18.215.69.208");
+  });
+
   it("handles bare hostname (no scheme)", () => {
     expect(extractHostname("example.com")).toBe("example.com");
   });
@@ -320,6 +324,21 @@ describe("assertUrlInScope", () => {
     expect(() =>
       assertUrlInScope("https://example.com:9443/login", ctx),
     ).toThrow(/port 9443.*allowed target ports \[443, 8443\]/);
+  });
+
+  it("allows an authorized SNMP target and enforces UDP port scope", () => {
+    const ctx = makeCtx({ target: "snmp://18.215.69.208:161" });
+    ctx.session.config = {
+      scopeConstraints: {
+        allowedHosts: ["18.215.69.208"],
+        allowedPorts: [161],
+        strictScope: true,
+      },
+    };
+    expect(() => assertUrlInScope("snmp://18.215.69.208", ctx)).not.toThrow();
+    expect(() => assertUrlInScope("snmp://18.215.69.208:1161", ctx)).toThrow(
+      /port 1161/,
+    );
   });
 
   it("blocks out-of-scope URLs", () => {
@@ -464,6 +483,16 @@ describe("assertFindingEndpointInScope", () => {
       assertFindingEndpointInScope("https://evil.example.net/x", ctx),
     ).toThrow(ScopeViolationError);
   });
+
+  it("enforces the scope of an SNMP finding endpoint", () => {
+    const ctx = makeCtx({ target: "snmp://18.215.69.208:161" });
+    expect(() =>
+      assertFindingEndpointInScope("snmp://18.215.69.208:161", ctx),
+    ).not.toThrow();
+    expect(() =>
+      assertFindingEndpointInScope("snmp://18.215.69.209:161", ctx),
+    ).toThrow(ScopeViolationError);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -471,6 +500,113 @@ describe("assertFindingEndpointInScope", () => {
 // ---------------------------------------------------------------------------
 
 describe("extractHostsFromCommand", () => {
+  it("extracts the target host from SNMP commands", () => {
+    expect(
+      extractHostsFromCommand(
+        "snmpget -v2c -c public 18.215.69.208 1.3.6.1.2.1.1.1.0",
+      ),
+    ).toEqual(["18.215.69.208"]);
+    expect(
+      extractHostsFromCommand(
+        "snmpwalk -v2c -c public snmp://18.215.69.208:161 1.3.6.1.2.1",
+      ),
+    ).toEqual(["18.215.69.208"]);
+    expect(
+      extractHostsFromCommand(
+        "snmpwalk -v2c -c public device.example.test 1.3.6.1",
+      ),
+    ).toEqual(["device.example.test"]);
+    expect(
+      extractHostsFromCommand(
+        "snmpwalk -v 2c -c public device.example.test 1.3.6.1",
+      ),
+    ).toEqual(["device.example.test"]);
+    expect(
+      extractHostsFromCommand(
+        "snmpwalk -v3 -l authPriv -u tester -d device.example.test 1.3.6.1",
+      ),
+    ).toEqual(["device.example.test"]);
+    expect(
+      extractHostsFromCommand(
+        "snmpget -v2c -c public udp:device.example.test:161 1.3.6.1",
+      ),
+    ).toEqual(["device.example.test"]);
+    expect(
+      extractHostsFromCommand(
+        "snmpget -v2c -c public 'device.example.test' 1.3.6.1",
+      ),
+    ).toEqual(["device.example.test"]);
+    expect(
+      extractHostsFromCommand(
+        "snmpwalk -Cc -DALL -v2c -c public device.example.test 1.3.6.1",
+      ),
+    ).toEqual(["device.example.test"]);
+    expect(
+      extractHostsFromCommand(
+        "snmpget -v3 -n '' -u tester device.example.test 1.3.6.1",
+      ),
+    ).toEqual(["device.example.test"]);
+    expect(
+      extractHostsFromCommand(
+        "snmpget -v2c -c 'public $`\\' device.example.test 1.3.6.1",
+      ),
+    ).toEqual(["device.example.test"]);
+    expect(
+      extractHostsFromCommand(
+        "snmpset -v2c -c private device.example.test 1.3.6.1 s 'a;b|c&d'",
+      ),
+    ).toEqual(["device.example.test"]);
+  });
+
+  it("fails closed when an SNMP command has no identifiable destination", () => {
+    const ctx = makeCtx({ target: "snmp://18.215.69.208:161" });
+    expect(() => assertCommandInScope("snmpget -v2c -c public", ctx)).toThrow(
+      ScopeViolationError,
+    );
+    expect(() =>
+      assertCommandInScope("snmpget -R 18.215.69.208 203.0.113.2 1.3.6.1", ctx),
+    ).toThrow(ScopeViolationError);
+    expect(() =>
+      assertCommandInScope(
+        'snmpget -v2c -c "public 18.215.69.208 extra" 203.0.113.2 1.3.6.1',
+        ctx,
+      ),
+    ).toThrow(ScopeViolationError);
+    expect(() =>
+      assertCommandInScope(
+        "snmpget -v2c -c public $(echo 18.215.69.208) 1.3.6.1",
+        ctx,
+      ),
+    ).toThrow(ScopeViolationError);
+    expect(() =>
+      assertCommandInScope(
+        "snmpset -v2c -c private 18.215.69.208 1.3.6.1 s 'a;b'; snmpget -v2c -c public 203.0.113.2 1.3.6.1",
+        ctx,
+      ),
+    ).toThrow(ScopeViolationError);
+  });
+
+  it("allows an SNMP OID after the authorized destination", () => {
+    const ctx = makeCtx({ target: "snmp://device.example.test:161" });
+    expect(() =>
+      assertCommandInScope(
+        "snmpwalk -v2c -c public device.example.test 1.3.6.1",
+        ctx,
+      ),
+    ).not.toThrow();
+    expect(() =>
+      assertCommandInScope(
+        "snmpwalk -Cc -v2c -c public device.example.test 1.3.6.1",
+        ctx,
+      ),
+    ).not.toThrow();
+    expect(() =>
+      assertCommandInScope(
+        "snmpwalk -Cc -v2c -c public other.example.test 1.3.6.1",
+        ctx,
+      ),
+    ).toThrow(ScopeViolationError);
+  });
   it("extracts http URLs from commands", () => {
     const hosts = extractHostsFromCommand(
       'curl -i https://example.com/test -H "Accept: text/html"',

@@ -53,6 +53,13 @@ export interface AgentDefinition<
 
   /** Structured-output schema, when this agent captures a typed result via the `response` tool. */
   responseSchema?: (opts: TOpts, state: TState) => z.ZodSchema | undefined;
+  recoverIncompleteResponse?: boolean;
+
+  /** Validates response meaning without invoking a separate tool-input repair model. */
+  validateResponse?: (
+    opts: TOpts,
+    state: TState,
+  ) => ((result: unknown) => string | undefined) | undefined;
 
   /** Stop condition(s) beyond the harness default (`response`/`report_error` tool calls). */
   stopWhen?: (
@@ -97,6 +104,9 @@ export interface AgentDefinition<
 
   /** Structured multi-application scope for a System pentest. */
   systemScope?: (opts: TOpts, state: TState) => SystemPentestScope | undefined;
+
+  /** Collector for titles of findings documented by this agent and its workers. */
+  documentedFindingTitles?: (opts: TOpts, state: TState) => Set<string>;
 
   /** Overrides the subagent id the harness tags stream events with. */
   subagentId?: (opts: TOpts, state: TState) => string | undefined;

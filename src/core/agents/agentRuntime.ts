@@ -1,5 +1,6 @@
 import type { LanguageModelMiddleware, ToolSet } from "ai";
 import type { InferenceRecorder, UsageRecorder } from "../ai";
+import type { ConnectorToolProvider } from "../connectors";
 import type { RunContextRecorder } from "../runtime/runContext";
 import type { ToolExecutionRecorder } from "../runtime/runToolStore";
 import type { CallbackBackend, ToolBackends } from "../tools/backends/types";
@@ -45,6 +46,7 @@ export interface RequiredAgentHooks {
   callbacks: CallbackBackend | undefined;
   abortSignal: AbortSignal | undefined;
   extraTools: ToolSet | undefined;
+  connectorTools: ConnectorToolProvider | undefined;
   sandbox: UnifiedSandbox | undefined;
 }
 
@@ -77,6 +79,7 @@ export function assembleAgentHooks(opts: AgentHooks): RequiredAgentHooks {
     callbacks: opts.callbacks,
     abortSignal: opts.abortSignal,
     extraTools: opts.extraTools,
+    connectorTools: opts.connectorTools,
     sandbox: opts.sandbox,
   };
 }
@@ -109,6 +112,8 @@ export class AgentRuntime<
       prompt: definition.prompt(opts, state),
       activeTools: definition.activeTools(opts, state),
       responseSchema: definition.responseSchema?.(opts, state),
+      recoverIncompleteResponse: definition.recoverIncompleteResponse,
+      validateResponse: definition.validateResponse?.(opts, state),
       stopWhen: definition.stopWhen?.(opts, state) ?? opts.stopWhen,
       extraTools: mergeExtraTools(
         opts.extraTools,
@@ -126,6 +131,10 @@ export class AgentRuntime<
       fileWorkspaceRoot:
         definition.fileWorkspaceRoot?.(opts, state) ?? opts.fileWorkspaceRoot,
       systemScope: definition.systemScope?.(opts, state) ?? opts.systemScope,
+      documentedFindingTitles: definition.documentedFindingTitles?.(
+        opts,
+        state,
+      ),
       subagentId: definition.subagentId?.(opts, state) ?? opts.subagentId,
       subagentName: definition.subagentName?.(opts, state) ?? opts.subagentName,
       mode: definition.mode?.(opts, state) ?? opts.mode,

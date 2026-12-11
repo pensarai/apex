@@ -15,7 +15,7 @@ This is repository-development guidance for coding agents working on Apex. Keep 
 
 - Resolve `OWNER/REPO`, the target PR's current head/base SHAs, and stack topology from live Git and GitHub state. A body saying "stack" is not proof of dependent branches.
 - Ordinary Apex work branches from and targets `canary`. Do not target `main`, retarget a PR, or rewrite stack topology unless the user explicitly asks for that exact change.
-- GitHub reads and writes go through `gh api` (REST or GraphQL). Do not use `gh pr create`, `gh pr comment`, or `gh pr merge`.
+- GitHub reads and writes go through `gh api` (REST or GraphQL). Do not use `gh pr create`, `gh pr comment`, or `gh pr merge`. The one exception is `gh stack link`, which links a dependent stack natively (`stacks.md`).
 - Preserve bot-managed body regions (`CURSOR_SUMMARY`, `codesmith:footer`) byte-for-byte when editing human-authored sections.
 - Never merge, squash, close, enable auto-merge, or delete a branch unless the user explicitly authorizes that exact action. A request to resolve conflicts and push does not authorize merging.
 - A branch is brought up to date by rebasing onto its base, never by merging the base into it. PR branches keep linear history.

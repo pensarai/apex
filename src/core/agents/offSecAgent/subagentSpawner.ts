@@ -15,12 +15,19 @@ import type {
   UsageRecorder,
 } from "../../ai";
 import { getModelSettings, runWithNativeRolloutSession } from "../../ai";
+import {
+  type ConnectorToolProvider,
+  type ConnectorToolSelection,
+  selectConnectorTools,
+} from "../../connectors";
 import type { CredentialManager } from "../../credentials";
 import { AgentEventBus } from "../../eventBus";
 import type { AttackSurfaceRegistry } from "../../findings/attackSurfaceRegistry";
 import type { FindingsRegistry } from "../../findings/registry";
+import { createLogger } from "../../logger/structured";
 import type { SessionInfo } from "../../session";
 import type { CallbackBackend, ToolBackends } from "../../tools/backends/types";
+import { scopedLogger } from "../../util/lazyLogger";
 import { runWithBoundedConcurrency } from "../../utils/concurrency";
 import {
   type BrowserSessionProvider,
@@ -38,6 +45,7 @@ import type {
   PentestResult,
   TargetedPentestAgent,
 } from "../specialized/pentest/agent";
+import { inheritRuntime } from "./inheritRuntime";
 import type { PlaywrightMcpSession, UnifiedSandbox } from "./tools";
 import type {
   AgentHooks,
@@ -45,6 +53,8 @@ import type {
   StreamIdFactory,
   SystemPentestScope,
 } from "./types";
+
+const log = scopedLogger(() => createLogger("subagent-spawner"));
 
 /** Registry key selecting which child agent {@link SubagentSpawner.spawn} builds. */
 export type SubagentType =
@@ -106,9 +116,32 @@ export type SubagentSpec =
   | {
       type: "finding-judge";
       judgeInput: FindingJudgeInput;
-      waitForDrain?: boolean;
       target?: string;
     };
+
+const CONNECTOR_TOOLS_BY_TYPE: {
+  [T in SubagentType]: ConnectorToolSelection;
+} = {
+  pentest: "inherit",
+  "recon-worker": "inherit",
+  "whitebox-attack-surface": "inherit",
+  "blackbox-attack-surface": "inherit",
+  code: "none",
+  authentication: "none",
+  "finding-judge": "none",
+};
+
+/**
+ * The connector tools a child of `type` gets when its spawn doesn't choose.
+ * Roles that don't need external systems get none, so injected text in what
+ * they read can't reach a connector.
+ * @public Consumed by Console's durable subagent runtime.
+ */
+export function defaultConnectorToolSelection(
+  type: SubagentType,
+): ConnectorToolSelection {
+  return CONNECTOR_TOOLS_BY_TYPE[type];
+}
 
 /**
  * Harness the parent runtime injects into every child. The durable hooks and
@@ -139,6 +172,8 @@ export interface SpawnRuntime {
   usageRecorder?: UsageRecorder;
   toolExecutionContext?: AgentHooks["toolExecutionContext"];
   streamIdFactory?: StreamIdFactory;
+  /** The parent's connector tools; each spawn narrows them with {@link SpawnOptions.connectorTools}. */
+  connectorTools?: ConnectorToolProvider;
   /**
    * Step-usage + cache-metric callbacks forwarded to spawned workers. The inline
    * spawner path uses these for usage accounting; the durable runtime attributes
@@ -155,6 +190,13 @@ export interface SpawnOptions<TResult = unknown> {
 
   /** Harness inherited from the parent runtime. */
   runtime: SpawnRuntime;
+
+  /**
+   * Which of the parent's connector tools the child gets. Unset → the type's
+   * {@link defaultConnectorToolSelection}. A durable spawner that rebuilds the
+   * provider applies the same resolution to the rebuilt one.
+   */
+  connectorTools?: ConnectorToolSelection;
 
   /** Parent bus the child's events bubble to via {@link AgentEventBus.attachChild}. */
   parentBus?: AgentEventBus;
@@ -420,14 +462,9 @@ const runPentestChild: SubagentRunner<"pentest"> = async (spec, ctx) => {
     display: ctx.display,
     hooks: {
       findingPolicy: ctx.findingPolicy,
-      backends: ctx.backends,
+      ...inheritRuntime(ctx),
       callbacks: ctx.callbacks,
       sandbox: ctx.sandbox,
-      languageModelMiddleware: ctx.languageModelMiddleware,
-      toolProtocol: ctx.toolProtocol,
-      usageRecorder: ctx.usageRecorder,
-      toolExecutionContext: ctx.toolExecutionContext,
-      streamIdFactory: ctx.streamIdFactory,
     },
     seams: inProcessSeams(),
     onAgentConstructed: (agent) => {
@@ -459,15 +496,9 @@ const runCodeChild: SubagentRunner<"code"> = async (spec, ctx) => {
     subagentId: ctx.subagentId,
     subagentName: ctx.subagentName,
     sandbox: ctx.sandbox,
-    backends: ctx.backends,
-    display: ctx.display,
+    ...inheritRuntime(ctx),
     onStepFinish: ctx.onStepFinish,
     onCacheMetrics: ctx.onCacheMetrics,
-    languageModelMiddleware: ctx.languageModelMiddleware,
-    toolProtocol: ctx.toolProtocol,
-    usageRecorder: ctx.usageRecorder,
-    toolExecutionContext: ctx.toolExecutionContext,
-    streamIdFactory: ctx.streamIdFactory,
   });
   return { run: () => agent.consume(), drained: () => agent.drained };
 };
@@ -490,18 +521,12 @@ const runReconWorkerChild: SubagentRunner<"recon-worker"> = async (
     subagentId: ctx.subagentId,
     subagentName: ctx.subagentName,
     sandbox: ctx.sandbox,
-    backends: ctx.backends,
+    ...inheritRuntime(ctx),
     credentialManager: ctx.credentialManager,
     environmentVariables: ctx.environmentVariables,
     secretValues: ctx.secretValues,
-    display: ctx.display,
     onStepFinish: ctx.onStepFinish,
     onCacheMetrics: ctx.onCacheMetrics,
-    languageModelMiddleware: ctx.languageModelMiddleware,
-    toolProtocol: ctx.toolProtocol,
-    usageRecorder: ctx.usageRecorder,
-    toolExecutionContext: ctx.toolExecutionContext,
-    streamIdFactory: ctx.streamIdFactory,
   });
   return {
     run: async () => ({ response: await agent.consume() }),
@@ -527,12 +552,7 @@ const runWhiteboxChild: SubagentRunner<"whitebox-attack-surface"> = async (
     subagentId: ctx.subagentId,
     subagentName: ctx.subagentName,
     sandbox: ctx.sandbox,
-    backends: ctx.backends,
-    languageModelMiddleware: ctx.languageModelMiddleware,
-    toolProtocol: ctx.toolProtocol,
-    usageRecorder: ctx.usageRecorder,
-    toolExecutionContext: ctx.toolExecutionContext,
-    streamIdFactory: ctx.streamIdFactory,
+    ...inheritRuntime(ctx),
   });
   return { run: () => agent.consume(), drained: () => agent.drained };
 };
@@ -554,12 +574,7 @@ const runBlackboxChild: SubagentRunner<"blackbox-attack-surface"> = async (
     eventBus: ctx.eventBus,
     subagentId: ctx.subagentId,
     sandbox: ctx.sandbox,
-    backends: ctx.backends,
-    languageModelMiddleware: ctx.languageModelMiddleware,
-    toolProtocol: ctx.toolProtocol,
-    usageRecorder: ctx.usageRecorder,
-    toolExecutionContext: ctx.toolExecutionContext,
-    streamIdFactory: ctx.streamIdFactory,
+    ...inheritRuntime(ctx),
   });
   return { run: () => agent.consume(), drained: () => agent.drained };
 };
@@ -582,12 +597,8 @@ const runAuthChild: SubagentRunner<"authentication"> = async (spec, ctx) => {
         subagentName: ctx.subagentName,
         environmentVariables: ctx.environmentVariables,
         secretValues: ctx.secretValues,
-        backends: ctx.backends,
-        languageModelMiddleware: ctx.languageModelMiddleware,
-        toolProtocol: ctx.toolProtocol,
-        usageRecorder: ctx.usageRecorder,
-        toolExecutionContext: ctx.toolExecutionContext,
-        streamIdFactory: ctx.streamIdFactory,
+        sandbox: ctx.sandbox,
+        ...inheritRuntime(ctx),
       }),
   };
 };
@@ -597,7 +608,6 @@ const runJudgeChild: SubagentRunner<"finding-judge"> = async (spec, ctx) => {
   return {
     run: () =>
       judgeFinding(spec.judgeInput, {
-        waitForDrain: spec.waitForDrain,
         ...getModelSettings(ctx),
         session: ctx.session,
         abortSignal: ctx.abortSignal,
@@ -605,14 +615,9 @@ const runJudgeChild: SubagentRunner<"finding-judge"> = async (spec, ctx) => {
         subagentId: ctx.subagentId,
         subagentName: ctx.subagentName,
         sandbox: ctx.sandbox,
-        backends: ctx.backends,
+        ...inheritRuntime(ctx),
         callbacks: ctx.callbacks,
         target: spec.target,
-        languageModelMiddleware: ctx.languageModelMiddleware,
-        toolProtocol: ctx.toolProtocol,
-        usageRecorder: ctx.usageRecorder,
-        toolExecutionContext: ctx.toolExecutionContext,
-        streamIdFactory: ctx.streamIdFactory,
       }),
   };
 };
@@ -688,7 +693,12 @@ class InProcessSubagentSpawner implements SubagentSpawner {
     });
 
     let handle: AgentHandle<unknown> | undefined;
+    let connectorTools = opts.runtime.connectorTools;
     try {
+      connectorTools = selectConnectorTools(
+        opts.runtime.connectorTools,
+        opts.connectorTools ?? defaultConnectorToolSelection(opts.spec.type),
+      );
       const childBus = new AgentEventBus();
       AgentEventBus.attachChild(childBus, opts.parentBus, childId);
 
@@ -708,6 +718,7 @@ class InProcessSubagentSpawner implements SubagentSpawner {
       const runner = RUNNERS[spec.type] as unknown as AnyRunner;
       handle = await runner(spec, {
         ...opts.runtime,
+        connectorTools,
         eventBus: childBus,
         subagentId: childId,
         subagentName: opts.subagentName,
@@ -747,6 +758,15 @@ class InProcessSubagentSpawner implements SubagentSpawner {
         });
       }
       throw error;
+    } finally {
+      if (connectorTools && connectorTools !== opts.runtime.connectorTools) {
+        await connectorTools.close?.().catch((error: unknown) => {
+          log.warn("Closing a child's connector tools failed", {
+            subagentId: childId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        });
+      }
     }
   }
 

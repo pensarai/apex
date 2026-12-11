@@ -23,8 +23,8 @@
     "@opentelemetry/otlp-exporter-base": "0.221.0",
     "@opentelemetry/otlp-transformer": "0.221.0",
     "@opentelemetry/resources": "2.10.0",
-    "@opentui/core": "0.1.107",
-    "@opentui/react": "0.1.107",
+    "@opentui/core": "0.9.8",
+    "@opentui/react": "0.9.8",
     "@pensar/surface": "0.3.1",
     "@playwright/mcp": "0.0.54",
     "ai": "6.0.208",
@@ -61,7 +61,7 @@
     "vitest": "4.1.12"
   },
   "engines": {
-    "bun": ">=1.0.0",
+    "bun": ">=1.3.14",
     "node": ">=22.0.0"
   },
   "exports": {
@@ -190,6 +190,11 @@
       "import": "./build/lib/core/api/targetedPentest.js",
       "types": "./build/lib/core/api/targetedPentest.d.ts"
     },
+    "./connectors": {
+      "default": "./build/lib/core/connectors/index.js",
+      "import": "./build/lib/core/connectors/index.js",
+      "types": "./build/lib/core/connectors/index.d.ts"
+    },
     "./core/ai": {
       "default": "./build/lib/core/ai/index.js",
       "import": "./build/lib/core/ai/index.js",
@@ -259,6 +264,11 @@
       "default": "./build/lib/core/session/persistence.js",
       "import": "./build/lib/core/session/persistence.js",
       "types": "./build/lib/core/session/persistence.d.ts"
+    },
+    "./eval-runtime": {
+      "default": "./build/lib/core/evalRuntime.js",
+      "import": "./build/lib/core/evalRuntime.js",
+      "types": "./build/lib/core/evalRuntime.d.ts"
     },
     "./findings/attackSurfaceRegistry": {
       "default": "./build/lib/core/findings/attackSurfaceRegistry.js",
@@ -343,13 +353,16 @@
   "module": "src/tui/index.tsx",
   "name": "@pensar/apex",
   "optionalDependencies": {
-    "weave": "0.12.1"
+    "weave": "0.16.11"
   },
   "overrides": {
     "body-parser": "2.4.0",
     "browserslist": "4.28.7",
-    "follow-redirects": "1.16.2",
-    "form-data": "4.0.6"
+    "cross-spawn": "7.1.2",
+    "follow-redirects": "1.16.3",
+    "form-data": "4.0.6",
+    "tar": "7.5.24",
+    "ws": "8.23.0"
   },
   "packageManager": "yarn@1.22.22+sha512.a6b2f7906b721bba3d67d4aff083df04dad64c399707841b7acf00f6b133b7ac24255f2652fa22ae3534329dc6180534e98d17432037ff6fd140556e2bb3137e",
   "peerDependencies": {
@@ -362,16 +375,20 @@
   "scripts": {
     "build": "rm -rf build && bun build src/cli.ts --outdir build --target node --format esm --splitting --external @opentui/core --external @opentui/react --external @opentui/react/* --external react --external react/jsx-runtime --external react/jsx-dev-runtime --external react-reconciler --external weave --external electron --external chromium-bidi --external camoufox-js",
     "build:binaries": "bun run generate:ascii && mkdir -p dist && bun run build:binary:macos-arm64 && bun run build:binary:macos-x64 && bun run build:binary:linux-x64 && bun run build:binary:linux-arm64",
-    "build:binary": "bun run generate:ascii && bun build src/cli.ts --compile --external electron --external chromium-bidi --external camoufox-js --outfile pensar",
-    "build:binary:linux-arm64": "bun build src/cli.ts --compile --external electron --external chromium-bidi --external camoufox-js --target=bun-linux-arm64 --outfile dist/pensar-linux-arm64",
-    "build:binary:linux-x64": "bun build src/cli.ts --compile --external electron --external chromium-bidi --external camoufox-js --target=bun-linux-x64 --outfile dist/pensar-linux-x64",
+    "build:binary": "bun run generate:ascii && bun build src/cli.ts --compile --external electron --external chromium-bidi --external camoufox-js --external @opentui/core-linux-x64-musl --external @opentui/core-linux-arm64-musl --outfile pensar",
+    "build:binary:linux-arm64": "bun build src/cli.ts --compile --external electron --external chromium-bidi --external camoufox-js --external @opentui/core-linux-x64-musl --external @opentui/core-linux-arm64-musl --target=bun-linux-arm64 --outfile dist/pensar-linux-arm64",
+    "build:binary:linux-x64": "bun build src/cli.ts --compile --external electron --external chromium-bidi --external camoufox-js --external @opentui/core-linux-x64-musl --external @opentui/core-linux-arm64-musl --target=bun-linux-x64 --outfile dist/pensar-linux-x64",
     "build:binary:macos-arm64": "bun build src/cli.ts --compile --external electron --external chromium-bidi --external camoufox-js --target=bun-darwin-arm64 --outfile dist/pensar-darwin-arm64",
     "build:binary:macos-x64": "bun build src/cli.ts --compile --external electron --external chromium-bidi --external camoufox-js --target=bun-darwin-x64 --outfile dist/pensar-darwin-x64",
     "build:lib": "bun run scripts/build-lib.ts",
     "check": "biome check --write",
     "check:ci": "biome check",
     "check:dependency-pins": "bun scripts/check-dependency-pins.ts",
+    "check:dockerfile-pins": "bun scripts/check-dockerfile-pins.ts",
+    "check:grype-config": "bun scripts/check-grype-config.ts",
+    "check:osv-config": "bun --bun scripts/osv-gate.ts --check-config",
     "check:osv-gate": "bun scripts/osv-gate.ts",
+    "check:src-imports": "bun scripts/check-src-imports.ts",
     "daytona-benchmark": "bun run scripts/daytona-benchmark.ts",
     "dev": "bun run scripts/watch.ts",
     "dev:debug": "SHOW_CONSOLE=true bun run scripts/watch.ts",
@@ -381,7 +398,7 @@
     "generate:models": "bun run scripts/generate-models.ts",
     "generate:reasoning": "bun run scripts/sync-reasoning-capabilities.ts",
     "knip": "knip",
-    "lint": "biome lint src/",
+    "lint": "biome lint src/ && bun run check:osv-config && bun run check:src-imports",
     "lint:fix": "biome lint --write src/",
     "local-benchmark": "bun run scripts/local-benchmark.ts",
     "pensar": "node bin/pensar.js",

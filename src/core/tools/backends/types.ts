@@ -11,6 +11,7 @@ import type {
   BrowserScreenshotResult,
 } from "../../agents/offSecAgent/tools/playwrightMcp";
 import type { SmsInbox } from "../../agents/offSecAgent/tools/smsInbox";
+import type { DesktopBackend } from "./desktop";
 
 export type {
   ApplyPatchResult,
@@ -273,11 +274,35 @@ export interface CallbackHit {
   late: boolean;
 }
 
+/** Which limit stopped storing a path's callbacks. */
+export type CallbackUnstoredReason = "path-quota" | "storage-cap";
+
+/** A path with callbacks that were counted, not stored. */
+export interface CallbackUnstoredPath {
+  /** Path and query, as its first callback was received. */
+  path: string;
+  /** Every callback on this path, stored or not. */
+  hits: number;
+  storedHits: number;
+  lastReceivedAt: string;
+  lastSourceIp: string | null;
+  /** Hosts that don't say leave it out. */
+  reason?: CallbackUnstoredReason;
+}
+
 export interface CallbackHits {
   /** Every stored hit, oldest first. */
   hits: CallbackHit[];
   /** Every request received, including ones past the host's storage cap. */
   totalHits: number;
+  /**
+   * Paths with unstored callbacks, most recent first, matching the read's
+   * marker when it had one. Hosts without per-path quotas leave it out.
+   */
+  unstoredPaths?: CallbackUnstoredPath[];
+  unstoredPathsTruncated?: boolean;
+  /** Callbacks on new paths past the host's path limit: counted, path unknown. */
+  ungroupedHits?: number;
 }
 
 /** The host could not answer. Never the same as "no callback arrived". */
@@ -294,7 +319,10 @@ export interface CallbackHitsUnavailable {
 export interface CallbackBackend {
   /** Bare hostnames; validated against the target scope where read. */
   readonly domains: ReadonlyArray<string>;
-  readHits(): Promise<CallbackHits | CallbackHitsUnavailable>;
+  /** `marker` lets the host filter `unstoredPaths` by path substring. */
+  readHits(options?: {
+    marker?: string;
+  }): Promise<CallbackHits | CallbackHitsUnavailable>;
 }
 
 /** The #1051 inbox seams, relocated. */
@@ -342,6 +370,8 @@ export interface ToolBackends {
   http: HttpBackend;
   browser: BrowserBackend;
   inbox: InboxBackend;
+  /** Desktop capture and input for the current execution session, when enabled by its host. */
+  desktop?: DesktopBackend;
   /** Requests to the session's test domains. Only a host that owns them supplies it. */
   callbacks?: CallbackBackend;
   /**

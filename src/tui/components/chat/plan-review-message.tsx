@@ -7,7 +7,7 @@
  */
 
 import { useTheme } from "../../theme";
-import { useMarkdownRenderNode, useMarkdownSyntaxStyle } from "../shared";
+import { useMarkdownRenderBlock, useMarkdownSyntaxStyle } from "../shared";
 
 interface PlanReviewMessageProps {
   planContent: string;
@@ -16,7 +16,7 @@ interface PlanReviewMessageProps {
 export function PlanReviewMessage({ planContent }: PlanReviewMessageProps) {
   const { colors } = useTheme();
   const syntaxStyle = useMarkdownSyntaxStyle();
-  const renderNode = useMarkdownRenderNode();
+  const renderBlock = useMarkdownRenderBlock();
 
   return (
     <box flexDirection="column" marginTop={1} marginLeft={1} marginRight={1}>
@@ -33,8 +33,9 @@ export function PlanReviewMessage({ planContent }: PlanReviewMessageProps) {
         <markdown
           content={planContent}
           syntaxStyle={syntaxStyle}
+          fg={colors.text}
           conceal={true}
-          renderNode={renderNode}
+          renderBlock={renderBlock}
         />
       </box>
 

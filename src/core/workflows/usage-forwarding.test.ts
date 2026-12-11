@@ -6,7 +6,6 @@ import type { SessionInfo } from "../session";
 
 const mocks = vi.hoisted(() => ({
   targetedInputs: [] as Array<Record<string, unknown>>,
-  fastStrikeInputs: [] as Array<Record<string, unknown>>,
   registry: {
     groupByRootCause: vi.fn(async () => {}),
     getFindings: vi.fn(() => []),
@@ -41,23 +40,7 @@ vi.mock("../agents/offSecAgent", () => ({
   PLAN_MODE_TOOL_NAMES: [],
   defineAgent: (def: unknown) => def,
   AgentRuntime: class {},
-  OffensiveSecurityAgent: class {
-    constructor(private readonly input: Record<string, unknown>) {
-      mocks.fastStrikeInputs.push(input);
-    }
-
-    async consume() {
-      await (
-        this.input.onStepFinish as
-          | ((event: unknown) => Promise<void> | void)
-          | undefined
-      )?.({ usage: { inputTokens: 10 }, response: { messages: [] } });
-      (this.input.onCacheMetrics as ((metrics: unknown) => void) | undefined)?.(
-        { cacheReadInputTokens: 8, cacheCreationInputTokens: 2 },
-      );
-      return { solved: true, summary: "done" };
-    }
-  },
+  OffensiveSecurityAgent: class {},
 }));
 
 vi.mock("../findings/registry", () => ({
@@ -80,7 +63,6 @@ vi.mock("../session/loader", () => ({
   }),
 }));
 
-import { runFastStrike } from "./fastStrike";
 import {
   type PentestWorkflowInput,
   runPentestSwarm,
@@ -107,10 +89,21 @@ beforeEach(() => {
 
 afterEach(() => {
   mocks.targetedInputs.length = 0;
-  mocks.fastStrikeInputs.length = 0;
   mocks.registryOptions.length = 0;
   vi.clearAllMocks();
   rmSync(rootPath, { recursive: true, force: true });
+});
+
+it("rejects a retired workflow requested by an untyped SDK caller before discovery", async () => {
+  const input = {
+    target: "https://example.com",
+    model: "test" as PentestWorkflowInput["model"],
+    session,
+    fastStrike: true,
+  };
+  await expect(runPentestWorkflow(input)).rejects.toThrow("fastStrike");
+  expect(mocks.registryOptions).toEqual([]);
+  expect(mocks.targetedInputs).toEqual([]);
 });
 
 describe("pentest usage callback forwarding", () => {
@@ -166,25 +159,6 @@ describe("pentest usage callback forwarding", () => {
     );
     expect(mocks.targetedInputs[0]?.usageRecorder).toBe(usageRecorder);
     expect(mocks.targetedInputs[0]?.streamIdFactory).toBe(streamIdFactory);
-  });
-
-  it("forwards step and cache usage through fast strike", async () => {
-    const onStepFinish = vi.fn();
-    const onCacheMetrics = vi.fn();
-
-    await runFastStrike({
-      target: "https://example.com",
-      model: {} as PentestWorkflowInput["model"],
-      session,
-      onStepFinish,
-      onCacheMetrics,
-    });
-
-    expect(onStepFinish).toHaveBeenCalledOnce();
-    expect(onCacheMetrics).toHaveBeenCalledWith({
-      cacheReadInputTokens: 8,
-      cacheCreationInputTokens: 2,
-    });
   });
 });
 

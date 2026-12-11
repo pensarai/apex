@@ -33,7 +33,6 @@ test("transcript still responds to message, approval and theme changes", async (
     {
       width: 80,
       height: 24,
-      useThread: false,
     },
   );
   const frame = async (action: () => void) => {

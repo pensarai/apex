@@ -176,6 +176,31 @@ describe("runGeneralizedReconToReport with an update", () => {
     expect(existsSync(join(next.session.rootPath, "topology.mmd"))).toBe(true);
   });
 
+  it("still runs for a docs-only commit when client artifacts were supplied", async () => {
+    const base = await baseline();
+    const { input } = updateInput(base, {
+      kind: "commit",
+      repository: "shop",
+      range: "a1..b2",
+      changedFiles: ["README.md"],
+    });
+    let ran = false;
+    const result = await runGeneralizedReconToReport(
+      {
+        ...input,
+        clientArtifacts: [
+          { id: "art_1", name: "Shop", platform: "android", path: "shop.apk" },
+        ],
+      },
+      () => {
+        ran = true;
+        return { consume: async () => reported };
+      },
+    );
+    expect(ran).toBe(true);
+    expect(result.skipped).toBeUndefined();
+  });
+
   it("seeds the baseline, briefs the agent on what to re-verify, and reports what it changed", async () => {
     const base = await baseline();
     const { next, input } = updateInput(base, {

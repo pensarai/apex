@@ -6,21 +6,27 @@ import { describe, expect, it, vi } from "vitest";
 import type { SessionInfo } from "../../../session";
 import { inProcessSubagentSpawner } from "../subagentSpawner";
 import {
+  describeMapForWorker,
   documentBoundary,
   documentComponent,
   documentControl,
   documentFlow,
+  documentThreat,
+  mergeRecords,
   readDocumentedTopology,
   retireRecord,
   reviewTopologyRecords,
   updateRecord,
 } from "./documentTopology";
 import {
+  componentRecordSchema,
+  controlRecordSchema,
   diffTopology,
   loadTopology,
   readRecordFiles,
   resolveTopology,
   seedFromBaseline,
+  writeClientArtifacts,
   writeRecord,
   writeRecordFiles,
 } from "./topologyRecords";
@@ -348,6 +354,753 @@ describe("record files held outside the session", () => {
         { ...first!, file: "../component_x_1.json" },
       ]),
     ).toThrow("unsafe record file name");
+  });
+});
+
+describe("asserted and excluded records", () => {
+  const assertedBy = { type: "user", id: "u1", name: "Ada" };
+  const mark = (ctx: ToolContext, name: string, extra: object) => {
+    const rec = readRecordFiles(ctx.session.rootPath)
+      .filter((r) => r.record.name === name)
+      .at(-1) as NonNullable<ReturnType<typeof readRecordFiles>[number]>;
+    writeRecord(ctx.session.rootPath, ctx.session.id, rec.kind, name, {
+      ...rec.record,
+      ...extra,
+    });
+  };
+
+  it("carries excluded records into a seeded session, out of the map, and refuses to re-add them", async () => {
+    const base = makeCtx();
+    await baseline(base);
+    mark(base, "Postgres", { status: "excluded" });
+    const next = update(base);
+    const t = loadTopology(next.session.rootPath);
+    expect(t.components.map((c) => c.name)).toEqual(["Shop API"]);
+    expect(t.excluded?.map((e) => e.record.name)).toEqual(["Postgres"]);
+    const again = await run(documentComponent(next), db);
+    expect(again.error).toBe("excluded");
+  });
+
+  it("keeps assertedBy and the asserted evidence when the agent documents a record again", async () => {
+    const ctx = makeCtx();
+    await baseline(ctx);
+    mark(ctx, "Shop API", {
+      assertedBy,
+      evidence: [{ source: "asserted", detail: "Told by Ada" }],
+    });
+    await run(documentComponent(ctx), app("Shop API", { tech: "Flask" }));
+    const rec = loadTopology(ctx.session.rootPath).components.find(
+      (c) => c.name === "Shop API",
+    );
+    expect(rec?.assertedBy).toEqual(assertedBy);
+    expect(
+      (rec?.evidence as { source: string }[]).map((e) => e.source),
+    ).toEqual(["asserted", "source"]);
+  });
+
+  const flow = {
+    from: "Shop API",
+    to: "Postgres",
+    label: "SQL",
+    evidence,
+  };
+  const threat = {
+    component: "Postgres",
+    title: "Read every order",
+    category: "information-disclosure",
+    entryPoint: "POST /orders",
+    scenario: "Anyone reads orders.",
+    attackSteps: ["Send request", "Read response"],
+    preconditions: [],
+    impact: "All orders.",
+    severity: "high",
+    likelihood: "medium",
+    likelihoodRationale: "Public.",
+    controls: [],
+    verification: "Request returns rows.",
+    evidence,
+  };
+
+  it("refuses a record that looks like an excluded one, and lists excluded records for workers", async () => {
+    const base = makeCtx();
+    await baseline(base);
+    await run(documentComponent(base), {
+      ...db,
+      endpoints: ["db.internal:5432"],
+    });
+    mark(base, "Postgres", { status: "excluded" });
+    const next = update(base);
+    const again = await run(documentComponent(next), {
+      ...db,
+      name: "PostgreSQL",
+      endpoints: ["db.internal:5432"],
+    });
+    expect(again.error).toBe("excluded");
+    expect(describeMapForWorker(next.session.rootPath)).toMatch(
+      /Postgres.*excluded/,
+    );
+  });
+
+  it("does not let distinctFrom or a rename re-add a lookalike of an excluded record", async () => {
+    const base = makeCtx();
+    await baseline(base);
+    await run(documentComponent(base), {
+      ...db,
+      endpoints: ["db.internal:5432"],
+    });
+    mark(base, "Postgres", { status: "excluded" });
+    const lookalike = {
+      ...db,
+      name: "PostgreSQL",
+      endpoints: ["db.internal:5432"],
+    };
+    const bypass = update(base);
+    const viaDistinct = await run(documentComponent(bypass), {
+      ...lookalike,
+      distinctFrom: ["Postgres"],
+    });
+    expect(viaDistinct.error).toBe("excluded");
+    const renamed = update(base);
+    const viaRename = await run(documentComponent(renamed), {
+      ...lookalike,
+      name: "PostgreSQL",
+      renameFrom: "Shop API",
+    });
+    expect(viaRename.error).toBe("excluded");
+    for (const ctx of [bypass, renamed])
+      expect(
+        loadTopology(ctx.session.rootPath).components.map((c) => c.name),
+      ).not.toContain("PostgreSQL");
+  });
+
+  it("still renames or updates a record that already shared an endpoint with an excluded one it is distinct from", async () => {
+    const base = makeCtx();
+    await baseline(base);
+    await run(documentComponent(base), {
+      ...db,
+      endpoints: ["db.internal:5432"],
+    });
+    await run(documentComponent(base), {
+      ...db,
+      name: "Replica",
+      endpoints: ["db.internal:5432"],
+      distinctFrom: ["Postgres"],
+    });
+    mark(base, "Postgres", { status: "excluded" });
+    const next = update(base);
+    const res = await run(documentComponent(next), {
+      ...db,
+      name: "Read Replica",
+      renameFrom: "Replica",
+      endpoints: ["db.internal:5432"],
+    });
+    expect(res.success).toBe(true);
+    const edited = await run(documentComponent(next), {
+      ...db,
+      name: "Read Replica",
+      endpoints: ["db.internal:5432"],
+      tech: "Postgres 16",
+    });
+    expect(edited.success).toBe(true);
+  });
+
+  it("refuses an update that gives an existing component an excluded record's endpoint", async () => {
+    const base = makeCtx();
+    await baseline(base);
+    await run(documentComponent(base), {
+      ...db,
+      endpoints: ["db.internal:5432"],
+    });
+    await run(documentComponent(base), {
+      ...db,
+      name: "Analytics Store",
+      endpoints: ["analytics.internal:5432"],
+    });
+    mark(base, "Postgres", { status: "excluded" });
+    const next = update(base);
+    const result = await run(documentComponent(next), {
+      ...db,
+      name: "Analytics Store",
+      endpoints: ["db.internal:5432"],
+    });
+    expect(result.error).toBe("excluded");
+    const stored = loadTopology(next.session.rootPath).components.find(
+      (c) => c.name === "Analytics Store",
+    );
+    expect(stored?.endpoints).toEqual(["analytics.internal:5432"]);
+  });
+
+  it("refuses update_record giving an existing component an excluded record's endpoint", async () => {
+    const base = makeCtx();
+    await baseline(base);
+    await run(documentComponent(base), {
+      ...db,
+      endpoints: ["db.internal:5432"],
+    });
+    await run(documentComponent(base), {
+      ...db,
+      name: "Analytics Store",
+      endpoints: ["analytics.internal:5432"],
+    });
+    mark(base, "Postgres", { status: "excluded" });
+    const next = update(base);
+    const change = (endpoints: string[]) =>
+      run(updateRecord(next), {
+        kind: "component",
+        name: "Analytics Store",
+        changes: { endpoints },
+        evidence,
+      });
+    expect((await change(["db.internal:5432"])).error).toBe("excluded");
+    expect((await change(["analytics.internal:6543"])).success).toBe(true);
+  });
+
+  it("refuses a rename that gives a boundary an excluded account's id", async () => {
+    const base = makeCtx();
+    await baseline(base);
+    const account = (name: string, description?: string) => ({
+      name,
+      kind: "cloud-account",
+      provider: "aws",
+      description,
+      evidence,
+    });
+    await run(
+      documentBoundary(base),
+      account("Acme account", "Account 111122223333"),
+    );
+    await run(documentBoundary(base), account("Beta tenant"));
+    mark(base, "Acme account", { status: "excluded" });
+    const next = update(base);
+    const result = await run(documentBoundary(next), {
+      ...account("Beta prod", "Account 111122223333"),
+      renameFrom: "Beta tenant",
+    });
+    expect(result.error).toBe("excluded");
+  });
+
+  it("keeps assertedBy and asserted evidence on flows and threats documented again", async () => {
+    const ctx = makeCtx();
+    await baseline(ctx);
+    await run(documentThreat(ctx), threat);
+    const t = readRecordFiles(ctx.session.rootPath);
+    const f = t.find((r) => r.kind === "flow") as (typeof t)[number];
+    const th = t.find((r) => r.kind === "threat") as (typeof t)[number];
+    for (const r of [f, th])
+      writeRecord(ctx.session.rootPath, ctx.session.id, r.kind, r.file, {
+        ...r.record,
+        assertedBy,
+        evidence: [{ source: "asserted", detail: "Told by Ada" }],
+      });
+    await run(documentFlow(ctx), flow);
+    await run(documentThreat(ctx), threat);
+    const now = loadTopology(ctx.session.rootPath);
+    for (const r of [now.flows[0], now.threats[0]]) {
+      expect(r.assertedBy).toEqual(assertedBy);
+      expect((r.evidence as { source: string }[]).map((e) => e.source)).toEqual(
+        ["asserted", "source"],
+      );
+    }
+  });
+
+  it("keeps recorded conflicts when an asserted record is renamed", async () => {
+    const ctx = makeCtx();
+    await baseline(ctx);
+    await run(updateRecord(ctx), {
+      kind: "component",
+      name: "Shop API",
+      changes: { conflicts: ["Asserted private; answers publicly."] },
+      evidence,
+    });
+    await run(documentComponent(ctx), {
+      ...app("Shop API v2"),
+      renameFrom: "Shop API",
+    });
+    const rec = loadTopology(ctx.session.rootPath).components.find(
+      (c) => c.name === "Shop API v2",
+    );
+    expect(rec?.conflicts).toHaveLength(1);
+  });
+
+  it("refuses to document an excluded flow or threat again", async () => {
+    const ctx = makeCtx();
+    await baseline(ctx);
+    await run(documentThreat(ctx), threat);
+    // Later versions sort after earlier ones only when written in a later millisecond.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    for (const kind of ["flow", "threat"] as const) {
+      const r = readRecordFiles(ctx.session.rootPath).find(
+        (x) => x.kind === kind,
+      ) as ReturnType<typeof readRecordFiles>[number];
+      writeRecord(ctx.session.rootPath, ctx.session.id, kind, r.file, {
+        ...r.record,
+        status: "excluded",
+      });
+    }
+    expect((await run(documentFlow(ctx), flow)).error).toBe("excluded");
+    expect((await run(documentThreat(ctx), threat)).error).toBe("excluded");
+    expect(loadTopology(ctx.session.rootPath).flows).toEqual([]);
+  });
+
+  it("keeps an excluded target in the control's stored ids across an unrelated edit", async () => {
+    const base = makeCtx();
+    await baseline(base);
+    mark(base, "Postgres", { status: "excluded" });
+    const next = update(base);
+    await run(updateRecord(next), {
+      kind: "control",
+      name: "DB password",
+      changes: { gaps: "Rotated." },
+      evidence,
+    });
+    const stored = readRecordFiles(next.session.rootPath)
+      .filter((r) => r.record.name === "DB password")
+      .at(-1);
+    expect(stored?.record.appliesToIds).toHaveLength(1);
+  });
+
+  it("drops what points at an excluded component from the map and the diagram", async () => {
+    const base = makeCtx();
+    await baseline(base);
+    await run(documentThreat(base), threat);
+    mark(base, "Postgres", { status: "excluded" });
+    const next = update(base);
+    const t = loadTopology(next.session.rootPath);
+    expect(t.flows).toEqual([]);
+    expect(t.threats).toEqual([]);
+    const diagram = readDocumentedTopology(next.session.rootPath);
+    expect(diagram.controls?.map((c) => c.appliesTo)).toEqual([[]]);
+    expect(diagram.flows).toEqual([]);
+    expect(JSON.stringify(diagram)).not.toContain("Postgres");
+  });
+
+  it("keeps an asserted value when the agent documents the record again with a different one, and records the conflict", async () => {
+    const ctx = makeCtx();
+    await baseline(ctx);
+    mark(ctx, "Shop API", {
+      assertedBy,
+      exposure: "private",
+      tech: "Django",
+      evidence: [{ source: "asserted", detail: "Told by Ada" }],
+    });
+    await run(
+      documentComponent(ctx),
+      app("Shop API", {
+        exposure: "public",
+        tech: "Flask",
+        description: "New",
+      }),
+    );
+    const rec = loadTopology(ctx.session.rootPath).components.find(
+      (c) => c.name === "Shop API",
+    );
+    expect(rec?.exposure).toBe("private");
+    expect(rec?.tech).toBe("Django");
+    expect(rec?.description).toBe("New");
+    expect(rec?.conflicts).toHaveLength(2);
+    expect(String(rec?.conflicts)).toContain("exposure");
+  });
+
+  it("cannot change an asserted field through update_record", async () => {
+    const ctx = makeCtx();
+    await baseline(ctx);
+    mark(ctx, "Shop API", { assertedBy, tech: "Django" });
+    await run(updateRecord(ctx), {
+      kind: "component",
+      name: "Shop API",
+      changes: { tech: "Flask", description: "Refined" },
+      evidence,
+    });
+    const rec = loadTopology(ctx.session.rootPath).components.find(
+      (c) => c.name === "Shop API",
+    );
+    expect(rec?.tech).toBe("Django");
+    expect(rec?.description).toBe("Refined");
+    expect(String(rec?.conflicts)).toContain("tech");
+  });
+
+  it("refuses to retire an asserted record and records the attempt as a conflict", async () => {
+    const ctx = makeCtx();
+    await baseline(ctx);
+    mark(ctx, "Shop API", { assertedBy });
+    const result = await run(retireRecord(ctx), {
+      kind: "component",
+      name: "Shop API",
+      reason: "No longer resolves",
+      evidence,
+    });
+    expect(result.success).toBe(false);
+    const rec = loadTopology(ctx.session.rootPath).components.find(
+      (c) => c.name === "Shop API",
+    );
+    expect(rec).toBeDefined();
+    expect(String(rec?.conflicts)).toContain(
+      "recon would retire: No longer resolves",
+    );
+  });
+
+  it("refuses to merge an asserted record away and records the attempt as a conflict", async () => {
+    const ctx = makeCtx();
+    await baseline(ctx);
+    mark(ctx, "Postgres", { assertedBy });
+    const result = await run(mergeRecords(ctx), {
+      kind: "component",
+      keep: "Shop API",
+      duplicate: "Postgres",
+    });
+    expect(result.success).toBe(false);
+    const t = loadTopology(ctx.session.rootPath);
+    const pg = t.components.find((c) => c.name === "Postgres");
+    expect(pg).toBeDefined();
+    expect(String(pg?.conflicts)).toContain(
+      'recon would merge into "Shop API"',
+    );
+    expect(t.flows).toHaveLength(1);
+  });
+
+  it("keeps the conflict the agent records alongside the earlier ones and the ones found in code", async () => {
+    const ctx = makeCtx();
+    await baseline(ctx);
+    mark(ctx, "Shop API", {
+      assertedBy,
+      tech: "Django",
+      conflicts: ["Earlier conflict."],
+    });
+    await run(updateRecord(ctx), {
+      kind: "component",
+      name: "Shop API",
+      changes: { tech: "Flask", conflicts: ["Agent's own conflict."] },
+      evidence,
+    });
+    const rec = loadTopology(ctx.session.rootPath).components.find(
+      (c) => c.name === "Shop API",
+    );
+    const text = (rec?.conflicts as string[]).join("\n");
+    expect(text).toContain("Earlier conflict.");
+    expect(text).toContain("Agent's own conflict.");
+    expect(text).toContain("tech: asserted");
+  });
+
+  it("merges a control whose targets include an excluded record without losing the pairing", async () => {
+    const base = makeCtx();
+    await baseline(base);
+    await run(
+      documentComponent(base),
+      app("Shop Admin", { endpoints: ["https://admin.example"] }),
+    );
+    await run(documentControl(base), {
+      name: "Shared limit",
+      kind: "rate-limit",
+      appliesTo: ["Postgres", "Shop Admin", "Shop API"],
+      protects: "Abuse.",
+      evidence,
+    });
+    mark(base, "Postgres", { status: "excluded" });
+    const next = update(base);
+    const merged = await run(mergeRecords(next), {
+      kind: "component",
+      keep: "Shop API",
+      duplicate: "Shop Admin",
+    });
+    expect(merged).toMatchObject({ success: true });
+    const stored = readRecordFiles(next.session.rootPath)
+      .filter((r) => r.record.name === "Shared limit")
+      .at(-1)?.record as Record<string, unknown[]>;
+    const ids = loadTopology(next.session.rootPath);
+    const pg = readRecordFiles(next.session.rootPath).find(
+      (r) => r.record.name === "Postgres",
+    )?.record.id;
+    expect(stored.appliesToIds).toHaveLength(2);
+    expect(stored.appliesToIds).toContain(pg);
+    expect(stored.appliesTo).toEqual(["Postgres", "Shop API"]);
+    expect(ids.controls).toHaveLength(2);
+  });
+
+  it("lets the agent keep updating a field it added to an asserted record", async () => {
+    const ctx = makeCtx();
+    await baseline(ctx);
+    mark(ctx, "Shop API", { assertedBy });
+    const setTech = (tech: string) =>
+      run(updateRecord(ctx), {
+        kind: "component",
+        name: "Shop API",
+        changes: { tech },
+        evidence,
+      });
+    await setTech("Flask");
+    await setTech("FastAPI");
+    const rec = loadTopology(ctx.session.rootPath).components.find(
+      (c) => c.name === "Shop API",
+    );
+    expect(rec?.tech).toBe("FastAPI");
+    expect(rec?.conflicts).toBeUndefined();
+  });
+
+  it("does not call a reordered endpoint list a disagreement", async () => {
+    const ctx = makeCtx();
+    await baseline(ctx);
+    mark(ctx, "Shop API", {
+      assertedBy,
+      endpoints: ["https://a.example", "https://b.example"],
+    });
+    await run(
+      documentComponent(ctx),
+      app("Shop API", {
+        endpoints: ["https://b.example", "https://a.example"],
+      }),
+    );
+    const rec = loadTopology(ctx.session.rootPath).components.find(
+      (c) => c.name === "Shop API",
+    );
+    expect(rec?.conflicts).toBeUndefined();
+  });
+
+  it("does not block a distinct cloud account because an excluded one has no account id", async () => {
+    const base = makeCtx();
+    await baseline(base);
+    const account = (name: string) => ({
+      name,
+      kind: "cloud-account",
+      provider: "aws",
+      evidence,
+    });
+    await run(documentBoundary(base), account("Acme account"));
+    mark(base, "Acme account", { status: "excluded" });
+    const next = update(base);
+    const result = await run(documentBoundary(next), account("Beta tenant"));
+    expect(result.success).toBe(true);
+  });
+
+  it("keeps a control's link to an active target that shares an excluded record's name", async () => {
+    const ctx = makeCtx();
+    await baseline(ctx);
+    const t = loadTopology(ctx.session.rootPath);
+    const shop = t.components.find((c) => c.name === "Shop API")?.id;
+    writeRecord(ctx.session.rootPath, ctx.session.id, "boundary", "Shop API", {
+      id: "bnd_gone",
+      name: "Shop API",
+      kind: "edge-network",
+      status: "excluded",
+      evidence,
+    });
+    writeRecord(ctx.session.rootPath, ctx.session.id, "control", "Mixed", {
+      id: "ctl_mixed",
+      name: "Mixed",
+      kind: "rate-limit",
+      appliesTo: ["Shop API", "Shop API"],
+      appliesToIds: [shop, "bnd_gone"],
+      protects: "Abuse.",
+      evidence,
+    });
+    const diagram = readDocumentedTopology(ctx.session.rootPath);
+    const mixed = diagram.controls?.find((c) => c.name === "Mixed");
+    expect(mixed?.appliesTo).toEqual(["Shop API"]);
+  });
+
+  it("flags a different custom endpoint scheme as a conflict and keeps the asserted one", async () => {
+    const ctx = makeCtx();
+    await baseline(ctx);
+    mark(ctx, "Shop API", { assertedBy, endpoints: ["shop://pay"] });
+    await run(
+      documentComponent(ctx),
+      app("Shop API", { endpoints: ["shop-beta://pay"] }),
+    );
+    const rec = loadTopology(ctx.session.rootPath).components.find(
+      (c) => c.name === "Shop API",
+    );
+    expect(rec?.endpoints).toEqual(["shop://pay"]);
+    expect(String(rec?.conflicts)).toContain("endpoints");
+  });
+
+  it("keeps a field the agent added when it documents the record again without it, and accepts an explicit empty list", async () => {
+    const ctx = makeCtx();
+    await baseline(ctx);
+    mark(ctx, "Shop API", { assertedBy });
+    await run(
+      documentComponent(ctx),
+      app("Shop API", { tech: "Flask", members: ["a"] }),
+    );
+    await run(documentComponent(ctx), app("Shop API"));
+    const find = () =>
+      loadTopology(ctx.session.rootPath).components.find(
+        (c) => c.name === "Shop API",
+      );
+    expect(find()?.tech).toBe("Flask");
+    await run(documentComponent(ctx), app("Shop API", { members: [] }));
+    expect(find()?.members).toEqual([]);
+    expect(find()?.tech).toBe("Flask");
+  });
+
+  it("lets the agent clear a dependency list it added, and keeps ids in step with a reverted name list", async () => {
+    const ctx = makeCtx();
+    await baseline(ctx);
+    mark(ctx, "Postgres", { assertedBy });
+    const find = () =>
+      loadTopology(ctx.session.rootPath).components.find(
+        (c) => c.name === "Postgres",
+      );
+    await run(documentComponent(ctx), { ...db, usedBy: ["Shop API"] });
+    expect(find()?.usedBy).toEqual(["Shop API"]);
+    await run(documentComponent(ctx), { ...db, usedBy: [] });
+    expect(find()?.usedBy).toEqual([]);
+
+    mark(ctx, "Postgres", {
+      assertedBy,
+      usedBy: [],
+      usedByIds: undefined,
+      agentFields: [],
+    });
+    await run(documentComponent(ctx), { ...db, usedBy: ["Shop API"] });
+    expect(find()?.usedBy).toEqual([]);
+  });
+
+  it("keeps the resolved parent id when only the spelling of an asserted parent differs", async () => {
+    const ctx = makeCtx();
+    await baseline(ctx);
+    await run(documentBoundary(ctx), {
+      name: "Prod VPC",
+      kind: "vpc",
+      evidence,
+    });
+    writeRecord(
+      ctx.session.rootPath,
+      ctx.session.id,
+      "boundary",
+      "Edge subnet",
+      {
+        id: "bnd_edge",
+        name: "Edge subnet",
+        kind: "subnet",
+        parent: "prod vpc",
+        assertedBy,
+        evidence: [{ source: "asserted", detail: "Told by Ada" }],
+      },
+    );
+    await run(documentBoundary(ctx), {
+      name: "Edge subnet",
+      kind: "subnet",
+      parent: "Prod VPC",
+      evidence,
+    });
+    await run(documentBoundary(ctx), {
+      name: "Production VPC",
+      kind: "vpc",
+      renameFrom: "Prod VPC",
+      evidence,
+    });
+    const rec = loadTopology(ctx.session.rootPath).boundaries.find(
+      (b) => b.name === "Edge subnet",
+    );
+    expect(rec?.parent).toBe("Production VPC");
+    expect(rec?.conflicts).toBeUndefined();
+  });
+
+  it("records a conflict without changing the asserted claim", async () => {
+    const ctx = makeCtx();
+    await baseline(ctx);
+    await run(updateRecord(ctx), {
+      kind: "component",
+      name: "Shop API",
+      changes: {
+        conflicts: ["Asserted private; answers on the public internet."],
+      },
+      evidence,
+    });
+    const rec = loadTopology(ctx.session.rootPath).components.find(
+      (c) => c.name === "Shop API",
+    );
+    expect(rec?.conflicts).toHaveLength(1);
+    expect(rec?.exposure).toBe("public");
+  });
+});
+
+describe("record schemas", () => {
+  it("accept the records the document tools write", async () => {
+    const ctx = makeCtx();
+    await baseline(ctx);
+    const t = loadTopology(ctx.session.rootPath);
+    for (const c of t.components)
+      expect(componentRecordSchema.safeParse(c).success).toBe(true);
+    for (const c of t.controls)
+      expect(controlRecordSchema.safeParse(c).success).toBe(true);
+  });
+
+  it("takes an artifact reference on a client component", () => {
+    const ref = (platform: string) =>
+      componentRecordSchema.shape.artifact.safeParse({
+        id: "art_1",
+        platform,
+      }).success;
+    expect(ref("android")).toBe(true);
+    expect(ref("windows")).toBe(false);
+  });
+
+  it("reject an unknown evidence source", () => {
+    expect(
+      componentRecordSchema.safeParse({
+        evidence: [{ source: "guess", detail: "x" }],
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("client artifact references", () => {
+  const input = (id: string) => ({
+    ...app("Shop iOS"),
+    kind: "client",
+    artifact: { id },
+  });
+
+  it("accepts only the ids of this run's client artifacts", async () => {
+    const ctx = makeCtx();
+    await baseline(ctx);
+    writeClientArtifacts(ctx.session.rootPath, [
+      { id: "art_1", name: "Shop", platform: "ios" },
+    ]);
+    const schema = documentComponent(ctx).inputSchema as {
+      safeParse(v: unknown): { success: boolean };
+    };
+    const parse = (id: string) =>
+      schema.safeParse({
+        ...input(id),
+        toolCallDescription: "t",
+        evidence,
+      }).success;
+    expect(parse("art_1")).toBe(true);
+    expect(parse("Shop")).toBe(false);
+  });
+
+  it("keeps the reference when the component is documented again without it", async () => {
+    const ctx = makeCtx();
+    await baseline(ctx);
+    await run(documentComponent(ctx), input("art_1"));
+    await run(documentComponent(ctx), app("Shop iOS"));
+    const rec = loadTopology(ctx.session.rootPath).components.find(
+      (c) => c.name === "Shop iOS",
+    );
+    expect(rec?.artifact).toEqual({ id: "art_1" });
+  });
+});
+
+describe("client artifact link across a rename", () => {
+  it("survives a rename of a baseline-seeded client that omits the field", async () => {
+    const base = makeCtx();
+    await baseline(base);
+    await run(documentComponent(base), {
+      ...app("Shop Android"),
+      kind: "client",
+      artifact: { id: "art_1" },
+    });
+    const next = update(base);
+    await run(documentComponent(next), {
+      ...app("Shop Mobile"),
+      kind: "client",
+      renameFrom: "Shop Android",
+    });
+    const rec = loadTopology(next.session.rootPath).components.find(
+      (c) => c.name === "Shop Mobile",
+    );
+    expect(rec?.artifact).toEqual({ id: "art_1" });
   });
 });
 
