@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_OPENAI_REASONING_EFFORT,
   getOpenAIReasoningEfforts,
+  modelSupportsImages,
   modelSupportsOpenAIReasoning,
   normalizeOpenAIReasoningEffort,
 } from "../ai";
@@ -520,5 +521,46 @@ describe("open-weight gateway models", () => {
     ]);
     expect(normalizeOpenAIReasoningEffort(id)).toBe("medium");
     expect(normalizeOpenAIReasoningEffort(id, "max")).toBe("max");
+  });
+});
+
+describe("modelSupportsImages", () => {
+  it.each([
+    "claude-sonnet-4-5",
+    "claude-opus-4-6",
+    "global.anthropic.claude-opus-4-8",
+    "global.anthropic.claude-haiku-5-5",
+    "anthropic/claude-sonnet-5.5",
+    "pensar:anthropic.claude-opus-4-7",
+    "gpt-5.4",
+    "gpt-6.1-sol",
+    "mantle:openai.gpt-6.1-sol",
+    "openai/gpt-5.5",
+    "gemini-2.5-pro",
+    "google/gemini-3-pro-preview",
+    "z-ai/glm-5.4",
+    "global.zai.glm-5.4",
+    "us.zai.glm-5.4",
+    "z-ai/glm-5.3-flash",
+    "z-ai/glm-5.3-flashx",
+    "z-ai/glm-5v-turbo",
+  ])("allows image input for %s", (id) => {
+    expect(modelSupportsImages(id)).toBe(true);
+  });
+
+  it.each([
+    "global.zai.glm-5.3",
+    "us.zai.glm-5.3",
+    "z-ai/glm-5.3",
+    "concentrate:glm-5.3",
+    "z-ai/glm-5.2",
+    "z-ai/glm-5",
+    "anthropic.claude-3-5-haiku-20241022-v1:0",
+    "anthropic.claude-v2",
+    "deepseek/deepseek-v4",
+    "custom:local:unknown-model",
+    "",
+  ])("treats %s as text-only", (id) => {
+    expect(modelSupportsImages(id)).toBe(false);
   });
 });

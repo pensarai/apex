@@ -24,6 +24,7 @@ export {
   modelRequiresReasoning,
   modelRequiresThinking,
   modelSupportsAdaptiveThinking,
+  modelSupportsImages,
   modelSupportsOpenAIReasoning,
   modelSupportsThinking,
   normalizeOpenAIReasoningEffort,
