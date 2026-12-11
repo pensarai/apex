@@ -85,4 +85,29 @@ describe("scoreFindingWithCVSS hooks", () => {
     expect(result.vectorString).toMatch(/^CVSS:4\.0\//);
     expect(result.cwes.map((c) => c.id)).toEqual(["CWE-89"]);
   });
+
+  it("grounds scoring in the observed effect and its required conditions", async () => {
+    await scoreFindingWithCVSS(
+      {
+        finding: {
+          ...input.finding,
+          impact: "Control of arbitrary sessions",
+        },
+        agentMessages: [],
+        verifiedImpact: {
+          effect:
+            "A non-owner could modify test data in one known shared room.",
+          prerequisites: ["Signed-in account", "Known non-listable room ID"],
+        },
+      },
+      "test-model",
+    );
+
+    const prompt = mockedGenerate.mock.calls[0]?.[0].prompt;
+    expect(prompt).toContain(
+      "A non-owner could modify test data in one known shared room.",
+    );
+    expect(prompt).toContain("- Known non-listable room ID");
+    expect(prompt).not.toContain("Control of arbitrary sessions");
+  });
 });

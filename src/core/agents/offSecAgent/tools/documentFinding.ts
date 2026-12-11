@@ -670,20 +670,35 @@ async function runDocumentVulnerability(
         resolveStatus: (r) => (r.error ? "failed" : "completed"),
       });
 
-    if (!judgeResult.valid) {
+    const isVulnerability = judgeResult.findingType === "vulnerability";
+    const impactAssessment = judgeResult.impactAssessment;
+    const demonstratedImpact =
+      impactAssessment?.status === "demonstrated" &&
+      impactAssessment.effect.trim() &&
+      judgeResult.toolEvidence?.some((observation) => observation.trim())
+        ? impactAssessment
+        : undefined;
+    if (
+      !judgeResult.valid ||
+      judgeResult.error ||
+      (isVulnerability && !demonstratedImpact)
+    ) {
       await cleanupPocFiles(ctx, filename);
+      const reason =
+        judgeResult.valid && !judgeResult.error
+          ? `The evidence does not establish the claimed security impact. ${judgeResult.reasoning}`
+          : judgeResult.reasoning;
       return {
         success: false,
         judgeRejected: true,
-        judgeReasoning: judgeResult.reasoning,
+        judgeReasoning: reason,
         judgeConcerns: judgeResult.concerns,
         judgeConfidence: judgeResult.confidence,
-        message: `Finding rejected by validation judge: ${judgeResult.reasoning}`,
+        message: `Finding rejected by validation judge: ${reason}`,
       };
     }
 
     ctx.abortSignal?.throwIfAborted();
-    const isVulnerability = judgeResult.findingType === "vulnerability";
 
     // Write sidecar only after judge acceptance (avoid wasted I/O on rejection)
     await writePocOutputSidecar(
@@ -753,7 +768,7 @@ async function runDocumentVulnerability(
         cwes: [],
       };
       cvssWarning = `Classified as ${judgeResult.findingType} — not scored.`;
-    } else {
+    } else if (demonstratedImpact) {
       onProgress?.(
         "Finding Judge accepted the finding. Calculating CVSS severity…",
       );
@@ -761,11 +776,15 @@ async function runDocumentVulnerability(
         finding: {
           title: input.title,
           description: input.description,
-          impact: input.impact,
+          impact: demonstratedImpact.effect,
           evidence: evidenceForPrompt,
           endpoint: input.endpoint,
           remediation: input.remediation,
           vulnerabilityClass: input.vulnerabilityClass,
+        },
+        verifiedImpact: {
+          effect: demonstratedImpact.effect,
+          prerequisites: demonstratedImpact.prerequisites,
         },
         agentMessages: [],
       };
@@ -875,9 +894,9 @@ async function runDocumentVulnerability(
         verificationSteps: judgeResult.verificationSteps,
         toolEvidence: judgeResult.toolEvidence,
         reproducedPoc: judgeResult.reproducedPoc,
+        impactAssessment,
         webResearchUsed: judgeResult.webResearchUsed,
         limitations: judgeResult.limitations,
-        ...(judgeResult.error && { error: judgeResult.error }),
       },
     };
 

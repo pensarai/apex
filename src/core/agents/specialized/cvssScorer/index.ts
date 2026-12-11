@@ -39,6 +39,7 @@ export interface CVSSScorerInput {
     vulnerabilityClass?: string;
     remediation?: string;
   };
+  verifiedImpact?: { effect: string; prerequisites: string[] };
   /** Messages from the meta testing agent's conversation (for context) */
   agentMessages: Record<string, unknown>[];
 }
@@ -434,7 +435,7 @@ function truncateField(value: string, limit: number): string {
 }
 
 function buildScoringPrompt(input: CVSSScorerInput): string {
-  const { finding, agentMessages } = input;
+  const { finding, agentMessages, verifiedImpact } = input;
 
   const description = truncateField(finding.description, MAX_DESCRIPTION_CHARS);
   const impact = truncateField(finding.impact, MAX_IMPACT_CHARS);
@@ -452,7 +453,17 @@ function buildScoringPrompt(input: CVSSScorerInput): string {
 ${description}
 
 ### Impact Assessment
-${impact}
+${verifiedImpact ? truncateField(verifiedImpact.effect, MAX_IMPACT_CHARS) : impact}
+
+${
+  verifiedImpact
+    ? `### Verified Preconditions
+${verifiedImpact.prerequisites.length ? verifiedImpact.prerequisites.map((condition) => `- ${condition}`).join("\n") : "None identified"}
+
+Use the verified effect and preconditions above as the bounds of this assessment. Do not assume an identifier supplied by the test can be enumerated or obtained by an arbitrary attacker. Distinguish authentication/privileges from other prerequisites when choosing metrics. Set impact metrics to None for effects outside the demonstrated boundary.
+`
+    : ""
+}
 
 ### Evidence (POC Output)
 \`\`\`
@@ -483,7 +494,7 @@ Consider:
 2. What privileges/authentication were needed
 3. Whether user interaction is required
 4. The actual impact demonstrated in the evidence
-5. Potential for lateral movement or subsequent system compromise
+5. ${verifiedImpact ? "Whether impact to a subsequent system was demonstrated" : "Potential for lateral movement or subsequent system compromise"}
 
 Provide your metrics assessment and brief reasoning.
 `;
