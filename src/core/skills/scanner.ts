@@ -10,7 +10,7 @@ import {
 } from "./utils";
 
 /**
- * Scan all skill roots and return a deduplicated list of SkillEntry objects.
+ * Scan skill roots, keeping the first entry per slug in each source.
  *
  * Scan order (first-write-wins dedup — project skills take priority):
  *   1. Project: .skills/, .claude/skills/, skills/ → source: "project"
@@ -34,13 +34,15 @@ export async function scanSkillRoots(opts?: {
     }
   }
 
+  const installed = new Map<string, SkillEntry>();
+
   // 2. skills.sh CLI global install directory (~/.agents/skills/)
-  await scanDirectorySkills(AGENTS_SKILLS_DIR, entries, "user");
+  await scanDirectorySkills(AGENTS_SKILLS_DIR, installed, "user");
 
   // 3. Pensar global skills directory (~/.pensar/skills/) — directory-based only
-  await scanDirectorySkills(GLOBAL_SKILLS_DIR, entries, "user");
+  await scanDirectorySkills(GLOBAL_SKILLS_DIR, installed, "user");
 
-  return Array.from(entries.values());
+  return [...entries.values(), ...installed.values()];
 }
 
 /**

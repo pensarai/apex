@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import type { FindingPolicy } from "../agents/offSecAgent/types";
 import type { ReasoningSetting } from "../ai";
 import { type HoonifyModel, loadHoonifyModels } from "../hoonify";
 import { getCurrentVersion } from "../installation";
@@ -15,6 +16,7 @@ import {
 const DEFAULT_CONFIG: Config = {
   responsibleUseAccepted: false,
   defaultHeaders: { "User-Agent": "pensar-apex" },
+  defaultV2Mode: false,
 };
 
 export interface Config {
@@ -68,6 +70,8 @@ export interface Config {
     | "max"
     | "ultra"
     | null;
+  defaultV2Mode?: boolean;
+  findingPolicy?: FindingPolicy;
   // Whitebox attack surface: when false, skip the @pensar/surface deterministic
   // enumeration path and use the legacy pages+apiEndpoints discovery agents.
   // Defaults to true when unset.
@@ -133,6 +137,7 @@ function applyEnvFallbacks(parsedConfig: Partial<Config>): Config {
     responsibleUseAccepted: parsedConfig.responsibleUseAccepted ?? false,
     defaultHeaders:
       parsedConfig.defaultHeaders ?? DEFAULT_CONFIG.defaultHeaders,
+    defaultV2Mode: parsedConfig.defaultV2Mode === true,
     surfaceIntegrationEnabled:
       parsedConfig.surfaceIntegrationEnabled ??
       parseBoolEnv(process.env.PENSAR_SURFACE_INTEGRATION),
@@ -173,7 +178,8 @@ function stripRetiredSettings(
   delete config.strikeMode;
   delete config.lanceMode;
   delete config.lanceBudget;
-  delete config.findingPolicy;
+  if (config.defaultV2Mode !== true || config.findingPolicy !== "external")
+    delete config.findingPolicy;
   return config;
 }
 

@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import type { AgentMode } from "../agents/offSecAgent/types";
 import { BUILTIN_SKILLS } from "./builtins";
 import { parseSkillMd } from "./parser";
 import { scanSkillRoots } from "./scanner";
@@ -12,6 +13,7 @@ import type { SkillEntry } from "./types";
  */
 export class SkillsRegistry {
   private skills = new Map<string, SkillEntry>();
+  private installedSkills = new Map<string, SkillEntry>();
   private projectRoot?: string;
 
   // -- Init ------------------------------------------------------------------
@@ -39,23 +41,32 @@ export class SkillsRegistry {
 
     // 2. Scan filesystem skills — first-write-wins guard in scanner + here
     const entries = await scanSkillRoots({ projectRoot: this.projectRoot });
+    const installed = new Map<string, SkillEntry>();
     for (const entry of entries) {
+      if (entry.source === "user") installed.set(entry.slug, entry);
       if (!newMap.has(entry.slug)) {
         newMap.set(entry.slug, entry);
       }
     }
 
+    this.installedSkills = installed;
     this.skills = newMap;
   }
 
   // -- Query -----------------------------------------------------------------
 
-  list(): SkillEntry[] {
-    return Array.from(this.skills.values());
+  list(mode?: AgentMode): SkillEntry[] {
+    return Array.from(
+      this.skills.values(),
+      (entry) => this.get(entry.slug, mode) ?? entry,
+    );
   }
 
-  get(slug: string): SkillEntry | undefined {
-    return this.skills.get(slug);
+  get(slug: string, mode?: AgentMode): SkillEntry | undefined {
+    const entry = this.skills.get(slug);
+    if (mode === "default-v2" && entry?.source === "project")
+      return this.installedSkills.get(slug) ?? entry;
+    return entry;
   }
 
   // -- Content loading -------------------------------------------------------
@@ -66,8 +77,9 @@ export class SkillsRegistry {
    */
   async readSkillContent(
     slug: string,
+    mode?: AgentMode,
   ): Promise<{ name: string; content: string }> {
-    const entry = this.skills.get(slug);
+    const entry = this.get(slug, mode);
     if (!entry) throw new Error(`Skill "${slug}" not found`);
 
     if (entry.source === "builtin") {
@@ -87,8 +99,10 @@ export class SkillsRegistry {
    * Build a compact catalog string suitable for inclusion in the system prompt.
    * Shows name, tags, and description for progressive disclosure.
    */
-  buildCatalog(): string {
-    const all = this.list();
+  buildCatalog(mode?: AgentMode): string {
+    const all = this.list(mode).filter(
+      (entry) => mode !== "default-v2" || entry.source !== "project",
+    );
     if (all.length === 0) return "";
 
     const lines = ["<available_skills>", ""];
