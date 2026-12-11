@@ -131,6 +131,10 @@ export class AgentRuntime<
       fileWorkspaceRoot:
         definition.fileWorkspaceRoot?.(opts, state) ?? opts.fileWorkspaceRoot,
       systemScope: definition.systemScope?.(opts, state) ?? opts.systemScope,
+      documentedFindingTitles: definition.documentedFindingTitles?.(
+        opts,
+        state,
+      ),
       subagentId: definition.subagentId?.(opts, state) ?? opts.subagentId,
       subagentName: definition.subagentName?.(opts, state) ?? opts.subagentName,
       mode: definition.mode?.(opts, state) ?? opts.mode,

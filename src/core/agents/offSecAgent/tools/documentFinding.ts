@@ -1073,6 +1073,7 @@ ${finding.references ? `## References\n\n${finding.references}` : ""}
     }
 
     findingPersisted = true;
+    if (isVulnerability) ctx.documentedFindingTitles?.add(finding.title.trim());
     const typeTag = isVulnerability
       ? finding.severity
       : judgeResult.findingType.toUpperCase();
