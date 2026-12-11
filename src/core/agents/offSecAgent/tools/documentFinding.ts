@@ -849,7 +849,7 @@ async function runDocumentVulnerability(
     const finding: Finding = {
       title: input.title,
       description: input.description,
-      impact: input.impact,
+      impact: demonstratedImpact?.effect ?? input.impact,
       evidence: materializedEvidence,
       endpoint: input.endpoint,
       pocPath,
@@ -883,7 +883,6 @@ async function runDocumentVulnerability(
     // Phase 5: Persist finding
     const findingWithMeta = {
       ...finding,
-      impact: demonstratedImpact?.effect ?? finding.impact,
       timestamp,
       sessionId: session.id,
       target: session.targets[0],
@@ -990,13 +989,13 @@ ${finding.evidenceFiles.map((ef) => `- **[${ef.type}]** \`${ef.path}\` — ${ef.
         `**Session:** ${session.id}`,
       ];
 
-      const verifiedImpactSection = demonstratedImpact
-        ? `\n\n**Verified effect:** ${demonstratedImpact.effect}${
+      const impactSection = demonstratedImpact
+        ? `**Verified effect:** ${finding.impact}${
             demonstratedImpact.prerequisites.length
               ? `\n\n**Prerequisites:**\n\n${demonstratedImpact.prerequisites.map((prerequisite) => `- ${prerequisite}`).join("\n")}`
               : ""
           }`
-        : "";
+        : finding.impact;
 
       const markdown = `# ${finding.title}
 
@@ -1008,7 +1007,7 @@ ${finding.description}
 
 ## Impact
 
-${finding.impact}${verifiedImpactSection}
+${impactSection}
 
 ${cvssSection}
 

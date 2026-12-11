@@ -529,13 +529,19 @@ describe("documentVulnerability judge handling", () => {
       },
     });
     mockedScoreFindingWithCVSS.mockClear();
-    const result = (await documentVulnerability(
-      makeToolContext(rootPath),
-    ).execute?.(
+    const ctx = makeToolContext(rootPath);
+    const register = vi.fn(async () => ({ duplicate: false }));
+    ctx.findingsRegistry = {
+      isDuplicate: () => ({ duplicate: false }),
+      register,
+    } as unknown as typeof ctx.findingsRegistry;
+    const submittedImpact =
+      "Write access to a room if the caller already knows its ID.";
+    const result = (await documentVulnerability(ctx).execute?.(
       {
         ...makeDocumentInput(),
         title: "Non-owner can modify a known shared room",
-        impact: "Write access to a room if the caller already knows its ID.",
+        impact: submittedImpact,
       },
       { toolCallId: "test", messages: [] },
     )) as DocumentToolResult;
@@ -544,6 +550,9 @@ describe("documentVulnerability judge handling", () => {
       success: true,
       finding: { impact: impactAssessment.effect },
     });
+    expect(register).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ impact: impactAssessment.effect }),
+    );
     expect(mockedScoreFindingWithCVSS).toHaveBeenCalledWith(
       expect.objectContaining({
         finding: expect.objectContaining({ impact: impactAssessment.effect }),
@@ -559,6 +568,7 @@ describe("documentVulnerability judge handling", () => {
       expect.anything(),
     );
     const report = readFileSync(result.filepath!, "utf8");
+    expect(report).not.toContain(submittedImpact);
     expect(report).toContain(`**Verified effect:** ${impactAssessment.effect}`);
     expect(report).toContain(
       "**Prerequisites:**\n\n- Authenticated account\n- Known non-listable room ID",
