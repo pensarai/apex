@@ -1,4 +1,4 @@
-import type { LanguageModelV3Prompt } from "@ai-sdk/provider";
+import type { LanguageModelV4Prompt } from "@ai-sdk/provider";
 import type { ModelMessage } from "ai";
 import { describe, expect, it } from "vitest";
 import { normalizeResumeMessages } from "./ai";
@@ -113,7 +113,7 @@ describe("normalizeBedrockToolInput & sanitizeBedrockPrompt", () => {
   });
 
   it("returns the same prompt reference when all tool-call inputs are already plain objects", () => {
-    const prompt: LanguageModelV3Prompt = [
+    const prompt: LanguageModelV4Prompt = [
       { role: "user", content: [{ type: "text", text: "hi" }] },
       {
         role: "assistant",
@@ -132,7 +132,7 @@ describe("normalizeBedrockToolInput & sanitizeBedrockPrompt", () => {
   });
 
   it("sanitizes non-object tool-call inputs in assistant messages without mutating other parts", () => {
-    const prompt: LanguageModelV3Prompt = [
+    const prompt: LanguageModelV4Prompt = [
       { role: "user", content: [{ type: "text", text: "run scan" }] },
       {
         role: "assistant",
