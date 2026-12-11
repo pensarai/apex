@@ -386,7 +386,9 @@ export interface CreateExecutionInput {
  * Get the base Pensar directory path
  */
 function getPensarDir(): string {
-  return path.join(os.homedir(), ".pensar");
+  return path.resolve(
+    process.env.PENSAR_DATA_DIR ?? path.join(os.homedir(), ".pensar"),
+  );
 }
 
 /**
@@ -751,7 +753,8 @@ const RemoveInput = z.object({
 
 const remove = async (input: z.output<typeof RemoveInput>) => {
   try {
-    // Remove the entire session directory (metadata + artifacts)
+    // Keep deletion strictly scoped to the active data directory so removing a
+    // copied/isolated store never deletes artifacts outside `PENSAR_DATA_DIR`.
     const sessionDir = getSessionRoot(input.sessionId);
     const fsp = await import("node:fs/promises");
     await fsp.rm(sessionDir, { recursive: true, force: true });
