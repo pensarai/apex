@@ -1611,44 +1611,24 @@ function wrapStreamWithErrorHandler(
   return new Proxy(originalStream, handler);
 }
 
+export type ModelInputModality = "text" | "image" | "video" | "audio" | "file";
+
 // Available models with names
 export interface ModelInfo {
   id: AIModel;
   name: string;
   provider: AIModelProvider;
   contextLength?: number;
-}
-
-const IMAGE_CAPABLE_MODEL_PATTERNS: readonly RegExp[] = [
-  // Anthropic Claude 3+ (excluding text-only Claude 3.5 Haiku and legacy v2/instant).
-  /^claude-(?:3(?:-7|-5-sonnet|-opus|-sonnet|-haiku)|(?:opus|sonnet|haiku|fable)-[45](?:[.-]|$))/,
-  // OpenAI multimodal models.
-  /^(?:gpt-(?:4o|4\.1|5|6)|chatgpt-4o|o1(?!-mini)|o3(?!-mini)|o4-mini)(?:[.-]|$)/,
-  // Google Gemini multimodal models.
-  /^gemini-(?:1\.5|2|3|pro-latest|flash-latest|flash-lite-latest)(?:[.-]|$)/,
-  // Z.AI GLM models with image input (per-model allowlist; base 5.3 and earlier are text-only).
-  /^(?:glm-5\.4|glm-5\.3-flashx?(?:[:.-]|$)|glm-5v-turbo)$/,
-];
-
-function normalizeModelIdForCapability(modelId: string): string {
-  return modelId
-    .trim()
-    .toLowerCase()
-    .replace(/^(?:mantle:|concentrate:|pensar:)/, "")
-    .replace(/^(?:(?:us|global|eu|au|jp|ap)\.)?/, "")
-    .replace(/^(?:anthropic|openai|google|zai|z-ai)[./]/, "");
+  inputModalities?: readonly ModelInputModality[];
 }
 
 /**
- * Whether the model accepts image content blocks. Allowlist-based so unknown
- * models fail closed as text-only.
+ * Whether the model accepts image content blocks. Reads `inputModalities` from
+ * the model catalog so unknown models fail closed as text-only.
  */
 export function modelSupportsImages(modelId: string): boolean {
   if (!modelId) return false;
-  const normalized = normalizeModelIdForCapability(modelId);
-  return IMAGE_CAPABLE_MODEL_PATTERNS.some((pattern) =>
-    pattern.test(normalized),
-  );
+  return getModelInfo(modelId).inputModalities?.includes("image") ?? false;
 }
 
 export function modelRequiresThinking(modelId: string): boolean {

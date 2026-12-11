@@ -6,6 +6,7 @@ export type {
   ContextCompaction,
   GenerateObjectOpts,
   ModelInfo,
+  ModelInputModality,
   NormalizedStepUsage,
   OpenAIReasoningEffort,
   StreamResponseOpts,

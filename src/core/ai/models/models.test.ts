@@ -524,7 +524,33 @@ describe("open-weight gateway models", () => {
   });
 });
 
-describe("modelSupportsImages", () => {
+describe("inputModalities & modelSupportsImages", () => {
+  it("declares inputModalities on every catalog model", () => {
+    const missing = AVAILABLE_MODELS.filter(
+      (m) => !m.inputModalities || !m.inputModalities.includes("text"),
+    );
+    expect(missing.map((m) => m.id)).toEqual([]);
+  });
+
+  it("records documented multimodal capabilities on ModelInfo", () => {
+    expect(getModelInfo("z-ai/glm-5.4").inputModalities).toEqual([
+      "text",
+      "image",
+      "video",
+    ]);
+    expect(getModelInfo("global.zai.glm-5.3").inputModalities).toEqual([
+      "text",
+    ]);
+    expect(getModelInfo("us.amazon.nova-pro-v1:0").inputModalities).toEqual([
+      "text",
+      "image",
+      "video",
+    ]);
+    expect(getModelInfo("us.amazon.nova-micro-v1:0").inputModalities).toEqual([
+      "text",
+    ]);
+  });
+
   it.each([
     "claude-sonnet-4-5",
     "claude-opus-4-6",
@@ -535,15 +561,14 @@ describe("modelSupportsImages", () => {
     "gpt-5.4",
     "gpt-6.1-sol",
     "mantle:openai.gpt-6.1-sol",
-    "openai/gpt-5.5",
+    "openai/gpt-5.5-pro",
     "gemini-2.5-pro",
     "google/gemini-3-pro-preview",
     "z-ai/glm-5.4",
-    "global.zai.glm-5.4",
-    "us.zai.glm-5.4",
-    "z-ai/glm-5.3-flash",
-    "z-ai/glm-5.3-flashx",
-    "z-ai/glm-5v-turbo",
+    "us.amazon.nova-pro-v1:0",
+    "moonshotai.kimi-k2.5",
+    "qwen/qwen3.8-max-0902",
+    "deepseek/deepseek-v4.1-flash",
   ])("allows image input for %s", (id) => {
     expect(modelSupportsImages(id)).toBe(true);
   });
@@ -554,10 +579,15 @@ describe("modelSupportsImages", () => {
     "z-ai/glm-5.3",
     "concentrate:glm-5.3",
     "z-ai/glm-5.2",
-    "z-ai/glm-5",
+    "zai.glm-5",
     "anthropic.claude-3-5-haiku-20241022-v1:0",
+    "pensar:anthropic.claude-3-5-haiku-20241022-v1:0",
     "anthropic.claude-v2",
-    "deepseek/deepseek-v4",
+    "us.amazon.nova-micro-v1:0",
+    "gpt-3.5-turbo",
+    "o3-mini",
+    "deepseek/deepseek-v4-pro-0813",
+    "mercury-2",
     "custom:local:unknown-model",
     "",
   ])("treats %s as text-only", (id) => {
