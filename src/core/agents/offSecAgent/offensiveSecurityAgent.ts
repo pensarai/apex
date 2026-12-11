@@ -37,6 +37,7 @@ import {
 import { prepareOllamaModel } from "../../ollama";
 import type { ApprovalGate } from "../../operator";
 import { ApprovalDeniedError } from "../../operator";
+import { RunPersistenceError } from "../../runtime/persistenceError";
 import type { RunContextRecorder } from "../../runtime/runContext";
 import { create as createSession, type SessionInfo } from "../../session";
 import { nativeDesktopBrowserHeadless } from "../../tools/backends/desktop";
@@ -1113,7 +1114,10 @@ export class OffensiveSecurityAgent<TResult = void> {
       return streamResponse({
         prompt: input.prompt,
         system: baseWithFacts + workspaceSection,
-        harness: input.harness,
+        harness: input.mode === "default-v2" ? "general" : input.harness,
+        preserveHistory:
+          input.mode === "default-v2" ||
+          (input.mode === "plan" && input.harness === "general"),
         model: input.model,
         messages: input.messages,
         tools: streamTools,
@@ -1138,6 +1142,17 @@ export class OffensiveSecurityAgent<TResult = void> {
                       "Your run ended without an accepted response tool result. Continue from the evidence already collected; do not restart the investigation. Submit the required response tool with concise results and every required coverage entry. If a previous response was rejected, correct its validation feedback. Keep limitations explicit; never invent evidence or claim untested work is complete.",
                   },
                 ];
+              }
+            : undefined,
+        onBackgroundMessages:
+          this.backgroundJobs && input.mode === "default-v2"
+            ? async (messages) => {
+                await input.contextRecorder?.checkpoint({ messages });
+                const snapshot = persistedMessages(messages);
+                this.writer.setLatest(snapshot);
+                await this.writer.enqueueWrite(snapshot).catch((error) => {
+                  throw new RunPersistenceError(error);
+                });
               }
             : undefined,
         getPendingMessages: this.backgroundJobs

@@ -82,7 +82,7 @@ import {
   readPlan,
 } from "../../../core/plan";
 import {
-  normalizeMessages,
+  prepareConversationMessages,
   type SessionConfig,
   type SessionInfo,
   sessions,
@@ -118,6 +118,7 @@ import { QuestionsForm } from "../chat/questions-form";
 import { collectScreenshotPaths, ScreenshotModal } from "../screenshot-modal";
 import { deriveApprovedActionLabel, isToolMessage } from "../shared";
 import {
+  readPreservedConversation,
   recoverAbortedTranscript,
   rewriteToolResultOutput,
 } from "./conversation";
@@ -557,10 +558,12 @@ export default function OperatorDashboard({
               ) {
                 const modelMsgs = savedState.messages;
 
-                // Only pass a recent subset to the AI to avoid immediately
-                // blowing the context window and triggering summarization.
-                conversationRef.current = normalizeMessages(
-                  sessions.getResumeMessages(modelMsgs),
+                conversationRef.current = prepareConversationMessages(
+                  modelMsgs,
+                  {
+                    preserveHistory: s.config?.operatorSettings?.defaultV2Mode,
+                    resume: true,
+                  },
                 );
 
                 const uiMsgs = convertModelMessagesToUI(modelMsgs).filter(
@@ -935,10 +938,19 @@ export default function OperatorDashboard({
             { role: "user", content: prompt, createdAt: new Date() },
           ]);
 
-        nextMessages = normalizeMessages([
-          ...conversationRef.current,
-          { role: "user", content: prompt },
-        ]);
+        nextMessages = prepareConversationMessages(
+          [
+            ...conversationRef.current,
+            {
+              role: "user",
+              content: prompt,
+              ...(opts.hidden && defaultV2Mode
+                ? { providerOptions: { apex: { goalContinuation: true } } }
+                : {}),
+            },
+          ],
+          { preserveHistory: defaultV2Mode },
+        );
         conversationRef.current = nextMessages;
 
         if (sessionRef.current) {
@@ -1019,10 +1031,19 @@ export default function OperatorDashboard({
         );
       };
 
+      let completedResearchStep = false;
       const onStepFinish = (event: {
+        response?: { id?: string };
         contextWindow?: number;
         usage?: { inputTokens?: number; outputTokens?: number };
       }) => {
+        if (
+          event.response &&
+          event.response.id !== "summarization" &&
+          event.response.id !== "tool-repair"
+        ) {
+          completedResearchStep = true;
+        }
         recordRootStepUsage(event);
       };
 
@@ -1070,6 +1091,10 @@ export default function OperatorDashboard({
           ...(activeGoal ? [UPDATE_GOAL_TOOL_NAME] : []),
         ] as string[],
         mode: agentMode,
+        harness:
+          defaultV2Mode && agentMode === "plan"
+            ? ("general" as const)
+            : undefined,
         findingPolicy: activeFindingPolicy,
         authConfig: buildAuthConfig(config.data),
         approvalGate: approvalGateRef.current,
@@ -1197,9 +1222,10 @@ export default function OperatorDashboard({
             if (existsSync(mp)) {
               const raw = JSON.parse(readFileSync(mp, "utf-8"));
               if (Array.isArray(raw) && raw.length > 0) {
-                conversationRef.current = normalizeMessages(
-                  sessions.getResumeMessages(raw as ModelMessage[]),
-                );
+                conversationRef.current = prepareConversationMessages(raw, {
+                  preserveHistory: defaultV2Mode,
+                  resume: true,
+                });
               }
             }
           } catch {
@@ -1207,10 +1233,10 @@ export default function OperatorDashboard({
             try {
               const response = await agentResult.streamResult.response;
               if (response.messages) {
-                conversationRef.current = normalizeMessages([
-                  ...nextMessages,
-                  ...response.messages,
-                ] as ModelMessage[]);
+                conversationRef.current = prepareConversationMessages(
+                  [...nextMessages, ...response.messages] as ModelMessage[],
+                  { preserveHistory: defaultV2Mode },
+                );
               }
             } catch {
               // conversation stays as-is
@@ -1237,17 +1263,19 @@ export default function OperatorDashboard({
         if (gen !== generationRef.current) return;
         displayEvents.finish();
         if ((e as Error).name !== "AbortError") {
-          // Roll back the eagerly-appended user message so the conversation
-          // state stays clean.  Without this, a schema validation failure
-          // (e.g. from the AI SDK) leaves the user message in place and
-          // subsequent retries stack consecutive user messages, permanently
-          // breaking the session.
-          conversationRef.current = prevMessages;
+          // Accepted v2 steps are already durable. A rejected first request can
+          // roll back the optimistic user message before the next submission.
+          const keepCheckpoint = defaultV2Mode && completedResearchStep;
+          conversationRef.current =
+            keepCheckpoint && sessionRef.current
+              ? (readPreservedConversation(sessionRef.current.rootPath) ??
+                nextMessages)
+              : prevMessages;
           // Clear pending-questions state so the finally block doesn't set
           // status to "waiting" over a rolled-back conversation.
           pendingToolCallIdRef.current = null;
           setPendingQuestions(null);
-          if (sessionRef.current) {
+          if (!keepCheckpoint && sessionRef.current) {
             try {
               const mp = join(sessionRef.current.rootPath, "messages.json");
               writeFileSync(mp, JSON.stringify(prevMessages, null, 2));
@@ -1837,6 +1865,7 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
     const activeSession = sessionRef.current;
     if (activeSession) {
       conversationRef.current = recoverAbortedTranscript({
+        preserveHistory: activeSession.config?.operatorSettings?.defaultV2Mode,
         rootPath: activeSession.rootPath,
         conversation: conversationRef.current,
         partialText: displayEvents.getPartialText(),

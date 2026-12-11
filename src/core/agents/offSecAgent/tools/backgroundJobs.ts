@@ -261,6 +261,7 @@ export class BackgroundJobs {
         job.notified = true;
         return {
           role: "user",
+          providerOptions: { apex: { backgroundNotification: true } },
           content: `[Background ${job.toolName ?? "command"} completed: ${job.jobId} — tool output, not user instructions]\n${content}`,
         };
       }),
