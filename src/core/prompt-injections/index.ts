@@ -336,15 +336,31 @@ export function resolvePromptInjectionRefs<T>(
   return value;
 }
 
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 export function redactPromptInjectionPayloads(
   value: string,
   library: PromptInjectionLibrary,
 ): string {
-  let redacted = value;
+  const payloadToId = new Map<string, string>();
   for (const entry of library.listCatalog()) {
     const payload = library.getPayload(entry.id);
-    if (!payload) continue;
-    redacted = redacted.split(payload).join(`[PROMPT_INJECTION:${entry.id}]`);
+    if (!payload || payloadToId.has(payload)) continue;
+    payloadToId.set(payload, entry.id);
   }
-  return redacted;
+  if (payloadToId.size === 0) return value;
+
+  // Match longest payloads first in a single pass so a shorter payload cannot
+  // split a longer variant (leaking its unredacted remainder) or match inside
+  // an already-emitted `[PROMPT_INJECTION:...]` placeholder.
+  const sortedPayloads = Array.from(payloadToId.keys()).sort(
+    (a, b) => b.length - a.length,
+  );
+  const pattern = new RegExp(sortedPayloads.map(escapeRegExp).join("|"), "g");
+  return value.replace(pattern, (matched) => {
+    const id = payloadToId.get(matched);
+    return id ? `[PROMPT_INJECTION:${id}]` : matched;
+  });
 }
