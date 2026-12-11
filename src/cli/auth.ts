@@ -397,7 +397,7 @@ async function status(): Promise<void> {
 
   const authMethod = appConfig.accessToken ? "WorkOS" : "API key";
   console.log(
-    `✓ Connected to Pensar Console\n  Workspace: ${appConfig.workspaceSlug ?? "not set"}\n  Auth: ${authMethod}`,
+    `✓ Connected to Pensar Console\n  Workspace: ${appConfig.workspaceSlug ?? "not set"}\n  Auth: ${authMethod}\n  Credentials: ${await config.credentialStoreName()}`,
   );
 }
 
@@ -413,6 +413,10 @@ Usage:
   pensar login logout      Disconnect from Pensar Console
 
 Legacy alias: 'pensar auth' still works for backward compatibility
+
+Credentials are kept in the OS keyring when one is available, otherwise in
+~/.pensar/config.json (owner-only). PENSAR_CREDENTIAL_STORE=keyring|file|auto
+(default auto) overrides this.
 
 Options:
   -h, --help               Show this help message`);
