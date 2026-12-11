@@ -16,6 +16,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CredentialManager } from "../../../credentials";
 import { AgentEventBus, type AgentEventMap } from "../../../eventBus";
 import { setLogSink } from "../../../logger/structured";
+import {
+  buildPentestReport,
+  renderJson,
+  renderMarkdown,
+} from "../../../report";
 import { LocalBackends } from "../../../tools/backends/local";
 import * as artifactBackends from "../../../tools/backends/resolve";
 import type { ToolBackends } from "../../../tools/backends/types";
@@ -25,6 +30,7 @@ import {
   judgeFinding,
 } from "../../specialized/findingJudge";
 import { inProcessSubagentSpawner } from "../subagentSpawner";
+import type { Finding } from "../types";
 import { BackgroundJobs } from "./backgroundJobs";
 import {
   documentVulnerability,
@@ -530,7 +536,7 @@ describe("documentVulnerability judge handling", () => {
     });
     mockedScoreFindingWithCVSS.mockClear();
     const ctx = makeToolContext(rootPath);
-    const register = vi.fn(async () => ({ duplicate: false }));
+    const register = vi.fn(async (_finding: Finding) => ({ duplicate: false }));
     ctx.findingsRegistry = {
       isDuplicate: () => ({ duplicate: false }),
       register,
@@ -546,12 +552,13 @@ describe("documentVulnerability judge handling", () => {
       { toolCallId: "test", messages: [] },
     )) as DocumentToolResult;
 
+    const storedImpact = `${impactAssessment.effect}\n\n**Prerequisites:**\n\n- Authenticated account\n- Known non-listable room ID`;
     expect(result).toMatchObject({
       success: true,
-      finding: { impact: impactAssessment.effect },
+      finding: { impact: storedImpact },
     });
     expect(register).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ impact: impactAssessment.effect }),
+      expect.objectContaining({ impact: storedImpact }),
     );
     expect(mockedScoreFindingWithCVSS).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -573,6 +580,16 @@ describe("documentVulnerability judge handling", () => {
     expect(report).toContain(
       "**Prerequisites:**\n\n- Authenticated account\n- Known non-listable room ID",
     );
+    const consolidated = buildPentestReport([register.mock.calls[0][0]], {
+      target: "https://example.test",
+      model: "test-model",
+      sessionId: ctx.session.id,
+      mode: "blackbox",
+    });
+    expect(renderMarkdown(consolidated)).toContain(storedImpact);
+    expect(JSON.parse(renderJson(consolidated))).toMatchObject({
+      findings: [{ impact: storedImpact }],
+    });
   });
 
   it("comments every line of a multiline PoC description", async () => {

@@ -844,12 +844,19 @@ async function runDocumentVulnerability(
     onProgress?.("Validation complete. Saving finding…");
     const severity =
       cvssResult.severity === "NONE" ? "LOW" : cvssResult.severity;
+    const impact = demonstratedImpact
+      ? `${demonstratedImpact.effect}${
+          demonstratedImpact.prerequisites.length
+            ? `\n\n**Prerequisites:**\n\n${demonstratedImpact.prerequisites.map((prerequisite) => `- ${prerequisite}`).join("\n")}`
+            : ""
+        }`
+      : input.impact;
 
     // Phase 4: Build finding and register with dedup
     const finding: Finding = {
       title: input.title,
       description: input.description,
-      impact: demonstratedImpact?.effect ?? input.impact,
+      impact,
       evidence: materializedEvidence,
       endpoint: input.endpoint,
       pocPath,
@@ -990,11 +997,7 @@ ${finding.evidenceFiles.map((ef) => `- **[${ef.type}]** \`${ef.path}\` — ${ef.
       ];
 
       const impactSection = demonstratedImpact
-        ? `**Verified effect:** ${finding.impact}${
-            demonstratedImpact.prerequisites.length
-              ? `\n\n**Prerequisites:**\n\n${demonstratedImpact.prerequisites.map((prerequisite) => `- ${prerequisite}`).join("\n")}`
-              : ""
-          }`
+        ? `**Verified effect:** ${finding.impact}`
         : finding.impact;
 
       const markdown = `# ${finding.title}
