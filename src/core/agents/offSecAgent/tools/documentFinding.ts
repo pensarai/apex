@@ -883,6 +883,7 @@ async function runDocumentVulnerability(
     // Phase 5: Persist finding
     const findingWithMeta = {
       ...finding,
+      impact: demonstratedImpact?.effect ?? finding.impact,
       timestamp,
       sessionId: session.id,
       target: session.targets[0],

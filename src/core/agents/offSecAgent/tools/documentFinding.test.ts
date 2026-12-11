@@ -540,7 +540,10 @@ describe("documentVulnerability judge handling", () => {
       { toolCallId: "test", messages: [] },
     )) as DocumentToolResult;
 
-    expect(result).toMatchObject({ success: true });
+    expect(result).toMatchObject({
+      success: true,
+      finding: { impact: impactAssessment.effect },
+    });
     expect(mockedScoreFindingWithCVSS).toHaveBeenCalledWith(
       expect.objectContaining({
         finding: expect.objectContaining({ impact: impactAssessment.effect }),
