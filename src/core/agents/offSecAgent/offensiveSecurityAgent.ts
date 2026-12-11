@@ -657,7 +657,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       documentedFindingTitles: input.documentedFindingTitles,
       attackSurfaceRegistry: input.attackSurfaceRegistry,
       credentialManager,
-      secretValues: input.secretValues,
+      secretValues: runSecretValues(input),
       environmentVariables: input.environmentVariables,
       commandShell: this.commandShell,
       skillsRegistry: input.skillsRegistry,
@@ -913,6 +913,7 @@ export class OffensiveSecurityAgent<TResult = void> {
         reservedNames: reservedToolNames,
         // Any gate allows write tools: auto-approve mode is meant to cover connector writes too.
         readOnlyOnly: this.agentMode === "plan" || !input.approvalGate,
+        secretValues: toolCtx.secretValues,
       });
       let wrapped = connectors.tools;
       if (input.toolExecutionRecorder) {
@@ -1960,4 +1961,13 @@ function safePreview(value: unknown): string {
   } catch {
     return "[unserializable result]";
   }
+}
+
+/** The caller's secret values and the connector credentials, so shell output and connector results scrub both. */
+function runSecretValues(
+  input: Pick<OffensiveSecurityAgentInput, "secretValues" | "connectorTools">,
+): string[] | undefined {
+  const fromConnectors = input.connectorTools?.secretValues ?? [];
+  if (fromConnectors.length === 0) return input.secretValues;
+  return [...new Set([...(input.secretValues ?? []), ...fromConnectors])];
 }

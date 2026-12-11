@@ -134,6 +134,13 @@
                 "message": "Import from the core/connectors barrel (index), not its internals."
               },
               {
+                "group": [
+                  "**/core/mcpConnectors/*",
+                  "!**/core/mcpConnectors/index"
+                ],
+                "message": "Import from the core/mcpConnectors barrel (index), not its internals."
+              },
+              {
                 "group": ["**/core/report/*", "!**/core/report/index"],
                 "message": "Import from the core/report barrel (index), not its internals."
               },

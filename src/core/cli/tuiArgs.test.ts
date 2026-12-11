@@ -57,6 +57,17 @@ describe("parseTuiArgs", () => {
   ])("rejects malformed or conflicting resume options: %j", (...args) => {
     expect(() => parseTuiArgs(args)).toThrow("Use pensar --resume");
   });
+
+  it("passes MCP flags through without changing the session request", () => {
+    expect(parseTuiArgs(["--no-mcp"])).toEqual({ mcp: { disabled: true } });
+    expect(
+      parseTuiArgs(["--resume", "ses_abc", "--mcp-config", "mcp.json"]),
+    ).toEqual({
+      sessionId: "ses_abc",
+      mcp: { disabled: false, configPath: "mcp.json" },
+    });
+    expect(() => parseTuiArgs(["--mcp-config"])).toThrow("file path");
+  });
 });
 
 describe("parseTuiArgs after the global flag scans", () => {

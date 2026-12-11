@@ -1,6 +1,7 @@
 import { createCliRenderer, FrameBufferRenderable, RGBA } from "@opentui/core";
 import { createRoot, extend } from "@opentui/react";
 import { useEffect, useState } from "react";
+import { loadCliMcpConfig } from "../core/cli/mcp";
 import { parseTuiArgs, type TuiOptions } from "../core/cli/tuiArgs";
 import { config } from "../core/config";
 import type { Config } from "../core/config/config";
@@ -47,6 +48,7 @@ import {
 import { AgentProvider } from "./context/agent";
 import { CommandProvider } from "./context/command";
 import { ConfigProvider, useConfig } from "./context/config";
+import { SessionMcpServersProvider } from "./context/connectors";
 import { DialogProvider, useDialog } from "./context/dialog";
 import { TerminalDimensionsProvider } from "./context/dimensions";
 import { FocusProvider, useFocus } from "./context/focus";
@@ -63,6 +65,7 @@ import {
 import { SessionProvider } from "./context/session";
 import { ToastProvider, useToast } from "./context/toast";
 import { installObfuscationTextPatch } from "./obfuscation/patch";
+import { createSessionMcpServers } from "./session-mcp";
 import { cleanupTerminalFocusMode } from "./terminal-focus";
 import {
   type ColorMode,
@@ -716,6 +719,13 @@ export async function startTui(options: TuiOptions = {}) {
     }
   }
 
+  // Before the TUI takes the screen, so a config error prints plainly.
+  const mcpFlags = options.mcp ?? { disabled: false };
+  const mcpServers = createSessionMcpServers(
+    await loadCliMcpConfig(mcpFlags),
+    mcpFlags,
+  );
+
   registerBuiltinThemes();
 
   const themeName = appConfig.theme ?? "apex";
@@ -757,6 +767,7 @@ export async function startTui(options: TuiOptions = {}) {
         const [result] = await Promise.all([
           observabilityRuntime.shutdown().catch(() => "completed" as const),
           herdr.release(),
+          mcpServers.closeAll(),
         ]);
         return result;
       },
@@ -786,6 +797,7 @@ export async function startTui(options: TuiOptions = {}) {
     if (model) resumeArgv.push("--model", model.id);
   }
   if (obfuscateEnabled) resumeArgv.push("--obfuscate");
+  resumeArgv.push(...mcpServers.launchArgs);
   herdr.report({
     state: options.sessionId ? "working" : "idle",
     session: { id: options.sessionId, resumeArgv },
@@ -803,11 +815,13 @@ export async function startTui(options: TuiOptions = {}) {
           <ToastProvider>
             <ErrorBoundary>
               <HerdrProvider reporter={herdr}>
-                <App
-                  appConfig={appConfig}
-                  onExit={cleanup}
-                  initialSessionId={options.sessionId}
-                />
+                <SessionMcpServersProvider value={mcpServers}>
+                  <App
+                    appConfig={appConfig}
+                    onExit={cleanup}
+                    initialSessionId={options.sessionId}
+                  />
+                </SessionMcpServersProvider>
               </HerdrProvider>
             </ErrorBoundary>
             <ToastContainer />

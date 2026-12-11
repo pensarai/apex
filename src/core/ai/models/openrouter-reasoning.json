@@ -221,6 +221,12 @@
       "supported_efforts": ["max", "high", "low"],
       "default_effort": "max"
     },
+    "z-ai/glm-5.4": {
+      "mandatory": true,
+      "default_enabled": true,
+      "supported_efforts": ["max", "high", "low"],
+      "default_effort": "max"
+    },
     "qwen/qwen3.8-max-prime": {
       "mandatory": true,
       "default_enabled": true,
