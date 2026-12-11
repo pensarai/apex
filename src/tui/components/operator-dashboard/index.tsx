@@ -10,6 +10,7 @@ import { useToast } from "../../context/toast";
  * Reuses MessageList and InputArea from the shared/chat components.
  */
 
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import type { BoxRenderable } from "@opentui/core";
@@ -286,6 +287,14 @@ export default function OperatorDashboard({
 
   // Agent/status state
   const [status, setStatus] = useState<DashboardStatus>("idle");
+  const abortDrainRef = useRef<Promise<void>>(Promise.resolve());
+  const pendingV2InputRef = useRef<ModelMessage[]>([]);
+  const failedV2Submission = useRef<{
+    sessionId?: string;
+    prompt: string | null;
+    submissionId: string;
+    newMessages: ModelMessage[];
+  } | null>(null);
   const agentClientRef = useRef<ReturnType<
     typeof createOffensiveSecurityAgentClient
   > | null>(null);
@@ -912,10 +921,11 @@ export default function OperatorDashboard({
       displayEvents.finish();
       // Abort any previous run before starting a new one
       if (agentClientRef.current) {
-        agentClientRef.current.abort();
+        await agentClientRef.current.abort();
         agentClientRef.current = null;
       }
 
+      await abortDrainRef.current;
       runSessionIdRef.current = sessionRef.current?.id ?? session?.id ?? null;
 
       setStatus("running");
@@ -953,7 +963,7 @@ export default function OperatorDashboard({
         );
         conversationRef.current = nextMessages;
 
-        if (sessionRef.current) {
+        if (!defaultV2Mode && sessionRef.current) {
           try {
             const mp = join(sessionRef.current.rootPath, "messages.json");
             writeFileSync(mp, JSON.stringify(nextMessages, null, 2));
@@ -1072,10 +1082,37 @@ export default function OperatorDashboard({
 
       const skillsCatalog = skillsRegistry.buildCatalog(agentMode) || undefined;
 
+      const failed = failedV2Submission.current;
+      const sessionId = sessionRef.current?.id ?? session?.id;
+      const submission =
+        agentMode !== "default-v2"
+          ? undefined
+          : failed &&
+              failed.sessionId === sessionId &&
+              failed.prompt === prompt &&
+              pendingV2InputRef.current.length === 0
+            ? failed
+            : {
+                prompt,
+                submissionId: randomUUID(),
+                newMessages:
+                  prompt === null
+                    ? pendingV2InputRef.current
+                    : [
+                        ...pendingV2InputRef.current,
+                        { role: "user" as const, content: prompt },
+                      ],
+              };
+      failedV2Submission.current = null;
       const commonInput = {
         prompt: prompt ?? "",
         model: model.id,
-        messages: nextMessages,
+        ...(submission
+          ? {
+              submissionId: submission.submissionId,
+              newMessages: submission.newMessages,
+            }
+          : { messages: nextMessages }),
         stopWhen: [
           stepCountIs(10000),
           hasToolCall(ASK_USER_QUESTIONS_TOOL_NAME),
@@ -1126,6 +1163,7 @@ export default function OperatorDashboard({
         },
       };
 
+      pendingV2InputRef.current = [];
       const wandbSession = session ?? sessionRef.current;
       if (wandbSession) {
         await runTrace.tryAttach(wandbSession);
@@ -1181,7 +1219,10 @@ export default function OperatorDashboard({
               findingPolicy,
             },
             agentCwd: initialConfig?.sandbox ? undefined : process.cwd(),
-            codebasePath: initialConfig?.sandbox ? undefined : process.cwd(),
+            codebasePath:
+              initialConfig?.sandbox || defaultV2Mode
+                ? undefined
+                : process.cwd(),
             taskDriven: initialConfig?.taskDriven,
             ...(initialConfig?.headers !== undefined
               ? { headers: { ...initialConfig.headers } }
@@ -1215,7 +1256,13 @@ export default function OperatorDashboard({
         // messages.json is the single source of truth — after summarization
         // the agent discards stale history, so reading back avoids
         // re-accumulating old messages that would overflow the context.
-        if (gen === generationRef.current) {
+        if (
+          gen === generationRef.current &&
+          defaultV2Mode &&
+          agentResult.messages
+        ) {
+          conversationRef.current = agentResult.messages;
+        } else if (gen === generationRef.current) {
           try {
             const rootPath = agentResult.session.rootPath;
             const mp = join(rootPath, "messages.json");
@@ -1263,6 +1310,11 @@ export default function OperatorDashboard({
         if (gen !== generationRef.current) return;
         displayEvents.finish();
         if ((e as Error).name !== "AbortError") {
+          if (submission)
+            failedV2Submission.current = {
+              ...submission,
+              sessionId: sessionRef.current?.id ?? sessionId,
+            };
           // Accepted v2 steps are already durable. A rejected first request can
           // roll back the optimistic user message before the next submission.
           const keepCheckpoint = defaultV2Mode && completedResearchStep;
@@ -1275,7 +1327,7 @@ export default function OperatorDashboard({
           // status to "waiting" over a rolled-back conversation.
           pendingToolCallIdRef.current = null;
           setPendingQuestions(null);
-          if (!keepCheckpoint && sessionRef.current) {
+          if (!defaultV2Mode && sessionRef.current) {
             try {
               const mp = join(sessionRef.current.rootPath, "messages.json");
               writeFileSync(mp, JSON.stringify(prevMessages, null, 2));
@@ -1833,7 +1885,7 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
     generationRef.current++;
     displayEvents.finish();
     const recoveryMessages = displayMessagesRef.current;
-    agentClientRef.current.abort();
+    abortDrainRef.current = agentClientRef.current.abort();
     agentClientRef.current = null;
     commandCancelledRef.current = false;
 
@@ -1863,7 +1915,7 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
     // when it was just created via onSessionReady but React hasn't
     // re-rendered yet (e.g. aborting on the very first message).
     const activeSession = sessionRef.current;
-    if (activeSession) {
+    if (activeSession && !defaultV2Mode) {
       conversationRef.current = recoverAbortedTranscript({
         preserveHistory: activeSession.config?.operatorSettings?.defaultV2Mode,
         rootPath: activeSession.rootPath,
@@ -1894,12 +1946,26 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
     subagentStore.setState,
     displayEvents,
     setMessages,
+    defaultV2Mode,
   ]);
 
   const resumeWithQuestionResult = useCallback(
     (result: AskUserQuestionsResult) => {
       const toolCallId = pendingToolCallIdRef.current;
       if (!toolCallId) return;
+
+      if (agentMode === "default-v2") {
+        pendingV2InputRef.current = [
+          {
+            role: "user",
+            content: `Answers to ${toolCallId}: ${JSON.stringify(result)}`,
+          },
+        ];
+        pendingToolCallIdRef.current = null;
+        setPendingQuestions(null);
+        runAgentRef.current(null);
+        return;
+      }
 
       // Bedrock Converse / Anthropic requires the { type: 'json', value }
       // wrapper around the answers payload.
@@ -1928,7 +1994,7 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
 
       runAgentRef.current(null);
     },
-    [],
+    [agentMode],
   );
 
   const handleQuestionsSubmit = useCallback(
@@ -2097,7 +2163,14 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
     if (pendingQuestions && key.ctrl && key.name === "c") {
       key.preventDefault?.();
       const toolCallId = pendingToolCallIdRef.current;
-      if (toolCallId) {
+      if (toolCallId && agentMode === "default-v2") {
+        pendingV2InputRef.current = [
+          {
+            role: "user",
+            content: `Questions ${toolCallId} cancelled by the user.`,
+          },
+        ];
+      } else if (toolCallId) {
         conversationRef.current = rewriteToolResultOutput(
           conversationRef.current,
           toolCallId,

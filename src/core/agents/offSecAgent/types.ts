@@ -215,6 +215,10 @@ export interface AgentHooks {
 }
 
 export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
+  /** V2 input delta; an empty array resumes without inventing a user turn. */
+  newMessages?: ModelMessage[];
+  /** Reuse on retry to avoid appending the same default-v2 submission twice. */
+  submissionId?: string;
   attackSurfaceArtifactsPath?: string;
   /** Overrides the system prompt supplied by the selected mode. */
   system?: string;
