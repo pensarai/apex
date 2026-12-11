@@ -105,6 +105,9 @@ export interface AgentDefinition<
   /** Structured multi-application scope for a System pentest. */
   systemScope?: (opts: TOpts, state: TState) => SystemPentestScope | undefined;
 
+  /** Collector for titles of findings documented by this agent and its workers. */
+  documentedFindingTitles?: (opts: TOpts, state: TState) => Set<string>;
+
   /** Overrides the subagent id the harness tags stream events with. */
   subagentId?: (opts: TOpts, state: TState) => string | undefined;
 

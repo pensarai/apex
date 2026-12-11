@@ -372,6 +372,9 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
    */
   findingsRegistry?: FindingsRegistry;
 
+  /** Collects titles of findings documented by this agent and its spawned workers. */
+  documentedFindingTitles?: Set<string>;
+
   /**
    * Shared attack surface registry for cross-agent asset dedup.
    * When present, `document_endpoint` checks for duplicates before writing.
