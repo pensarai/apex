@@ -2546,7 +2546,7 @@ describe("background vulnerability validation", () => {
       ["informational", []],
     ] as const) {
       mockedJudgeFinding.mockResolvedValue({
-        ...verdict,
+        ...(findingType === "vulnerability" ? acceptedVerdict : verdict),
         valid: true,
         findingType,
       });
