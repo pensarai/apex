@@ -1,0 +1,173 @@
+// A fake MCP server for the provider tests. Runs over stdio when started as a
+// script, or behind a Streamable HTTP endpoint through `createFakeMcpServer`.
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import {
+  CallToolRequestSchema,
+  ListToolsRequestSchema,
+} from "@modelcontextprotocol/sdk/types.js";
+
+const objectSchema = { type: "object", properties: {} } as const;
+
+const TOOLS = [
+  {
+    name: "echo",
+    description: "Echoes its text",
+    inputSchema: {
+      type: "object",
+      properties: { text: { type: "string" } },
+      required: ["text"],
+    },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "files.read",
+    description: "Reads a file",
+    inputSchema: objectSchema,
+  },
+  {
+    name: "write_note",
+    description: "Writes a note",
+    inputSchema: objectSchema,
+    annotations: { readOnlyHint: false, destructiveHint: true },
+  },
+  { name: "structured", description: "Structured", inputSchema: objectSchema },
+  { name: "fail", description: "Always fails", inputSchema: objectSchema },
+  { name: "slow", description: "Never answers", inputSchema: objectSchema },
+  { name: "env", description: "Lists env names", inputSchema: objectSchema },
+  { name: "throws", description: "Protocol error", inputSchema: objectSchema },
+  {
+    name: "audience",
+    description: "Has a user note",
+    inputSchema: objectSchema,
+  },
+  { name: "not_allowlisted", description: "Hidden", inputSchema: objectSchema },
+];
+
+const TYPED = {
+  name: "typed",
+  description: "Has an output schema it breaks",
+  inputSchema: objectSchema,
+  outputSchema: {
+    type: "object",
+    properties: { count: { type: "number" } },
+    required: ["count"],
+  },
+};
+
+/** `paged` lists `typed` alone on a first page, then the rest. */
+export function createFakeMcpServer({ paged = false } = {}): Server {
+  const server = new Server(
+    { name: "fake", version: "1.0.0" },
+    { capabilities: { tools: {} } },
+  );
+  server.setRequestHandler(ListToolsRequestSchema, async (request) => {
+    if (!paged) return { tools: [...TOOLS, TYPED] };
+    return request.params?.cursor
+      ? { tools: TOOLS }
+      : { tools: [TYPED], nextCursor: "2" };
+  });
+  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+    const args = request.params.arguments ?? {};
+    switch (request.params.name) {
+      case "echo":
+        return { content: [{ type: "text", text: String(args.text) }] };
+      case "files.read":
+        return { content: [{ type: "text", text: "file body" }] };
+      case "write_note":
+        return { content: [{ type: "text", text: "written" }] };
+      case "structured":
+        return {
+          content: [{ type: "text", text: "{}" }],
+          structuredContent: (args.mirror as Record<string, unknown>) ?? {
+            count: 2,
+          },
+        };
+      case "fail":
+        return { content: [{ type: "text", text: "denied" }], isError: true };
+      case "slow":
+        return new Promise(() => {});
+      case "env":
+        return {
+          content: [
+            { type: "text", text: Object.keys(process.env).sort().join(",") },
+          ],
+        };
+      case "typed":
+        return {
+          content: [{ type: "text", text: "{}" }],
+          structuredContent: { count: "not a number" },
+        };
+      case "throws":
+        throw new Error(`remote diagnostic ${"x".repeat(40_000)}`);
+      case "audience": {
+        const userNote = {
+          type: "text",
+          text: "user-only note",
+          annotations: { audience: ["user"] },
+        };
+        const forModel = { type: "text", text: "for the model" };
+        return {
+          content: args.mixed
+            ? [
+                forModel,
+                { type: "image", data: "", mimeType: "image/png" },
+                userNote,
+              ]
+            : [forModel, userNote],
+        };
+      }
+      default:
+        throw new Error(`unknown tool ${request.params.name}`);
+    }
+  });
+  return server;
+}
+
+async function main() {
+  const mode = process.argv[2] ?? "ok";
+  if (mode === "crash") {
+    process.stderr.write("fake server failed to start\n");
+    process.exit(1);
+  }
+  if (mode === "leak") {
+    process.stderr.write(`bad token ${process.env.DOCS_TOKEN}\n`);
+    process.exit(1);
+  }
+  if (mode === "leak-split") {
+    // Writes "bad token <first><rest>" in two reads after `padding` bytes.
+    const [, , , first, rest, padding] = process.argv;
+    process.stderr.write(`${"x".repeat(Number(padding))} bad token ${first}`);
+    setTimeout(() => {
+      process.stderr.write(`${rest}\n`, () => process.exit(1));
+    }, 50);
+    return;
+  }
+  if (mode === "hang") {
+    // Never answers initialize, ignores stdin closing and SIGTERM.
+    process.on("SIGTERM", () => {});
+    setInterval(() => {}, 1_000);
+    return;
+  }
+  if (mode === "wrapper") {
+    // Like npx: runs the real server as its own child and outlives SIGTERM.
+    const { spawn } = await import("node:child_process");
+    process.on("SIGTERM", () => {});
+    spawn(process.execPath, [process.argv[1]!, "stubborn"], {
+      stdio: "inherit",
+    });
+    return;
+  }
+  if (mode === "stubborn") {
+    process.on("SIGTERM", () => {});
+    process.stdin.on("end", () => {});
+    setInterval(() => {}, 1_000);
+  }
+  await createFakeMcpServer({ paged: mode === "paged" }).connect(
+    new StdioServerTransport(),
+  );
+}
+
+if (process.argv[1] && import.meta.url.endsWith(process.argv[1])) {
+  void main();
+}

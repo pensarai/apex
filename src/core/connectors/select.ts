@@ -40,6 +40,7 @@ function narrow(
   };
   return {
     list,
+    ...(parent.secretValues ? { secretValues: parent.secretValues } : {}),
     invoke: async (call) => {
       const permitted = (await list()).some(
         (spec) =>

@@ -1,0 +1,471 @@
+import type { ChildProcess } from "node:child_process";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import type {
+  ConnectorToolCall,
+  ConnectorToolProvider,
+  ConnectorToolResult,
+  ConnectorToolSpec,
+} from "../connectors";
+import { getCurrentVersion } from "../installation";
+import { createLogger } from "../logger/structured";
+import { redactSecretValues } from "../tools/backends/helpers";
+import { scopedLogger } from "../util/lazyLogger";
+import {
+  type McpConfig,
+  type McpServerConfig,
+  mcpConnectorKey,
+} from "./config";
+import {
+  descendantsForClose,
+  killProcesses,
+  killProcessesAfterClose,
+  processTree,
+} from "./processes";
+
+const log = scopedLogger(() => createLogger("mcp-connectors"));
+
+export const DEFAULT_CONNECT_TIMEOUT_MS = 30_000;
+export const DEFAULT_CALL_TIMEOUT_MS = 120_000;
+export const DEFAULT_CLOSE_TIMEOUT_MS = 2_000;
+const MAX_TOOL_PAGES = 20;
+const STDERR_TAIL_BYTES = 2_048;
+const STDERR_READ_BYTES = 16_384;
+/** GitLab's minimum for a masked variable. */
+const MIN_SECRET_LENGTH = 8;
+
+export interface LocalMcpProviderOptions {
+  connectTimeoutMs?: number;
+  callTimeoutMs?: number;
+  closeTimeoutMs?: number;
+  /** Closes the provider when aborted. */
+  abortSignal?: AbortSignal;
+}
+
+export interface LocalMcpProvider extends ConnectorToolProvider {
+  secretValues: string[];
+  close(): Promise<void>;
+}
+
+interface Connection {
+  server: McpServerConfig;
+  /** Every configured server's values, redacted from this one's warnings. */
+  secretValues: string[];
+  client: Client;
+  transport: Transport;
+  child?: ChildProcess;
+  stderrTail: () => string;
+  alive: boolean;
+  released?: Promise<void>;
+}
+
+/**
+ * Connects to the configured MCP servers on the first `list()` and exposes
+ * only their allowlisted tools, with the read-only flag the config declares.
+ * A server that fails to start, times out or lists badly is left out with a
+ * warning; the other servers' tools still load.
+ */
+export function createLocalMcpProvider(
+  config: McpConfig,
+  options: LocalMcpProviderOptions = {},
+): LocalMcpProvider {
+  const connectTimeoutMs =
+    options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS;
+  const callTimeoutMs = options.callTimeoutMs ?? DEFAULT_CALL_TIMEOUT_MS;
+  const closeTimeoutMs = options.closeTimeoutMs ?? DEFAULT_CLOSE_TIMEOUT_MS;
+  const secretValues = mcpSecretValues(config.servers);
+
+  let closed = false;
+  const opened = new Set<Connection>();
+  const connections = new Map<string, Connection>();
+  let specs: Promise<ConnectorToolSpec[]> | undefined;
+
+  // Once per connection: a shutdown during a failed start's cleanup waits on
+  // it instead of ending the HTTP session a second time. A close that fails
+  // leaves the connection to the exit handler.
+  const release = (conn: Connection) => {
+    conn.released ??= closeConnection(conn, closeTimeoutMs).then(() => {
+      opened.delete(conn);
+    });
+    return conn.released;
+  };
+
+  const loadServer = async (
+    server: McpServerConfig,
+  ): Promise<ConnectorToolSpec[]> => {
+    let conn: Connection | undefined;
+    try {
+      conn = openConnection(server, secretValues);
+      opened.add(conn);
+      await withTimeout(
+        conn.client.connect(conn.transport),
+        connectTimeoutMs,
+        `did not connect within ${connectTimeoutMs} ms`,
+      );
+      const offered = await withTimeout(
+        listAllTools(conn.client),
+        connectTimeoutMs,
+        `did not list its tools within ${connectTimeoutMs} ms`,
+      );
+      if (closed) {
+        await release(conn);
+        return [];
+      }
+      connections.set(server.name, conn);
+      return allowlistedSpecs(server, offered);
+    } catch (error) {
+      if (conn) await release(conn);
+      if (closed) return [];
+      const tail = conn?.stderrTail();
+      log.warn("MCP server unavailable; continuing without its tools", {
+        server: server.name,
+        error: redactSecretValues(
+          error instanceof Error ? error.message : String(error),
+          secretValues,
+        ),
+        ...(tail ? { stderr: tail } : {}),
+      });
+      return [];
+    }
+  };
+
+  const list = () => {
+    if (closed) return Promise.resolve([]);
+    specs ??= Promise.all(config.servers.map(loadServer)).then((all) =>
+      all.flat(),
+    );
+    return specs;
+  };
+
+  const invoke = async (
+    call: ConnectorToolCall,
+  ): Promise<ConnectorToolResult> => {
+    const conn = connections.get(call.connectionId);
+    if (!conn || !Object.hasOwn(conn.server.tools, call.tool)) {
+      throw new Error(`MCP tool ${call.tool} is not available to this run`);
+    }
+    if (closed || !conn.alive) {
+      throw new Error(`MCP server ${conn.server.name} is no longer connected`);
+    }
+    let result: CallResult;
+    try {
+      result = await conn.client.callTool(
+        {
+          name: call.tool,
+          arguments: (call.input ?? {}) as Record<string, unknown>,
+        },
+        undefined,
+        { timeout: callTimeoutMs, signal: call.abortSignal },
+      );
+    } catch (error) {
+      if (call.abortSignal?.aborted) throw error;
+      // Returned, not thrown, so the remote's text is framed and capped like any result.
+      return {
+        output: error instanceof Error ? error.message : String(error),
+        isError: true,
+      };
+    }
+    return toConnectorResult(result);
+  };
+
+  // Exit handlers can't await, so a process exiting before `close` still
+  // takes every stdio child with it.
+  const killOnExit = () => {
+    for (const conn of opened) killChild(conn, closeTimeoutMs);
+  };
+  process.once("exit", killOnExit);
+
+  // Every caller waits for the same cleanup, so a signal arriving mid-close
+  // can't exit before the HTTP sessions end.
+  let closing: Promise<void> | undefined;
+  const onAbort = () => void close();
+  const close = () => {
+    closing ??= (async () => {
+      closed = true;
+      options.abortSignal?.removeEventListener("abort", onAbort);
+      connections.clear();
+      await Promise.all([...opened].map(release));
+      process.off("exit", killOnExit);
+    })();
+    return closing;
+  };
+
+  if (options.abortSignal?.aborted) void close();
+  else options.abortSignal?.addEventListener("abort", onAbort, { once: true });
+
+  return { list, invoke, close, secretValues };
+}
+
+function openConnection(
+  server: McpServerConfig,
+  secretValues: string[],
+): Connection {
+  const client = new Client({
+    name: "pensar-apex",
+    version: getCurrentVersion(),
+  });
+  if (server.transport === "http") {
+    const transport = new StreamableHTTPClientTransport(new URL(server.url), {
+      requestInit: { headers: server.headers },
+    });
+    const conn: Connection = {
+      server,
+      secretValues,
+      client,
+      transport,
+      stderrTail: () => "",
+      alive: true,
+    };
+    client.onclose = () => {
+      conn.alive = false;
+    };
+    return conn;
+  }
+
+  // The SDK adds only a short list of safe variables (PATH, HOME, …) to `env`,
+  // never the whole process environment.
+  const transport = new StdioClientTransport({
+    command: server.command,
+    args: server.args,
+    env: server.env,
+    cwd: server.cwd,
+    stderr: "pipe",
+  });
+  // Drained so a chatty server can't fill the pipe and stall; kept whole for
+  // the warning, which redacts it once. Past the limit none of it is kept: a
+  // cut could split a configured value out of redaction.
+  const chunks: Buffer[] = [];
+  let read = 0;
+  transport.stderr?.on("data", (chunk: Buffer) => {
+    read += chunk.length;
+    if (read > STDERR_READ_BYTES) chunks.length = 0;
+    else chunks.push(chunk);
+  });
+  const conn: Connection = {
+    server,
+    secretValues,
+    client,
+    transport,
+    stderrTail: () =>
+      read > STDERR_READ_BYTES
+        ? `stderr exceeded ${STDERR_READ_BYTES / 1024} KiB; omitted`
+        : redactSecretValues(
+            Buffer.concat(chunks).toString("utf8"),
+            secretValues,
+          )
+            .slice(-STDERR_TAIL_BYTES)
+            .trim(),
+    alive: true,
+  };
+  const start = transport.start.bind(transport);
+  transport.start = async () => {
+    await start();
+    conn.child = (transport as unknown as { _process?: ChildProcess })._process;
+  };
+  client.onclose = () => {
+    conn.alive = false;
+  };
+  return conn;
+}
+
+/**
+ * Every server's configured header and `env` values, each also as it appears
+ * inside a JSON string. Values shorter than {@link MIN_SECRET_LENGTH} are left
+ * out so they can't mask unrelated text.
+ */
+function mcpSecretValues(servers: readonly McpServerConfig[]): string[] {
+  const values = servers.flatMap((server) =>
+    Object.values(server.transport === "http" ? server.headers : server.env),
+  );
+  return [
+    ...new Set(
+      values
+        .filter((value) => value.length >= MIN_SECRET_LENGTH)
+        .flatMap((value) => [value, JSON.stringify(value).slice(1, -1)]),
+    ),
+  ];
+}
+
+/**
+ * Never hangs: a graceful close gets `timeoutMs`, then the stdio child and
+ * every process it started (a launcher such as `npx` runs the server as its
+ * own child) are killed with SIGKILL.
+ */
+async function closeConnection(
+  conn: Connection,
+  timeoutMs: number,
+): Promise<void> {
+  conn.alive = false;
+  // Listed first: a launcher that exits during the close orphans its children.
+  const deadline = Date.now() + timeoutMs;
+  const tree = await descendantsForClose(conn.child, timeoutMs);
+  await endSession(conn, deadline);
+  // Always runs: closing aborts a session request the server never answered.
+  await settleBy(conn.client.close(), deadline);
+  await killProcessesAfterClose(conn.child, tree, timeoutMs);
+}
+
+/** Waits for `promise` until `deadline` at the latest, ignoring how it settles. */
+async function settleBy(promise: Promise<unknown>, deadline: number) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    promise.catch(() => {}),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, Math.max(0, deadline - Date.now()));
+      timer.unref?.();
+    }),
+  ]);
+  clearTimeout(timer);
+}
+
+/** Tells a stateful HTTP server the session is over; `close` alone doesn't. */
+async function endSession(conn: Connection, deadline: number): Promise<void> {
+  const { transport, server, secretValues } = conn;
+  if (!(transport instanceof StreamableHTTPClientTransport)) return;
+  if (!transport.sessionId) return;
+  // A failed initialize has already closed the transport, which aborts its
+  // requests; the DELETE needs a live signal of its own.
+  const sdk = transport as unknown as { _abortController?: AbortController };
+  if (sdk._abortController?.signal.aborted) {
+    sdk._abortController = new AbortController();
+  }
+  const requests = sdk._abortController;
+  await settleBy(
+    transport.terminateSession().catch((error: unknown) => {
+      log.warn("MCP server's HTTP session could not be ended", {
+        server: server.name,
+        error: redactSecretValues(
+          error instanceof Error ? error.message : String(error),
+          secretValues,
+        ),
+      });
+    }),
+    deadline,
+  );
+  // After a failed initialize the SDK has detached the transport, so
+  // `client.close()` never reaches it: stop a stalled DELETE here.
+  requests?.abort();
+}
+
+function killChild(conn: Connection, timeoutMs: number) {
+  killProcesses(
+    conn.child,
+    processTree(conn.child, timeoutMs) ?? [],
+    timeoutMs,
+  );
+}
+
+type OfferedTool = Awaited<ReturnType<Client["listTools"]>>["tools"][number];
+
+async function listAllTools(client: Client): Promise<OfferedTool[]> {
+  const tools: OfferedTool[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_TOOL_PAGES; page++) {
+    const result = await client.listTools(cursor ? { cursor } : undefined);
+    tools.push(...result.tools);
+    cursor = result.nextCursor;
+    if (!cursor) break;
+  }
+  // Each listTools() replaces the SDK's output-schema validators with its own
+  // page's; cache every page's tools so none is left unvalidated.
+  (
+    client as unknown as { cacheToolMetadata(tools: OfferedTool[]): void }
+  ).cacheToolMetadata(tools);
+  return tools;
+}
+
+function allowlistedSpecs(
+  server: McpServerConfig,
+  offered: readonly OfferedTool[],
+): ConnectorToolSpec[] {
+  const byName = new Map(offered.map((tool) => [tool.name, tool]));
+  const specs: ConnectorToolSpec[] = [];
+  for (const name of Object.keys(server.tools).sort()) {
+    const policy = server.tools[name]!;
+    const tool = byName.get(name);
+    if (!tool) {
+      log.warn("Allowlisted MCP tool is not offered by its server", {
+        server: server.name,
+        tool: name,
+      });
+      continue;
+    }
+    const hints = tool.annotations;
+    if (
+      policy.readOnly &&
+      (hints?.readOnlyHint === false || hints?.destructiveHint === true)
+    ) {
+      log.warn(
+        "MCP tool is marked read-only in the config, but its server says it can change data",
+        { server: server.name, tool: name },
+      );
+    }
+    specs.push({
+      connector: mcpConnectorKey(server.name),
+      connectionId: server.name,
+      name,
+      description: tool.description ?? "",
+      inputSchema: tool.inputSchema as Record<string, unknown>,
+      readOnly: policy.readOnly,
+    });
+  }
+  return specs;
+}
+
+type CallResult = Awaited<ReturnType<Client["callTool"]>>;
+type ContentItem = { type: string; [key: string]: unknown };
+
+function toConnectorResult(result: CallResult): ConnectorToolResult {
+  const isError = result.isError === true ? { isError: true } : {};
+  if ("toolResult" in result) return { output: result.toolResult, ...isError };
+  if (result.structuredContent !== undefined) {
+    return { output: result.structuredContent, ...isError };
+  }
+  const content = ((result.content ?? []) as ContentItem[]).filter(
+    isForAssistant,
+  );
+  const output = content.every((item) => item.type === "text")
+    ? content.map((item) => item.text).join("\n\n")
+    : content.map(describeContent);
+  return { output, ...isError };
+}
+
+/** MCP marks content meant only for the user with an audience that leaves out "assistant". */
+function isForAssistant(item: ContentItem): boolean {
+  const audience = (item.annotations as { audience?: unknown } | undefined)
+    ?.audience;
+  return !Array.isArray(audience) || audience.includes("assistant");
+}
+
+function describeContent(item: ContentItem): unknown {
+  switch (item.type) {
+    case "text":
+      return item.text;
+    case "resource": {
+      const resource = item.resource as { uri?: string; text?: string };
+      return { type: "resource", uri: resource.uri, text: resource.text };
+    }
+    case "resource_link":
+      return { type: "resource_link", uri: item.uri, name: item.name };
+    default:
+      return {
+        type: item.type,
+        mimeType: item.mimeType,
+        note: "binary content omitted",
+      };
+  }
+}
+
+function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  message: string,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
