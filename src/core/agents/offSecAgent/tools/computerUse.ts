@@ -1,7 +1,11 @@
 import { tool } from "ai";
+import { modelSupportsImages } from "../../../ai";
 import { desktopAction, desktopInput } from "../../../tools/backends/desktop";
 import { resolveBackends } from "../../../tools/backends/resolve";
 import type { ToolContext } from "./types";
+
+const TEXT_ONLY_SCREENSHOT_NOTE =
+  "Current model does not support image input; the screenshot cannot be viewed. Use DOM tools such as browser_snapshot or browser_evaluate instead.";
 
 export function hasDesktop(ctx: ToolContext): boolean {
   return resolveBackends(ctx).desktop !== undefined;
@@ -11,6 +15,7 @@ export function computerUse(ctx: ToolContext) {
   const desktop = resolveBackends(ctx).desktop;
   if (!desktop) throw new Error("Computer use requires a desktop backend.");
 
+  const acceptsImages = Boolean(ctx.model && modelSupportsImages(ctx.model));
   const screenshots = new Map<string, Buffer>();
   return tool({
     description:
@@ -33,6 +38,15 @@ export function computerUse(ctx: ToolContext) {
         );
         if (result.action !== "screenshot")
           return { success: true, action: result.action };
+        if (!acceptsImages) {
+          return {
+            success: true,
+            action: result.action,
+            width: result.width,
+            height: result.height,
+            note: TEXT_ONLY_SCREENSHOT_NOTE,
+          };
+        }
         if (screenshots.size >= 4) {
           const oldest = screenshots.keys().next();
           if (!oldest.done) screenshots.delete(oldest.value);
@@ -53,7 +67,7 @@ export function computerUse(ctx: ToolContext) {
       }
     },
     toModelOutput: ({ toolCallId, output }) => {
-      const image = screenshots.get(toolCallId);
+      const image = acceptsImages ? screenshots.get(toolCallId) : undefined;
       if (image) {
         return {
           type: "content",
