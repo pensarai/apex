@@ -231,6 +231,25 @@ describe("streamResponse durability hooks", () => {
       });
     });
 
+    it("folds tool-repair usage into the enclosing step so a replay without repair keeps the same stepSeq", async () => {
+      const usageRecorder = vi.fn();
+      streamResponse({ model: "test-model", prompt: "hi", usageRecorder });
+      const repair = Object.assign(step(3, 2), {
+        response: { id: "tool-repair", messages: [] },
+      });
+      await runWithStepContext({ sessionId: "ses_durable" }, async () => {
+        await streamCall(0).onStepFinish(repair);
+        await streamCall(0).onStepFinish(step(11, 7));
+      });
+      expect(usageRecorder).toHaveBeenCalledOnce();
+      expect(usageRecorder).toHaveBeenCalledWith("test-model", 14, 9, {
+        sessionId: "ses_durable",
+        stepSeq: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+      });
+    });
+
     it("does not fire usage for zero-token steps", async () => {
       const usageRecorder = vi.fn();
       streamResponse({ model: "test-model", prompt: "hi", usageRecorder });
