@@ -581,19 +581,29 @@ describe("asserted and excluded records", () => {
 
   it("keeps assertedBy and asserted evidence on flows and threats documented again", async () => {
     const ctx = makeCtx();
-    await baseline(ctx);
-    await run(documentThreat(ctx), threat);
-    const t = readRecordFiles(ctx.session.rootPath);
-    const f = t.find((r) => r.kind === "flow") as (typeof t)[number];
-    const th = t.find((r) => r.kind === "threat") as (typeof t)[number];
-    for (const r of [f, th])
-      writeRecord(ctx.session.rootPath, ctx.session.id, r.kind, r.file, {
-        ...r.record,
-        assertedBy,
-        evidence: [{ source: "asserted", detail: "Told by Ada" }],
-      });
-    await run(documentFlow(ctx), flow);
-    await run(documentThreat(ctx), threat);
+    vi.useFakeTimers({
+      now: new Date("2026-01-01T00:00:00Z"),
+      toFake: ["Date"],
+    });
+    try {
+      await baseline(ctx);
+      await run(documentThreat(ctx), threat);
+      const t = readRecordFiles(ctx.session.rootPath);
+      const f = t.find((r) => r.kind === "flow") as (typeof t)[number];
+      const th = t.find((r) => r.kind === "threat") as (typeof t)[number];
+      vi.setSystemTime(Date.now() + 1);
+      for (const r of [f, th])
+        writeRecord(ctx.session.rootPath, ctx.session.id, r.kind, r.file, {
+          ...r.record,
+          assertedBy,
+          evidence: [{ source: "asserted", detail: "Told by Ada" }],
+        });
+      vi.setSystemTime(Date.now() + 1);
+      await run(documentFlow(ctx), flow);
+      await run(documentThreat(ctx), threat);
+    } finally {
+      vi.useRealTimers();
+    }
     const now = loadTopology(ctx.session.rootPath);
     for (const r of [now.flows[0], now.threats[0]]) {
       expect(r.assertedBy).toEqual(assertedBy);

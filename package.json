@@ -190,14 +190,14 @@
       "types": "./build/lib/core/agents/siem-triage/aws.d.ts"
     },
     "./agents/specialized/attackSurface/blackboxAgent": {
-      "default": "./build/lib/core/agents/specialized/attackSurface/blackboxAgent.js",
-      "import": "./build/lib/core/agents/specialized/attackSurface/blackboxAgent.js",
-      "types": "./build/lib/core/agents/specialized/attackSurface/blackboxAgent.d.ts"
+      "default": "./build/lib/core/agents/blackbox-attack-surface/index.js",
+      "import": "./build/lib/core/agents/blackbox-attack-surface/index.js",
+      "types": "./build/lib/core/agents/blackbox-attack-surface/index.d.ts"
     },
     "./agents/specialized/attackSurface/generalizedAgent": {
-      "default": "./build/lib/core/agents/specialized/attackSurface/generalizedAgent.js",
-      "import": "./build/lib/core/agents/specialized/attackSurface/generalizedAgent.js",
-      "types": "./build/lib/core/agents/specialized/attackSurface/generalizedAgent.d.ts"
+      "default": "./build/lib/core/agents/generalized-attack-surface/task.js",
+      "import": "./build/lib/core/agents/generalized-attack-surface/task.js",
+      "types": "./build/lib/core/agents/generalized-attack-surface/task.d.ts"
     },
     "./agents/specialized/attackSurface/reconUpdate": {
       "default": "./build/lib/core/attack-surface/reconUpdate.js",
@@ -210,14 +210,14 @@
       "types": "./build/lib/core/attack-surface/schemas.d.ts"
     },
     "./agents/specialized/authenticationAgent": {
-      "default": "./build/lib/core/agents/specialized/authenticationAgent/index.js",
-      "import": "./build/lib/core/agents/specialized/authenticationAgent/index.js",
-      "types": "./build/lib/core/agents/specialized/authenticationAgent/index.d.ts"
+      "default": "./build/lib/core/agents/authentication-agent/index.js",
+      "import": "./build/lib/core/agents/authentication-agent/index.js",
+      "types": "./build/lib/core/agents/authentication-agent/index.d.ts"
     },
     "./agents/specialized/codeAgent/agent": {
-      "default": "./build/lib/core/agents/specialized/codeAgent/agent.js",
-      "import": "./build/lib/core/agents/specialized/codeAgent/agent.js",
-      "types": "./build/lib/core/agents/specialized/codeAgent/agent.d.ts"
+      "default": "./build/lib/core/agents/code-agent/config.js",
+      "import": "./build/lib/core/agents/code-agent/config.js",
+      "types": "./build/lib/core/agents/code-agent/config.d.ts"
     },
     "./agents/specialized/codeAgent/schemas": {
       "default": "./build/lib/core/agents/code-agent/schemas.js",
@@ -230,29 +230,29 @@
       "types": "./build/lib/core/findings/judge.d.ts"
     },
     "./agents/specialized/findingJudge/agent": {
-      "default": "./build/lib/core/agents/specialized/findingJudge/agent.js",
-      "import": "./build/lib/core/agents/specialized/findingJudge/agent.js",
-      "types": "./build/lib/core/agents/specialized/findingJudge/agent.d.ts"
+      "default": "./build/lib/core/agents/finding-judge/config.js",
+      "import": "./build/lib/core/agents/finding-judge/config.js",
+      "types": "./build/lib/core/agents/finding-judge/config.d.ts"
     },
     "./agents/specialized/patching": {
-      "default": "./build/lib/core/agents/specialized/patching/index.js",
-      "import": "./build/lib/core/agents/specialized/patching/index.js",
-      "types": "./build/lib/core/agents/specialized/patching/index.d.ts"
+      "default": "./build/lib/core/agents/patching-agent/index.js",
+      "import": "./build/lib/core/agents/patching-agent/index.js",
+      "types": "./build/lib/core/agents/patching-agent/index.d.ts"
     },
     "./agents/specialized/pentest/agent": {
-      "default": "./build/lib/core/agents/pentest/agent.js",
-      "import": "./build/lib/core/agents/pentest/agent.js",
-      "types": "./build/lib/core/agents/pentest/agent.d.ts"
+      "default": "./build/lib/core/agents/pentest/core.js",
+      "import": "./build/lib/core/agents/pentest/core.js",
+      "types": "./build/lib/core/agents/pentest/core.d.ts"
     },
     "./agents/specialized/reconWorker/agent": {
-      "default": "./build/lib/core/agents/specialized/reconWorker/agent.js",
-      "import": "./build/lib/core/agents/specialized/reconWorker/agent.js",
-      "types": "./build/lib/core/agents/specialized/reconWorker/agent.d.ts"
+      "default": "./build/lib/core/agents/recon-worker/config.js",
+      "import": "./build/lib/core/agents/recon-worker/config.js",
+      "types": "./build/lib/core/agents/recon-worker/config.d.ts"
     },
     "./agents/specialized/whiteboxAttackSurface": {
-      "default": "./build/lib/core/agents/specialized/whiteboxAttackSurface/index.js",
-      "import": "./build/lib/core/agents/specialized/whiteboxAttackSurface/index.js",
-      "types": "./build/lib/core/agents/specialized/whiteboxAttackSurface/index.d.ts"
+      "default": "./build/lib/core/agents/whitebox-attack-surface/index.js",
+      "import": "./build/lib/core/agents/whitebox-attack-surface/index.js",
+      "types": "./build/lib/core/agents/whitebox-attack-surface/index.d.ts"
     },
     "./agents/specialized/whiteboxAttackSurface/types": {
       "default": "./build/lib/core/agents/whitebox-attack-surface/types.js",
@@ -443,10 +443,10 @@
     "./src/*": "./src/*.ts",
     "./src/core/agents/offSecAgent": "./src/core/harness/index.ts",
     "./src/core/agents/offSecAgent/tools": "./src/core/tools/index.ts",
-    "./src/core/agents/specialized/authenticationAgent": "./src/core/agents/specialized/authenticationAgent/index.ts",
+    "./src/core/agents/specialized/authenticationAgent": "./src/core/agents/authentication-agent/index.ts",
     "./src/core/agents/specialized/findingJudge": "./src/core/findings/judge.ts",
-    "./src/core/agents/specialized/patching": "./src/core/agents/specialized/patching/index.ts",
-    "./src/core/agents/specialized/whiteboxAttackSurface": "./src/core/agents/specialized/whiteboxAttackSurface/index.ts",
+    "./src/core/agents/specialized/patching": "./src/core/agents/patching-agent/index.ts",
+    "./src/core/agents/specialized/whiteboxAttackSurface": "./src/core/agents/whitebox-attack-surface/index.ts",
     "./src/core/ai": "./src/core/ai/index.ts",
     "./src/core/api": "./src/core/api/index.ts",
     "./src/core/memory": "./src/core/memory/index.ts",

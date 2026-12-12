@@ -20,19 +20,20 @@ The facts shared skills and agents read to work in this repo.
 
 The rules that keep getting re-decided, and where the detail lives. Each is enforced by a check or by a documented contract; read the linked section before working in that area.
 
-|                                                                                                                                               |                                                                                                 |
-| --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| **Actions pinned to a SHA, images to a digest, jobs least-privilege**; `zizmor` enforces it                                                   | [GitHub Actions](docs/agents/github-actions.md#github-actions--pinned-to-a-commit-sha)          |
-| **Dependencies are declared at an exact version**; `check:dependency-pins` enforces it                                                        | [Dependencies](docs/agents/dependencies.md#dependencies--exact-versions)                        |
-| **Upgrades come from Renovate**: no hand bumps in feature PRs, no bypassing the 7/14-day wait, a human merges every bot PR                    | [Upgrades — Renovate](docs/agents/dependencies.md#upgrades--renovate)                           |
-| **No PR adds a critical, high or malware advisory**; exceptions need a reason                                                                 | [Vulnerable dependencies](docs/agents/dependencies.md#vulnerable-dependencies--the-osv-gate)    |
-| **An advisory in merged code fails the daily scan's run**; it is public, so it shows only counts: fix or accept the finding without naming it | [Daily scan](docs/agents/dependencies.md#advisories-in-what-is-already-merged--the-daily-scan)  |
-| **Dockerfiles pin every input**: images by digest, downloads only through `ADD --checksum`; `check:dockerfile-pins` enforces it               | [Docker images](docs/agents/docker-images.md#docker-images--pinned-bases-and-checked-downloads) |
-| **Every image a PR changes is scanned**: a fixable critical or high fails it; exceptions in `.grype.yaml`                                     | [Image scanning](docs/agents/docker-images.md#image-scanning--grype)                            |
-| **Every release ships `checksums.txt` and attestations**; npm publishes only from the release workflows, with provenance                      | [Releases](docs/agents/releases.md#releases--verifiable-assets-and-npm-provenance)              |
-| **Module barrels, not folder barrels**; cross-module imports go through the barrel, and Biome's `noRestrictedImports` enforces the list       | [Barrel files](#barrel-files)                                                                   |
-| **A dependent PR stack is linked natively** with `gh stack link <bottom> … <top>`                                                             | [PR stacks](.agent-instructions/skills/pr/stacks.md#link-the-native-stack)                      |
-| **`src/` imports only `src/`, packages and `package.json`**, so a consumer can ship `src/` alone; `check:src-imports` enforces it             | [`check-src-imports.ts`](scripts/check-src-imports.ts)                                          |
+|                                                                                                                                                                                                          |                                                                                                 |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| **Actions pinned to a SHA, images to a digest, jobs least-privilege**; `zizmor` enforces it                                                                                                              | [GitHub Actions](docs/agents/github-actions.md#github-actions--pinned-to-a-commit-sha)          |
+| **Dependencies are declared at an exact version**; `check:dependency-pins` enforces it                                                                                                                   | [Dependencies](docs/agents/dependencies.md#dependencies--exact-versions)                        |
+| **Upgrades come from Renovate**: no hand bumps in feature PRs, no bypassing the 7/14-day wait, a human merges every bot PR                                                                               | [Upgrades — Renovate](docs/agents/dependencies.md#upgrades--renovate)                           |
+| **No PR adds a critical, high or malware advisory**; exceptions need a reason                                                                                                                            | [Vulnerable dependencies](docs/agents/dependencies.md#vulnerable-dependencies--the-osv-gate)    |
+| **An advisory in merged code fails the daily scan's run**; it is public, so it shows only counts: fix or accept the finding without naming it                                                            | [Daily scan](docs/agents/dependencies.md#advisories-in-what-is-already-merged--the-daily-scan)  |
+| **Dockerfiles pin every input**: images by digest, downloads only through `ADD --checksum`; `check:dockerfile-pins` enforces it                                                                          | [Docker images](docs/agents/docker-images.md#docker-images--pinned-bases-and-checked-downloads) |
+| **Every image a PR changes is scanned**: a fixable critical or high fails it; exceptions in `.grype.yaml`                                                                                                | [Image scanning](docs/agents/docker-images.md#image-scanning--grype)                            |
+| **Every release ships `checksums.txt` and attestations**; npm publishes only from the release workflows, with provenance                                                                                 | [Releases](docs/agents/releases.md#releases--verifiable-assets-and-npm-provenance)              |
+| **Before you add or change an agent, an agent type, an agent capability or feature, a tool, a skill or the harness, read [`docs/agents/agent-harness.md`](docs/agents/agent-harness.md) and follow it.** | [Agents and the harness](docs/agents/agent-harness.md#the-principle)                            |
+| **Module barrels, not folder barrels**; cross-module imports go through the barrel, and Biome's `noRestrictedImports` enforces the list                                                                  | [Barrel files](#barrel-files)                                                                   |
+| **A dependent PR stack is linked natively** with `gh stack link <bottom> … <top>`                                                                                                                        | [PR stacks](.agent-instructions/skills/pr/stacks.md#link-the-native-stack)                      |
+| **`src/` imports only `src/`, packages and `package.json`**, so a consumer can ship `src/` alone; `check:src-imports` enforces it                                                                        | [`check-src-imports.ts`](scripts/check-src-imports.ts)                                          |
 
 ## Topic files
 
@@ -43,6 +44,7 @@ Rules that apply to one area or one kind of change live in `docs/agents/<topic>.
 | Topic                                                                   | File                                                 |
 | ----------------------------------------------------------------------- | ---------------------------------------------------- |
 | Terminal UI: dialogs, views, layout, colors, streaming display          | [`tui.md`](docs/agents/tui.md)                       |
+| Agents, the harness, tools and skills                                   | [`agent-harness.md`](docs/agents/agent-harness.md)   |
 | GitHub Actions                                                          | [`github-actions.md`](docs/agents/github-actions.md) |
 | Releases: checksums, attestations, npm provenance, the Homebrew formula | [`releases.md`](docs/agents/releases.md)             |
 | Docker images and the image scan                                        | [`docker-images.md`](docs/agents/docker-images.md)   |
@@ -50,13 +52,14 @@ Rules that apply to one area or one kind of change live in `docs/agents/<topic>.
 
 **By path**
 
-| Changing                                                                                                                                                  | Open                                                                                           |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `src/tui/`                                                                                                                                                | [`tui.md`](docs/agents/tui.md)                                                                 |
-| `.github/`                                                                                                                                                | [`github-actions.md`](docs/agents/github-actions.md)                                           |
-| `.github/workflows/release.yml`, `.github/workflows/prerelease.yml`                                                                                       | [`releases.md`](docs/agents/releases.md), [`github-actions.md`](docs/agents/github-actions.md) |
-| A `Dockerfile`, `Dockerfile.*` or `*.Dockerfile`, a file one copies in, `.grype.yaml`, `scripts/image-scan.ts`                                            | [`docker-images.md`](docs/agents/docker-images.md)                                             |
-| `package.json`, `bun.lock` or another lockfile, `bunfig.toml`, `osv-scanner.toml`, `.github/renovate.json5`, a `# renovate:` comment or a pinned download | [`dependencies.md`](docs/agents/dependencies.md)                                               |
+| Changing                                                                                                                                                                                      | Open                                                                                           |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `src/tui/`                                                                                                                                                                                    | [`tui.md`](docs/agents/tui.md)                                                                 |
+| `src/core/agents/`, `src/core/harness/`, `src/core/registry/`, `src/core/tools/`, `src/core/skills/`, a workflow in `src/core/workflows/` that runs an agent, a run helper in `src/core/api/` | [`agent-harness.md`](docs/agents/agent-harness.md)                                             |
+| `.github/`                                                                                                                                                                                    | [`github-actions.md`](docs/agents/github-actions.md)                                           |
+| `.github/workflows/release.yml`, `.github/workflows/prerelease.yml`                                                                                                                           | [`releases.md`](docs/agents/releases.md), [`github-actions.md`](docs/agents/github-actions.md) |
+| A `Dockerfile`, `Dockerfile.*` or `*.Dockerfile`, a file one copies in, `.grype.yaml`, `scripts/image-scan.ts`                                                                                | [`docker-images.md`](docs/agents/docker-images.md)                                             |
+| `package.json`, `bun.lock` or another lockfile, `bunfig.toml`, `osv-scanner.toml`, `.github/renovate.json5`, a `# renovate:` comment or a pinned download                                     | [`dependencies.md`](docs/agents/dependencies.md)                                               |
 
 ## Working in this repo
 
@@ -143,13 +146,20 @@ See `package.json` `scripts` for the full list.
 
 ### Key directories
 
-- `src/core/agents/` — Agent implementations (auth, attack surface, pentest, offensive security)
+- `src/core/agents/<name>/` — One folder per agent: its config, prompts and task builder (see [`agent-harness.md`](docs/agents/agent-harness.md))
+- `src/core/harness/` — Builds, spawns and runs every agent from its config
+- `src/core/registry/` — `AgentConfig` and the tool, skill and agent registries
+- `src/core/tools/` — Tool implementations and the tool registry with its metadata
+- `src/core/skills/` — Built-in skills (`<slug>/SKILL.md`) and the skill loader
+- `src/core/attack-surface/` — Attack surface schemas, recon updates and the recon toolset
 - `src/core/ai/` — AI SDK wrappers and streaming utilities
 - `src/core/api/` — Public API surface for running agents
 - `src/core/auth/` — Centralized Pensar Console authentication (device flow, tokens, HMAC signing, workspaces)
 - `src/core/credentials/` — Credential management
-- `src/core/findings/` — Vulnerability findings registry
+- `src/core/findings/` — Vulnerability findings registry and the finding judge
+- `src/core/workflows/` — Multi-step runs (pentest, whitebox attack surface, endpoint documentation) built on the agents
 - `src/core/session/` — Session management
+- `src/lib/cvss/` — CVSS scoring
 - `src/cli/` — Headless CLI commands
 - `src/tests/` — Integration tests (many require live services)
 - `src/tui/` — Terminal UI components
