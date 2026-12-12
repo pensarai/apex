@@ -43,6 +43,8 @@ export type FindingJudgeRuntimeContext = Pick<
   | "thinkingEffort"
   | "openAIReasoningEffort"
   | "reasoning"
+  | "environmentVariables"
+  | "secretValues"
 > &
   Partial<InheritedRuntime> & {
     model: AIModel;
@@ -88,6 +90,8 @@ export async function judgeFinding(
       thinkingEffort: ctx.thinkingEffort,
       openAIReasoningEffort: ctx.openAIReasoningEffort,
       reasoning: ctx.reasoning,
+      environmentVariables: ctx.environmentVariables,
+      secretValues: ctx.secretValues,
     });
 
     const result = await agent.consume();
@@ -119,6 +123,7 @@ function normalizeJudgeResult(
     verificationSteps: result.verificationSteps,
     toolEvidence: result.toolEvidence,
     reproducedPoc: result.reproducedPoc,
+    impactAssessment: result.impactAssessment,
     webResearchUsed: result.webResearchUsed,
     limitations: result.limitations,
   };

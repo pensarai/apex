@@ -38,6 +38,7 @@ import {
   httpPocRequestSchema,
 } from "./httpPoc";
 import { PerCommandShell } from "./perCommandShell";
+import { BROWSER_COOKIE_ENV, readPocBrowserSession } from "./pocBrowserSession";
 import {
   assertCommandInScope,
   assertFindingEndpointInScope,
@@ -138,10 +139,23 @@ export const documentVulnerabilityInputSchema = z.object({
   attackPath: AttackPathSchema.optional().describe(
     "Required ordered member-to-member hop chain when the finding spans multiple System members; do not leave this chain only in narrative fields",
   ),
+  targetId: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Exact targetId of the selected assessment target that owns the affected component. Set it whenever the assessment lists targetIds or the lead assigned one; targets can share a URL, so the endpoint alone does not identify the owner",
+    ),
   credentialIds: z
     .array(z.string().min(1))
     .describe(
       "IDs of the session credentials used by the successful POC. Empty means the proof was unauthenticated. Non-empty IDs must exist in Available Credentials.",
+    ),
+  useBrowserSession: z
+    .boolean()
+    .optional()
+    .describe(
+      `Set true when the proof needs the session you signed in to with the browser tools (SSO, MFA, rotating cookies). The POC then runs with ${BROWSER_COOKIE_ENV} set to the browser's current Cookie header for the target, read at run time. Send it yourself: curl -H "Cookie: $${BROWSER_COOKIE_ENV}", or a pocRequests header {"Cookie": "$${BROWSER_COOKIE_ENV}"}. Never paste cookie values into the POC`,
     ),
 });
 
@@ -210,12 +224,13 @@ type ScriptPocInput = Omit<
 function resolvePocScript(
   input: DocumentVulnerabilityInput,
   ctx: ToolContext,
+  pocEnv?: Record<string, string>,
 ): ScriptPocInput {
   if (input.pocType === "http") {
     return {
       ...input,
       pocType: "bash",
-      pocContent: buildHttpPocScript(input.pocRequests, ctx),
+      pocContent: buildHttpPocScript(input.pocRequests, ctx, pocEnv),
     };
   }
   if (input.pocContent === undefined) {
@@ -244,6 +259,10 @@ const EVIDENCE_FILE_THRESHOLD = 20_000;
 
 const POC_PAYLOAD_URL_GUIDANCE =
   ' If that URL is a payload the POC sends to the target (SSRF, open redirect, webhook) rather than a host it requests, use pocType "http" and put the URL in a request body, header or query string in pocRequests. Only each request\'s url is checked as a target.';
+
+const AUTH_FAILURE_PATTERN = /\b(?:401|403)\b|unauthori[sz]ed|forbidden/i;
+
+const POC_BROWSER_SESSION_GUIDANCE = ` The output looks like an authentication failure. If you confirmed this in a browser session, the POC's shell does not have that session: set useBrowserSession to true and send "Cookie: $${BROWSER_COOKIE_ENV}".`;
 
 function isRealSandbox(ctx: ToolContext): boolean {
   return ctx.backends?.sandboxed === true;
@@ -364,7 +383,9 @@ CRITICAL RULES — READ BEFORE CALLING:
 - POC must print clear evidence of exploitation to stdout
 - Fill the materiality checklist with the concrete exploit path, material security impact, affected non-public asset or abuse path, and why common false-positive traps do not apply
 - When a finding spans multiple System members, populate attackPath with every hop in order; do not leave the chain only in the description or evidence
+- When the assessment lists selected targets, set targetId to the one that owns the affected component, copied exactly
 - credentialIds must list the exact session credential IDs used by the successful POC. Use an empty array when the proof was unauthenticated. Do not guess IDs.
+- If you confirmed the issue in a browser session (SSO, MFA, an interactive login), set useBrowserSession and send "Cookie: $${BROWSER_COOKIE_ENV}" instead of re-implementing the login in the POC or pasting a cookie that may have rotated
 - If the tool returns a POC failure or judge rejection, revise your approach and call again
 - The pre-run syntax check covers only the submitted POC script itself. If your POC generates and runs other executables, declare them via generatedExecutableArtifacts so their emitted bytes are checked too; data files are never checked
 - Do NOT use this for: positive observations, informational notes, testing limitations, or anything that is not an exploitable security vulnerability
@@ -482,9 +503,24 @@ async function runDocumentVulnerability(
   }
   const credentialIds = credentialIdsCheck.credentialIds;
 
+  let pocEnv: Record<string, string> | undefined;
+  let pocSecrets: string[] | undefined;
+  if (input.useBrowserSession) {
+    const browserSession = await readPocBrowserSession(ctx, input.endpoint);
+    if (!browserSession.ok) {
+      return {
+        success: false,
+        error: browserSession.message,
+        message: `Finding PoC rejected: ${browserSession.message}`,
+      };
+    }
+    pocEnv = browserSession.env;
+    pocSecrets = browserSession.secrets;
+  }
+
   let poc: ScriptPocInput;
   try {
-    poc = resolvePocScript(input, ctx);
+    poc = resolvePocScript(input, ctx, pocEnv);
   } catch (error) {
     if (
       error instanceof ScopeViolationError ||
@@ -565,7 +601,7 @@ async function runDocumentVulnerability(
 
     // Phase 1: Write & execute POC
     onProgress?.("Running proof of concept…");
-    const pocResult = await executePoc(ctx, poc);
+    const pocResult = await executePoc(ctx, poc, pocEnv, pocSecrets);
 
     if (!pocResult.success) {
       if (pocResult.syntaxCheck?.status === "invalid") {
@@ -583,7 +619,12 @@ async function runDocumentVulnerability(
         stderr: pocResult.stderr,
         exitCode: pocResult.exitCode,
         syntaxCheck: pocResult.syntaxCheck,
-        message: `POC exited with code ${pocResult.exitCode ?? "unknown"}. Review the output and revise pocContent.`,
+        message: `POC exited with code ${pocResult.exitCode ?? "unknown"}. Review the output and revise pocContent.${
+          !input.useBrowserSession &&
+          AUTH_FAILURE_PATTERN.test(`${pocResult.stdout}\n${pocResult.stderr}`)
+            ? POC_BROWSER_SESSION_GUIDANCE
+            : ""
+        }`,
       };
     }
 
@@ -627,6 +668,7 @@ async function runDocumentVulnerability(
       pocType: poc.pocType,
       pocPath,
       target: ctx.target ?? ctx.session.targets[0],
+      ...(pocEnv ? { pocEnvironment: Object.keys(pocEnv) } : {}),
       pocOutput: {
         stdout: stdout || "",
         stderr: stderr || "",
@@ -661,6 +703,19 @@ async function runDocumentVulnerability(
           sandbox: ctx.sandbox,
           ...inheritRuntime(ctx),
           callbacks: ctx.callbacks,
+          // The judge reruns the PoC, so it needs the session the PoC ran with.
+          ...(pocEnv
+            ? {
+                environmentVariables: {
+                  ...ctx.environmentVariables,
+                  ...pocEnv,
+                },
+                secretValues: [
+                  ...(ctx.secretValues ?? []),
+                  ...(pocSecrets ?? []),
+                ],
+              }
+            : {}),
         },
         parentBus: ctx.eventBus,
         subagentName: "Finding Judge",
@@ -670,20 +725,52 @@ async function runDocumentVulnerability(
         resolveStatus: (r) => (r.error ? "failed" : "completed"),
       });
 
-    if (!judgeResult.valid) {
+    const isVulnerability = judgeResult.findingType === "vulnerability";
+    const impactAssessment = judgeResult.impactAssessment;
+    const demonstratedImpact =
+      impactAssessment?.status === "demonstrated" &&
+      impactAssessment.effect.trim() &&
+      judgeResult.toolEvidence?.some((observation) => observation.trim())
+        ? impactAssessment
+        : undefined;
+    if (
+      !judgeResult.valid ||
+      judgeResult.error ||
+      (isVulnerability && !demonstratedImpact)
+    ) {
       await cleanupPocFiles(ctx, filename);
+      const reasons = [
+        judgeResult.valid && !judgeResult.error
+          ? `The evidence does not establish the claimed security impact. ${judgeResult.reasoning}`
+          : judgeResult.reasoning,
+      ];
+      if (
+        isVulnerability &&
+        !judgeResult.error &&
+        impactAssessment &&
+        impactAssessment.status !== "demonstrated"
+      ) {
+        if (impactAssessment.effect.trim()) {
+          reasons.push(`Observed effect: ${impactAssessment.effect}`);
+        }
+        if (impactAssessment.prerequisites.length) {
+          reasons.push(
+            `Prerequisites: ${impactAssessment.prerequisites.join("; ")}`,
+          );
+        }
+      }
+      const reason = reasons.join("\n");
       return {
         success: false,
         judgeRejected: true,
-        judgeReasoning: judgeResult.reasoning,
+        judgeReasoning: reason,
         judgeConcerns: judgeResult.concerns,
         judgeConfidence: judgeResult.confidence,
-        message: `Finding rejected by validation judge: ${judgeResult.reasoning}`,
+        message: `Finding rejected by validation judge: ${reason}`,
       };
     }
 
     ctx.abortSignal?.throwIfAborted();
-    const isVulnerability = judgeResult.findingType === "vulnerability";
 
     // Write sidecar only after judge acceptance (avoid wasted I/O on rejection)
     await writePocOutputSidecar(
@@ -753,7 +840,7 @@ async function runDocumentVulnerability(
         cwes: [],
       };
       cvssWarning = `Classified as ${judgeResult.findingType} — not scored.`;
-    } else {
+    } else if (demonstratedImpact) {
       onProgress?.(
         "Finding Judge accepted the finding. Calculating CVSS severity…",
       );
@@ -761,11 +848,15 @@ async function runDocumentVulnerability(
         finding: {
           title: input.title,
           description: input.description,
-          impact: input.impact,
+          impact: demonstratedImpact.effect,
           evidence: evidenceForPrompt,
           endpoint: input.endpoint,
           remediation: input.remediation,
           vulnerabilityClass: input.vulnerabilityClass,
+        },
+        verifiedImpact: {
+          effect: demonstratedImpact.effect,
+          prerequisites: demonstratedImpact.prerequisites,
         },
         agentMessages: [],
       };
@@ -808,12 +899,19 @@ async function runDocumentVulnerability(
     onProgress?.("Validation complete. Saving finding…");
     const severity =
       cvssResult.severity === "NONE" ? "LOW" : cvssResult.severity;
+    const impact = demonstratedImpact
+      ? `${demonstratedImpact.effect}${
+          demonstratedImpact.prerequisites.length
+            ? `\n\n**Prerequisites:**\n\n${demonstratedImpact.prerequisites.map((prerequisite) => `- ${prerequisite}`).join("\n")}`
+            : ""
+        }`
+      : input.impact;
 
     // Phase 4: Build finding and register with dedup
     const finding: Finding = {
       title: input.title,
       description: input.description,
-      impact: input.impact,
+      impact,
       evidence: materializedEvidence,
       endpoint: input.endpoint,
       pocPath,
@@ -826,6 +924,7 @@ async function runDocumentVulnerability(
       ...(evidenceFiles.length > 0 && { evidenceFiles }),
       ...(input.attackPath &&
         input.attackPath.length > 0 && { attackPath: input.attackPath }),
+      ...(input.targetId && { targetId: input.targetId }),
       credentialIds,
     };
 
@@ -875,9 +974,9 @@ async function runDocumentVulnerability(
         verificationSteps: judgeResult.verificationSteps,
         toolEvidence: judgeResult.toolEvidence,
         reproducedPoc: judgeResult.reproducedPoc,
+        impactAssessment,
         webResearchUsed: judgeResult.webResearchUsed,
         limitations: judgeResult.limitations,
-        ...(judgeResult.error && { error: judgeResult.error }),
       },
     };
 
@@ -953,6 +1052,10 @@ ${finding.evidenceFiles.map((ef) => `- **[${ef.type}]** \`${ef.path}\` — ${ef.
         `**Session:** ${session.id}`,
       ];
 
+      const impactSection = demonstratedImpact
+        ? `**Verified effect:** ${finding.impact}`
+        : finding.impact;
+
       const markdown = `# ${finding.title}
 
 ${headerLines.join("  \n")}
@@ -963,7 +1066,7 @@ ${finding.description}
 
 ## Impact
 
-${finding.impact}
+${impactSection}
 
 ${cvssSection}
 
@@ -1143,6 +1246,8 @@ function stagedPocPath(ctx: ToolContext, filename: string): string {
 async function executePoc(
   ctx: ToolContext,
   input: ScriptPocInput,
+  envVars?: Record<string, string>,
+  secrets?: string[],
 ): Promise<PocExecResult> {
   const { filename, pocContent } = preparePoc(input);
   const pocPath = artifactPath(ctx, pocsRoot(ctx), filename);
@@ -1191,12 +1296,17 @@ async function executePoc(
     return { success: false, filename, syntaxCheck };
   }
 
-  const { stdout, stderr, exitCode } = await runPocScript(
+  const ran = await runPocScript(
     ctx,
     POC_RUNNERS[input.pocType],
     executionPath,
     60,
+    envVars,
   );
+  const exitCode = ran.exitCode;
+  // Output is returned to the model and persisted with the finding.
+  const stdout = redactSecretValues(ran.stdout, secrets);
+  const stderr = redactSecretValues(ran.stderr, secrets);
 
   if (exitCode !== 0) {
     await deleteArtifact(ctx, pocPath);
@@ -1382,11 +1492,13 @@ async function runPocScript(
   runner: string,
   scriptPath: string,
   timeoutSeconds: number,
+  envVars?: Record<string, string>,
 ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
   const result = await collectCommand(
     resolveScriptRunner(ctx)(runner, scriptPath, {
       timeoutSeconds,
       abortSignal: ctx.abortSignal,
+      ...(envVars ? { envVars } : {}),
     }),
   );
   return {

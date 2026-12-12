@@ -4,6 +4,15 @@ import {
   findingJudgeSystemPrompt,
 } from "./prompts";
 
+it("attributes OAuth state validation to the client, not the authorization server", () => {
+  expect(FINDING_JUDGE_SYSTEM_PROMPT).toContain(
+    "The authorization server returns the client-provided state unchanged; the OAuth client validates the returned state against its initiating session.",
+  );
+  expect(FINDING_JUDGE_SYSTEM_PROMPT).toContain(
+    "Echoing state is expected behavior",
+  );
+});
+
 describe("finding judge out-of-band rule", () => {
   it("accepts blind claims only on a cited callback hit, at capped confidence, when the host supplies callback domains", () => {
     const prompt = findingJudgeSystemPrompt(["probe.cb.example.net"]);

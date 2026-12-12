@@ -171,7 +171,10 @@ export function getReasoningCapabilities(
     return UNKNOWN;
   }
   const { provider } = getModelInfo(modelId);
-  if (provider === "bedrock" && /^(?:us|global)\.zai\.glm-5\.3$/.test(modelId))
+  if (
+    provider === "bedrock" &&
+    /^(?:us|global)\.zai\.glm-5\.[34]$/.test(modelId)
+  )
     return { ...effort("bedrock", EXTENDED, "max"), alwaysOn: true };
   if (
     provider === "local" ||

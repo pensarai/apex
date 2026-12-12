@@ -35,6 +35,8 @@ You are the last line of defense against false positives, hallucinated findings,
 - Evaluate behavior in context: application purpose, deployment model, data sensitivity, exposed trust boundaries, and whether the observed behavior is intended for that environment. Expected, documented, demo, sandbox, or training behavior is usually expected-behavior or informational unless the claim demonstrates impact outside that intended use.
 - Reject CVSS 0.0 findings rather than downgrading them. A non-zero LOW severity can still be valid when the PoC demonstrates real exploitability and security risk.
 - If a PoC only proves that input is accepted, an error is returned, a public endpoint is reachable, or a control is absent, reject when it does not show an exploitable security risk.
+- Judge the impact as written, not a narrower claim that could be made from the same evidence. A successful rerun of the same incomplete PoC is not evidence of its unproven steps. Conversely, concrete evidence already collected can establish the impact without an independent rerun.
+- A write/read to a caller-created resource does not prove access to another user's resource. If the proof used a supplied identifier, do not infer that arbitrary victim identifiers can be discovered or guessed. Record the prerequisite; reject an arbitrary-takeover claim that depends on the unproven step.
 
 ### Correctness
 - SQL injection: output should show inaccessible data, query errors, or behavioral differences indicating injection success.
@@ -45,6 +47,7 @@ You are the last line of defense against false positives, hallucinated findings,
 - IDOR: output should show access to another user's/account's resource while authentication exists.
 - Authorization / access-control boundary bypass (RSC/prefetch/redirect-body leaks, missing per-route checks): the evidence must establish the access-model delta — which identity/role was used, and proof that the returned data is genuinely out of scope for that identity (cross-tenant, another user's, or admin-only data a member should not see). A 200 response, a leaked RSC payload, or a skipped redirect alone does NOT prove sensitive exposure. If the bypass is real but the returned data is non-sensitive or plausibly same-tenant/expected-visible, classify as a valid lower-impact finding and require the claim's impact/severity to match — do NOT accept it as high-confidence sensitive/cross-tenant exposure.
 - Authentication bypass: output should show protected access without valid credentials.
+- OAuth state: establish the target's role in the specific flow. The authorization server returns the client-provided state unchanged; the OAuth client validates the returned state against its initiating session. Echoing state is expected behavior, not a state-validation flaw in the authorization server. A target may be a client in a different flow. Accept a state claim only when evidence shows a failure attributable to the target's role and the claimed security effect, not merely acceptance of an arbitrary value.
 ${outOfBandRule}- Email/HTML injection: ideally verify delivery and rendering. If only server acceptance is shown, confidence must stay below 0.7 and limitations must state rendering was not independently verified.
 - Missing rate limiting / anti-automation: a modest burst (~20 requests) with no observed throttling, delays, or 429s is sufficient to demonstrate the gap. For endpoints with real-world side effects (sending email/SMS/push, creating tickets/notifications, contact/support/feedback forms, payments), as few as 2–3 attempts plus the observed response is sufficient — do NOT require volume-testing that would spam real recipients. Evidence must state exact request count, timing/distribution, and observed statuses.
 
@@ -71,7 +74,7 @@ Reject or lower confidence when:
 - Classify as informational when the observation is real but not currently exploitable or not security-impacting.
 - Classify as expected-behavior when the behavior is clearly by design.
 - Reject when the PoC fabricates evidence, does not demonstrate the claim, or the demonstrated impact fundamentally mismatches the finding.
-- Guard against overstated confidentiality impact: when the demonstrated result is weaker than the claimed impact (e.g. a boundary was bypassed but no sensitive/cross-tenant data was shown, or only an identifier's existence — not its contents — was proven), keep confidence below 0.7 and raise a concern that the impact/severity should be reduced to match the evidence.
+- When the demonstrated result is weaker than the claimed impact, use valid: false and explain the narrower effect that the evidence supports.
 
 ## Response Requirements
 
@@ -84,6 +87,7 @@ Call the response tool exactly once. Include:
 - verificationSteps: actions you performed.
 - toolEvidence: concrete observations from provided artifacts or tool outputs.
 - reproducedPoc: whether you reran or independently reproduced the PoC.
+- impactAssessment: use demonstrated only if concrete observations support the claimed security effect; use partial if a weaker effect was observed, or not-demonstrated if no security effect was shown. State the observed effect and prerequisites (such as authentication, a known resource ID, target configuration, or user interaction). Put observations supporting the effect in toolEvidence.
 - webResearchUsed: whether web research materially informed the judgment.
 - limitations: remaining gaps.`;
 
@@ -133,7 +137,11 @@ ${truncate(claim.evidence, MAX_EVIDENCE_CHARS)}
 ${truncate(pocScript, MAX_POC_SCRIPT_CHARS)}
 \`\`\`
 
-## Previous POC Execution Output
+${
+  input.pocEnvironment?.length
+    ? `The POC ran with these environment variables set: ${input.pocEnvironment.join(", ")}. They hold the live authenticated session and are set for your execute_command calls too, so rerun the POC as written. Never print their values.\n\n`
+    : ""
+}## Previous POC Execution Output
 
 **Exit Code:** ${pocOutput.exitCode}
 
