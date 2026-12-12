@@ -642,6 +642,12 @@ describe("extractHostsFromCommand", () => {
     expect(
       extractHostsFromCommand('BASE="${BASE:-https://evil.example.org}"'),
     ).toEqual(["evil.example.org"]);
+    expect(
+      extractHostsFromCommand('BASE="${A:-${B:-https://app.example.com}}/api"'),
+    ).toEqual(["app.example.com"]);
+    expect(
+      extractHostsFromCommand('BASE="${BASE:-https://app.example.com}:8443/"'),
+    ).toEqual(["app.example.com"]);
   });
 
   it("still reports a host that only partly comes from an interpolation", () => {
