@@ -82,6 +82,8 @@ export const ApexFindingObject = z.object({
   rootCauseLead: z.boolean().optional(),
   evidenceFiles: z.array(EvidenceFileEntrySchema).optional(),
   attackPath: AttackPathSchema.optional(),
+  /** Selected assessment target the agent attributes the finding to. */
+  targetId: z.string().optional(),
   /**
    * Session credential IDs used to prove the finding. Empty means the POC
    * was unauthenticated. Defaults to [] so findings documented before

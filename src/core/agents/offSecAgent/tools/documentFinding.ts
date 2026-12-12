@@ -139,6 +139,13 @@ export const documentVulnerabilityInputSchema = z.object({
   attackPath: AttackPathSchema.optional().describe(
     "Required ordered member-to-member hop chain when the finding spans multiple System members; do not leave this chain only in narrative fields",
   ),
+  targetId: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Exact targetId of the selected assessment target that owns the affected component. Set it whenever the assessment lists targetIds or the lead assigned one; targets can share a URL, so the endpoint alone does not identify the owner",
+    ),
   credentialIds: z
     .array(z.string().min(1))
     .describe(
@@ -376,6 +383,7 @@ CRITICAL RULES — READ BEFORE CALLING:
 - POC must print clear evidence of exploitation to stdout
 - Fill the materiality checklist with the concrete exploit path, material security impact, affected non-public asset or abuse path, and why common false-positive traps do not apply
 - When a finding spans multiple System members, populate attackPath with every hop in order; do not leave the chain only in the description or evidence
+- When the assessment lists selected targets, set targetId to the one that owns the affected component, copied exactly
 - credentialIds must list the exact session credential IDs used by the successful POC. Use an empty array when the proof was unauthenticated. Do not guess IDs.
 - If you confirmed the issue in a browser session (SSO, MFA, an interactive login), set useBrowserSession and send "Cookie: $${BROWSER_COOKIE_ENV}" instead of re-implementing the login in the POC or pasting a cookie that may have rotated
 - If the tool returns a POC failure or judge rejection, revise your approach and call again
@@ -916,6 +924,7 @@ async function runDocumentVulnerability(
       ...(evidenceFiles.length > 0 && { evidenceFiles }),
       ...(input.attackPath &&
         input.attackPath.length > 0 && { attackPath: input.attackPath }),
+      ...(input.targetId && { targetId: input.targetId }),
       credentialIds,
     };
 
