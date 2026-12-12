@@ -89,7 +89,11 @@ function accountMutation({ method, url, body, headers }: HttpAction): boolean {
     /\b(?:(?:create|delete|update|modify|edit|remove|block|unblock|suspend|unsuspend|ban|unban|disable|enable|deactivate|activate|invite|register|promote|demote)[_.:-]?(?:users?|accounts?|members?|roles?|permissions?)(?:[_.:-]?(?:role|permissions?))?|(?:set|update|change)[_.:-]?(?:user|account|member)[_.:-]?(?:role|permissions?)|(?:assign|revoke|grant|set|change)[_.:-]?(?:roles?|permissions?))\b/i.test(
       payload,
     );
+  const isPostOnly =
+    method.trim().toUpperCase() === "POST" &&
+    overrides.every((value) => value.toUpperCase() === "POST");
   if (
+    isPostOnly &&
     !hasMutationPayload &&
     /(?:^|\/)(?:search|query|lookup|list|filter|count|exists|check)(?:\.[\w-]+)?\/?$/i.test(
       path,
