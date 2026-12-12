@@ -2636,13 +2636,8 @@ function streamResponseWithinOperation(
         // Mark the last message so the growing conversation caches incrementally
         const finalStep =
           finalStepTool && (await isFinalStep(stopWhen, priorSteps, step.steps))
-            ? {
-                toolChoice: {
-                  type: "tool" as const,
-                  toolName: finalStepTool,
-                },
-                activeTools: [finalStepTool],
-              }
+            ? // A forced toolChoice is rejected alongside Anthropic extended thinking.
+              { activeTools: [finalStepTool] }
             : undefined;
         if (cacheBreakpoint) {
           return {

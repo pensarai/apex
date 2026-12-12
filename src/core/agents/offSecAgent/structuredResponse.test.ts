@@ -65,6 +65,7 @@ function fixture(
   validateResponse?: (result: unknown) => string | undefined,
   recoverIncompleteResponse = false,
   stopWhen?: Parameters<typeof streamText>[0]["stopWhen"],
+  offerReportError = false,
 ) {
   let calls = 0;
   const model = new MockLanguageModelV3({
@@ -134,7 +135,16 @@ function fixture(
     model: "fixture-model",
     prompt: "Submit the fixture result",
     toolProtocol: "direct",
-    activeTools: ["response"],
+    activeTools: offerReportError
+      ? ["response", REPORT_ERROR_TOOL_NAME]
+      : ["response"],
+    ...(offerReportError
+      ? {
+          extraTools: {
+            [REPORT_ERROR_TOOL_NAME]: createReportErrorTool(() => {}),
+          },
+        }
+      : {}),
     responseSchema: z.object({ done: z.boolean() }),
     validateResponse,
     recoverIncompleteResponse,
@@ -184,13 +194,12 @@ describe("structured response through the SDK loop", () => {
     expect(f.calls()).toBe(1);
   });
 
-  it("forces the response on the last step an explicit step limit allows", async () => {
-    const f = fixture([], undefined, false, stepCountIs(2));
+  it("offers only the response tool on the last step an explicit step limit allows", async () => {
+    const f = fixture([], undefined, false, stepCountIs(2), true);
     const forced: boolean[] = [];
     observed.model = new MockLanguageModelV3({
-      doStream: async ({ toolChoice }) => {
-        const isForced =
-          toolChoice?.type === "tool" && toolChoice.toolName === "response";
+      doStream: async ({ tools }) => {
+        const isForced = tools?.length === 1 && tools[0]?.name === "response";
         forced.push(isForced);
         return {
           stream: simulateReadableStream<LanguageModelV3StreamPart>({
