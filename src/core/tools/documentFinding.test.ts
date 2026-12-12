@@ -428,10 +428,14 @@ describe("documentVulnerability judge handling", () => {
       } as never,
     };
     const result = (await documentVulnerability(ctx).execute?.(
-      makeDocumentInput(),
+      { ...makeDocumentInput(), targetId: "component-api" },
       { toolCallId: "test", messages: [] },
     )) as DocumentToolResult & {
-      observation?: { title: string; judge: { findingType: string } };
+      observation?: {
+        title: string;
+        targetId?: string;
+        judge: { findingType: string };
+      };
       message?: string;
     };
 
@@ -440,6 +444,7 @@ describe("documentVulnerability judge handling", () => {
     expect(result.finding).toBeUndefined();
     expect(result.observation?.title).toBe("Exposed Admin Data");
     expect(result.observation?.judge.findingType).toBe("informational");
+    expect(result.observation?.targetId).toBe("component-api");
     expect(result.message).toContain("not a vulnerability");
     expect(register).not.toHaveBeenCalled();
     expect(mockedScoreFindingWithCVSS).not.toHaveBeenCalled();
