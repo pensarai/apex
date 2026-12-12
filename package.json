@@ -184,6 +184,11 @@
       "import": "./build/lib/core/agents/whitebox-attack-surface/types.js",
       "types": "./build/lib/core/agents/whitebox-attack-surface/types.d.ts"
     },
+    "./api/pentestLead": {
+      "default": "./build/lib/core/api/pentestLead.js",
+      "import": "./build/lib/core/api/pentestLead.js",
+      "types": "./build/lib/core/api/pentestLead.d.ts"
+    },
     "./api/targetedPentest": {
       "default": "./build/lib/core/api/targetedPentest.js",
       "import": "./build/lib/core/api/targetedPentest.js",

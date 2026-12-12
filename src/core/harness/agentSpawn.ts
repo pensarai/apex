@@ -29,7 +29,9 @@ import { RESPONSE_TOOL_NAME } from "../tools/response";
 import type { AgentDefinition } from "./defineAgent";
 import {
   type DocumentedFindings,
+  type SpawnedAgents,
   trackDocumentedFindings,
+  trackSpawnedAgents,
 } from "./findingAttribution";
 import type { AgentSubagentSpec, LegacySubagentSpec } from "./subagentSpawner";
 import type { SpecializedAgentInput } from "./types";
@@ -146,6 +148,7 @@ interface NativeRunState {
   extra?: AgentRunTools;
   reportedError: ReportedError | null;
   findings?: DocumentedFindings;
+  children?: SpawnedAgents;
 }
 
 /** @public Consumed by Console's durable subagent runtime. */
@@ -161,6 +164,7 @@ function agentRunContext(
   opts: SpecializedAgentInput,
   target: string | undefined,
   findings: DocumentedFindings | undefined,
+  children: SpawnedAgents | undefined,
 ): AgentRunContext {
   const config = opts.session.config;
   return {
@@ -190,6 +194,7 @@ function agentRunContext(
     browserSession: opts.browserSession,
     documentedFindingIds: () => findings?.ids ?? [],
     documentedFindingTitles: new Set<string>(),
+    spawnedAgents: () => children?.list() ?? [],
   };
 }
 
@@ -239,11 +244,16 @@ export function nativeAgentDefinition(
       const findings = opts.eventBus
         ? trackDocumentedFindings(opts.eventBus, opts.subagentId)
         : undefined;
+      const children =
+        opts.eventBus && config.agents?.length
+          ? trackSpawnedAgents(opts.eventBus, opts.subagentId)
+          : undefined;
       try {
         const base = agentRunContext(
           opts,
           hooks?.target?.(input) ?? opts.target,
           findings,
+          children,
         );
         const extended = options.extendRun?.(base, opts) ?? base;
         const run = hooks?.setup?.(input, extended) ?? extended;
@@ -269,9 +279,11 @@ export function nativeAgentDefinition(
           extra: hooks?.extraTools?.(input, run),
           reportedError: null,
           findings,
+          children,
         };
       } catch (error) {
         findings?.dispose();
+        children?.dispose();
         throw error;
       }
     },
@@ -331,7 +343,10 @@ export function nativeAgentDefinition(
     },
     documentedFindingTitles: (_opts, state) =>
       state.run.documentedFindingTitles,
-    dispose: (state) => state.findings?.dispose(),
+    dispose: (state) => {
+      state.findings?.dispose();
+      state.children?.dispose();
+    },
     target: (_opts, state) => hooks?.target?.(input, state.run),
     browserEngine: (_opts, state) => hooks?.browserEngine?.(input, state.run),
     agentCwd: (_opts, state) => hooks?.cwd?.(input, state.run),

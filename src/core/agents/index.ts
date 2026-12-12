@@ -5,6 +5,8 @@ import { codeAgentConfig } from "./code-agent/config";
 import { findingJudgeConfig } from "./finding-judge/config";
 import { generalizedAttackSurfaceConfig } from "./generalized-attack-surface/config";
 import { patchingAgentConfig } from "./patching-agent/config";
+import { pentestLeadConfig } from "./pentest-lead/config";
+import { pentestWorkerConfig } from "./pentest-worker/config";
 import { reconWorkerConfig } from "./recon-worker/config";
 import { siemTriageConfig } from "./siem-triage/config";
 import { targetedPentestWorkerConfig } from "./targeted-pentest-worker/config";
@@ -20,6 +22,8 @@ export const APEX_AGENT_NAMES = [
   "finding-judge",
   "generalized-attack-surface",
   "patching-agent",
+  "pentest-lead",
+  "pentest-worker",
   "recon-worker",
   "siem-triage",
   "targeted-pentest-worker",
@@ -36,6 +40,8 @@ export const APEX_AGENTS = {
   "finding-judge": findingJudgeConfig,
   "generalized-attack-surface": generalizedAttackSurfaceConfig,
   "patching-agent": patchingAgentConfig,
+  "pentest-lead": pentestLeadConfig,
+  "pentest-worker": pentestWorkerConfig,
   "recon-worker": reconWorkerConfig,
   "siem-triage": siemTriageConfig,
   "targeted-pentest-worker": targetedPentestWorkerConfig,
