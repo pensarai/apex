@@ -3,14 +3,6 @@ import type {
   StreamTextOnStepFinishCallback,
   ToolSet,
 } from "ai";
-import type { SubagentSpawner } from "../agents/offSecAgent/subagentSpawner";
-import type { StepTraceWriter } from "../agents/offSecAgent/trace";
-import type {
-  AgentHooks,
-  FindingPolicy,
-  StreamIdFactory,
-  SystemPentestScope,
-} from "../agents/offSecAgent/types";
 import type { GrpcPentestContext } from "../agents/specialized/attackSurface/grpcSchema";
 import type {
   AgentToolProtocolPreference,
@@ -26,6 +18,14 @@ import type { CredentialManager } from "../credentials";
 import type { AgentEventBus } from "../eventBus";
 import type { AttackSurfaceRegistry } from "../findings/attackSurfaceRegistry";
 import type { FindingsRegistry } from "../findings/registry";
+import type { SubagentSpawner } from "../harness/subagentSpawner";
+import type { StepTraceWriter } from "../harness/trace";
+import type {
+  AgentHooks,
+  FindingPolicy,
+  StreamIdFactory,
+  SystemPentestScope,
+} from "../harness/types";
 import type { PromptInjectionLibrary } from "../prompt-injections";
 import type { SessionInfo } from "../session";
 import type { SkillsRegistry } from "../skills/registry";

@@ -3,7 +3,7 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { inProcessSubagentSpawner } from "../agents/offSecAgent/subagentSpawner";
+import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
 import type { SessionInfo } from "../session";
 import { type WhiteboxJobRecord, writeWhiteboxArtifact } from "../whitebox";
 import * as nativeJobs from "../whitebox/jobs";

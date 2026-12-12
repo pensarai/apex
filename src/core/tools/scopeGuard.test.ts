@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { inProcessSubagentSpawner } from "../agents/offSecAgent/subagentSpawner";
+import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
 import {
   applyHeadersToShellCommand,
   resolveEffectiveHeaders,

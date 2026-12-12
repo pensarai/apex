@@ -5,7 +5,7 @@ import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
 import { stepCountIs } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { inProcessSubagentSpawner } from "../agents/offSecAgent/subagentSpawner";
+import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
 import { httpRequest } from "../tools/httpRequest";
 import type { ToolContext } from "../tools/types";
 import { ModelStreamDrainError } from "./modelStreamDrain";

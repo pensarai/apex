@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { inProcessSubagentSpawner } from "../../../harness/subagentSpawner";
 import type { SessionInfo } from "../../../session";
 import { listToolRegistryNames } from "../../../tools";
 import type { ToolContext } from "../../../tools/types";
-import { inProcessSubagentSpawner } from "../../offSecAgent/subagentSpawner";
 import { reconWorkerDefinition } from "../reconWorker/agent";
 import { generalizedAttackSurfaceDefinition } from "./generalizedAgent";
 import { buildGeneralizedAttackSurfacePrompt } from "./generalizedPrompts";

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { inProcessSubagentSpawner } from "../agents/offSecAgent/subagentSpawner";
 import { CredentialManager } from "../credentials";
+import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
 import type { SessionInfo } from "../session";
 import type { ToolBackends } from "./backends/types";
 import { ALL_TOOL_NAMES, PLAN_MODE_TOOL_NAMES } from "./index";

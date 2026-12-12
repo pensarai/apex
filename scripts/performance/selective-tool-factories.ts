@@ -35,8 +35,8 @@ const MANIFEST_KEYS = [
   "src/core/tools/email/index.ts",
   "src/core/tools/playwrightMcp.ts",
   "src/core/tools/sandboxPlaywright.ts",
-  "src/core/agents/offSecAgent/offensiveSecurityAgent.ts",
-  "src/core/agents/offSecAgent/index.ts",
+  "src/core/harness/offensiveSecurityAgent.ts",
+  "src/core/harness/index.ts",
 ];
 
 function gitText(root: string, args: string[]): string | null {

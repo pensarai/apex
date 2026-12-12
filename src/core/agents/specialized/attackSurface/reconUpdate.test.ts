@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Tool } from "ai";
 import { describe, expect, it } from "vitest";
+import { inProcessSubagentSpawner } from "../../../harness/subagentSpawner";
 import type { SessionInfo } from "../../../session";
 import {
   documentBoundary,
@@ -12,7 +13,6 @@ import {
 } from "../../../tools/documentTopology";
 import { loadTopology } from "../../../tools/topologyRecords";
 import type { ToolContext } from "../../../tools/types";
-import { inProcessSubagentSpawner } from "../../offSecAgent/subagentSpawner";
 import {
   type GeneralizedAttackSurfaceAgentInput,
   type GeneralizedAttackSurfaceResult,

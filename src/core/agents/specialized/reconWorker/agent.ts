@@ -1,7 +1,10 @@
 import { stepCountIs } from "ai";
-import { AgentRuntime } from "../../agentRuntime";
-import { type AgentDefinition, defineAgent } from "../../defineAgent";
-import type { SpecializedAgentInput } from "../../offSecAgent";
+import type { SpecializedAgentInput } from "../../../harness";
+import { AgentRuntime } from "../../../harness/agentRuntime";
+import {
+  type AgentDefinition,
+  defineAgent,
+} from "../../../harness/defineAgent";
 import { buildCredentialsBlock } from "../attackSurface/generalizedPrompts";
 import { RECON_WORKER_TOOLS } from "../attackSurface/reconToolset";
 import { buildReconWorkerPrompt, RECON_WORKER_SYSTEM_PROMPT } from "./prompts";

@@ -1,8 +1,8 @@
 import { stepCountIs } from "ai";
+import type { SpecializedAgentInput } from "../../../harness";
+import { AgentRuntime } from "../../../harness/agentRuntime";
+import { defineAgent } from "../../../harness/defineAgent";
 import { callbackDomains } from "../../../tools/backends/callbacks";
-import { AgentRuntime } from "../../agentRuntime";
-import { defineAgent } from "../../defineAgent";
-import type { SpecializedAgentInput } from "../../offSecAgent";
 import { buildFindingJudgePrompt, findingJudgeSystemPrompt } from "./prompts";
 import {
   type FindingJudgeAgentOutput,

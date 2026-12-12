@@ -70,9 +70,9 @@
       "types": "./build/lib/index.d.ts"
     },
     "./agents/offSecAgent": {
-      "default": "./build/lib/core/agents/offSecAgent/index.js",
-      "import": "./build/lib/core/agents/offSecAgent/index.js",
-      "types": "./build/lib/core/agents/offSecAgent/index.d.ts"
+      "default": "./build/lib/core/harness/index.js",
+      "import": "./build/lib/core/harness/index.js",
+      "types": "./build/lib/core/harness/index.d.ts"
     },
     "./agents/offSecAgent/tools": {
       "default": "./build/lib/core/tools/index.js",
@@ -105,9 +105,9 @@
       "types": "./build/lib/core/tools/topologyRecords.d.ts"
     },
     "./agents/offSecAgent/types": {
-      "default": "./build/lib/core/agents/offSecAgent/types.js",
-      "import": "./build/lib/core/agents/offSecAgent/types.js",
-      "types": "./build/lib/core/agents/offSecAgent/types.d.ts"
+      "default": "./build/lib/core/harness/types.js",
+      "import": "./build/lib/core/harness/types.js",
+      "types": "./build/lib/core/harness/types.d.ts"
     },
     "./agents/siemTriage/aws": {
       "default": "./build/lib/core/agents/specialized/siemTriage/aws.js",
@@ -291,7 +291,7 @@
     },
     "./package.json": "./package.json",
     "./src/*": "./src/*.ts",
-    "./src/core/agents/offSecAgent": "./src/core/agents/offSecAgent/index.ts",
+    "./src/core/agents/offSecAgent": "./src/core/harness/index.ts",
     "./src/core/agents/offSecAgent/tools": "./src/core/tools/index.ts",
     "./src/core/agents/specialized/authenticationAgent": "./src/core/agents/specialized/authenticationAgent/index.ts",
     "./src/core/agents/specialized/findingJudge": "./src/core/agents/specialized/findingJudge/index.ts",
@@ -305,9 +305,9 @@
     "./src/core/session": "./src/core/session/index.ts",
     "./src/lib/cvss": "./src/lib/cvss/index.ts",
     "./subagentSpawner": {
-      "default": "./build/lib/core/agents/offSecAgent/subagentSpawner.js",
-      "import": "./build/lib/core/agents/offSecAgent/subagentSpawner.js",
-      "types": "./build/lib/core/agents/offSecAgent/subagentSpawner.d.ts"
+      "default": "./build/lib/core/harness/subagentSpawner.js",
+      "import": "./build/lib/core/harness/subagentSpawner.js",
+      "types": "./build/lib/core/harness/subagentSpawner.d.ts"
     },
     "./tools/backends": {
       "default": "./build/lib/core/tools/backends/index.js",

@@ -2,7 +2,7 @@ import { exec } from "node:child_process";
 import http from "node:http";
 import { asSchema } from "ai";
 import { describe, expect, it } from "vitest";
-import { inProcessSubagentSpawner } from "../agents/offSecAgent/subagentSpawner";
+import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
 import {
   promptInjectionRef,
   StaticPromptInjectionLibrary,

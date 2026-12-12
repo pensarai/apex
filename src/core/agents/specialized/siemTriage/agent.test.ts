@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("../../offSecAgent/offensiveSecurityAgent", () => ({
+vi.mock("../../../harness/offensiveSecurityAgent", () => ({
   OffensiveSecurityAgent: class {},
 }));
 
