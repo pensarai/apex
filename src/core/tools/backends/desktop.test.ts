@@ -82,7 +82,7 @@ describe("desktop tool routing", () => {
     ).toHaveProperty("computer_use");
   });
 
-  it("validates the action and only gives screenshot bytes to the model output", async () => {
+  it("validates the action and only gives screenshot bytes to an image-capable model", async () => {
     const image = Buffer.from("image fixture");
     const perform = vi.fn().mockResolvedValue({
       action: "screenshot",
@@ -90,7 +90,7 @@ describe("desktop tool routing", () => {
       width: 640,
       height: 480,
     });
-    const ctx = context();
+    const ctx = context({ model: "claude-sonnet-4-5" });
     ctx.backends = { ...LocalBackends(ctx), desktop: { perform } };
     const desktop = computerUse(ctx);
     const options = { toolCallId: "fixture", messages: [] };
@@ -125,6 +125,42 @@ describe("desktop tool routing", () => {
           mediaType: "image/png",
         },
       ],
+    });
+  });
+
+  it.each([
+    "global.zai.glm-5.3",
+    "z-ai/glm-5.3",
+    "concentrate:glm-5.3",
+    undefined,
+  ])("returns text instead of image-data for a screenshot on text-only model %s", async (model) => {
+    const image = Buffer.from("image fixture");
+    const perform = vi.fn().mockResolvedValue({
+      action: "screenshot",
+      image,
+      width: 1280,
+      height: 720,
+    });
+    const ctx = context({ model });
+    ctx.backends = { ...LocalBackends(ctx), desktop: { perform } };
+    const desktop = computerUse(ctx);
+    const options = { toolCallId: "text-only", messages: [] };
+    const output = await desktop.execute?.({ action: "screenshot" }, options);
+    expect(output).toMatchObject({
+      success: true,
+      action: "screenshot",
+      width: 1280,
+      height: 720,
+      note: expect.stringContaining("does not support image input"),
+    });
+    const modelOutput = await desktop.toModelOutput?.({
+      toolCallId: options.toolCallId,
+      input: { action: "screenshot" },
+      output: output as never,
+    });
+    expect(modelOutput).toEqual({
+      type: "text",
+      value: JSON.stringify(output),
     });
   });
 
