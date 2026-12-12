@@ -43,6 +43,16 @@ describe("documentedFindingId", () => {
     ).toBeUndefined();
     expect(documentedFindingId("Finding documented")).toBeUndefined();
   });
+
+  it("does not count a hardening observation as a filed finding", () => {
+    expect(
+      documentedFindingId({
+        success: true,
+        observation: { title: "Missing security header" },
+        filepath: "/s/informational/2026-12-08-missing-security-header.md",
+      }),
+    ).toBeUndefined();
+  });
 });
 
 describe("trackDocumentedFindings", () => {
