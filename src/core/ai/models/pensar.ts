@@ -8,7 +8,7 @@ export const PENSAR_MODELS: ModelInfo[] = [
     name: "GPT 5.5 (Pensar)",
     provider: "pensar",
     contextLength: 272000,
-    inputModalities: ["text", "image", "file"],
+    inputModalities: ["text", "image"],
   },
   {
     id: "pensar:anthropic.claude-opus-4-8",
