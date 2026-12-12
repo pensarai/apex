@@ -226,6 +226,10 @@ export class BackgroundJobs {
         };
   }
 
+  list() {
+    return [...this.jobs.keys()].map((jobId) => this.status(jobId));
+  }
+
   async cancel(jobId: string) {
     const job = this.jobs.get(jobId);
     if (!job) throw new Error(`Unknown background job: ${jobId}`);
@@ -277,11 +281,11 @@ export class BackgroundJobs {
 export function commandJob(ctx: ToolContext) {
   return tool({
     description:
-      "Inspect or cancel a background command or document_vulnerability job by jobId. Completion is delivered automatically; do not poll in a loop. Jobs belong to the current agent turn and are stopped when the turn is cancelled.",
+      "List, inspect or cancel background command or document_vulnerability jobs. Completion is delivered automatically; do not poll in a loop. Jobs belong to the current agent turn and are stopped when the turn is cancelled.",
     inputSchema: z.object({
       toolCallDescription: z.string(),
-      jobId: z.string(),
-      action: z.enum(["status", "cancel"]),
+      jobId: z.string().optional().describe("Required for status and cancel."),
+      action: z.enum(["list", "status", "cancel"]),
     }),
     toModelOutput: async ({ toolCallId, output }) => {
       const result = await toolOutputForModel(
@@ -294,10 +298,12 @@ export function commandJob(ctx: ToolContext) {
         : { type: "text" as const, value: JSON.stringify(result.value) };
     },
     execute: async ({ jobId, action }) => {
-      if (!ctx.backgroundJobs) throw new Error("Background jobs unavailable");
-      return action === "cancel"
-        ? ctx.backgroundJobs.cancel(jobId)
-        : ctx.backgroundJobs.status(jobId);
+      const jobs = ctx.backends?.backgroundCommand ?? ctx.backgroundJobs;
+      if (!jobs) throw new Error("Background jobs unavailable");
+      if (action === "list")
+        return { success: true, error: "", jobs: await jobs.list() };
+      if (!jobId) throw new Error(`command_job ${action} needs a jobId`);
+      return action === "cancel" ? jobs.cancel(jobId) : jobs.status(jobId);
     },
   });
 }

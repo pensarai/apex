@@ -169,6 +169,8 @@ export type CommandEvent =
       timedOut: boolean;
       stdoutTruncated?: boolean;
       stderrTruncated?: boolean;
+      /** Set when the command was still running and moved to the background; its exit arrives as a `background-command` message. */
+      backgroundJobId?: string;
     };
 
 export interface RunOpts {
@@ -177,6 +179,8 @@ export interface RunOpts {
   /** Extra env for this command only (isolated via `env … bash -lc`). */
   envVars?: Record<string, string>;
   abortSignal?: AbortSignal;
+  /** The caller takes an `end` with `backgroundJobId` in place of the exit; without it the host waits for the real exit. */
+  allowBackground?: boolean;
 }
 
 export interface CommandBackend {
@@ -420,6 +424,29 @@ export interface SessionBackend {
   ): Promise<SendResult>;
 }
 
+export interface BackgroundCommandStatus {
+  jobId: string;
+  status: "running" | "completed";
+  success: boolean;
+  error: string;
+  exitCode?: number;
+  stdout: string;
+  stderr: string;
+}
+
+/** Starts a command that outlives the call; its exit reaches the run's inbox as a `background-command` message. */
+export interface BackgroundCommandBackend {
+  start(
+    cmd: string,
+    o?: Omit<RunOpts, "abortSignal">,
+  ): Promise<{ jobId: string }>;
+  /** The run's jobs whose completion has not been read yet. */
+  list(): Promise<BackgroundCommandStatus[]>;
+  status(jobId: string): Promise<BackgroundCommandStatus>;
+  /** Stops a running job; its completion still arrives. */
+  cancel(jobId: string): Promise<BackgroundCommandStatus>;
+}
+
 export interface ToolBackends {
   fs: FsBackend;
   command: CommandBackend;
@@ -438,6 +465,8 @@ export interface ToolBackends {
   callbacks?: CallbackBackend;
   /** Sessions in the run's tree. Unset → the session tools report they are unavailable. */
   sessions?: SessionBackend;
+  /** Background `execute_command` on hosts whose runs are recorded; unset → only a local run can background. */
+  backgroundCommand?: BackgroundCommandBackend;
   /**
    * True when these backends route through a real sandbox whose filesystem is
    * the contained workspace root (not the host). Tools that write artifacts
