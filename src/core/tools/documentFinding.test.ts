@@ -403,6 +403,70 @@ describe("documentVulnerability judge handling", () => {
     );
   });
 
+  const informationalVerdict = {
+    valid: false,
+    findingType: "informational" as const,
+    confidence: 0.9,
+    reasoning: "The header is missing but nothing was exploited through it.",
+    concerns: ["No exploit demonstrated against the missing header."],
+    verificationSteps: ["Requested the page and read the response headers."],
+    toolEvidence: ["No Content-Security-Policy header in the response."],
+    reproducedPoc: true,
+    webResearchUsed: false,
+    limitations: [],
+  };
+
+  it("keeps a judge-verified informational result as an observation, not a vulnerability", async () => {
+    mockedJudgeFinding.mockResolvedValue(informationalVerdict);
+    mockedScoreFindingWithCVSS.mockClear();
+    const register = vi.fn();
+    const ctx = {
+      ...makeToolContext(rootPath),
+      findingsRegistry: {
+        register,
+        isDuplicate: vi.fn().mockReturnValue({ duplicate: false }),
+      } as never,
+    };
+    const result = (await documentVulnerability(ctx).execute?.(
+      makeDocumentInput(),
+      { toolCallId: "test", messages: [] },
+    )) as DocumentToolResult & {
+      observation?: { title: string; judge: { findingType: string } };
+      message?: string;
+    };
+
+    expect(result.success).toBe(true);
+    expect(result.judgeRejected).toBeUndefined();
+    expect(result.finding).toBeUndefined();
+    expect(result.observation?.title).toBe("Exposed Admin Data");
+    expect(result.observation?.judge.findingType).toBe("informational");
+    expect(result.message).toContain("not a vulnerability");
+    expect(register).not.toHaveBeenCalled();
+    expect(mockedScoreFindingWithCVSS).not.toHaveBeenCalled();
+    expect(readdirSync(ctx.session.findingsPath)).toEqual([]);
+    expect(
+      readdirSync(join(ctx.session.rootPath, "informational")).filter((f) =>
+        f.endsWith(".json"),
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("still rejects when the judge fell back to informational on an infrastructure failure", async () => {
+    mockedJudgeFinding.mockResolvedValue({
+      ...informationalVerdict,
+      error: { message: "provider overloaded", type: "Error", model: "m" },
+    });
+    const ctx = makeToolContext(rootPath);
+    const result = (await documentVulnerability(ctx).execute?.(
+      makeDocumentInput(),
+      { toolCallId: "test", messages: [] },
+    )) as DocumentToolResult & { observation?: unknown };
+
+    expect(result).toMatchObject({ success: false, judgeRejected: true });
+    expect(result.observation).toBeUndefined();
+    expect(existsSync(join(ctx.session.rootPath, "informational"))).toBe(false);
+  });
+
   it("rejects an out-of-scope endpoint before POC/judge run (keeps infra findings out of the registry)", async () => {
     const ctx = makeToolContext(rootPath);
     const tool = documentVulnerability(ctx);
