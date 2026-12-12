@@ -96,6 +96,7 @@ const CONTEXT_LENGTHS: Record<string, number> = {
 
   // Bedrock provider-specific
   "zai.glm-5.3": 1048576,
+  "zai.glm-5.4": 1048576,
   "amazon.titan-tg1": 8000,
   "amazon.titan-text-express": 8000,
   "amazon.titan-text-lite": 4000,
@@ -259,6 +260,7 @@ const INPUT_MODALITIES: Record<string, readonly InputModality[]> = {
   "deepseek.": TEXT,
   "qwen.qwen3-coder": TEXT,
   "moonshotai.kimi": TEXT_IMAGE,
+  "zai.glm-5.4": TEXT_IMAGE_VIDEO,
   "zai.glm-5.3": TEXT,
   "zai.glm-5": TEXT,
 };
@@ -625,6 +627,7 @@ function formatModelName(modelId: string, provider: string): string {
   }
 
   if (id === "zai.glm-5.3") return `GLM 5.3${regionSuffix || " (Bedrock)"}`;
+  if (id === "zai.glm-5.4") return `GLM 5.4${regionSuffix || " (Bedrock)"}`;
 
   // --- Fallback ---
   const name = id + dateSuffix;
@@ -831,6 +834,8 @@ function main() {
   appendMissing(bedrockBaseIds, [
     "global.zai.glm-5.3",
     "us.zai.glm-5.3",
+    "global.zai.glm-5.4",
+    "us.zai.glm-5.4",
     "moonshotai.kimi-k2.5",
     "anthropic.claude-haiku-5-5",
     "us.anthropic.claude-haiku-5-5",

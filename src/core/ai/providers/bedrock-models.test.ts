@@ -23,9 +23,11 @@ function completion() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe.each([
-  "global.zai.glm-5.3",
-  "us.zai.glm-5.3",
-])("Bedrock %s", (model) => {
+  ["global.zai.glm-5.3", 128_000],
+  ["us.zai.glm-5.3", 128_000],
+  ["global.zai.glm-5.4", 131_072],
+  ["us.zai.glm-5.4", 131_072],
+] as const)("Bedrock %s", (model, expectedMaxTokens) => {
   it.each([
     "generate",
     "stream",
@@ -33,11 +35,10 @@ describe.each([
     const fetchMock = vi.fn(
       async (_input: RequestInfo | URL, init?: RequestInit) => {
         const body = JSON.parse(String(init?.body));
-        if (body.inferenceConfig.maxTokens > 128_000)
+        if (body.inferenceConfig.maxTokens > expectedMaxTokens)
           return Response.json(
             {
-              message:
-                "The maximum tokens you requested exceeds the model limit of 128000.",
+              message: `The maximum tokens you requested exceeds the model limit of ${expectedMaxTokens}.`,
             },
             { status: 400 },
           );
@@ -71,7 +72,7 @@ describe.each([
     const call = fetchMock.mock.calls[0];
     if (!call) throw new Error("Expected a Bedrock request");
     expect(JSON.parse(String(call[1]?.body)).inferenceConfig.maxTokens).toBe(
-      128_000,
+      expectedMaxTokens,
     );
   });
 
