@@ -21,6 +21,8 @@ const MAX_CONTINUATION_CHARS = 60_000;
 export interface PendingFindingCandidate {
   title: string;
   endpoint: string;
+  /** The selected assessment target that owns the candidate, when one was named. */
+  targetId?: string;
   vulnerabilityClass?: string;
   evidence: string;
   pocType: "bash" | "python" | "javascript" | "http";

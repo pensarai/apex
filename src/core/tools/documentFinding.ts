@@ -516,6 +516,7 @@ function trackPendingFinding(
     {
       title: input.title,
       endpoint: input.endpoint,
+      ...(input.targetId && { targetId: input.targetId }),
       ...(input.vulnerabilityClass && {
         vulnerabilityClass: input.vulnerabilityClass,
       }),

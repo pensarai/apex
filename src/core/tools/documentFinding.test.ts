@@ -359,6 +359,7 @@ describe("documentVulnerability judge handling", () => {
         {
           ...input,
           endpoint: `${origin}/orders/42`,
+          targetId: "orders-api",
           pocName: "idor_orders",
           pocType: "http",
           pocRequests: [{ ...request, expectBodyContains: "owner: alice" }],
@@ -371,6 +372,7 @@ describe("documentVulnerability judge handling", () => {
       expect(candidate).toMatchObject({
         title: input.title,
         endpoint: `${origin}/orders/42`,
+        targetId: "orders-api",
         evidence: input.evidence,
         pocType: "http",
         pocRequests: [{ ...request, expectBodyContains: "owner: alice" }],
