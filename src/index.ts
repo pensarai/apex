@@ -5,9 +5,9 @@
  * listed here.
  */
 
-import * as authenticationAgent from "./core/agents/specialized/authenticationAgent";
-import * as patching from "./core/agents/specialized/patching";
-import * as whiteboxAttackSurfaceAgent from "./core/agents/specialized/whiteboxAttackSurface";
+import * as authenticationAgent from "./core/agents/authentication-agent";
+import * as patching from "./core/agents/patching-agent";
+import * as whiteboxAttackSurfaceAgent from "./core/agents/whitebox-attack-surface";
 import * as ai from "./core/ai";
 import * as api from "./core/api";
 import * as eventBus from "./core/eventBus";
