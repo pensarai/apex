@@ -359,6 +359,9 @@ describe("record files held outside the session", () => {
 
 describe("asserted and excluded records", () => {
   const assertedBy = { type: "user", id: "u1", name: "Ada" };
+  // Same key as the original file, so a write in the same millisecond replaces it as the tools' writes do.
+  const keyOf = (r: { kind: string; file: string }) =>
+    r.file.slice(r.kind.length + 1).replace(/_[^_]+\.json$/, "");
   const mark = (ctx: ToolContext, name: string, extra: object) => {
     const rec = readRecordFiles(ctx.session.rootPath)
       .filter((r) => r.record.name === name)
@@ -587,7 +590,7 @@ describe("asserted and excluded records", () => {
     const f = t.find((r) => r.kind === "flow") as (typeof t)[number];
     const th = t.find((r) => r.kind === "threat") as (typeof t)[number];
     for (const r of [f, th])
-      writeRecord(ctx.session.rootPath, ctx.session.id, r.kind, r.file, {
+      writeRecord(ctx.session.rootPath, ctx.session.id, r.kind, keyOf(r), {
         ...r.record,
         assertedBy,
         evidence: [{ source: "asserted", detail: "Told by Ada" }],
