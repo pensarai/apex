@@ -101,6 +101,8 @@ export {
   listWorkspaceApps,
   listWorkspaceDomains,
   listWorkspaceEndpoints,
+  type PendingFindingCandidate,
+  PendingFindings,
   PentestReportedError,
   PerCommandShell,
   PLAN_MODE_TOOL_NAMES,

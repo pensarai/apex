@@ -36,6 +36,7 @@ import type {
 import type { BackgroundJobs } from "./backgroundJobs";
 import type { CallbackListenerRegistry } from "./callbackListener";
 import type { EmailAdapterResolver } from "./email/adapters";
+import type { PendingFindings } from "./pendingFindings";
 import type { PerCommandShell } from "./perCommandShell";
 import type { PlaywrightMcpSession } from "./playwrightMcp";
 import type { UnifiedSandbox } from "./sandbox";
@@ -124,6 +125,9 @@ export type ToolContext = {
    * `vulnerable` objective cites a real finding.
    */
   documentedFindingTitles?: Set<string>;
+
+  /** Findings this run failed to document, kept across context compaction. */
+  pendingFindings?: PendingFindings;
 
   /**
    * Shared attack surface registry for cross-agent asset dedup.

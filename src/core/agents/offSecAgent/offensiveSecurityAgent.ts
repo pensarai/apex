@@ -655,6 +655,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       backends: input.backends,
       findingsRegistry: input.findingsRegistry,
       documentedFindingTitles: input.documentedFindingTitles,
+      pendingFindings: input.pendingFindings,
       attackSurfaceRegistry: input.attackSurfaceRegistry,
       credentialManager,
       secretValues: runSecretValues(input),
@@ -1163,6 +1164,8 @@ export class OffensiveSecurityAgent<TResult = void> {
           this.currentMessageId = null;
           await input.onStepFinish?.(event);
         },
+        getContinuationContext: () =>
+          input.pendingFindings?.formatForContinuation() ?? "",
         onSummarized: (compaction) => {
           preparedContextRef.current = {
             messages: [],

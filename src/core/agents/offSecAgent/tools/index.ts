@@ -86,6 +86,10 @@ export {
   PatchApplyError,
 } from "./patchApply";
 export { type ParsedFileDiff, parseUnifiedDiff } from "./patchParse";
+export {
+  type PendingFindingCandidate,
+  PendingFindings,
+} from "./pendingFindings";
 // Per-command executor — one fresh process group per tool invocation.
 export {
   PerCommandShell,

@@ -5,6 +5,7 @@ import type {
   ToolSet,
 } from "ai";
 import type { z } from "zod";
+import type { PendingFindings } from "./offSecAgent/tools/pendingFindings";
 import type { BrowserEngine } from "./offSecAgent/tools/playwrightMcp";
 import type {
   AgentMode,
@@ -107,6 +108,9 @@ export interface AgentDefinition<
 
   /** Collector for titles of findings documented by this agent and its workers. */
   documentedFindingTitles?: (opts: TOpts, state: TState) => Set<string>;
+
+  /** Buffer of findings this agent failed to document. */
+  pendingFindings?: (opts: TOpts, state: TState) => PendingFindings;
 
   /** Overrides the subagent id the harness tags stream events with. */
   subagentId?: (opts: TOpts, state: TState) => string | undefined;

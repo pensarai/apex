@@ -135,6 +135,7 @@ export class AgentRuntime<
         opts,
         state,
       ),
+      pendingFindings: definition.pendingFindings?.(opts, state),
       subagentId: definition.subagentId?.(opts, state) ?? opts.subagentId,
       subagentName: definition.subagentName?.(opts, state) ?? opts.subagentName,
       mode: definition.mode?.(opts, state) ?? opts.mode,
