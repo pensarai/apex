@@ -462,10 +462,7 @@ describe("documentVulnerability judge handling", () => {
   });
 
   it("still rejects when the judge fell back to informational on an infrastructure failure", async () => {
-    mockedJudgeFinding.mockResolvedValue({
-      ...informationalVerdict,
-      error: { message: "provider overloaded", type: "Error", model: "m" },
-    });
+    mockedJudgeFinding.mockRejectedValue(new Error("provider overloaded"));
     const ctx = makeToolContext(rootPath);
     const result = (await documentVulnerability(ctx).execute?.(
       makeDocumentInput(),
