@@ -174,7 +174,7 @@ const TEXT: readonly InputModality[] = ["text"];
 const TEXT_IMAGE: readonly InputModality[] = ["text", "image"];
 const TEXT_IMAGE_FILE: readonly InputModality[] = ["text", "image", "file"];
 const TEXT_IMAGE_VIDEO: readonly InputModality[] = ["text", "image", "video"];
-const GEMINI_ALL: readonly InputModality[] = [
+const ALL_MODALITIES: readonly InputModality[] = [
   "text",
   "image",
   "audio",
@@ -216,13 +216,13 @@ const INPUT_MODALITIES: Record<string, readonly InputModality[]> = {
   o1: TEXT_IMAGE_FILE,
 
   // Google Gemini & Gemma
-  "gemini-2.0": GEMINI_ALL,
-  "gemini-2.5": GEMINI_ALL,
-  "gemini-3": GEMINI_ALL,
-  "gemini-pro": GEMINI_ALL,
-  "gemini-flash": GEMINI_ALL,
-  "gemini-robotics": GEMINI_ALL,
-  "nano-banana": GEMINI_ALL,
+  "gemini-2.0": ALL_MODALITIES,
+  "gemini-2.5": ALL_MODALITIES,
+  "gemini-3": ALL_MODALITIES,
+  "gemini-pro": ALL_MODALITIES,
+  "gemini-flash": ALL_MODALITIES,
+  "gemini-robotics": ALL_MODALITIES,
+  "nano-banana": ALL_MODALITIES,
   "gemma-3-1b": TEXT,
   "gemma-3-4b": TEXT_IMAGE,
   "gemma-3-12b": TEXT_IMAGE,
