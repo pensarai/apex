@@ -332,6 +332,19 @@ async function emitUsage(
   });
 }
 
+function addStepUsage(
+  a: NormalizedStepUsage | undefined,
+  b: NormalizedStepUsage,
+): NormalizedStepUsage {
+  if (!a) return b;
+  return {
+    inputTokens: a.inputTokens + b.inputTokens,
+    outputTokens: a.outputTokens + b.outputTokens,
+    cacheReadTokens: a.cacheReadTokens + b.cacheReadTokens,
+    cacheWriteTokens: a.cacheWriteTokens + b.cacheWriteTokens,
+  };
+}
+
 /** explicit recorder > ALS run sink > ambient {@link onUsage}. */
 function resolveUsageSink(
   explicit?: UsageRecorder,
@@ -2055,6 +2068,8 @@ function streamResponseWithinOperation(
   // issue queuing, or the usage callback itself) are fully awaited before
   // the AI SDK starts the next step. One normalization feeds both sinks —
   // provider metadata is never parsed twice.
+  // Repair fires only on some replays, so its usage rides on the enclosing step's journaled record instead of taking its own stepSeq.
+  let pendingRepairUsage: NormalizedStepUsage | undefined;
   const onStepFinish: typeof userOnStepFinish = async (step) => {
     const stepUsage = normalizeStepUsage(step);
     if (
@@ -2121,7 +2136,17 @@ function streamResponseWithinOperation(
     }
     // Preserve the SDK step's prototype getters (text, toolCalls, etc.).
     await userOnStepFinish?.(Object.assign(step, { contextWindow }));
-    await emitUsage(model, stepUsage, resolveUsageSink(usageRecorder));
+    if (step.response?.id === "tool-repair") {
+      pendingRepairUsage = addStepUsage(pendingRepairUsage, stepUsage);
+      return;
+    }
+    const carried = pendingRepairUsage;
+    pendingRepairUsage = undefined;
+    await emitUsage(
+      model,
+      addStepUsage(carried, stepUsage),
+      resolveUsageSink(usageRecorder),
+    );
   };
   const providerModel =
     nativeRecovery?.model ??
