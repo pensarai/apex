@@ -61,10 +61,11 @@ afterEach(() => {
 });
 
 function fixture(
-  turns: Array<{ result: unknown } | "finish">,
+  turns: Array<{ result: unknown } | "finish" | "finish-other">,
   validateResponse?: (result: unknown) => string | undefined,
   recoverIncompleteResponse = false,
   stopWhen?: Parameters<typeof streamText>[0]["stopWhen"],
+  offerReportError = false,
 ) {
   let calls = 0;
   const model = new MockLanguageModelV3({
@@ -75,7 +76,7 @@ function fixture(
         stream: simulateReadableStream<LanguageModelV3StreamPart>({
           chunks: [
             { type: "stream-start", warnings: [] },
-            ...(turn === "finish"
+            ...(turn === "finish" || turn === "finish-other"
               ? []
               : [
                   {
@@ -88,8 +89,18 @@ function fixture(
             {
               type: "finish",
               finishReason: {
-                unified: turn === "finish" ? "stop" : "tool-calls",
-                raw: turn === "finish" ? "stop" : "tool_calls",
+                unified:
+                  turn === "finish"
+                    ? "stop"
+                    : turn === "finish-other"
+                      ? "other"
+                      : "tool-calls",
+                raw:
+                  turn === "finish"
+                    ? "stop"
+                    : turn === "finish-other"
+                      ? "unknown"
+                      : "tool_calls",
               },
               usage: {
                 inputTokens: {
@@ -124,7 +135,16 @@ function fixture(
     model: "fixture-model",
     prompt: "Submit the fixture result",
     toolProtocol: "direct",
-    activeTools: ["response"],
+    activeTools: offerReportError
+      ? ["response", REPORT_ERROR_TOOL_NAME]
+      : ["response"],
+    ...(offerReportError
+      ? {
+          extraTools: {
+            [REPORT_ERROR_TOOL_NAME]: createReportErrorTool(() => {}),
+          },
+        }
+      : {}),
     responseSchema: z.object({ done: z.boolean() }),
     validateResponse,
     recoverIncompleteResponse,
@@ -136,6 +156,18 @@ function fixture(
 describe("structured response through the SDK loop", () => {
   it("corrects a prose-only ending in the same conversation", async () => {
     const f = fixture(["finish", { result: { done: true } }], undefined, true);
+    observed.useRecovery = true;
+    await expect(f.agent.consume()).resolves.toEqual({ done: true });
+    await f.agent.drained;
+    expect(f.calls()).toBe(2);
+  });
+
+  it("corrects an ending with an unrecognized provider finish reason", async () => {
+    const f = fixture(
+      ["finish-other", { result: { done: true } }],
+      undefined,
+      true,
+    );
     observed.useRecovery = true;
     await expect(f.agent.consume()).resolves.toEqual({ done: true });
     await f.agent.drained;
@@ -160,6 +192,49 @@ describe("structured response through the SDK loop", () => {
     );
     await f.agent.drained;
     expect(f.calls()).toBe(1);
+  });
+
+  it("offers only the response tool on the last step an explicit step limit allows", async () => {
+    const f = fixture([], undefined, false, stepCountIs(2), true);
+    const forced: boolean[] = [];
+    observed.model = new MockLanguageModelV3({
+      doStream: async ({ tools }) => {
+        const isForced = tools?.length === 1 && tools[0]?.name === "response";
+        forced.push(isForced);
+        return {
+          stream: simulateReadableStream<LanguageModelV3StreamPart>({
+            chunks: [
+              { type: "stream-start", warnings: [] },
+              {
+                type: "tool-call",
+                toolCallId: `response-${forced.length}`,
+                toolName: "response",
+                input: JSON.stringify({
+                  result: { done: isForced ? true : "not yet" },
+                }),
+              },
+              {
+                type: "finish",
+                finishReason: { unified: "tool-calls", raw: "tool_calls" },
+                usage: {
+                  inputTokens: {
+                    total: 1,
+                    noCache: 1,
+                    cacheRead: 0,
+                    cacheWrite: 0,
+                  },
+                  outputTokens: { total: 1, text: 1, reasoning: 0 },
+                },
+              },
+            ],
+          }),
+        };
+      },
+    });
+    observed.useRecovery = true;
+    await expect(f.agent.consume()).resolves.toEqual({ done: true });
+    await f.agent.drained;
+    expect(forced).toEqual([false, true]);
   });
 
   it("recovers an unfinished response after output truncation with retained context", async () => {

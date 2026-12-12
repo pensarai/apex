@@ -91,6 +91,7 @@ export const codeAgentConfig = defineAgentConfig<
   }),
   limits: {},
   reportError: false,
+  recoverIncompleteResponse: true,
   prompt: {
     build: (input, run) => ({
       system:
