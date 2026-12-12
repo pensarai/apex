@@ -96,6 +96,7 @@ const CONTEXT_LENGTHS: Record<string, number> = {
 
   // Bedrock provider-specific
   "zai.glm-5.3": 1048576,
+  "zai.glm-5.4": 1048576,
   "amazon.titan-tg1": 8000,
   "amazon.titan-text-express": 8000,
   "amazon.titan-text-lite": 4000,
@@ -158,6 +159,127 @@ function getContextLength(modelId: string): number | undefined {
   }
 
   return undefined;
+}
+
+// ---------------------------------------------------------------------------
+// 2b. Input modalities lookup
+// ---------------------------------------------------------------------------
+// Sources:
+// - AWS Bedrock `list-foundation-models` (`inputModalities`)
+// - OpenRouter `/api/v1/models` (`architecture.input_modalities`)
+// - Anthropic, OpenAI, and Google official model documentation
+
+type InputModality = "text" | "image" | "video" | "audio" | "file";
+
+const TEXT: readonly InputModality[] = ["text"];
+const TEXT_IMAGE: readonly InputModality[] = ["text", "image"];
+const TEXT_IMAGE_FILE: readonly InputModality[] = ["text", "image", "file"];
+const TEXT_IMAGE_VIDEO: readonly InputModality[] = ["text", "image", "video"];
+const ALL_MODALITIES: readonly InputModality[] = [
+  "text",
+  "image",
+  "audio",
+  "video",
+  "file",
+];
+
+const INPUT_MODALITIES: Record<string, readonly InputModality[]> = {
+  // Anthropic direct API (Claude 3+ all accept image + PDF file except 3.5 Haiku on Bedrock)
+  "claude-3-5-haiku": TEXT,
+  "claude-3": TEXT_IMAGE_FILE,
+  "claude-haiku-4": TEXT_IMAGE_FILE,
+  "claude-sonnet-4": TEXT_IMAGE_FILE,
+  "claude-opus-4": TEXT_IMAGE_FILE,
+  "claude-haiku-5": TEXT_IMAGE_FILE,
+  "claude-sonnet-5": TEXT_IMAGE_FILE,
+  "claude-opus-5": TEXT_IMAGE_FILE,
+  "claude-fable-5": TEXT_IMAGE_FILE,
+
+  // OpenAI direct API
+  "gpt-6.1": TEXT_IMAGE_FILE,
+  "gpt-6": TEXT_IMAGE_FILE,
+  "gpt-5.6": TEXT_IMAGE_FILE,
+  "gpt-5.5": TEXT_IMAGE_FILE,
+  "gpt-5.4": TEXT_IMAGE_FILE,
+  "gpt-5.3": TEXT_IMAGE_FILE,
+  "gpt-5.2-codex": TEXT_IMAGE,
+  "gpt-5.2": TEXT_IMAGE_FILE,
+  "gpt-5.1-codex": TEXT_IMAGE,
+  "gpt-5.1": TEXT_IMAGE_FILE,
+  "gpt-5": TEXT_IMAGE_FILE,
+  "gpt-4.1": TEXT_IMAGE_FILE,
+  "gpt-4o": TEXT_IMAGE_FILE,
+  "gpt-3.5-turbo": TEXT,
+  "chat-latest": TEXT_IMAGE_FILE,
+  "o4-mini": TEXT_IMAGE_FILE,
+  "o3-mini": TEXT,
+  o3: TEXT_IMAGE_FILE,
+  o1: TEXT_IMAGE_FILE,
+
+  // Google Gemini & Gemma
+  "gemini-2.0": ALL_MODALITIES,
+  "gemini-2.5": ALL_MODALITIES,
+  "gemini-3": ALL_MODALITIES,
+  "gemini-pro": ALL_MODALITIES,
+  "gemini-flash": ALL_MODALITIES,
+  "gemini-robotics": ALL_MODALITIES,
+  "nano-banana": ALL_MODALITIES,
+  "gemma-3-1b": TEXT,
+  "gemma-3-4b": TEXT_IMAGE,
+  "gemma-3-12b": TEXT_IMAGE,
+  "gemma-3-27b": TEXT_IMAGE,
+  "gemma-3n": TEXT,
+  aqa: TEXT,
+
+  // Bedrock foundation models (verified via aws bedrock list-foundation-models)
+  "anthropic.claude-v2": TEXT,
+  "anthropic.claude-instant": TEXT,
+  "anthropic.claude-3-5-haiku": TEXT,
+  "anthropic.claude-3": TEXT_IMAGE,
+  "anthropic.claude-haiku-4": TEXT_IMAGE,
+  "anthropic.claude-sonnet-4": TEXT_IMAGE,
+  "anthropic.claude-opus-4": TEXT_IMAGE,
+  "anthropic.claude-haiku-5": TEXT_IMAGE,
+  "anthropic.claude-sonnet-5": TEXT_IMAGE,
+  "anthropic.claude-opus-5": TEXT_IMAGE,
+  "anthropic.claude-fable-5": TEXT_IMAGE,
+  "amazon.titan": TEXT,
+  "amazon.nova-micro": TEXT,
+  "amazon.nova-lite": TEXT_IMAGE_VIDEO,
+  "amazon.nova-pro": TEXT_IMAGE_VIDEO,
+  "amazon.nova-premier": TEXT_IMAGE_VIDEO,
+  "cohere.command": TEXT,
+  "meta.llama3-2-11b": TEXT_IMAGE,
+  "meta.llama3-2-90b": TEXT_IMAGE,
+  "meta.llama3": TEXT,
+  "meta.llama4": TEXT_IMAGE,
+  "mistral.pixtral": TEXT_IMAGE,
+  "mistral.mistral": TEXT,
+  "mistral.mixtral": TEXT,
+  "openai.gpt-oss": TEXT,
+  "deepseek.": TEXT,
+  "qwen.qwen3-coder": TEXT,
+  "moonshotai.kimi": TEXT_IMAGE,
+  "zai.glm-5.4": TEXT_IMAGE_VIDEO,
+  "zai.glm-5.3": TEXT,
+  "zai.glm-5": TEXT,
+};
+
+const SORTED_MODALITY_KEYS = Object.keys(INPUT_MODALITIES).sort(
+  (a, b) => b.length - a.length,
+);
+
+function getInputModalities(modelId: string): readonly InputModality[] {
+  const bare = modelId.replace(/^(us\.|global\.|eu\.)/, "");
+  for (const key of SORTED_MODALITY_KEYS) {
+    if (bare === key || bare.startsWith(key)) {
+      const modalities = INPUT_MODALITIES[key];
+      if (modalities) return modalities;
+    }
+  }
+  throw new Error(
+    `Missing INPUT_MODALITIES entry for model "${modelId}". Add its documented input modalities to scripts/generate-models.ts.`,
+  );
 }
 
 // Append IDs from `extras` that aren't already present in `target`.
@@ -505,6 +627,7 @@ function formatModelName(modelId: string, provider: string): string {
   }
 
   if (id === "zai.glm-5.3") return `GLM 5.3${regionSuffix || " (Bedrock)"}`;
+  if (id === "zai.glm-5.4") return `GLM 5.4${regionSuffix || " (Bedrock)"}`;
 
   // --- Fallback ---
   const name = id + dateSuffix;
@@ -552,6 +675,7 @@ interface ModelEntry {
   name: string;
   provider: string;
   contextLength?: number;
+  inputModalities: readonly InputModality[];
 }
 
 function generateFileContent(models: ModelEntry[], exportName: string): string {
@@ -569,10 +693,11 @@ function generateFileContent(models: ModelEntry[], exportName: string): string {
       m.contextLength !== undefined
         ? `\n    contextLength: ${m.contextLength},`
         : "";
+    const modalitiesLine = `\n    inputModalities: ${JSON.stringify(m.inputModalities)},`;
     lines.push(`  {
     id: ${JSON.stringify(m.id)},
     name: ${JSON.stringify(m.name)},
-    provider: ${JSON.stringify(m.provider)},${ctxLine}
+    provider: ${JSON.stringify(m.provider)},${ctxLine}${modalitiesLine}
   },`);
   }
 
@@ -633,6 +758,7 @@ function main() {
     name: formatModelName(id, "anthropic"),
     provider: "anthropic",
     contextLength: getContextLength(id),
+    inputModalities: getInputModalities(id),
   }));
 
   // ---- OpenAI ----
@@ -675,6 +801,7 @@ function main() {
     name: formatModelName(id, "openai"),
     provider: "openai",
     contextLength: getContextLength(id),
+    inputModalities: getInputModalities(id),
   }));
 
   // ---- Google ----
@@ -691,6 +818,7 @@ function main() {
     name: formatModelName(id, "google"),
     provider: "google",
     contextLength: getContextLength(id),
+    inputModalities: getInputModalities(id),
   }));
 
   // ---- Bedrock ----
@@ -706,6 +834,8 @@ function main() {
   appendMissing(bedrockBaseIds, [
     "global.zai.glm-5.3",
     "us.zai.glm-5.3",
+    "global.zai.glm-5.4",
+    "us.zai.glm-5.4",
     "moonshotai.kimi-k2.5",
     "anthropic.claude-haiku-5-5",
     "us.anthropic.claude-haiku-5-5",
@@ -721,6 +851,7 @@ function main() {
     name: formatModelName(id, "bedrock"),
     provider: "bedrock",
     contextLength: getContextLength(id),
+    inputModalities: getInputModalities(id),
   }));
 
   // ---- Write files ----

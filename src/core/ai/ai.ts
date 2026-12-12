@@ -1611,12 +1611,24 @@ function wrapStreamWithErrorHandler(
   return new Proxy(originalStream, handler);
 }
 
+export type ModelInputModality = "text" | "image" | "video" | "audio" | "file";
+
 // Available models with names
 export interface ModelInfo {
   id: AIModel;
   name: string;
   provider: AIModelProvider;
   contextLength?: number;
+  inputModalities?: readonly ModelInputModality[];
+}
+
+/**
+ * Whether the model accepts image content blocks. Reads `inputModalities` from
+ * the model catalog so unknown models fail closed as text-only.
+ */
+export function modelSupportsImages(modelId: string): boolean {
+  if (!modelId) return false;
+  return getModelInfo(modelId).inputModalities?.includes("image") ?? false;
 }
 
 export function modelRequiresThinking(modelId: string): boolean {

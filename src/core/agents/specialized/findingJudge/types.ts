@@ -36,7 +36,26 @@ export interface FindingJudgeInput {
   };
 }
 
+const ImpactAssessmentSchema = z.object({
+  status: z
+    .enum(["demonstrated", "partial", "not-demonstrated"])
+    .describe(
+      "Whether the evidence establishes the material security impact as claimed.",
+    ),
+  effect: z
+    .string()
+    .describe(
+      "The concrete security effect actually observed, or empty when none was observed.",
+    ),
+  prerequisites: z
+    .array(z.string())
+    .describe(
+      "Conditions required for the observed effect, including ones supplied by the test setup.",
+    ),
+});
+
 interface FindingJudgeVerificationDetails {
+  impactAssessment?: z.infer<typeof ImpactAssessmentSchema>;
   /** Concrete actions the judge took before deciding */
   verificationSteps?: string[];
   /** Specific observations from tools or provided artifacts */
@@ -106,6 +125,7 @@ export const FindingJudgeOutputSchema = z.object({
   reproducedPoc: z
     .boolean()
     .describe("Whether the judge reran or independently reproduced the POC."),
+  impactAssessment: ImpactAssessmentSchema,
   webResearchUsed: z
     .boolean()
     .describe("Whether web_search/get_page materially informed the judgment."),

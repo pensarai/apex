@@ -6,5 +6,6 @@ export const INCEPTION_MODELS: ModelInfo[] = [
     name: "Mercury 2",
     provider: "inception",
     contextLength: 128_000,
+    inputModalities: ["text"],
   },
 ];

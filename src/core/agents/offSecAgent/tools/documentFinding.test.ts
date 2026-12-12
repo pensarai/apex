@@ -16,6 +16,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CredentialManager } from "../../../credentials";
 import { AgentEventBus, type AgentEventMap } from "../../../eventBus";
 import { setLogSink } from "../../../logger/structured";
+import {
+  buildPentestReport,
+  renderJson,
+  renderMarkdown,
+} from "../../../report";
 import { LocalBackends } from "../../../tools/backends/local";
 import * as artifactBackends from "../../../tools/backends/resolve";
 import type { ToolBackends } from "../../../tools/backends/types";
@@ -25,6 +30,7 @@ import {
   judgeFinding,
 } from "../../specialized/findingJudge";
 import { inProcessSubagentSpawner } from "../subagentSpawner";
+import type { Finding } from "../types";
 import { BackgroundJobs } from "./backgroundJobs";
 import {
   documentVulnerability,
@@ -91,9 +97,12 @@ const mockedScoreFindingWithCVSS = vi.mocked(scoreFindingWithCVSS);
 
 type DocumentToolResult = {
   success: boolean;
+  filepath?: string;
   error?: string;
   judgeRejected?: boolean;
   judgeReasoning?: string;
+  judgeConfidence?: number;
+  judgeConcerns?: string[];
   finding?: {
     credentialIds?: string[];
     judge: {
@@ -406,7 +415,7 @@ describe("documentVulnerability judge handling", () => {
     );
   });
 
-  it("preserves a PoC-backed finding when the judge returns degraded unverified status", async () => {
+  it("rejects a PoC-backed finding when the judge returns degraded unverified status", async () => {
     mockedJudgeFinding.mockResolvedValue({
       valid: true,
       findingType: "vulnerability",
@@ -435,16 +444,152 @@ describe("documentVulnerability judge handling", () => {
       messages: [],
     })) as DocumentToolResult;
 
-    expect(result.success).toBe(true);
-    expect(result.judgeRejected).toBeUndefined();
-    expect(result.finding?.judge.confidence).toBe(0.4);
-    expect(result.finding?.judge.error?.message).toBe("provider overloaded");
-    expect(result.finding?.judge.concerns[0]).toContain(
-      "infrastructure failed",
-    );
+    expect(result.success).toBe(false);
+    expect(result.judgeRejected).toBe(true);
+    expect(result.judgeConfidence).toBe(0.4);
+    expect(result.judgeConcerns?.[0]).toContain("infrastructure failed");
     expect(existsSync(join(ctx.session.pocsPath, "poc_admin_data.sh"))).toBe(
-      true,
+      false,
     );
+  });
+
+  it.each([
+    {
+      title: "Takeover of arbitrary listening sessions",
+      impact:
+        "An authenticated user can take over sessions without knowing their IDs.",
+      status: "partial",
+      valid: true,
+      effect:
+        "A caller wrote and read its own test data; no other session was affected.",
+      prerequisites: ["Authenticated account", "Known session ID"],
+    },
+    {
+      title: "OAuth authorization server fails to validate state",
+      impact:
+        "The server returning the client's state compromises the client's session.",
+      status: "not-demonstrated",
+      valid: false,
+      effect: "Only expected authorization-server behavior was observed.",
+      prerequisites: ["Authorization request includes client state"],
+    },
+    {
+      title: "OAuth authorization server fails to validate state",
+      impact:
+        "The server returning the client's state compromises the client's session.",
+      status: "not-demonstrated",
+      valid: true,
+      effect: "",
+      prerequisites: [],
+    },
+  ] as const)("rejects $title (valid: $valid) and reports assessed details", async ({
+    title,
+    impact,
+    status,
+    valid,
+    effect,
+    prerequisites,
+  }) => {
+    mockedJudgeFinding.mockResolvedValue({
+      ...makeAcceptedJudgeResult(),
+      valid,
+      impactAssessment: { status, effect, prerequisites: [...prerequisites] },
+    });
+    mockedScoreFindingWithCVSS.mockClear();
+    const ctx = makeToolContext(rootPath);
+
+    const result = (await documentVulnerability(ctx).execute?.(
+      { ...makeDocumentInput(), title, impact },
+      { toolCallId: "test", messages: [] },
+    )) as DocumentToolResult;
+
+    expect(result).toMatchObject({ success: false, judgeRejected: true });
+    expect(result.judgeReasoning).toBe(
+      [
+        valid
+          ? `The evidence does not establish the claimed security impact. ${makeAcceptedJudgeResult().reasoning}`
+          : makeAcceptedJudgeResult().reasoning,
+        ...(effect ? [`Observed effect: ${effect}`] : []),
+        ...(prerequisites.length
+          ? [`Prerequisites: ${prerequisites.join("; ")}`]
+          : []),
+      ].join("\n"),
+    );
+    expect(mockedScoreFindingWithCVSS).not.toHaveBeenCalled();
+    expect(readdirSync(ctx.session.findingsPath)).toEqual([]);
+  });
+
+  it("scores only the demonstrated effect and carries the known-ID prerequisite without requiring a rerun", async () => {
+    const impactAssessment = {
+      status: "demonstrated",
+      effect:
+        "A signed-in non-owner modified test data in a known shared room.",
+      prerequisites: ["Authenticated account", "Known non-listable room ID"],
+    } as const;
+    mockedJudgeFinding.mockResolvedValue({
+      ...makeAcceptedJudgeResult(),
+      reproducedPoc: false,
+      impactAssessment: {
+        ...impactAssessment,
+        prerequisites: [...impactAssessment.prerequisites],
+      },
+    });
+    mockedScoreFindingWithCVSS.mockClear();
+    const ctx = makeToolContext(rootPath);
+    const register = vi.fn(async (_finding: Finding) => ({ duplicate: false }));
+    ctx.findingsRegistry = {
+      isDuplicate: () => ({ duplicate: false }),
+      register,
+    } as unknown as typeof ctx.findingsRegistry;
+    const submittedImpact =
+      "Write access to a room if the caller already knows its ID.";
+    const result = (await documentVulnerability(ctx).execute?.(
+      {
+        ...makeDocumentInput(),
+        title: "Non-owner can modify a known shared room",
+        impact: submittedImpact,
+      },
+      { toolCallId: "test", messages: [] },
+    )) as DocumentToolResult;
+
+    const storedImpact = `${impactAssessment.effect}\n\n**Prerequisites:**\n\n- Authenticated account\n- Known non-listable room ID`;
+    expect(result).toMatchObject({
+      success: true,
+      finding: { impact: storedImpact },
+    });
+    expect(register).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ impact: storedImpact }),
+    );
+    expect(mockedScoreFindingWithCVSS).toHaveBeenCalledWith(
+      expect.objectContaining({
+        finding: expect.objectContaining({ impact: impactAssessment.effect }),
+        verifiedImpact: {
+          effect: impactAssessment.effect,
+          prerequisites: impactAssessment.prerequisites,
+        },
+      }),
+      expect.anything(),
+      undefined,
+      undefined,
+      expect.anything(),
+      expect.anything(),
+    );
+    const report = readFileSync(result.filepath!, "utf8");
+    expect(report).not.toContain(submittedImpact);
+    expect(report).toContain(`**Verified effect:** ${impactAssessment.effect}`);
+    expect(report).toContain(
+      "**Prerequisites:**\n\n- Authenticated account\n- Known non-listable room ID",
+    );
+    const consolidated = buildPentestReport([register.mock.calls[0][0]], {
+      target: "https://example.test",
+      model: "test-model",
+      sessionId: ctx.session.id,
+      mode: "blackbox",
+    });
+    expect(renderMarkdown(consolidated)).toContain(storedImpact);
+    expect(JSON.parse(renderJson(consolidated))).toMatchObject({
+      findings: [{ impact: storedImpact }],
+    });
   });
 
   it("comments every line of a multiline PoC description", async () => {
@@ -487,6 +632,11 @@ function makeAcceptedJudgeResult(): FindingJudgeResult {
     concerns: [],
     verificationSteps: ["Reran the PoC."],
     toolEvidence: ["stdout contained the leaked admin data."],
+    impactAssessment: {
+      status: "demonstrated",
+      effect: "An unauthenticated caller obtained private admin data.",
+      prerequisites: [],
+    },
     reproducedPoc: true,
     webResearchUsed: false,
     limitations: [],
@@ -2238,6 +2388,7 @@ describe("background vulnerability validation", () => {
     webResearchUsed: false,
     limitations: [],
   };
+  const acceptedVerdict = makeAcceptedJudgeResult();
   beforeEach(() => {
     rootPath = mkdtempSync(join(tmpdir(), "apex-bg-verdict-"));
     jobs = new BackgroundJobs();
@@ -2317,8 +2468,7 @@ describe("background vulnerability validation", () => {
       if (state.status === "running") progress.push(state.stdout);
     });
     mockedJudgeFinding.mockResolvedValue({
-      ...verdict,
-      valid: true,
+      ...acceptedVerdict,
       reasoning: "Confirmed",
     });
     const ctx = context();
@@ -2362,7 +2512,7 @@ describe("background vulnerability validation", () => {
   });
 
   it("preserves the documented result if a completion subscriber throws", async () => {
-    mockedJudgeFinding.mockResolvedValue({ ...verdict, valid: true });
+    mockedJudgeFinding.mockResolvedValue(acceptedVerdict);
     onDocumented.mockImplementationOnce(() => {
       throw new Error("subscriber failed");
     });
@@ -2386,7 +2536,7 @@ describe("background vulnerability validation", () => {
           judgeSignal = ctx.abortSignal;
           ctx.abortSignal!.addEventListener(
             "abort",
-            () => resolve({ ...verdict, valid: true }),
+            () => resolve(acceptedVerdict),
             { once: true },
           );
         }),
@@ -2426,7 +2576,7 @@ describe("background vulnerability validation", () => {
       ["informational", []],
     ] as const) {
       mockedJudgeFinding.mockResolvedValue({
-        ...verdict,
+        ...(findingType === "vulnerability" ? acceptedVerdict : verdict),
         valid: true,
         findingType,
       });
@@ -2443,7 +2593,7 @@ describe("background vulnerability validation", () => {
   });
 
   it("does not turn cancelled scoring into an accepted fallback finding", async () => {
-    mockedJudgeFinding.mockResolvedValue({ ...verdict, valid: true });
+    mockedJudgeFinding.mockResolvedValue(acceptedVerdict);
     let scoringSignal: AbortSignal | undefined;
     mockedScoreFindingWithCVSS.mockImplementationOnce(
       (_input, _model, _auth, signal) =>
@@ -2468,7 +2618,7 @@ describe("background vulnerability validation", () => {
   });
 
   it("rolls back a cancelled partial report before removing its evidence", async () => {
-    mockedJudgeFinding.mockResolvedValue({ ...verdict, valid: true });
+    mockedJudgeFinding.mockResolvedValue(acceptedVerdict);
     const controller = new AbortController();
     const ctx = context();
     ctx.abortSignal = controller.signal;
@@ -2568,7 +2718,7 @@ describe("background vulnerability validation", () => {
   });
 
   it("isolates long evidence until concurrent submissions finish deduplication", async () => {
-    mockedJudgeFinding.mockResolvedValue({ ...verdict, valid: true });
+    mockedJudgeFinding.mockResolvedValue(acceptedVerdict);
     const score = await mockedScoreFindingWithCVSS(
       {} as never,
       "test-model" as never,
