@@ -8,10 +8,24 @@ import {
   resolveAgentSpawn,
 } from "../harness/agentSpawn";
 import { inheritRuntime } from "../harness/inheritRuntime";
+import {
+  type SpawnOptions,
+  StoppedByParentError,
+} from "../harness/subagentSpawner";
 import type { AnyAgentConfig } from "../registry/agentConfig";
 import { assertUrlInScope, ScopeViolationError } from "./scopeGuard";
 import { workerInheritsGrpc } from "./spawnPentestAgent";
 import type { ToolContext } from "./types";
+
+const DEFAULT_SUBAGENT_CONCURRENCY = 4;
+const MAX_COMPLETION_CHARS = 20_000;
+
+// Only the free-text output is clipped; the structured result stays whole so its ids can be cited.
+function clipOutput<T extends object>(payload: T): T {
+  return "output" in payload && typeof payload.output === "string"
+    ? { ...payload, output: payload.output.slice(0, MAX_COMPLETION_CHARS) }
+    : payload;
+}
 
 // A field with no JSON Schema form, such as an in-process adapter, shows as any value.
 const JSON_SCHEMA_OPTIONS = { io: "input", unrepresentable: "any" } as const;
@@ -51,6 +65,15 @@ function describeAgent(config: AnyAgentConfig): string {
   return `- ${config.name}: ${config.description}${input}`;
 }
 
+/** A host that resolves a user-stopped blocking child rather than rejecting it returns `{ status: "stopped" }`. */
+function isStoppedResult(value: unknown): value is { status: "stopped" } {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    (value as { status?: unknown }).status === "stopped"
+  );
+}
+
 /**
  * Factory for the `spawn_agent` tool: runs one agent from the owning config's
  * `agents` list on a task and waits for its result. Only offered when that
@@ -63,7 +86,7 @@ export function spawnAgent(ctx: ToolContext) {
   const inputSchema = spawnInputSchema(agents);
 
   return tool({
-    description: `Run another agent on one task and wait for its result.
+    description: `Run another agent on one task. By default you wait for its result; with wait: false it runs in the background and its completion is delivered to you as a message.
 
 The agent's tools, prompt and limits come from its own configuration; you choose only the task and its input. An agent that stops at its time budget returns what it saved and a message saying so.
 
@@ -81,6 +104,12 @@ ${agents.map(describeAgent).join("\n")}`,
         .min(1)
         .describe("Detailed description of what the agent should accomplish"),
       ...(inputSchema && { input: inputSchema }),
+      wait: z
+        .boolean()
+        .default(true)
+        .describe(
+          "false runs it in the background: you get its session id at once and keep working. Its completion will be delivered to you as a message; do not sleep or poll for it. Read its progress with read_session when you need detail, and message it with send_message.",
+        ),
       toolCallDescription: z
         .string()
         .describe(
@@ -93,7 +122,14 @@ ${agents.map(describeAgent).join("\n")}`,
         name,
         task,
         input,
-      }: { agent: string; name: string; task: string; input?: unknown },
+        wait,
+      }: {
+        agent: string;
+        name: string;
+        task: string;
+        input?: unknown;
+        wait: boolean;
+      },
       { toolCallId, abortSignal: callSignal },
     ) => {
       const signal =
@@ -136,65 +172,141 @@ ${agents.map(describeAgent).join("\n")}`,
             })
           : undefined);
 
-      let subagentId = "";
-      let output = "";
-      try {
-        const result = await ctx.subagentSpawner.spawn<unknown>({
-          spec: { type: "agent", agent, task, input },
-          runtime: {
-            findingPolicy: ctx.findingPolicy,
-            session: ctx.session,
-            ...getModelSettings(ctx),
-            abortSignal: signal,
-            sandbox: ctx.sandbox,
-            ...inheritRuntime(ctx),
-            callbacks: ctx.callbacks,
-            credentialManager: ctx.credentialManager,
-            environmentVariables: ctx.environmentVariables,
-            secretValues: ctx.secretValues,
-            display: ctx.display,
-            onStepFinish: ctx.onStepFinish,
-            onCacheMetrics: ctx.onCacheMetrics,
-            findingsRegistry,
-            browserSession: ctx.sandbox ? undefined : ctx.browserSession,
-            grpc:
-              target !== undefined &&
-              workerInheritsGrpc(target, ctx.grpc, ctx.target)
-                ? ctx.grpc
-                : undefined,
-            systemScope: ctx.systemScope,
-          },
-          parentBus: ctx.eventBus,
-          subagentName: name,
-          lifecycleInput: { agent, task, input },
-          parentSubagentId: ctx.subagentId,
-          parentSessionId: ctx.subagentId ?? ctx.session.id,
-          parentToolCallId: toolCallId,
-          stampChildSessionId: true,
-          onSpawned: (id) => {
-            subagentId = id;
-          },
-          beforeConsume: (childBus) => {
-            childBus.on("text-delta", (delta) => {
-              if (!delta.subagentId || delta.subagentId === subagentId) {
-                output += delta.text;
-              }
-            });
-          },
-        });
-        if (isChildDeadlineResult(result)) {
-          return { success: false, subagentId, ...result };
-        }
-        return { success: true, agent, subagentId, output, result };
-      } catch (error) {
-        if (signal?.aborted) throw error;
+      if (!wait && !ctx.inbox) {
         return {
           success: false,
           agent,
-          subagentId,
-          output,
-          error: error instanceof Error ? error.message : String(error),
+          error:
+            "This run has no inbox to deliver a background completion to. Run the agent with wait: true.",
         };
+      }
+      const parentId = ctx.subagentId ?? ctx.session.id;
+      const cap = ctx.subagentConcurrency ?? DEFAULT_SUBAGENT_CONCURRENCY;
+      if (
+        !wait &&
+        (ctx.subagentSpawner.liveChildren?.(parentId).filter((c) => !c.blocking)
+          .length ?? 0) >= cap
+      ) {
+        return {
+          success: false,
+          agent,
+          error: `Concurrent subagent limit reached (${cap}). Do not retry; wait for a completion message.`,
+        };
+      }
+
+      let subagentId = "";
+      let output = "";
+      const finish = (result: unknown) =>
+        isChildDeadlineResult(result)
+          ? { success: false, subagentId, ...result }
+          : isStoppedResult(result)
+            ? { success: false, stopped: true, subagentId, output, ...result }
+            : { success: true, agent, subagentId, output, result };
+      const fail = (error: unknown) => ({
+        success: false,
+        agent,
+        subagentId,
+        output,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      const notifyParent = (payload: { success: boolean }, stopped = false) => {
+        const outcome = stopped
+          ? "stopped"
+          : isChildDeadlineResult(payload)
+            ? "stopped-for-time"
+            : payload.success
+              ? "completed"
+              : "failed";
+        ctx.inbox?.push?.({
+          id: `${subagentId}:completion`,
+          origin: "subagent-completed",
+          from: { sessionId: subagentId, name },
+          outcome,
+          text: JSON.stringify(clipOutput(payload)),
+          createdAt: new Date().toISOString(),
+        });
+      };
+      const spawnOptions: SpawnOptions<unknown> = {
+        spec: { type: "agent", agent, task, input },
+        runtime: {
+          findingPolicy: ctx.findingPolicy,
+          session: ctx.session,
+          ...getModelSettings(ctx),
+          abortSignal: signal,
+          sandbox: ctx.sandbox,
+          ...inheritRuntime(ctx),
+          callbacks: ctx.callbacks,
+          credentialManager: ctx.credentialManager,
+          environmentVariables: ctx.environmentVariables,
+          secretValues: ctx.secretValues,
+          display: ctx.display,
+          onStepFinish: ctx.onStepFinish,
+          onCacheMetrics: ctx.onCacheMetrics,
+          findingsRegistry,
+          browserSession: ctx.sandbox ? undefined : ctx.browserSession,
+          grpc:
+            target !== undefined &&
+            workerInheritsGrpc(target, ctx.grpc, ctx.target)
+              ? ctx.grpc
+              : undefined,
+          systemScope: ctx.systemScope,
+        },
+        parentBus: ctx.eventBus,
+        subagentName: name,
+        lifecycleInput: { agent, task, input },
+        parentSubagentId: ctx.subagentId,
+        parentSessionId: parentId,
+        parentToolCallId: toolCallId,
+        stampChildSessionId: true,
+        onSpawned: (id) => {
+          subagentId = id;
+        },
+        beforeConsume: (childBus) => {
+          childBus.on("text-delta", (delta) => {
+            if (!delta.subagentId || delta.subagentId === subagentId) {
+              output += delta.text;
+            }
+          });
+        },
+      };
+
+      if (!wait) {
+        try {
+          if (!ctx.subagentSpawner.start) {
+            return {
+              success: false,
+              agent,
+              error:
+                "This host cannot run subagents in the background. Run the agent with wait: true.",
+            };
+          }
+          const handle = await ctx.subagentSpawner.start(spawnOptions);
+          handle.result.then(
+            (result) => notifyParent(finish(result)),
+            (error) =>
+              notifyParent(fail(error), error instanceof StoppedByParentError),
+          );
+        } catch (error) {
+          return fail(error);
+        }
+        return {
+          success: true,
+          status: "running",
+          agent,
+          subagentId,
+          sessionId: subagentId,
+          message:
+            "Running in the background. Its completion will be delivered to you as a message; do not sleep or poll for it. Read its progress with read_session(sessionId) when you need detail, and message it with send_message.",
+        };
+      }
+
+      try {
+        return finish(await ctx.subagentSpawner.spawn(spawnOptions));
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        if (error instanceof StoppedByParentError)
+          return { ...fail(error), stopped: true };
+        return fail(error);
       }
     },
   });

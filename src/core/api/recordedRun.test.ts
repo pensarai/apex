@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CredentialManager } from "../credentials";
+import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
 import { newSessionId } from "../id/id";
 import type {
   RunControlRecord,
@@ -215,6 +216,81 @@ describe("admission commits before any session creation or inference", () => {
       (store.transition as ReturnType<typeof vi.fn>).mock.calls.at(-1)?.[2],
     ).toBe("completed");
     expect(outcome.record.status).toBe("completed");
+  });
+});
+
+describe("operator subagent stops", () => {
+  it("applies a stored stop to the named child of the run's session", async () => {
+    const { store } = makeStore();
+    const cancelLive = vi.spyOn(inProcessSubagentSpawner, "cancelLive");
+    const takeSubagentStops = vi
+      .fn()
+      .mockResolvedValueOnce(["child-1"])
+      .mockResolvedValue([]);
+    runAgent.mockImplementation(
+      () =>
+        new Promise((resolve) => setTimeout(() => resolve(RUN_RESULT), 600)),
+    );
+    await runRecordedAgent({
+      spec: baseSpec(tempCwd()),
+      store: {
+        ...store,
+        deliverMessages: vi.fn(async () => []),
+        takeSubagentStops,
+        listMessages: vi.fn(async () => []),
+      },
+    });
+    const sessionId =
+      sessionCreate.mock.results[0] &&
+      (await sessionCreate.mock.results[0].value).id;
+    expect(cancelLive).toHaveBeenCalledWith(sessionId, "child-1");
+    expect(runAgent.mock.calls[0][0].inbox).toBeDefined();
+    cancelLive.mockRestore();
+  });
+});
+
+describe("operator send now", () => {
+  it("interrupts the running agent once for a promoted undelivered message", async () => {
+    const { store } = makeStore();
+    const interrupt = vi.fn(() => true);
+    const promoted = {
+      id: "m1",
+      text: "now",
+      delivery: "steer" as const,
+      createdAt: new Date().toISOString(),
+      interruptRequestedAt: new Date().toISOString(),
+    };
+    let nextStep: unknown[] = [];
+    runAgent.mockImplementation(
+      (input: {
+        onAgentReady: (agent: unknown) => void;
+        inbox: { drain(o: { wait: boolean }): Promise<unknown[]> };
+      }) => {
+        input.onAgentReady({
+          interrupt: () => {
+            interrupt();
+            return true;
+          },
+        });
+        return new Promise((resolve) =>
+          setTimeout(async () => {
+            nextStep = await input.inbox.drain({ wait: false });
+            resolve(RUN_RESULT);
+          }, 700),
+        );
+      },
+    );
+    await runRecordedAgent({
+      spec: baseSpec(tempCwd()),
+      store: {
+        ...store,
+        deliverMessages: vi.fn(async () => [promoted]),
+        takeSubagentStops: vi.fn(async () => []),
+        listMessages: vi.fn(async () => [promoted]),
+      },
+    });
+    expect(interrupt).toHaveBeenCalledTimes(1);
+    expect(nextStep).toMatchObject([{ id: "m1", delivery: "steer" }]);
   });
 });
 

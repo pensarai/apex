@@ -99,6 +99,21 @@ describe("executeCommand backend routing", () => {
     expect(legacy).not.toHaveBeenCalled();
   });
 
+  it("returns the job id when the host moved a running command to the background", async () => {
+    const injected = backend([
+      { type: "stdout", seq: 0, bytes: "port 22 open" },
+      { type: "end", exitCode: 0, timedOut: false, backgroundJobId: "job_9" },
+    ]);
+    const result = await invoke(context({ backends: injected.backends }));
+    expect(result).toMatchObject({
+      success: true,
+      jobId: "job_9",
+      status: "running",
+    });
+    expect(result.stdout).toContain("port 22 open");
+    expect(result.stdout).toContain("moved to the background as job job_9");
+  });
+
   it("does not invoke a backend after caller cancellation", async () => {
     const injected = backend([]);
     const controller = new AbortController();
@@ -107,6 +122,71 @@ describe("executeCommand backend routing", () => {
       context({ backends: injected.backends, abortSignal: controller.signal }),
     );
     expect(result.error).toBe("Command aborted by user");
+    expect(injected.run).not.toHaveBeenCalled();
+  });
+});
+
+describe("executeCommand background routing", () => {
+  async function background(ctx: ToolContext) {
+    const execute = executeCommand(ctx).execute;
+    if (!execute) throw new Error("executeCommand has no execute operation");
+    return (await execute(
+      {
+        command: "nmap -p- scanme.example",
+        toolCallDescription: "Scan every port",
+        background: true,
+        timeout: 300,
+      },
+      { toolCallId: "command-1", messages: [] },
+    )) as ExecuteCommandResult;
+  }
+
+  it("starts the command on the host's background backend and returns its job id at once", async () => {
+    const injected = backend([]);
+    const start = vi.fn(async () => ({ jobId: "job_1" }));
+    const result = await background(
+      context({
+        backends: {
+          ...injected.backends,
+          backgroundCommand: { start },
+        } as unknown as ToolBackends,
+      }),
+    );
+    expect(start).toHaveBeenCalledWith("nmap -p- scanme.example", {
+      timeoutSeconds: 300,
+      envVars: undefined,
+    });
+    expect(injected.run).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      success: true,
+      jobId: "job_1",
+      status: "running",
+    });
+  });
+
+  it("reports a refused start as a failure the model can read", async () => {
+    const start = vi.fn(async () => {
+      throw new Error("8 background commands are already running");
+    });
+    const result = await background(
+      context({
+        backends: {
+          ...backend([]).backends,
+          backgroundCommand: { start },
+        } as unknown as ToolBackends,
+      }),
+    );
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("8 background commands are already running");
+  });
+
+  it("still refuses on injected backends without a background backend", async () => {
+    const injected = backend([]);
+    const result = await background(context({ backends: injected.backends }));
+    expect(result).toMatchObject({
+      success: false,
+      error: "Background commands require a local, unrecorded agent session",
+    });
     expect(injected.run).not.toHaveBeenCalled();
   });
 });

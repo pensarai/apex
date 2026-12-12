@@ -7,7 +7,10 @@ import {
   nativeAgentDefinition,
 } from "./agentSpawn";
 import type { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
-import { createInProcessSubagentSpawner } from "./subagentSpawner";
+import {
+  createInProcessSubagentSpawner,
+  inProcessSubagentSpawner,
+} from "./subagentSpawner";
 import type { SpecializedAgentInput } from "./types";
 
 /** @public The runtime options an agent takes, plus what a config needs per run. */
@@ -36,7 +39,15 @@ export function createAgentFromConfig<TResult = unknown>(
 ): OffensiveSecurityAgent<TResult> {
   const { task = "", agents, extendRun, ...runtime } = options;
   const registry = agents ?? apexRegistries.agents;
-  const definition = nativeAgentDefinition(config, input, task, { extendRun });
+  const subagentSpawner =
+    runtime.subagentSpawner ??
+    (registry === apexRegistries.agents
+      ? undefined
+      : createInProcessSubagentSpawner(undefined, { agents: registry }));
+  const definition = nativeAgentDefinition(config, input, task, {
+    extendRun,
+    spawner: subagentSpawner ?? inProcessSubagentSpawner,
+  });
   const agent = new AgentRuntime(
     {
       ...definition,
@@ -48,12 +59,9 @@ export function createAgentFromConfig<TResult = unknown>(
     },
     {
       ...runtime,
-      subagentSpawner:
-        runtime.subagentSpawner ??
-        (registry === apexRegistries.agents
-          ? undefined
-          : createInProcessSubagentSpawner(undefined, { agents: registry })),
+      subagentSpawner,
       spawnableAgents: (config.agents ?? []).map((name) => registry.get(name)),
+      subagentConcurrency: config.limits.subagentConcurrency,
     },
   );
   return agent as unknown as OffensiveSecurityAgent<TResult>;

@@ -1,7 +1,12 @@
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Goal } from "../../../core/goals";
-import { type AgentMode, buildBaseSystemPrompt } from "../../../core/harness";
+import {
+  type AgentInbox,
+  type AgentMode,
+  buildBaseSystemPrompt,
+} from "../../../core/harness";
 import type {
   OperatorMode,
   OperatorSessionState,
@@ -323,6 +328,41 @@ export function resolveAbortAction(
     return { type: "cancel-command" };
   }
   return { type: "kill-agent" };
+}
+
+export interface SendNowRun {
+  inbox?: Pick<AgentInbox, "push">;
+  interrupt: () => boolean;
+}
+
+/**
+ * Promotes a queued message into the running agent as a steer and ends its
+ * in-flight model step. False when there is no run to steer, so the caller
+ * restarts with the message instead.
+ */
+export function sendNow(run: SendNowRun | undefined, text: string): boolean {
+  if (!run?.inbox?.push) return false;
+  run.inbox.push({
+    id: `operator:${randomUUID()}`,
+    origin: "user",
+    from: { userId: "operator", name: "the operator" },
+    text,
+    createdAt: new Date().toISOString(),
+    delivery: "steer",
+  });
+  run.interrupt();
+  return true;
+}
+
+/** Stops one live child of `parentId`; false when it already finished. */
+export function stopSubagent(
+  spawner: {
+    cancelLive?(parentId: string, childId?: string): readonly unknown[];
+  },
+  parentId: string,
+  childId: string,
+): boolean {
+  return (spawner.cancelLive?.(parentId, childId).length ?? 0) > 0;
 }
 
 // ---------------------------------------------------------------------------

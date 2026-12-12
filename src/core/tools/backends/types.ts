@@ -1,5 +1,6 @@
 /** Host- and engine-neutral tool backend contracts. */
 
+import type { z } from "zod";
 import type { CreateFileResult } from "../createFile";
 import type { EmailAdapterResolver } from "../email/adapters";
 import type {
@@ -10,6 +11,16 @@ import type {
   BrowserNavigateResult,
   BrowserScreenshotResult,
 } from "../playwrightMcp";
+import type {
+  CoverageSchema,
+  EntryType,
+  SearchPageSchema,
+  SearchScopeSchema,
+  SendResultSchema,
+  SessionEntrySchema,
+  SessionPageSchema,
+  SessionRefSchema,
+} from "../sessions/spec";
 import type { SmsInbox } from "../smsInbox";
 import type { DesktopBackend } from "./desktop";
 
@@ -158,6 +169,8 @@ export type CommandEvent =
       timedOut: boolean;
       stdoutTruncated?: boolean;
       stderrTruncated?: boolean;
+      /** Set when the command was still running and moved to the background; its exit arrives as a `background-command` message. */
+      backgroundJobId?: string;
     };
 
 export interface RunOpts {
@@ -358,6 +371,80 @@ export interface RepoCloneBackend {
   clone(req: RepoCloneRequest): Promise<RepoCloneResult>;
 }
 
+export type { EntryType } from "../sessions/spec";
+export type SessionRef = z.infer<typeof SessionRefSchema>;
+export type Coverage = z.infer<typeof CoverageSchema>;
+export type SessionEntry = z.infer<typeof SessionEntrySchema>;
+export type SessionPage = z.infer<typeof SessionPageSchema>;
+export type SearchPage = z.infer<typeof SearchPageSchema>;
+export type SearchScope = z.infer<typeof SearchScopeSchema>;
+export type SendResult = z.infer<typeof SendResultSchema>;
+
+export interface Page<T> {
+  items: T[];
+  coverage: Coverage;
+}
+
+/**
+ * Sessions in the calling run's tree. `"current"` is the calling session,
+ * resolved by the host from the run. A session outside the caller's tree is
+ * reported as not found. A backend is bound to one caller and must not be
+ * shared across sessions.
+ */
+export interface SessionBackend {
+  list(
+    scope: { parentId: "current" | string },
+    page: { cursor?: string; limit: number },
+  ): Promise<Page<SessionRef>>;
+  read(
+    ref: { sessionId: "current" | string },
+    page: {
+      before?: number;
+      limit: number;
+      full?: boolean;
+      types?: EntryType[];
+    },
+  ): Promise<SessionPage>;
+  search(
+    scope: SearchScope,
+    query: string,
+    cursor?: string,
+  ): Promise<SearchPage>;
+  /**
+   * Persists the message for the target's next step; refuses a target that is
+   * not running. The target is a session the caller started or the caller's
+   * parent; any other session is not found.
+   */
+  send(
+    target: { sessionId: string },
+    text: string,
+    kind?: "message" | "question",
+  ): Promise<SendResult>;
+}
+
+export interface BackgroundCommandStatus {
+  jobId: string;
+  status: "running" | "completed";
+  success: boolean;
+  error: string;
+  exitCode?: number;
+  stdout: string;
+  stderr: string;
+}
+
+/** Starts a command that outlives the call; its exit reaches the run's inbox as a `background-command` message. */
+export interface BackgroundCommandBackend {
+  start(
+    cmd: string,
+    o?: Omit<RunOpts, "abortSignal">,
+  ): Promise<{ jobId: string }>;
+  /** The run's jobs whose completion has not been read yet. */
+  list(): Promise<BackgroundCommandStatus[]>;
+  status(jobId: string): Promise<BackgroundCommandStatus>;
+  /** Stops a running job; its completion still arrives. */
+  cancel(jobId: string): Promise<BackgroundCommandStatus>;
+}
+
 export interface ToolBackends {
   fs: FsBackend;
   command: CommandBackend;
@@ -374,6 +461,10 @@ export interface ToolBackends {
   desktop?: DesktopBackend;
   /** Requests to the session's test domains. Only a host that owns them supplies it. */
   callbacks?: CallbackBackend;
+  /** Sessions in the run's tree. Unset → the session tools report they are unavailable. */
+  sessions?: SessionBackend;
+  /** Background `execute_command` on hosts whose runs are recorded; unset → only a local run can background. */
+  backgroundCommand?: BackgroundCommandBackend;
   /**
    * True when these backends route through a real sandbox whose filesystem is
    * the contained workspace root (not the host). Tools that write artifacts

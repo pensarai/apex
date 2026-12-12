@@ -17,7 +17,9 @@ import {
   resolveOperatorAgentMode,
   resolveSubmit,
   routeCommand,
+  sendNow,
   shouldHandleQueuedMessageKey,
+  stopSubagent,
 } from "./logic";
 
 // ---------------------------------------------------------------------------
@@ -807,5 +809,44 @@ describe("resolveInputFocused", () => {
 
   it("returns true when waiting (input is active for redirects)", () => {
     expect(resolveInputFocused("waiting", 0, false, -1)).toBe(true);
+  });
+});
+
+describe("sendNow", () => {
+  it("pushes the text as a steer into the run's inbox, then interrupts", () => {
+    const push = vi.fn();
+    const interrupt = vi.fn(() => true);
+    expect(
+      sendNow({ inbox: { push }, interrupt }, "check the admin panel"),
+    ).toBe(true);
+    expect(push).toHaveBeenCalledWith(
+      expect.objectContaining({
+        origin: "user",
+        delivery: "steer",
+        text: "check the admin panel",
+      }),
+    );
+    expect(push.mock.invocationCallOrder[0]).toBeLessThan(
+      interrupt.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("reports false without touching anything when no run can be steered", () => {
+    const interrupt = vi.fn();
+    expect(sendNow(undefined, "x")).toBe(false);
+    expect(sendNow({ interrupt }, "x")).toBe(false);
+    expect(interrupt).not.toHaveBeenCalled();
+  });
+});
+
+describe("stopSubagent", () => {
+  it("cancels exactly the named child of the parent", () => {
+    const cancelLive = vi.fn(() => [{ childId: "c1" }] as never);
+    expect(stopSubagent({ cancelLive }, "parent", "c1")).toBe(true);
+    expect(cancelLive).toHaveBeenCalledWith("parent", "c1");
+  });
+
+  it("is false once the child is no longer live", () => {
+    expect(stopSubagent({ cancelLive: () => [] }, "parent", "c1")).toBe(false);
   });
 });

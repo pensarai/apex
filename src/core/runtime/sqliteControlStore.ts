@@ -8,6 +8,8 @@ import {
   RunControlInterruption,
   type RunControlRecord,
   type RunControlStore,
+  type RunMessage,
+  type RunMessageStore,
 } from "./runControlStore";
 import type { RunRecord } from "./runStore";
 
@@ -25,6 +27,32 @@ export const CONTROL_STORE_SCHEMA_SQL = `
     UNIQUE(run_id, tool_call_id)
   );
 `;
+
+// ponytail: created idempotently on open instead of a schema version bump; add a migration if these tables ever change shape
+const MESSAGE_STORE_SCHEMA_SQL = `
+  CREATE TABLE IF NOT EXISTS run_messages (
+    run_id TEXT NOT NULL REFERENCES runs(run_id),
+    message_id TEXT NOT NULL,
+    record_json TEXT NOT NULL,
+    PRIMARY KEY(run_id, message_id)
+  );
+  CREATE TABLE IF NOT EXISTS run_subagent_stops (
+    run_id TEXT NOT NULL REFERENCES runs(run_id),
+    child_id TEXT NOT NULL,
+    PRIMARY KEY(run_id, child_id)
+  );
+`;
+
+const MessageRecordSchema = z
+  .object({
+    id: z.string().min(1),
+    text: z.string().min(1),
+    delivery: z.enum(["queue", "steer"]),
+    createdAt: z.iso.datetime(),
+    interruptRequestedAt: z.iso.datetime().optional(),
+    deliveredAt: z.iso.datetime().optional(),
+  })
+  .strict();
 
 const EXECUTION_ATTEMPT_PATTERN =
   /^exec_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -108,6 +136,7 @@ export function createSqliteControlStore(input: {
   getContextReference(runId: string): ContextReference | null;
 }): {
   methods: RunControlStore;
+  messageMethods: RunMessageStore;
   /**
    * Synchronous read of the enrolled control record: lets status-write
    * transactions atomically honor stop dominance and paused eligibility.
@@ -135,6 +164,8 @@ export function createSqliteControlStore(input: {
   ): void;
 } {
   const { db, transaction } = input;
+  for (const statement of MESSAGE_STORE_SCHEMA_SQL.split(";"))
+    if (statement.trim()) db.prepare(statement).run();
 
   const readControl = (runId: string) => {
     const row = db
@@ -550,8 +581,134 @@ export function createSqliteControlStore(input: {
     }
   };
 
+  const readMessages = (runId: string): RunMessage[] =>
+    (
+      db
+        .prepare(
+          "SELECT record_json FROM run_messages WHERE run_id = ? ORDER BY rowid",
+        )
+        .all(runId) as Array<{ record_json: string }>
+    ).map((row) => MessageRecordSchema.parse(JSON.parse(row.record_json)));
+
+  const writeMessage = (runId: string, message: RunMessage) =>
+    db
+      .prepare(
+        "UPDATE run_messages SET record_json = ? WHERE run_id = ? AND message_id = ?",
+      )
+      .run(
+        JSON.stringify(MessageRecordSchema.parse(message)),
+        runId,
+        message.id,
+      );
+
+  const undelivered = (runId: string, id: string): RunMessage => {
+    const message = readMessages(runId).find((m) => m.id === id);
+    if (!message) throw new Error(`Message not found: ${id}`);
+    if (message.deliveredAt) {
+      throw new Error(`Message was already delivered: ${id}`);
+    }
+    return message;
+  };
+
+  const assertRunOpen = (runId: string) => {
+    const run = input.getRun(runId);
+    if (!run) throw new Error("Run does not exist");
+    if (["completed", "failed", "cancelled"].includes(run.status)) {
+      throw new Error("Run is terminal; it cannot take messages or stops");
+    }
+  };
+
+  const messageMethods: RunMessageStore = {
+    async sendMessage(runId, message) {
+      const record = MessageRecordSchema.parse({
+        id: randomUUID(),
+        text: message.text,
+        delivery: message.delivery,
+        createdAt: new Date().toISOString(),
+      });
+      return transaction(() => {
+        assertRunOpen(runId);
+        db.prepare(
+          "INSERT INTO run_messages (run_id, message_id, record_json) VALUES (?, ?, ?)",
+        ).run(runId, record.id, JSON.stringify(record));
+        return record;
+      });
+    },
+    async listMessages(runId) {
+      return readMessages(runId);
+    },
+    async editMessage(runId, id, text) {
+      return transaction(() => {
+        const edited = MessageRecordSchema.parse({
+          ...undelivered(runId, id),
+          text,
+        });
+        writeMessage(runId, edited);
+        return edited;
+      });
+    },
+    async cancelMessage(runId, id) {
+      transaction(() => {
+        undelivered(runId, id);
+        db.prepare(
+          "DELETE FROM run_messages WHERE run_id = ? AND message_id = ?",
+        ).run(runId, id);
+      });
+    },
+    async promoteMessage(runId, id) {
+      return transaction(() => {
+        assertRunOpen(runId);
+        const message = undelivered(runId, id);
+        const promoted: RunMessage = {
+          ...message,
+          delivery: "steer",
+          interruptRequestedAt:
+            message.interruptRequestedAt ?? new Date().toISOString(),
+        };
+        writeMessage(runId, promoted);
+        return promoted;
+      });
+    },
+    async deliverMessages(runId, deliverable) {
+      return transaction(() => {
+        const deliveredAt = new Date().toISOString();
+        const ready = readMessages(runId).filter(
+          (m) => !m.deliveredAt && deliverable(m),
+        );
+        return ready.map((m) => {
+          const delivered = { ...m, deliveredAt };
+          writeMessage(runId, delivered);
+          return delivered;
+        });
+      });
+    },
+    async requestSubagentStop(runId, childId) {
+      z.string().min(1).parse(childId);
+      transaction(() => {
+        assertRunOpen(runId);
+        db.prepare(
+          "INSERT OR IGNORE INTO run_subagent_stops (run_id, child_id) VALUES (?, ?)",
+        ).run(runId, childId);
+      });
+    },
+    async takeSubagentStops(runId) {
+      return transaction(() => {
+        const rows = db
+          .prepare(
+            "SELECT child_id FROM run_subagent_stops WHERE run_id = ? ORDER BY rowid",
+          )
+          .all(runId) as Array<{ child_id: string }>;
+        db.prepare("DELETE FROM run_subagent_stops WHERE run_id = ?").run(
+          runId,
+        );
+        return rows.map((row) => row.child_id);
+      });
+    },
+  };
+
   return {
     methods,
+    messageMethods,
     readControl,
     readApprovals,
     assertDispatchAllowed,

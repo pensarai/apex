@@ -62,6 +62,8 @@ import { nativeDesktopBrowserHeadless } from "../tools/backends/desktop";
 import type { ToolContext } from "../tools/types";
 import { scopedLogger } from "../util/lazyLogger";
 import { basetenStartup } from "./basetenStartup";
+import { type AgentInbox, type InboundMessage, toModelMessage } from "./inbox";
+import { InProcessInbox, registerInbox } from "./inProcessInbox";
 import {
   createInterruptedStepFinalizer,
   type FinalizeInterruptedStepInput,
@@ -78,8 +80,12 @@ import {
   resolveCommandPlatform,
   UNKNOWN_FACTS,
 } from "./runtimeContext";
+import { createStepInterrupt } from "./stepInterrupt";
 import { responseArgBytes, StreamDiagnostics } from "./streamDiagnostics";
-import { inProcessSubagentSpawner } from "./subagentSpawner";
+import {
+  inProcessSubagentSpawner,
+  type SubagentSpawner,
+} from "./subagentSpawner";
 import { wrapToolExecutionContext } from "./toolExecutionContext";
 import { ToolLifecycleTracker } from "./toolLifecycle";
 import { StepTraceWriter } from "./trace";
@@ -115,6 +121,7 @@ const log = scopedLogger(() => createLogger("approval-gate"));
 const RESPONSE_DEBUG =
   process.env.RESPONSE_DEBUG === "1" || process.env.RESPONSE_DEBUG === "true";
 const rlog = scopedLogger(() => createLogger("response-debug"));
+const mlog = scopedLogger(() => createLogger("inbox"));
 
 const WORKSPACE_TOOL_NAME_SET = new Set<string>(WORKSPACE_TOOL_NAMES);
 const WORKSPACE_WRITE_TOOL_NAME_SET = new Set<string>(
@@ -411,6 +418,13 @@ export class OffensiveSecurityAgent<TResult = void> {
   private shellDisposed = false;
 
   private readonly backgroundJobs?: BackgroundJobs;
+  private readonly inbox?: AgentInbox;
+  private readonly localInbox?: InProcessInbox;
+  private readonly spawner: SubagentSpawner;
+  private unregisterInbox?: () => void;
+  /** Drained at a refused `response`, handed to the model at the next step. */
+  private readonly heldInbound: InboundMessage[] = [];
+  private readonly stepInterrupt = createStepInterrupt();
   /** Listeners started by this agent's callback helper tools; drained on finalization. */
   private readonly callbackListeners = new CallbackListenerRegistry();
   // Cached dispose barrier — repeat disposeOwnedShell() calls return the
@@ -628,8 +642,24 @@ export class OffensiveSecurityAgent<TResult = void> {
         };
       }
     }
+    const spawner = input.subagentSpawner ?? inProcessSubagentSpawner;
+    this.spawner = spawner;
+    if (
+      !input.inbox &&
+      !input.contextRecorder &&
+      !input.toolExecutionRecorder
+    ) {
+      this.localInbox = new InProcessInbox(() =>
+        (spawner.liveChildren?.(this.busSessionId) ?? []).some(
+          (c) => !c.blocking,
+        ),
+      );
+      this.unregisterInbox = registerInbox(this.busSessionId, this.localInbox);
+    }
+    this.inbox = input.inbox ?? this.localInbox;
     const toolCtx: ToolContext = {
       backgroundJobs: this.backgroundJobs,
+      inbox: this.inbox,
       findingPolicy: input.findingPolicy,
       ...(input.attackSurfaceArtifactsPath
         ? { attackSurfaceArtifactsPath: input.attackSurfaceArtifactsPath }
@@ -682,7 +712,8 @@ export class OffensiveSecurityAgent<TResult = void> {
       display: input.display,
       // Spawn seam + durable hooks inherited by any sub-agent this agent spawns.
       // Resolve the default once here so every tool sees a guaranteed spawner.
-      subagentSpawner: input.subagentSpawner ?? inProcessSubagentSpawner,
+      subagentSpawner: spawner,
+      subagentConcurrency: input.subagentConcurrency,
       spawnableAgents: input.spawnableAgents,
       // Owned-listener cleanup seam: drained by finalizeRun/abortAndDrain.
       callbackListeners: this.callbackListeners,
@@ -816,6 +847,25 @@ export class OffensiveSecurityAgent<TResult = void> {
               }
             : undefined,
         ),
+      };
+    }
+
+    const responseTool = tools[RESPONSE_TOOL_NAME];
+    const inbox = this.inbox;
+    if (responseTool?.execute && inbox) {
+      const accept = responseTool.execute;
+      // The turn is about to finish: queued messages are read before the response is accepted.
+      tools[RESPONSE_TOOL_NAME] = {
+        ...responseTool,
+        execute: async (args, options) => {
+          const queued = await inbox.drain({ wait: false, mode: "all" });
+          if (!queued.length) return accept(args, options);
+          this.heldInbound.push(...queued);
+          return {
+            success: false,
+            message: `${queued.length} queued message${queued.length === 1 ? "" : "s"} arrived; read ${queued.length === 1 ? "it" : "them"} before giving your response.`,
+          };
+        },
       };
     }
 
@@ -1109,14 +1159,39 @@ export class OffensiveSecurityAgent<TResult = void> {
                 ];
               }
             : undefined,
-        getPendingMessages: this.backgroundJobs
-          ? (wait) =>
-              this.backgroundJobs?.notifications(wait, toolCtx) ??
-              Promise.resolve([])
-          : undefined,
-        languageModelMiddleware: startup
-          ? [...[middleware ?? []].flat(), startup]
-          : middleware,
+        getPendingMessages: !this.inbox
+          ? undefined
+          : async (wait) => {
+              const jobs =
+                (await this.backgroundJobs?.notifications(false, toolCtx)) ??
+                [];
+              const inbound = await this.inbox?.drain({
+                wait: false,
+                mode: wait ? "all" : "steer",
+              });
+              const ready = [
+                ...jobs,
+                ...this.deliver([
+                  ...this.heldInbound.splice(0),
+                  ...(inbound ?? []),
+                ]),
+              ];
+              if (ready.length || !wait) return ready;
+              // ponytail: waits on one source at a time, jobs first; a push during a job wait lands at the next boundary
+              if (this.backgroundJobs?.hasPending)
+                return this.backgroundJobs.notifications(true, toolCtx);
+              return this.deliver(
+                (await this.inbox?.drain({
+                  wait: true,
+                  signal: this.abortSignal,
+                })) ?? [],
+              );
+            },
+        languageModelMiddleware: [
+          ...[middleware ?? []].flat(),
+          ...(startup ? [startup] : []),
+          this.stepInterrupt.middleware,
+        ],
         usageRecorder: input.usageRecorder,
         contextRecorder: input.contextRecorder,
         inferenceRecorder: input.inferenceRecorder,
@@ -1125,7 +1200,7 @@ export class OffensiveSecurityAgent<TResult = void> {
             messages: [...context.messages],
             responseMessageOffset: context.responseMessageOffset,
           };
-          if (this.backgroundJobs) {
+          if (this.inbox) {
             this.writer.setLatest(persistedMessages(context.messages));
           }
         },
@@ -1740,7 +1815,9 @@ export class OffensiveSecurityAgent<TResult = void> {
       // fire-and-forget: hosts rely on drained before closeout, so an
       // active command must settle (bounded) before finalization continues.
       try {
+        this.cancelBackgroundChildren();
         await this.backgroundJobs?.dispose();
+        this.unregisterInbox?.();
         await this.disposeOwnedShell();
       } catch (error) {
         recordFinalizationError(error);
@@ -1850,12 +1927,38 @@ export class OffensiveSecurityAgent<TResult = void> {
     return this.shellDisposeBarrier;
   }
 
+  /** A child still live at finalization has no one left to deliver its completion to. */
+  private cancelBackgroundChildren(): void {
+    const cancelled = this.spawner.cancelLive?.(this.busSessionId) ?? [];
+    if (cancelled.length === 0) return;
+    mlog.warn("Cancelled background subagents still running at finalization", {
+      sessionId: this.busSessionId,
+      subagentIds: cancelled.map((child) => child.childId),
+    });
+  }
+
+  private deliver(inbound: readonly InboundMessage[]): ModelMessage[] {
+    return inbound.map((message) => {
+      this.eventBus.emit("message-delivered", {
+        message,
+        subagentId: this.subagentId,
+        sessionId: this.busSessionId,
+      });
+      return toModelMessage(message);
+    });
+  }
+
   /** Force-kills the owned Chromium child process exactly once; safe to call from multiple teardown paths. */
   private async disconnectOwnedBrowser(): Promise<void> {
     if (this.browserDisconnected) return;
     if (!this.ownsBrowserSession || !this.browserSession) return;
     this.browserDisconnected = true;
     await this.browserSession.disconnect().catch(() => {});
+  }
+
+  /** Ends the model step in flight so a promoted message is read now; see {@link StepInterrupt}. */
+  interrupt(): boolean {
+    return this.stepInterrupt.interrupt();
   }
 
   /**
@@ -1867,7 +1970,9 @@ export class OffensiveSecurityAgent<TResult = void> {
   async abortAndDrain(): Promise<void> {
     await this.codeModeRuntime?.dispose();
     await this.disconnectOwnedBrowser();
+    this.cancelBackgroundChildren();
     await this.backgroundJobs?.dispose();
+    this.unregisterInbox?.();
     await this.disposeOwnedShell().catch(() => {});
     await this.callbackListeners.stopAll().catch(() => {});
     await this.drained.catch(() => {});

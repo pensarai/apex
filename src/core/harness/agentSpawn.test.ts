@@ -229,7 +229,8 @@ describe("spawning by name", () => {
   it("applies no deadline when the config sets no time budget", async () => {
     await spawn(spawnerFor(config()));
     expect(agents[0]?.opts.languageModelMiddleware).toBeUndefined();
-    expect(agents[0]?.opts.abortSignal).toBeUndefined();
+    // Only the stop signal every running child carries.
+    expect((agents[0]?.opts.abortSignal as AbortSignal).aborted).toBe(false);
   });
 });
 
@@ -938,6 +939,26 @@ describe("native config capabilities", () => {
     expect(check()).toBeTypeOf("function");
     expect(check(() => true)).toBeTypeOf("function");
     expect(check(() => false)).toBeUndefined();
+  });
+
+  it("refuses the response tool while the agent's own background children are live", () => {
+    let live = 1;
+    const liveChildren = vi.fn(() =>
+      Array.from({ length: live }, (_, i) => ({ childId: `c${i}` })),
+    );
+    const built = definitionOf(
+      { output, hooks: { validateResponse: () => "configured" } },
+      {},
+      { subagentSpawner: { liveChildren } as never, subagentId: "ses_lead" },
+    );
+    const validate = built.definition.validateResponse?.(
+      built.input,
+      built.state,
+    );
+    expect(validate?.({})).toContain("1 subagent you started is still running");
+    expect(liveChildren).toHaveBeenCalledWith("ses_lead");
+    live = 0;
+    expect(validate?.({})).toBe("configured");
   });
 
   it("hands the subagent name to hooks on the run", () => {

@@ -6,6 +6,7 @@ import {
 } from "../ai";
 import type { CredentialManager } from "../credentials";
 import type { AgentEventBus } from "../eventBus";
+import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
 import { RunPersistenceError } from "../runtime/persistenceError";
 import { composeRecordedExecution } from "../runtime/recordedExecution";
 import { createRunContextRecorder } from "../runtime/runContext";
@@ -13,12 +14,14 @@ import { createRunControl } from "../runtime/runControl";
 import {
   RunControlInterruption,
   type RunControlStore,
+  type RunMessageStore,
 } from "../runtime/runControlStore";
 import { runDeadline } from "../runtime/runDeadline";
 import {
   collectSessionEvidence,
   inspectSessionEvidence,
 } from "../runtime/runEvidence";
+import { createRunInbox } from "../runtime/runInbox";
 import { createRunInferenceRecorder } from "../runtime/runInference";
 import type { RunModelStore } from "../runtime/runModelStore";
 import { restoreRunContext } from "../runtime/runRecoveryContext";
@@ -40,12 +43,17 @@ import {
 } from "../session";
 import { type RunAgentResult, runOffensiveSecurityAgent } from "./offesecAgent";
 
+const SUBAGENT_STOP_POLL_MS = 250;
 const TASK_TOOL_NAMES = new Set(["create_task", "update_task", "list_tasks"]);
 
 export type RecordedRunAgentInput = {
   /** Raw (unparsed) run spec — the parsed, normalized form is the only version stored or executed. */
   spec: unknown;
-  store: RunModelStore & RunToolStore & RunControlStore & RunRecoveryStore;
+  store: RunModelStore &
+    RunToolStore &
+    RunControlStore &
+    Partial<RunMessageStore> &
+    RunRecoveryStore;
   authConfig?: AIAuthConfig;
   credentialManager?: CredentialManager;
   eventBus?: AgentEventBus;
@@ -433,6 +441,39 @@ async function executeRecordedRun(
 
       await control.beforeDispatch();
       agentStarted = true;
+      const messages = hasMessageStore(input.store) ? input.store : undefined;
+      const inbox = messages
+        ? createRunInbox({
+            runId,
+            store: messages,
+            hasLiveChildren: () =>
+              inProcessSubagentSpawner.liveChildren(session.id).length > 0,
+          })
+        : undefined;
+      let stopFailure: unknown;
+      let agent: { interrupt(): boolean } | undefined;
+      const interrupted = new Set<string>();
+      const applyOperatorRequests = async (store: RunMessageStore) => {
+        for (const childId of await store.takeSubagentStops(runId))
+          inProcessSubagentSpawner.cancelLive(session.id, childId);
+        for (const message of await store.listMessages(runId)) {
+          if (
+            message.interruptRequestedAt &&
+            !message.deliveredAt &&
+            !interrupted.has(message.id)
+          ) {
+            interrupted.add(message.id);
+            agent?.interrupt();
+          }
+        }
+      };
+      const stopPoll = setInterval(() => {
+        if (!messages) return;
+        applyOperatorRequests(messages).catch((error: unknown) => {
+          stopFailure ??= error;
+          clearInterval(stopPoll);
+        });
+      }, SUBAGENT_STOP_POLL_MS);
       result = await runWithInferenceRecorder(executionRecorder, () =>
         runOffensiveSecurityAgent({
           session,
@@ -460,8 +501,13 @@ async function executeRecordedRun(
             : {}),
           ...(input.eventBus ? { eventBus: input.eventBus } : {}),
           ...(abortSignal ? { abortSignal } : {}),
+          ...(inbox ? { inbox } : {}),
+          onAgentReady: (ready) => {
+            agent = ready;
+          },
         }),
-      );
+      ).finally(() => clearInterval(stopPoll));
+      if (stopFailure) throw stopFailure;
       await control.dispose();
       await flushRecorders();
     } catch (error) {
@@ -522,6 +568,12 @@ async function executeRecordedRun(
     await control.dispose();
     deadline.dispose();
   }
+}
+
+function hasMessageStore<T extends Partial<RunMessageStore>>(
+  store: T,
+): store is T & RunMessageStore {
+  return typeof store.deliverMessages === "function";
 }
 
 function onlyControlInterruptions(error: unknown): boolean {

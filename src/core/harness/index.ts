@@ -7,7 +7,25 @@ export type { AgentEventMap } from "../eventBus";
 // Event Bus
 // ---------------------------------------------------------------------------
 export { AgentEventBus } from "../eventBus";
+export {
+  type AgentInbox,
+  type DeliveryMode,
+  type DrainMode,
+  drainMode,
+  type InboundMessage,
+  type InboundOrigin,
+  isDeliverable,
+  type SubagentOutcome,
+  toModelMessage,
+} from "./inbox";
+export { inboxFor } from "./inProcessInbox";
 export { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
+export {
+  createStepInterrupt,
+  type StepInterrupt,
+  type StepInterruptOptions,
+} from "./stepInterrupt";
+export { inProcessSubagentSpawner } from "./subagentSpawner";
 /** Runtime marker for hosts that require Apex's externally graded finding policy. */
 export const EXTERNAL_FINDING_POLICY_CAPABILITY = "v1" as const;
 export type {

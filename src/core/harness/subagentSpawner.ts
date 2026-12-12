@@ -301,6 +301,25 @@ export interface SpawnOptions<TResult = unknown> {
   onError?: (error: unknown) => void | Promise<void>;
 }
 
+/** A started child: addressable at once, its result settling later. */
+export interface SpawnHandle<TResult = unknown> {
+  /** The child's session id. */
+  childId: string;
+  /** Settles as {@link SubagentSpawner.spawn} would. */
+  result: Promise<TResult>;
+}
+
+/** A child started without waiting whose result has not been consumed. */
+export interface LiveChild {
+  childId: string;
+  name?: string;
+  startedAt: string;
+  /** The session that started it. */
+  parentId: string;
+  /** Started by a blocking spawn: its parent is waiting on the result, so no completion message follows. */
+  blocking?: boolean;
+}
+
 /**
  * The one seam through which every sub-agent is spawned. The in-process
  * default preserves today's behavior; a durable implementation can swap in
@@ -314,6 +333,17 @@ export interface SubagentSpawner {
    * `spec.type`, and return its consumed result.
    */
   spawn<TResult = unknown>(opts: SpawnOptions<TResult>): Promise<TResult>;
+
+  /** Start a child and return once it is addressable; `spawn` is `(await start(opts)).result`. A host without it cannot run children in the background. */
+  start?<TResult = unknown>(
+    opts: SpawnOptions<TResult>,
+  ): Promise<SpawnHandle<TResult>>;
+
+  /** Running children, background ones from {@link start} and blocking ones marked `blocking`. */
+  liveChildren?(parentId?: string): readonly LiveChild[];
+
+  /** Aborts `parentId`'s live children, or only `childId`, and returns them; hosts whose children end with the parent's workflow omit it. */
+  cancelLive?(parentId: string, childId?: string): readonly LiveChild[];
 
   /** Opt in only when spawnBatch holds opts.limiter for each child's entire execution. */
   supportsBatchLimiter?: boolean;
@@ -782,6 +812,10 @@ function drainBounded(
  */
 class InProcessSubagentSpawner implements SubagentSpawner {
   private ordinal = 0;
+  private readonly live = new Map<
+    string,
+    { child: LiveChild; stop: AbortController }
+  >();
 
   constructor(
     private readonly ids: SessionIdFactory = randomSessionIdFactory,
@@ -799,9 +833,78 @@ class InProcessSubagentSpawner implements SubagentSpawner {
     return this.agents ?? (await import("../registry")).apexRegistries.agents;
   }
 
+  start<TResult = unknown>(
+    opts: SpawnOptions<TResult>,
+  ): Promise<SpawnHandle<TResult>> {
+    return this.track(opts, false);
+  }
+
+  private async track<TResult>(
+    opts: SpawnOptions<TResult>,
+    blocking: boolean,
+  ): Promise<SpawnHandle<TResult>> {
+    const stop = new AbortController();
+    const { abortSignal } = opts.runtime;
+    const handle = await this.begin({
+      ...opts,
+      runtime: {
+        ...opts.runtime,
+        abortSignal: abortSignal
+          ? AbortSignal.any([abortSignal, stop.signal])
+          : stop.signal,
+      },
+    });
+    const key = handle.childId;
+    this.live.set(key, {
+      child: {
+        childId: key,
+        name: opts.subagentName,
+        startedAt: new Date().toISOString(),
+        parentId:
+          opts.parentSessionId ??
+          opts.parentSubagentId ??
+          opts.runtime.session.id,
+        ...(blocking && { blocking }),
+      },
+      stop,
+    });
+    const release = () => {
+      this.live.delete(key);
+    };
+    handle.result.then(release, release);
+    return handle;
+  }
+
+  liveChildren(parentId?: string): readonly LiveChild[] {
+    return [...this.live.values()]
+      .map(({ child }) => child)
+      .filter((child) => parentId === undefined || child.parentId === parentId);
+  }
+
+  cancelLive(parentId: string, childId?: string): readonly LiveChild[] {
+    const cancelled = this.liveChildren(parentId).filter(
+      (child) => childId === undefined || child.childId === childId,
+    );
+    for (const child of cancelled)
+      this.live
+        .get(child.childId)
+        ?.stop.abort(
+          childId
+            ? new StoppedByParentError()
+            : new Error("Its parent agent finished"),
+        );
+    return cancelled;
+  }
+
   async spawn<TResult = unknown>(
     opts: SpawnOptions<TResult>,
   ): Promise<TResult> {
+    return (await this.track(opts, true)).result;
+  }
+
+  private async begin<TResult>(
+    opts: SpawnOptions<TResult>,
+  ): Promise<SpawnHandle<TResult>> {
     const agents =
       opts.spec.type === "agent" ? await this.agentRegistry() : undefined;
     // Resolved before any lifecycle event, so a bad spawn never shows a child.
@@ -832,132 +935,137 @@ class InProcessSubagentSpawner implements SubagentSpawner {
       input: opts.lifecycleInput,
     });
 
-    let handle: AgentHandle<unknown> | undefined;
-    let deadline: DeadlineWatch | undefined;
-    let connectorTools = opts.runtime.connectorTools;
-    try {
-      connectorTools = selectConnectorTools(
-        opts.runtime.connectorTools,
-        opts.connectorTools ??
-          named?.connectors ??
-          defaultConnectorToolSelection((opts.spec as LegacySubagentSpec).type),
-      );
-      const childBus = new AgentEventBus();
-      AgentEventBus.attachChild(childBus, opts.parentBus, childId);
-
-      let childRuntime: ChildRuntime = {
-        ...opts.runtime,
-        connectorTools,
-        eventBus: childBus,
-        subagentId: childId,
-        subagentName: opts.subagentName,
-      };
-      if (named?.deadline) {
-        deadline = new DeadlineWatch(
-          named.config.name,
-          named.deadline,
-          this.deadlineTimings,
-          childBus,
-          childId,
+    const result = (async (): Promise<TResult> => {
+      let handle: AgentHandle<unknown> | undefined;
+      let deadline: DeadlineWatch | undefined;
+      let connectorTools = opts.runtime.connectorTools;
+      try {
+        connectorTools = selectConnectorTools(
+          opts.runtime.connectorTools,
+          opts.connectorTools ??
+            named?.connectors ??
+            defaultConnectorToolSelection(
+              (opts.spec as LegacySubagentSpec).type,
+            ),
         );
-        childRuntime = {
-          ...childRuntime,
-          abortSignal: opts.runtime.abortSignal
-            ? AbortSignal.any([opts.runtime.abortSignal, deadline.signal])
-            : deadline.signal,
-          languageModelMiddleware: [
-            ...[opts.runtime.languageModelMiddleware ?? []].flat(),
-            deadline.middleware,
-          ],
-        };
-      }
+        const childBus = new AgentEventBus();
+        AgentEventBus.attachChild(childBus, opts.parentBus, childId);
 
-      if (named && agents) {
-        // A pentest worker with no shared browser reattaches the one its scope owns.
-        if (
-          named.config.name === "targeted-pentest-worker" &&
-          !childRuntime.browserSession
-        )
+        let childRuntime: ChildRuntime = {
+          ...opts.runtime,
+          connectorTools,
+          eventBus: childBus,
+          subagentId: childId,
+          subagentName: opts.subagentName,
+        };
+        if (named?.deadline) {
+          deadline = new DeadlineWatch(
+            named.config.name,
+            named.deadline,
+            this.deadlineTimings,
+            childBus,
+            childId,
+          );
           childRuntime = {
             ...childRuntime,
-            browserSession: this.browser?.forChild({
-              subagentId: childId,
-              subagentName: opts.subagentName,
-            }),
+            abortSignal: opts.runtime.abortSignal
+              ? AbortSignal.any([opts.runtime.abortSignal, deadline.signal])
+              : deadline.signal,
+            languageModelMiddleware: [
+              ...[opts.runtime.languageModelMiddleware ?? []].flat(),
+              deadline.middleware,
+            ],
           };
-        handle = await runNativeChild(named, agents, childRuntime, this);
-      } else {
-        // Replay only: a typed spec journaled before spawn-by-name; delete 14 days after this ships.
-        const typed = opts.spec as LegacySubagentSpec;
-        const spec =
-          typed.type === "pentest" && !typed.browserSession && this.browser
-            ? {
-                ...typed,
-                browserSession: this.browser.forChild({
-                  subagentId: childId,
-                  subagentName: opts.subagentName,
-                }),
-              }
-            : typed;
-        const runner = RUNNERS[spec.type] as unknown as AnyRunner;
-        handle = await runner(spec, childRuntime);
-      }
-
-      opts.beforeConsume?.(childBus);
-
-      const run = handle.run;
-      deadline?.start();
-      const consumed =
-        opts.parentToolCallId && parentSessionId
-          ? runWithNativeRolloutSession(
-              {
-                sessionId: childId,
-                parentSessionId,
-                parentToolCallId: opts.parentToolCallId,
-              },
-              run,
-            )
-          : run();
-      const result = (
-        deadline
-          ? await settleDeadline(consumed, deadline, opts.runtime.abortSignal)
-          : await consumed
-      ) as TResult;
-      await opts.onConsumed?.(result);
-      if (opts.drainGraceMs != null) {
-        await drainBounded(handle.drained?.(), opts.drainGraceMs);
-      }
-      opts.parentBus?.emit("subagent-complete", {
-        ...lifecycleBase,
-        status:
-          opts.resolveStatus?.(result) ??
-          (isChildDeadlineResult(result) ? "failed" : "completed"),
-      });
-      return result;
-    } catch (error) {
-      try {
-        await opts.onError?.(error);
-        if (opts.drainGraceMs != null) {
-          await drainBounded(handle?.drained?.(), opts.drainGraceMs);
         }
-      } finally {
+
+        if (named && agents) {
+          // A pentest worker with no shared browser reattaches the one its scope owns.
+          if (
+            named.config.name === "targeted-pentest-worker" &&
+            !childRuntime.browserSession
+          )
+            childRuntime = {
+              ...childRuntime,
+              browserSession: this.browser?.forChild({
+                subagentId: childId,
+                subagentName: opts.subagentName,
+              }),
+            };
+          handle = await runNativeChild(named, agents, childRuntime, this);
+        } else {
+          // Replay only: a typed spec journaled before spawn-by-name; delete 14 days after this ships.
+          const typed = opts.spec as LegacySubagentSpec;
+          const spec =
+            typed.type === "pentest" && !typed.browserSession && this.browser
+              ? {
+                  ...typed,
+                  browserSession: this.browser.forChild({
+                    subagentId: childId,
+                    subagentName: opts.subagentName,
+                  }),
+                }
+              : typed;
+          const runner = RUNNERS[spec.type] as unknown as AnyRunner;
+          handle = await runner(spec, childRuntime);
+        }
+
+        opts.beforeConsume?.(childBus);
+
+        const run = handle.run;
+        deadline?.start();
+        const consumed =
+          opts.parentToolCallId && parentSessionId
+            ? runWithNativeRolloutSession(
+                {
+                  sessionId: childId,
+                  parentSessionId,
+                  parentToolCallId: opts.parentToolCallId,
+                },
+                run,
+              )
+            : run();
+        const result = (
+          deadline
+            ? await settleDeadline(consumed, deadline, opts.runtime.abortSignal)
+            : await consumed
+        ) as TResult;
+        await opts.onConsumed?.(result);
+        if (opts.drainGraceMs != null) {
+          await drainBounded(handle.drained?.(), opts.drainGraceMs);
+        }
         opts.parentBus?.emit("subagent-complete", {
           ...lifecycleBase,
-          status: "failed",
+          status:
+            opts.resolveStatus?.(result) ??
+            (isChildDeadlineResult(result) ? "failed" : "completed"),
         });
-      }
-      throw error;
-    } finally {
-      deadline?.dispose();
-      if (connectorTools && connectorTools !== opts.runtime.connectorTools) {
-        await connectorTools.close?.().catch((error: unknown) => {
-          log.warn("Closing a child's connector tools failed", {
-            subagentId: childId,
-            error: error instanceof Error ? error.message : String(error),
+        return result;
+      } catch (error) {
+        try {
+          await opts.onError?.(error);
+          if (opts.drainGraceMs != null) {
+            await drainBounded(handle?.drained?.(), opts.drainGraceMs);
+          }
+        } finally {
+          opts.parentBus?.emit("subagent-complete", {
+            ...lifecycleBase,
+            status: "failed",
           });
-        });
+        }
+        throw error;
+      } finally {
+        deadline?.dispose();
+        if (connectorTools && connectorTools !== opts.runtime.connectorTools) {
+          await connectorTools.close?.().catch((error: unknown) => {
+            log.warn("Closing a child's connector tools failed", {
+              subagentId: childId,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          });
+        }
       }
-    }
+    })();
+    return { childId, result };
   }
 
   spawnMany<TItem, TResult>(
@@ -971,6 +1079,14 @@ class InProcessSubagentSpawner implements SubagentSpawner {
       worker,
       opts.abortSignal,
     );
+  }
+}
+
+/** The abort reason of a child its parent stopped with stop_agent. */
+export class StoppedByParentError extends Error {
+  constructor() {
+    super("Stopped by its parent agent");
+    this.name = "StoppedByParentError";
   }
 }
 
@@ -1005,7 +1121,7 @@ export function createInProcessSubagentSpawner(
     agents?: Registry<AnyAgentConfig>;
     deadlineTimings?: Partial<DeadlineTimings>;
   },
-): SubagentSpawner {
+): SubagentSpawner & Required<Pick<SubagentSpawner, "start" | "liveChildren">> {
   return new InProcessSubagentSpawner(
     seams?.ids,
     seams?.browser,

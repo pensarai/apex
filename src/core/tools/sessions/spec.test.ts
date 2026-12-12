@@ -1,0 +1,178 @@
+import { asSchema } from "ai";
+import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import type { SessionBackend, ToolBackends } from "../backends/types";
+import { sendMessage } from "../sendMessage";
+import { spawnAgent } from "../spawnAgent";
+import type { ToolContext } from "../types";
+import { listSessions } from "./listSessions";
+import { readSession } from "./readSession";
+import { searchSessions } from "./searchSessions";
+import {
+  listSessionsSpec,
+  MAX_MESSAGE_CHARS,
+  readSessionSpec,
+  searchSessionsSpec,
+  sendMessageSpec,
+} from "./spec";
+
+function context(sessions?: Partial<SessionBackend>): ToolContext {
+  return {
+    model: "test-model",
+    session: { id: "ses_parent", rootPath: "/unused", targets: [] },
+    backends: { sessions } as unknown as ToolBackends,
+  } as unknown as ToolContext;
+}
+
+const call = { toolCallId: "call-1", messages: [] };
+
+async function execute(
+  tool: { execute?: (input: never, options: typeof call) => unknown },
+  input: unknown,
+) {
+  if (!tool.execute) throw new Error("tool must have an executor");
+  return tool.execute(input as never, call);
+}
+
+describe("session tool specs", () => {
+  it("refuses a negative read cursor", () => {
+    expect(
+      readSessionSpec.input.safeParse({
+        sessionId: "ses_child",
+        before: -1,
+        toolCallDescription: "x",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("defaults to the calling session, named by the literal 'current'", () => {
+    expect(
+      listSessionsSpec.input.parse({ toolCallDescription: "x" }).parentId,
+    ).toBe("current");
+    expect(
+      searchSessionsSpec.input.parse({ query: "500", toolCallDescription: "x" })
+        .scope,
+    ).toEqual({ tree: "current" });
+    const shown = JSON.stringify(z.toJSONSchema(readSessionSpec.input));
+    expect(shown).toContain('"const":"current"');
+  });
+
+  it("caps a message at 16 KiB", () => {
+    const parse = (text: string) =>
+      sendMessageSpec.input.safeParse({
+        sessionId: "ses_child",
+        text,
+        toolCallDescription: "x",
+      }).success;
+    expect(parse("a".repeat(MAX_MESSAGE_CHARS))).toBe(true);
+    expect(parse("a".repeat(MAX_MESSAGE_CHARS + 1))).toBe(false);
+  });
+
+  it("lets send_message ask a question, defaulting to a plain message", () => {
+    const parse = (kind?: string) =>
+      sendMessageSpec.input.safeParse({
+        sessionId: "ses_parent",
+        text: "Which host is in scope?",
+        kind,
+        toolCallDescription: "x",
+      });
+    expect(parse().data?.kind).toBe("message");
+    expect(parse("question").data?.kind).toBe("question");
+    expect(parse("order").success).toBe(false);
+    expect(sendMessageSpec.description).toContain("or to your parent");
+    expect(sendMessageSpec.input.shape.sessionId.description).toContain(
+      "parent",
+    );
+  });
+
+  it("tells the model completion arrives as a message and not to poll", () => {
+    for (const spec of [listSessionsSpec, readSessionSpec, sendMessageSpec]) {
+      expect(spec.description).toContain("completion to you as a message");
+      expect(spec.description).toContain("do not poll");
+    }
+    const spawn = spawnAgent({
+      spawnableAgents: [
+        {
+          name: "worker",
+          description: "Works.",
+          prompt: { system: "Work." },
+          tools: [],
+          skills: [],
+          limits: { steps: 1 },
+        },
+      ],
+    } as unknown as ToolContext);
+    const wait = (
+      asSchema(spawn.inputSchema).jsonSchema as {
+        properties: Record<string, { default?: unknown; description?: string }>;
+      }
+    ).properties.wait;
+    expect(wait?.default).toBe(true);
+    expect(wait?.description).toContain("delivered to you as a message");
+    expect(wait?.description).toContain("do not sleep or poll");
+  });
+});
+
+describe("session tools", () => {
+  it("report the backend unavailable instead of failing when none is mounted", async () => {
+    const ctx = context();
+    for (const [tool, input] of [
+      [listSessions(ctx), { parentId: "current", limit: 20 }],
+      [readSession(ctx), { sessionId: "ses_child", limit: 20, full: false }],
+      [searchSessions(ctx), { scope: { tree: "current" }, query: "x" }],
+      [sendMessage(ctx), { sessionId: "ses_child", text: "hi" }],
+    ] as const) {
+      await expect(execute(tool, input)).resolves.toMatchObject({
+        success: false,
+        error: "sessions_unavailable",
+      });
+    }
+  });
+
+  it("pass 'current' through for the host to resolve", async () => {
+    const list = vi.fn(async () => ({ items: [] }));
+    const search = vi.fn(async () => ({ hits: [] }));
+    const ctx = context({ list, search } as unknown as SessionBackend);
+    await execute(listSessions(ctx), { parentId: "current", limit: 5 });
+    await execute(searchSessions(ctx), {
+      scope: { tree: "current" },
+      query: "token",
+    });
+    expect(list).toHaveBeenCalledWith(
+      { parentId: "current" },
+      { cursor: undefined, limit: 5 },
+    );
+    expect(search).toHaveBeenCalledWith(
+      { tree: "current" },
+      "token",
+      undefined,
+    );
+  });
+
+  it("send_message reports a refusal as a failure the model can read", async () => {
+    const send = vi
+      .fn<SessionBackend["send"]>()
+      .mockResolvedValueOnce({ messageId: "msg_1" })
+      .mockResolvedValueOnce({ refused: "Session ses_done is not running." });
+    const tool = sendMessage(context({ send }));
+    const input = {
+      sessionId: "ses_child",
+      text: "Skip static assets.",
+      kind: "question",
+    };
+    await expect(execute(tool, input)).resolves.toEqual({
+      success: true,
+      messageId: "msg_1",
+    });
+    await expect(execute(tool, input)).resolves.toEqual({
+      success: false,
+      error: "refused",
+      message: "Session ses_done is not running.",
+    });
+    expect(send).toHaveBeenCalledWith(
+      { sessionId: "ses_child" },
+      "Skip static assets.",
+      "question",
+    );
+  });
+});

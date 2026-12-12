@@ -18,6 +18,7 @@ import type { CredentialManager } from "../credentials";
 import type { AgentEventBus } from "../eventBus";
 import type { AttackSurfaceRegistry } from "../findings/attackSurfaceRegistry";
 import type { FindingsRegistry } from "../findings/registry";
+import type { AgentInbox } from "../harness/inbox";
 import type { SubagentSpawner } from "../harness/subagentSpawner";
 import type { StepTraceWriter } from "../harness/trace";
 import type {
@@ -48,6 +49,8 @@ import type { SmsInbox } from "./smsInbox";
  */
 export type ToolContext = {
   backgroundJobs?: BackgroundJobs;
+  /** The run's inbox. Unset when the run cannot receive messages. */
+  inbox?: AgentInbox;
   findingPolicy?: FindingPolicy;
   attackSurfaceArtifactsPath?: string;
 
@@ -258,6 +261,9 @@ export type ToolContext = {
 
   /** Agents `spawn_agent` may run, from the owning agent's config `agents` list. */
   spawnableAgents?: readonly AnyAgentConfig[];
+
+  /** Cap on this agent's live background children. Unset → the spawn tool's default. */
+  subagentConcurrency?: number;
 
   /**
    * Callback listeners started by this agent's callback helper tools.

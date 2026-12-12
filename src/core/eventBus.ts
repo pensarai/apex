@@ -192,6 +192,12 @@ export type AgentEventMap = {
     };
   };
   "command-output": { data: string; subagentId?: string };
+  /** The loop handed an inbound message to the model. */
+  "message-delivered": {
+    message: import("./harness/inbox").InboundMessage;
+    subagentId?: string;
+    sessionId?: string;
+  };
   error: { error: unknown; subagentId?: string };
   "trace-record": {
     record: import("./harness/trace").TraceRecord;
@@ -239,6 +245,7 @@ const CHILD_BUS_FORWARD_POLICY: {
   "background-job": "forward",
   "background-finding-documented": "forward",
   "command-output": "forward",
+  "message-delivered": "forward",
   error: "forward",
   "trace-record": "forward",
   // Emitted only by orchestrator workflow code (pentest.ts,

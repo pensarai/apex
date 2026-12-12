@@ -135,7 +135,7 @@ const executeCommandInputSchema = z.object({
     .nullable()
     .optional()
     .describe(
-      "Run as a managed background job and return a jobId immediately. Continue other work; completion is delivered automatically. Use for slow scans such as nmap. Do not add shell & or nohup. Supported in local, unrecorded sessions. The timeout still applies.",
+      "Run as a managed background job and return a jobId immediately. Continue other work; completion is delivered automatically. Use for slow scans such as nmap. Do not add shell & or nohup. The timeout still applies.",
     ),
   promptInjection: promptInjectionPointerSchema
     .optional()
@@ -611,7 +611,18 @@ IMPORTANT: Always analyze results and adjust your approach based on findings.`,
           timedOut,
           stdoutTruncated,
           stderrTruncated,
+          backgroundJobId,
         } = captured;
+        if (backgroundJobId)
+          return {
+            success: true,
+            error: "",
+            stdout: `${redact(stdout)}\n\n(Still running: moved to the background as job ${backgroundJobId}. Continue other work; its completion will be delivered automatically.)`,
+            stderr: redact(stderr),
+            command: redact(command),
+            jobId: backgroundJobId,
+            status: "running",
+          };
         return {
           success: exitCode === 0,
           error:
@@ -638,6 +649,35 @@ IMPORTANT: Always analyze results and adjust your approach based on findings.`,
           stderrTruncated,
         };
       };
+      if (background && backends.backgroundCommand) {
+        try {
+          const { jobId } = await backends.backgroundCommand.start(
+            commandWithHeaders,
+            {
+              timeoutSeconds: effectiveTimeout,
+              envVars: promptInjectionEnvVars,
+            },
+          );
+          return {
+            success: true,
+            error: "",
+            command: redact(command),
+            stderr: "",
+            stdout:
+              "Command running in background. Continue other work; completion will be delivered automatically.",
+            jobId,
+            status: "running",
+          };
+        } catch (error) {
+          return {
+            success: false,
+            error: redact(String(error)),
+            stdout: "",
+            stderr: "",
+            command: redact(command),
+          };
+        }
+      }
       if (background) {
         if (!ctx.backgroundJobs || ctx.backends || ctx.sandbox) {
           return {

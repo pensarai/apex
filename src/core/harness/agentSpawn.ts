@@ -32,7 +32,7 @@ import {
   trackDocumentedFindings,
   trackSpawnedAgents,
 } from "./findingAttribution";
-import type { AgentSubagentSpec } from "./subagentSpawner";
+import type { AgentSubagentSpec, SubagentSpawner } from "./subagentSpawner";
 import type { SpecializedAgentInput } from "./types";
 
 /** A spawn by name the spawner cannot run: unknown agent, bad input, or a root-only agent. */
@@ -147,6 +147,8 @@ export interface NativeDefinitionOptions {
     run: AgentRunContext,
     opts: SpecializedAgentInput,
   ): AgentRunContext;
+  /** Whose live children refuse the response tool when the run has no `subagentSpawner` of its own. */
+  spawner?: Pick<SubagentSpawner, "liveChildren">;
 }
 
 function agentRunContext(
@@ -299,11 +301,26 @@ export function nativeAgentDefinition(
       }
       return Object.keys(tools).length > 0 ? tools : undefined;
     },
-    validateResponse: (_opts, state) =>
-      hooks?.validateResponse &&
-      hooks.validatesResponse?.(input, state.run) !== false
-        ? (answer) => hooks.validateResponse?.(input, answer, state.run)
-        : undefined,
+    validateResponse: (opts, state) => {
+      const configured =
+        hooks?.validateResponse &&
+        hooks.validatesResponse?.(input, state.run) !== false
+          ? (answer: unknown) =>
+              hooks.validateResponse?.(input, answer, state.run)
+          : undefined;
+      const spawner = opts.subagentSpawner ?? options.spawner;
+      if (!state.output || !spawner) return configured;
+      return (answer) => {
+        const live =
+          spawner
+            .liveChildren?.(opts.subagentId ?? opts.session.id)
+            .filter((c) => !c.blocking).length ?? 0;
+        if (live > 0) {
+          return `${live} subagent${live === 1 ? "" : "s"} you started ${live === 1 ? "is" : "are"} still running; wait for ${live === 1 ? "its" : "their"} completion message${live === 1 ? "" : "s"} before giving your response.`;
+        }
+        return configured?.(answer);
+      };
+    },
     stopWhen: (_opts, state) => {
       const stops = stopConditions(
         config.limits.steps === undefined

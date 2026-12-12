@@ -81,6 +81,40 @@ export interface RunControlStore {
   ): Promise<RecordedApproval>;
 }
 
+export interface RunMessage {
+  id: string;
+  text: string;
+  /** `queue` is held until the turn is about to finish; `steer` is read at the next step. */
+  delivery: "queue" | "steer";
+  createdAt: string;
+  /** Stamped by send-now; a host may use it to cut the in-flight model step short. */
+  interruptRequestedAt?: string;
+  deliveredAt?: string;
+}
+
+/** Operator messages and subagent stops for a recorded run: clients write, the executor's inbox delivers. */
+export interface RunMessageStore {
+  sendMessage(
+    runId: string,
+    message: { text: string; delivery: "queue" | "steer" },
+  ): Promise<RunMessage>;
+  /** Every message, oldest first, delivered ones included. */
+  listMessages(runId: string): Promise<RunMessage[]>;
+  /** Edit, cancel and promote reject a message that is already delivered. */
+  editMessage(runId: string, id: string, text: string): Promise<RunMessage>;
+  cancelMessage(runId: string, id: string): Promise<void>;
+  /** Send now: the message becomes a steer and an interrupt is stamped. */
+  promoteMessage(runId: string, id: string): Promise<RunMessage>;
+  /** Executor side: marks the messages `deliverable` accepts as delivered and returns them. */
+  deliverMessages(
+    runId: string,
+    deliverable: (message: RunMessage) => boolean,
+  ): Promise<RunMessage[]>;
+  requestSubagentStop(runId: string, childId: string): Promise<void>;
+  /** Executor side: pending stop requests, cleared as returned. */
+  takeSubagentStops(runId: string): Promise<string[]>;
+}
+
 /**
  * CAS conflict on a control command's expected revision. Retryable by
  * re-reading the control record and re-issuing — never conflate with

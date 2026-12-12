@@ -28,6 +28,8 @@ type View = { type: "hub" } | { type: "detail"; id: string };
 
 interface SubagentDialogProps {
   store: SubagentStore;
+  /** Stops one running child; true when it was live. */
+  onStop?: (childId: string) => boolean;
 }
 
 function renderStatusNode(
@@ -46,7 +48,7 @@ function renderStatusNode(
   }
 }
 
-export default function SubagentDialog({ store }: SubagentDialogProps) {
+export default function SubagentDialog({ store, onStop }: SubagentDialogProps) {
   const { colors } = useTheme();
   const { setSize, clear } = useDialog();
   const [view, setView] = useState<View>({ type: "hub" });
@@ -76,6 +78,11 @@ export default function SubagentDialog({ store }: SubagentDialogProps) {
         clear();
       }
       return;
+    }
+    const current = viewRef.current;
+    if (key.name === "s" && current.type === "detail" && onStop) {
+      key.preventDefault?.();
+      onStop(current.id);
     }
   });
 
@@ -107,6 +114,9 @@ export default function SubagentDialog({ store }: SubagentDialogProps) {
         footerActions={[
           { key: "\u2190\u2192", label: "prev/next" },
           { key: "\u2191\u2193", label: "scroll" },
+          ...(onStop && session.status === "running"
+            ? [{ key: "s", label: "stop" }]
+            : []),
         ]}
       >
         <SubagentDetailView

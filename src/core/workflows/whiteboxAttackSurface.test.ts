@@ -94,6 +94,8 @@ const codeSpawner: SubagentSpawner = {
   },
   spawnMany: (items, worker) =>
     Promise.all(items.map((item, i) => worker(item, i))),
+  start: () => Promise.reject(new Error("unexpected background spawn")),
+  liveChildren: () => [],
 } as SubagentSpawner;
 
 import {

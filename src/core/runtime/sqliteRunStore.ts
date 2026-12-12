@@ -7,7 +7,7 @@ import { z } from "zod";
 import { newSessionId } from "../id/id";
 import { getCurrentVersion } from "../installation";
 import { acquireLocalRunLock } from "./localRunLock";
-import type { RunControlStore } from "./runControlStore";
+import type { RunControlStore, RunMessageStore } from "./runControlStore";
 import type { RunModelStore } from "./runModelStore";
 import type { RunObservationStore } from "./runObservation";
 import type { ExecutionLock, RunRecoveryStore } from "./runRecoveryStore";
@@ -173,6 +173,7 @@ export async function openSqliteRunStore(
   RunModelStore &
     RunToolStore &
     RunControlStore &
+    RunMessageStore &
     RunRecoveryStore &
     RunObservationStore & { close(): void }
 > {
@@ -417,6 +418,7 @@ export async function openSqliteRunStore(
         return lock;
       },
       ...controlStore.methods,
+      ...controlStore.messageMethods,
       ...createSqliteToolStore({
         db,
         assertToolApproved: controlStore.assertToolApproved,

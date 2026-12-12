@@ -59,6 +59,8 @@ import {
   type AgentMode,
   ALL_TOOL_NAMES,
   ASK_USER_QUESTIONS_TOOL_NAME,
+  inboxFor,
+  inProcessSubagentSpawner,
   PLAN_MODE_TOOL_NAMES,
   SKILL_TOOL_NAMES,
 } from "../../../core/harness";
@@ -137,7 +139,9 @@ import {
   resolveOperatorAgentMode,
   resolveSubmit,
   routeCommand,
+  sendNow,
   shouldHandleQueuedMessageKey,
+  stopSubagent,
 } from "./logic";
 import {
   createQueuedMessage,
@@ -310,7 +314,13 @@ export default function OperatorDashboard({
   }, [subagentCounts, hasRunningSubagent]);
 
   const openSubagentDialog = useCallback(() => {
-    replaceDialog(<SubagentDialog store={subagentStore} />, {
+    const stopChild = (childId: string) => {
+      const parentId = runSessionIdRef.current;
+      return parentId
+        ? stopSubagent(inProcessSubagentSpawner, parentId, childId)
+        : false;
+    };
+    replaceDialog(<SubagentDialog store={subagentStore} onStop={stopChild} />, {
       selfHandlesEscape: true,
       size: "large",
     });
@@ -1956,6 +1966,25 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
           const removeIdx = selectedQueueIndex;
           setQueuedMessages((prev) => prev.filter((_, i) => i !== removeIdx));
           setSelectedQueueIndex(-1);
+
+          const client = agentClientRef.current;
+          const runSessionId = runSessionIdRef.current;
+          if (
+            client &&
+            sendNow(
+              {
+                inbox: runSessionId ? inboxFor(runSessionId) : undefined,
+                interrupt: client.interrupt,
+              },
+              msg,
+            )
+          ) {
+            setMessages((prev) => [
+              ...prev,
+              { role: "user", content: msg, createdAt: new Date() },
+            ]);
+            return;
+          }
 
           displayEvents.finish();
           setMessages((prev) =>

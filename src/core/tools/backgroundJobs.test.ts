@@ -1,8 +1,8 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { BackgroundJobs } from "./backgroundJobs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { BackgroundJobs, commandJob } from "./backgroundJobs";
 import {
   type ExecuteCommandInput,
   type ExecuteCommandResult,
@@ -150,5 +150,46 @@ describe("background command tools", () => {
     for (const job of launched)
       expect(jobs.status(job.jobId!).exitCode).toBe(130);
     expect(await jobs.notifications(false)).toEqual([]);
+  });
+});
+
+describe("command_job on a host background backend", () => {
+  it("lists, inspects and cancels through backends.backgroundCommand", async () => {
+    const running = {
+      jobId: "job_1",
+      status: "running" as const,
+      success: true,
+      error: "",
+      stdout: "",
+      stderr: "",
+    };
+    const backgroundCommand = {
+      start: vi.fn(),
+      list: vi.fn(async () => [running]),
+      status: vi.fn(async () => running),
+      cancel: vi.fn(async () => ({
+        ...running,
+        status: "completed" as const,
+        exitCode: 137,
+      })),
+    };
+    const ctx = {
+      backends: { backgroundCommand },
+    } as unknown as ToolContext;
+    const call = (input: {
+      action: "list" | "status" | "cancel";
+      jobId?: string;
+    }) =>
+      commandJob(ctx).execute!(
+        { toolCallDescription: "test", ...input },
+        { toolCallId: "test", messages: [] },
+      );
+    expect(await call({ action: "list" })).toMatchObject({ jobs: [running] });
+    expect(await call({ action: "status", jobId: "job_1" })).toBe(running);
+    expect(await call({ action: "cancel", jobId: "job_1" })).toMatchObject({
+      exitCode: 137,
+    });
+    expect(backgroundCommand.cancel).toHaveBeenCalledWith("job_1");
+    await expect(call({ action: "cancel" })).rejects.toThrow("needs a jobId");
   });
 });
