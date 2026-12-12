@@ -2,7 +2,7 @@
 
 ## Scope
 
-`src/core/agents/offSecAgent/tools/queryWhiteboxCatalog.ts` only.
+`src/core/tools/queryWhiteboxCatalog.ts` only.
 
 - The completed-profile cache is unchanged: 45-second TTL, 16-entry cap with
   oldest-first eviction.

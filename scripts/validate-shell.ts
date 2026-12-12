@@ -16,7 +16,7 @@
 // Imports the executor module directly (stdlib + PerCommandShell only) so
 // this probe stays self-contained and bundleable via
 // `bun build --target node scripts/validate-shell.ts`.
-import { PerCommandShell } from "../src/core/agents/offSecAgent/tools/perCommandShell";
+import { PerCommandShell } from "../src/core/tools/perCommandShell";
 
 interface Case {
   name: string;

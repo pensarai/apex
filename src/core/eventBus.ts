@@ -194,7 +194,7 @@ export type AgentEventMap = {
   "command-output": { data: string; subagentId?: string };
   error: { error: unknown; subagentId?: string };
   "trace-record": {
-    record: import("./agents/offSecAgent/trace").TraceRecord;
+    record: import("./harness/trace").TraceRecord;
     subagentId?: string;
   };
 };

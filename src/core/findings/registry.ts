@@ -2,7 +2,6 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { LanguageModelMiddleware } from "ai";
 import { z } from "zod";
-import type { Finding } from "../agents/offSecAgent";
 import {
   type AIAuthConfig,
   type AIModel,
@@ -10,6 +9,7 @@ import {
   type ReasoningSetting,
   type UsageRecorder,
 } from "../ai";
+import type { Finding } from "../harness";
 import { createLogger } from "../logger/structured";
 import { scopedLogger } from "../util/lazyLogger";
 

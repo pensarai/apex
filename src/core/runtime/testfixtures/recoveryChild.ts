@@ -56,12 +56,8 @@ mock.module(join(import.meta.dirname, "../../api/offesecAgent.ts"), () => ({
   runOffensiveSecurityAgent: async (
     input: Parameters<typeof runOffensiveSecurityAgent>[0],
   ) => {
-    const { buildSessionWorkspaceSection } = await import(
-      "../../agents/offSecAgent"
-    );
-    const { wrapRecordedTools } = await import(
-      "../../agents/offSecAgent/recordedTools"
-    );
+    const { buildSessionWorkspaceSection } = await import("../../harness");
+    const { wrapRecordedTools } = await import("../../harness/recordedTools");
     const { getInferenceRecorder } = await import("../../ai");
     const { startInferenceAttempt } = await import(
       "../../ai/inference-attempt"

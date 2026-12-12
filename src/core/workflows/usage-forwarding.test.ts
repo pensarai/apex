@@ -13,30 +13,37 @@ const mocks = vi.hoisted(() => ({
   registryOptions: [] as Array<Record<string, unknown>>,
 }));
 
-vi.mock("../agents/specialized/pentest/agent", () => ({
+vi.mock("../agents/pentest/core", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   buildPentestSystemPrompt: () => "test system prompt",
-  TargetedPentestAgent: class {
-    readonly userPrompt = "test user prompt";
+}));
 
-    constructor(private readonly input: Record<string, unknown>) {
-      mocks.targetedInputs.push(input);
-    }
-
-    async consume() {
-      await (
-        this.input.onStepFinish as
-          | ((event: unknown) => Promise<void> | void)
-          | undefined
-      )?.({ usage: { inputTokens: 10 }, response: { messages: [] } });
-      (this.input.onCacheMetrics as ((metrics: unknown) => void) | undefined)?.(
-        { cacheReadInputTokens: 8, cacheCreationInputTokens: 2 },
-      );
-      return { findings: [], findingsPath: "", pocsPath: "" };
-    }
+vi.mock("../harness/agentRunner", () => ({
+  createAgentFromConfig: (
+    _config: unknown,
+    _input: unknown,
+    input: Record<string, unknown>,
+  ) => {
+    mocks.targetedInputs.push(input);
+    return {
+      userPrompt: "test user prompt",
+      async consume() {
+        await (
+          input.onStepFinish as
+            | ((event: unknown) => Promise<void> | void)
+            | undefined
+        )?.({ usage: { inputTokens: 10 }, response: { messages: [] } });
+        (input.onCacheMetrics as ((metrics: unknown) => void) | undefined)?.({
+          cacheReadInputTokens: 8,
+          cacheCreationInputTokens: 2,
+        });
+        return { findings: [], findingsPath: "", pocsPath: "" };
+      },
+    };
   },
 }));
 
-vi.mock("../agents/offSecAgent", () => ({
+vi.mock("../harness", () => ({
   PLAN_MODE_TOOL_NAMES: [],
   defineAgent: (def: unknown) => def,
   AgentRuntime: class {},

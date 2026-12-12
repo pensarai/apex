@@ -3,11 +3,11 @@ import { mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PerCommandShell } from "../../agents/offSecAgent/tools/perCommandShell";
-import type { ReadFileResult } from "../../agents/offSecAgent/tools/readFile";
-import { readFile as readFileTool } from "../../agents/offSecAgent/tools/readFile";
-import type { ToolContext } from "../../agents/offSecAgent/tools/types";
 import { createLocalResearchFetchToken } from "../../http/researchFetchToken";
+import { PerCommandShell } from "../perCommandShell";
+import type { ReadFileResult } from "../readFile";
+import { readFile as readFileTool } from "../readFile";
+import type { ToolContext } from "../types";
 import { LocalBackends, runLocalProgram } from "./local";
 import type { CommandEvent } from "./types";
 
