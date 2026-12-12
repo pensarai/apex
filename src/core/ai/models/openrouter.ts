@@ -20,9 +20,9 @@ export const OPENROUTER_MAX_OUTPUT_TOKENS: Readonly<Record<string, number>> = {
   "qwen/qwen3.5-flash-02-23": 65536,
   "qwen/qwen3.5-397b-a17b": 32768,
   "qwen/qwen3-coder-next": 235929,
+  "z-ai/glm-5.4": 131072,
   "minimax/minimax-m4": 131072,
   "recursive/flint-v1.1:free": 131072,
-  "z-ai/glm-5.4": 131072,
   "amazon/ergo-1.0": 131072,
   "stepfun/step-5": 64000,
   "inclusionai/lingsante-3.1-air-vl": 32768,
@@ -804,6 +804,13 @@ export const OPENROUTER_MODELS: ModelInfo[] = [
     inputModalities: ["text"],
   },
   {
+    id: "z-ai/glm-5.4",
+    name: "GLM 5.4",
+    provider: "openrouter",
+    contextLength: 1048576,
+    inputModalities: ["text", "image", "video"],
+  },
+  {
     id: "minimax/minimax-m4",
     name: "MiniMax: MiniMax M4",
     provider: "openrouter",
@@ -814,12 +821,6 @@ export const OPENROUTER_MODELS: ModelInfo[] = [
     name: "Recursive: Flint 1.1 (free)",
     provider: "openrouter",
     contextLength: 262144,
-  },
-  {
-    id: "z-ai/glm-5.4",
-    name: "Z.ai: GLM 5.4",
-    provider: "openrouter",
-    contextLength: 1048576,
   },
   {
     id: "amazon/ergo-1.0",

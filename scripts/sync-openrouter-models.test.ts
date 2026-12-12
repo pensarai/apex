@@ -83,6 +83,7 @@ describe("OpenRouter catalog sync", () => {
         name: "Reviewed",
         provider: "openrouter" as const,
         contextLength: 64_000,
+        inputModalities: ["text", "image"] as const,
       },
     ];
     const result = buildOpenRouterCatalog(
