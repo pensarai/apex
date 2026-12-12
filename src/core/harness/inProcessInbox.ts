@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   type AgentInbox,
   type DrainMode,
@@ -6,15 +7,49 @@ import {
   isDeliverable,
 } from "./inbox";
 
+export const DEFAULT_QUESTION_TIMEOUT_MS = 5 * 60_000;
+
 /** An in-memory inbox for a local run. Hosts with durable storage supply their own `AgentInbox`. */
 export class InProcessInbox implements AgentInbox {
   private readonly queue: InboundMessage[] = [];
   private readonly waiters = new Set<() => void>();
 
-  constructor(private readonly hasLiveChildren: () => boolean) {}
+  private questionTimer?: ReturnType<typeof setTimeout>;
+
+  constructor(
+    private readonly hasLiveChildren: () => boolean,
+    private readonly questionTimeoutMs = DEFAULT_QUESTION_TIMEOUT_MS,
+  ) {}
+
+  /** Holds this inbox's idle wait until the parent answers or the timeout passes, then hands over a "no answer" notice. */
+  expectAnswer(): void {
+    clearTimeout(this.questionTimer);
+    this.questionTimer = setTimeout(() => {
+      this.questionTimer = undefined;
+      this.push({
+        id: `no-answer:${randomUUID()}`,
+        origin: "system",
+        text: "No answer was received to your question. Continue without it and state any assumption you make.",
+        createdAt: new Date().toISOString(),
+      });
+    }, this.questionTimeoutMs);
+    this.questionTimer.unref?.();
+  }
+
+  private get questionPending(): boolean {
+    return this.questionTimer !== undefined;
+  }
 
   // ponytail: a wait re-checks liveness only on a push or abort; every background child pushes its completion
   push(message: InboundMessage): void {
+    if (
+      message.origin === "agent" &&
+      message.from.relation !== "child" &&
+      this.questionPending
+    ) {
+      clearTimeout(this.questionTimer);
+      this.questionTimer = undefined;
+    }
     this.queue.push(message);
     for (const resolve of [...this.waiters]) resolve();
   }
@@ -29,7 +64,7 @@ export class InProcessInbox implements AgentInbox {
     while (
       opts.wait &&
       !ready() &&
-      this.hasLiveChildren() &&
+      (this.hasLiveChildren() || this.questionPending) &&
       !opts.signal?.aborted
     ) {
       await new Promise<void>((resolve) => {

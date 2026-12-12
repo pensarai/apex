@@ -9,6 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
+import { InProcessInbox, registerInbox } from "../../harness/inProcessInbox";
 import { toolOutputForModel } from "../toolOutput";
 import { createLocalSessionBackend } from "./local";
 
@@ -491,5 +492,138 @@ describe("local session backend", () => {
     await expect(
       backend().search({ session: "ses_child" }, "hit", first.coverage.next),
     ).rejects.toThrow(/search again without a cursor/);
+  });
+
+  it("delivers send to a live direct child's inbox, refuses a finished one and finds no other", async () => {
+    live = [
+      { childId: "ses_child", parentId: "ses_root" },
+      { childId: "ses_grandchild", parentId: "ses_child" },
+    ];
+    const inbox = new InProcessInbox(() => true);
+    const unregister = registerInbox("ses_child", inbox);
+    registerInbox("ses_grandchild", new InProcessInbox(() => true));
+    try {
+      const sent = await backend().send({ sessionId: "ses_child" }, "hi");
+      expect(sent).toEqual({ messageId: expect.any(String) });
+      expect(await inbox.drain({ wait: false })).toMatchObject([
+        {
+          text: "hi",
+          origin: "agent",
+          from: { sessionId: "ses_root", relation: "parent" },
+        },
+      ]);
+      await expect(
+        backend().send({ sessionId: "ses_grandchild" }, "hi"),
+      ).rejects.toThrow(/not found/);
+      live = [];
+      expect(await backend().send({ sessionId: "ses_child" }, "hi")).toEqual({
+        refused: "Session ses_child is not running.",
+      });
+      await expect(
+        backend().send({ sessionId: "ses_nobody" }, "hi"),
+      ).rejects.toThrow(/not found/);
+    } finally {
+      unregister();
+    }
+  });
+
+  it("delivers a child's message to its parent, frames a question, and finds no sibling", async () => {
+    live = [
+      { childId: "ses_child", parentId: "ses_root" },
+      { childId: "ses_sibling", parentId: "ses_root" },
+    ];
+    const rootBox = new InProcessInbox(() => true);
+    const childBox = new InProcessInbox(() => false);
+    const un = [
+      registerInbox("ses_root", rootBox),
+      registerInbox("ses_child", childBox),
+      registerInbox("ses_sibling", new InProcessInbox(() => false)),
+    ];
+    try {
+      const child = backend("ses_child");
+      await child.send({ sessionId: "ses_root" }, "found a login", "message");
+      expect(await rootBox.drain({ wait: false })).toMatchObject([
+        {
+          origin: "agent",
+          text: "found a login",
+          from: { sessionId: "ses_child", relation: "child" },
+        },
+      ]);
+      await expect(
+        child.send({ sessionId: "ses_sibling" }, "hi"),
+      ).rejects.toThrow(/not found/);
+
+      await child.send({ sessionId: "ses_root" }, "which host?", "question");
+      expect(await rootBox.drain({ wait: false })).toMatchObject([
+        { kind: "question", from: { relation: "child" } },
+      ]);
+      const waiting = childBox.drain({ wait: true });
+      await backend().send({ sessionId: "ses_child" }, "staging");
+      expect(await waiting).toMatchObject([
+        { text: "staging", from: { sessionId: "ses_root" } },
+      ]);
+    } finally {
+      for (const u of un) u();
+    }
+  });
+
+  it('resolves "parent" to the caller\'s direct parent and refuses it for a root agent', async () => {
+    live = [{ childId: "ses_child", parentId: "ses_root" }];
+    const rootBox = new InProcessInbox(() => true);
+    const un = [
+      registerInbox("ses_root", rootBox),
+      registerInbox("ses_child", new InProcessInbox(() => false)),
+    ];
+    try {
+      await backend("ses_child").send({ sessionId: "parent" }, "hello");
+      expect(await rootBox.drain({ wait: false })).toMatchObject([
+        { text: "hello", from: { sessionId: "ses_child", relation: "child" } },
+      ]);
+      expect(await backend().send({ sessionId: "parent" }, "hi")).toEqual({
+        refused: expect.stringContaining("no parent"),
+      });
+      await expect(
+        backend().send({ sessionId: "ses_nobody" }, "hi"),
+      ).rejects.toThrow(/"parent"/);
+    } finally {
+      for (const u of un) u();
+    }
+  });
+
+  it("refuses a question to a child, since only a parent waits for an answer", async () => {
+    live = [{ childId: "ses_child", parentId: "ses_root" }];
+    const childBox = new InProcessInbox(() => false);
+    const unregister = registerInbox("ses_child", childBox);
+    try {
+      expect(
+        await backend().send({ sessionId: "ses_child" }, "status?", "question"),
+      ).toEqual({
+        refused: expect.stringContaining("Only your parent answers a question"),
+      });
+      expect(await childBox.drain({ wait: false })).toEqual([]);
+    } finally {
+      unregister();
+    }
+  });
+
+  it("refuses a question from a blocking child at once, since its parent is waiting on its result", async () => {
+    live = [{ childId: "ses_child", parentId: "ses_root", blocking: true }];
+    const rootBox = new InProcessInbox(() => false);
+    const un = [
+      registerInbox("ses_root", rootBox),
+      registerInbox("ses_child", new InProcessInbox(() => false)),
+    ];
+    try {
+      const child = backend("ses_child");
+      expect(
+        await child.send({ sessionId: "ses_root" }, "which host?", "question"),
+      ).toEqual({ refused: expect.stringContaining("final answer") });
+      await child.send({ sessionId: "ses_root" }, "found a login");
+      expect(await rootBox.drain({ wait: false })).toMatchObject([
+        { text: "found a login", from: { relation: "child" } },
+      ]);
+    } finally {
+      for (const u of un) u();
+    }
   });
 });

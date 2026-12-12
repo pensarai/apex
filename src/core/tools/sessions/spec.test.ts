@@ -3,12 +3,19 @@ import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { SessionBackend, ToolBackends } from "../backends/types";
 import { ALL_TOOL_NAMES, PLAN_MODE_TOOL_NAMES } from "../index";
+import { sendMessage } from "../sendMessage";
 import { spawnAgent } from "../spawnAgent";
 import type { ToolContext } from "../types";
 import { listSessions } from "./listSessions";
 import { readSession } from "./readSession";
 import { searchSessions } from "./searchSessions";
-import { listSessionsSpec, readSessionSpec, searchSessionsSpec } from "./spec";
+import {
+  listSessionsSpec,
+  MAX_MESSAGE_CHARS,
+  readSessionSpec,
+  searchSessionsSpec,
+  sendMessageSpec,
+} from "./spec";
 
 function context(sessions?: Partial<SessionBackend>): ToolContext {
   return {
@@ -51,8 +58,36 @@ describe("session tool specs", () => {
     expect(shown).toContain('"const":"current"');
   });
 
+  it("caps a message at 16 KiB", () => {
+    const parse = (text: string) =>
+      sendMessageSpec.input.safeParse({
+        sessionId: "ses_child",
+        text,
+        toolCallDescription: "x",
+      }).success;
+    expect(parse("a".repeat(MAX_MESSAGE_CHARS))).toBe(true);
+    expect(parse("a".repeat(MAX_MESSAGE_CHARS + 1))).toBe(false);
+  });
+
+  it("lets send_message ask a question, defaulting to a plain message", () => {
+    const parse = (kind?: string) =>
+      sendMessageSpec.input.safeParse({
+        sessionId: "ses_parent",
+        text: "Which host is in scope?",
+        kind,
+        toolCallDescription: "x",
+      });
+    expect(parse().data?.kind).toBe("message");
+    expect(parse("question").data?.kind).toBe("question");
+    expect(parse("order").success).toBe(false);
+    expect(sendMessageSpec.description).toContain("or to your parent");
+    expect(sendMessageSpec.input.shape.sessionId.description).toContain(
+      "parent",
+    );
+  });
+
   it("tells the model completion arrives as a message and not to poll", () => {
-    for (const spec of [listSessionsSpec, readSessionSpec]) {
+    for (const spec of [listSessionsSpec, readSessionSpec, sendMessageSpec]) {
       expect(spec.description).toContain("completion to you as a message");
       expect(spec.description).toContain("do not poll");
     }
@@ -86,6 +121,7 @@ describe("session tools", () => {
       [listSessions(ctx), { parentId: "current", limit: 20 }],
       [readSession(ctx), { sessionId: "ses_child", limit: 20, full: false }],
       [searchSessions(ctx), { scope: { tree: "current" }, query: "x" }],
+      [sendMessage(ctx), { sessionId: "ses_child", text: "hi" }],
     ] as const) {
       await expect(execute(tool, input)).resolves.toMatchObject({
         success: false,
@@ -113,6 +149,33 @@ describe("session tools", () => {
       undefined,
     );
   });
+
+  it("send_message reports a refusal as a failure the model can read", async () => {
+    const send = vi
+      .fn<SessionBackend["send"]>()
+      .mockResolvedValueOnce({ messageId: "msg_1" })
+      .mockResolvedValueOnce({ refused: "Session ses_done is not running." });
+    const tool = sendMessage(context({ send }));
+    const input = {
+      sessionId: "ses_child",
+      text: "Skip static assets.",
+      kind: "question",
+    };
+    await expect(execute(tool, input)).resolves.toEqual({
+      success: true,
+      messageId: "msg_1",
+    });
+    await expect(execute(tool, input)).resolves.toEqual({
+      success: false,
+      error: "refused",
+      message: "Session ses_done is not running.",
+    });
+    expect(send).toHaveBeenCalledWith(
+      { sessionId: "ses_child" },
+      "Skip static assets.",
+      "question",
+    );
+  });
 });
 
 describe("session tool rosters", () => {
@@ -121,5 +184,10 @@ describe("session tool rosters", () => {
       expect(ALL_TOOL_NAMES).toContain(name);
       expect(PLAN_MODE_TOOL_NAMES).not.toContain(name);
     }
+  });
+
+  it("lets the operator answer and message the workers it starts, outside plan mode only", () => {
+    expect(ALL_TOOL_NAMES).toContain("send_message");
+    expect(PLAN_MODE_TOOL_NAMES).not.toContain("send_message");
   });
 });
