@@ -18,6 +18,7 @@ import type { CredentialManager } from "../credentials";
 import type { AgentEventBus } from "../eventBus";
 import type { AttackSurfaceRegistry } from "../findings/attackSurfaceRegistry";
 import type { FindingsRegistry } from "../findings/registry";
+import type { AgentInbox } from "../harness/inbox";
 import type { SubagentSpawner } from "../harness/subagentSpawner";
 import type { StepTraceWriter } from "../harness/trace";
 import type {
@@ -48,6 +49,8 @@ import type { SmsInbox } from "./smsInbox";
  */
 export type ToolContext = {
   backgroundJobs?: BackgroundJobs;
+  /** The run's inbox. Unset when the run cannot receive messages. */
+  inbox?: AgentInbox;
   findingPolicy?: FindingPolicy;
   attackSurfaceArtifactsPath?: string;
 

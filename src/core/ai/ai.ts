@@ -1036,7 +1036,9 @@ function wrapStreamWithErrorHandler(
                 ).some(Boolean);
                 opts.abortSignal?.throwIfAborted();
                 const notifications =
-                  !stopped && finish.finishReason === "stop"
+                  !stopped &&
+                  (finish.finishReason === "stop" ||
+                    finish.finishReason === "length")
                     ? ((await opts.getPendingMessages?.(true)) ?? [])
                     : [];
                 if (
@@ -1860,8 +1862,11 @@ export interface StreamResponseOpts {
   prompt: string;
   system?: string;
   model: AIModel;
-  /** Drain asynchronous tool notifications; wait only when the model has no immediate work. */
-  getPendingMessages?: (wait: boolean) => Promise<ModelMessage[]>;
+  /** Drain asynchronous tool notifications; wait only when the model has no immediate work. `finalStep` is set before the step the stop conditions make the last. */
+  getPendingMessages?: (
+    wait: boolean,
+    finalStep?: boolean,
+  ) => Promise<ModelMessage[]>;
   /** Bounded structured-output correction after a natural or truncated ending. */
   getFinalResponseMessages?: (
     finishReason: "stop" | "length" | "other",
@@ -2590,8 +2595,11 @@ function streamResponseWithinOperation(
           step.messages,
           step.steps.flatMap((previous) => previous.toolCalls),
         );
+        const finalStep =
+          !!finalStepTools?.length &&
+          (await isFinalStep(stopWhen, priorSteps, step.steps));
         if (opts.getPendingMessages) {
-          const notifications = await opts.getPendingMessages(false);
+          const notifications = await opts.getPendingMessages(false, finalStep);
           if (notifications.length)
             injectedMessages.push({
               offset: stepMessages.length,
@@ -2677,21 +2685,19 @@ function streamResponseWithinOperation(
           responseMessageOffset: responseMessageLength,
         });
         // Mark the last message so the growing conversation caches incrementally
-        const finalStep =
-          finalStepTools?.length &&
-          (await isFinalStep(stopWhen, priorSteps, step.steps))
-            ? // A forced toolChoice is rejected alongside Anthropic extended thinking.
-              { activeTools: finalStepTools }
-            : undefined;
+        const finalTools = finalStep
+          ? // A forced toolChoice is rejected alongside Anthropic extended thinking.
+            { activeTools: finalStepTools }
+          : undefined;
         if (cacheBreakpoint) {
           return {
             messages: withCachedLastMessage(stepMessages, cacheBreakpoint),
-            ...finalStep,
+            ...finalTools,
           };
         }
-        return stepMessages === step.messages && !finalStep
+        return stepMessages === step.messages && !finalTools
           ? undefined
-          : { messages: stepMessages, ...finalStep };
+          : { messages: stepMessages, ...finalTools };
       },
       onError: async ({ error }: { error: unknown }) => {
         attemptFailed = true;

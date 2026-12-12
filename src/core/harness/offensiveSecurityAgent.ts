@@ -62,6 +62,8 @@ import { nativeDesktopBrowserHeadless } from "../tools/backends/desktop";
 import type { ToolContext } from "../tools/types";
 import { scopedLogger } from "../util/lazyLogger";
 import { basetenStartup } from "./basetenStartup";
+import { type AgentInbox, type InboundMessage, toModelMessage } from "./inbox";
+import { InProcessInbox, registerInbox } from "./inProcessInbox";
 import {
   createInterruptedStepFinalizer,
   type FinalizeInterruptedStepInput,
@@ -411,6 +413,13 @@ export class OffensiveSecurityAgent<TResult = void> {
   private shellDisposed = false;
 
   private readonly backgroundJobs?: BackgroundJobs;
+  private readonly inbox?: AgentInbox;
+  private readonly localInbox?: InProcessInbox;
+  private unregisterInbox?: () => void;
+  /** Drained at a refused `response`, handed to the model at the next step. */
+  private readonly heldInbound: InboundMessage[] = [];
+  /** The step in flight is the last the stop conditions allow, so its response cannot be refused. */
+  private onFinalStep = false;
   /** Listeners started by this agent's callback helper tools; drained on finalization. */
   private readonly callbackListeners = new CallbackListenerRegistry();
   // Cached dispose barrier — repeat disposeOwnedShell() calls return the
@@ -628,8 +637,23 @@ export class OffensiveSecurityAgent<TResult = void> {
         };
       }
     }
+    const spawner = input.subagentSpawner ?? inProcessSubagentSpawner;
+    if (
+      !input.inbox &&
+      !input.contextRecorder &&
+      !input.toolExecutionRecorder
+    ) {
+      this.localInbox = new InProcessInbox(() =>
+        (spawner.liveChildren?.(this.busSessionId) ?? []).some(
+          (c) => !c.blocking,
+        ),
+      );
+      this.unregisterInbox = registerInbox(this.busSessionId, this.localInbox);
+    }
+    this.inbox = input.inbox ?? this.localInbox;
     const toolCtx: ToolContext = {
       backgroundJobs: this.backgroundJobs,
+      inbox: this.inbox,
       findingPolicy: input.findingPolicy,
       ...(input.attackSurfaceArtifactsPath
         ? { attackSurfaceArtifactsPath: input.attackSurfaceArtifactsPath }
@@ -682,7 +706,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       display: input.display,
       // Spawn seam + durable hooks inherited by any sub-agent this agent spawns.
       // Resolve the default once here so every tool sees a guaranteed spawner.
-      subagentSpawner: input.subagentSpawner ?? inProcessSubagentSpawner,
+      subagentSpawner: spawner,
       spawnableAgents: input.spawnableAgents,
       // Owned-listener cleanup seam: drained by finalizeRun/abortAndDrain.
       callbackListeners: this.callbackListeners,
@@ -816,6 +840,26 @@ export class OffensiveSecurityAgent<TResult = void> {
               }
             : undefined,
         ),
+      };
+    }
+
+    const responseTool = tools[RESPONSE_TOOL_NAME];
+    const inbox = this.inbox;
+    if (responseTool?.execute && inbox) {
+      const accept = responseTool.execute;
+      // The turn is about to finish: queued messages are read before the response is accepted.
+      tools[RESPONSE_TOOL_NAME] = {
+        ...responseTool,
+        execute: async (args, options) => {
+          if (this.onFinalStep) return accept(args, options);
+          const queued = await inbox.drain({ wait: false, mode: "all" });
+          if (!queued.length) return accept(args, options);
+          this.heldInbound.push(...queued);
+          return {
+            success: false,
+            message: `${queued.length} queued message${queued.length === 1 ? "" : "s"} arrived; read ${queued.length === 1 ? "it" : "them"} before giving your response.`,
+          };
+        },
       };
     }
 
@@ -1117,11 +1161,36 @@ export class OffensiveSecurityAgent<TResult = void> {
                 ];
               }
             : undefined,
-        getPendingMessages: this.backgroundJobs
-          ? (wait) =>
-              this.backgroundJobs?.notifications(wait, toolCtx) ??
-              Promise.resolve([])
-          : undefined,
+        getPendingMessages: !this.inbox
+          ? undefined
+          : async (wait, finalStep = false) => {
+              this.onFinalStep = finalStep;
+              const jobs =
+                (await this.backgroundJobs?.notifications(false, toolCtx)) ??
+                [];
+              // Queued messages are read before the last step, since its response is accepted as is.
+              const inbound = await this.inbox?.drain({
+                wait: false,
+                mode: wait || finalStep ? "all" : "steer",
+              });
+              const ready = [
+                ...jobs,
+                ...this.deliver([
+                  ...this.heldInbound.splice(0),
+                  ...(inbound ?? []),
+                ]),
+              ];
+              if (ready.length || !wait) return ready;
+              // ponytail: waits on one source at a time, jobs first; a push during a job wait lands at the next boundary
+              if (this.backgroundJobs?.hasPending)
+                return this.backgroundJobs.notifications(true, toolCtx);
+              return this.deliver(
+                (await this.inbox?.drain({
+                  wait: true,
+                  signal: this.abortSignal,
+                })) ?? [],
+              );
+            },
         languageModelMiddleware: startup
           ? [...[middleware ?? []].flat(), startup]
           : middleware,
@@ -1133,7 +1202,7 @@ export class OffensiveSecurityAgent<TResult = void> {
             messages: [...context.messages],
             responseMessageOffset: context.responseMessageOffset,
           };
-          if (this.backgroundJobs) {
+          if (this.inbox) {
             this.writer.setLatest(persistedMessages(context.messages));
           }
         },
@@ -1749,6 +1818,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       // active command must settle (bounded) before finalization continues.
       try {
         await this.backgroundJobs?.dispose();
+        this.unregisterInbox?.();
         await this.disposeOwnedShell();
       } catch (error) {
         recordFinalizationError(error);
@@ -1858,6 +1928,17 @@ export class OffensiveSecurityAgent<TResult = void> {
     return this.shellDisposeBarrier;
   }
 
+  private deliver(inbound: readonly InboundMessage[]): ModelMessage[] {
+    return inbound.map((message) => {
+      this.eventBus.emit("message-delivered", {
+        message,
+        subagentId: this.subagentId,
+        sessionId: this.busSessionId,
+      });
+      return toModelMessage(message);
+    });
+  }
+
   /** Force-kills the owned Chromium child process exactly once; safe to call from multiple teardown paths. */
   private async disconnectOwnedBrowser(): Promise<void> {
     if (this.browserDisconnected) return;
@@ -1876,6 +1957,7 @@ export class OffensiveSecurityAgent<TResult = void> {
     await this.codeModeRuntime?.dispose();
     await this.disconnectOwnedBrowser();
     await this.backgroundJobs?.dispose();
+    this.unregisterInbox?.();
     await this.disposeOwnedShell().catch(() => {});
     await this.callbackListeners.stopAll().catch(() => {});
     await this.drained.catch(() => {});

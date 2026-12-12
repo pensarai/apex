@@ -47,6 +47,7 @@ import type {
 import type { CallbackBackend, ToolBackends } from "../tools/backends/types";
 import type { EmailAdapterResolver } from "../tools/email/adapters";
 import type { SmsInbox } from "../tools/smsInbox";
+import type { AgentInbox } from "./inbox";
 import type { SubagentSpawner } from "./subagentSpawner";
 
 // Backward-compatible Finding schema (toolCallDescription is optional for parsing old findings)
@@ -177,6 +178,9 @@ export interface AgentHooks {
 
   /** Seam through which orchestration tools spawn sub-agents. Unset → the in-process spawner. */
   subagentSpawner?: SubagentSpawner;
+
+  /** The run's inbox, drained between steps. Unset → no inbound messages. */
+  inbox?: AgentInbox;
 
   /** Provider middleware applied only to this agent's model calls. Unset → raw model. */
   languageModelMiddleware?: LanguageModelMiddleware | LanguageModelMiddleware[];
