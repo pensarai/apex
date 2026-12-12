@@ -32,7 +32,7 @@ export interface Image {
   distro?: string;
 }
 
-const OFFSEC_SANDBOX = "src/core/agents/offSecAgent/tools/offsec-sandbox";
+const OFFSEC_SANDBOX = "src/core/tools/offsec-sandbox";
 const OFFSEC_SANDBOX_LOCK = [
   `${OFFSEC_SANDBOX}/package.json`,
   `${OFFSEC_SANDBOX}/package-lock.json`,

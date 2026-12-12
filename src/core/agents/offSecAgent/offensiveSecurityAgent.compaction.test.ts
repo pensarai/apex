@@ -22,7 +22,7 @@ vi.mock("../../ai/utils", async () => ({
   ...(await vi.importActual<typeof import("../../ai/utils")>("../../ai/utils")),
   getProviderModel: () => state.model,
 }));
-vi.mock("./tools", () => ({
+vi.mock("../../tools", () => ({
   createToolsForNames: () => ({}),
   createAllTools: () => ({}),
   EMAIL_TOOL_NAMES_ACTIVE: [],

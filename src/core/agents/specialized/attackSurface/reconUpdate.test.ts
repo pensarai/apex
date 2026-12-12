@@ -4,15 +4,15 @@ import { join } from "node:path";
 import type { Tool } from "ai";
 import { describe, expect, it } from "vitest";
 import type { SessionInfo } from "../../../session";
-import { inProcessSubagentSpawner } from "../../offSecAgent/subagentSpawner";
 import {
   documentBoundary,
   documentComponent,
   documentControl,
   documentFlow,
-} from "../../offSecAgent/tools/documentTopology";
-import { loadTopology } from "../../offSecAgent/tools/topologyRecords";
-import type { ToolContext } from "../../offSecAgent/tools/types";
+} from "../../../tools/documentTopology";
+import { loadTopology } from "../../../tools/topologyRecords";
+import type { ToolContext } from "../../../tools/types";
+import { inProcessSubagentSpawner } from "../../offSecAgent/subagentSpawner";
 import {
   type GeneralizedAttackSurfaceAgentInput,
   type GeneralizedAttackSurfaceResult,

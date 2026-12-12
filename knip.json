@@ -1,6 +1,7 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "entry": [
+    "src/core/agents/offSecAgent/**/*.ts",
     "src/cli.ts",
     "src/core/runtime/testfixtures/recoveryChild.ts",
     "src/core/runtime/testfixtures/localWorkerChild.ts",
@@ -15,7 +16,7 @@
     "src/core/agents/specialized/codeAgent/schemas.ts",
     "src/core/agents/specialized/attackSurface/schemas.ts",
     "src/core/agents/offSecAgent/index.ts",
-    "src/core/agents/offSecAgent/tools/index.ts",
+    "src/core/tools/index.ts",
     "src/lib/cvss/index.ts",
     "src/core/ai/index.ts",
     "src/core/ai/ai.ts",

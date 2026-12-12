@@ -6,8 +6,8 @@ import { stepCountIs } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { inProcessSubagentSpawner } from "../agents/offSecAgent/subagentSpawner";
-import { httpRequest } from "../agents/offSecAgent/tools/httpRequest";
-import type { ToolContext } from "../agents/offSecAgent/tools/types";
+import { httpRequest } from "../tools/httpRequest";
+import type { ToolContext } from "../tools/types";
 import { ModelStreamDrainError } from "./modelStreamDrain";
 
 const state = vi.hoisted(() => ({ model: undefined as unknown }));

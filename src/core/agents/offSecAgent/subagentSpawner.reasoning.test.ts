@@ -1,15 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReasoningSetting } from "../../ai";
 import type { SessionInfo } from "../../session";
+import { delegateAuth } from "../../tools/delegateAuth";
+import { runAttackSurface } from "../../tools/runAttackSurface";
+import { generateThreatModelForEndpoint } from "../../tools/threatModelGenerator";
+import type { ToolContext } from "../../tools/types";
 import {
   inProcessSubagentSpawner,
   type SubagentSpec,
   type SubagentType,
 } from "./subagentSpawner";
-import { delegateAuth } from "./tools/delegateAuth";
-import { runAttackSurface } from "./tools/runAttackSurface";
-import { generateThreatModelForEndpoint } from "./tools/threatModelGenerator";
-import type { ToolContext } from "./tools/types";
 
 const mocks = vi.hoisted(() => {
   const received = new Map<string, Record<string, unknown>>();

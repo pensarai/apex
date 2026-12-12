@@ -39,17 +39,17 @@ import type { RunContextRecorder } from "../../runtime/runContext";
 import type { ToolExecutionRecorder } from "../../runtime/runToolStore";
 import type { SessionConfig, SessionInfo } from "../../session";
 import type { SkillsRegistry } from "../../skills/registry";
-import type { CallbackBackend, ToolBackends } from "../../tools/backends/types";
-import type { GrpcPentestContext } from "../specialized/attackSurface/grpcSchema";
-import type { SubagentSpawner } from "./subagentSpawner";
 import type {
   BrowserEngine,
   PlaywrightMcpSession,
   ToolName,
   UnifiedSandbox,
-} from "./tools";
-import type { EmailAdapterResolver } from "./tools/email/adapters";
-import type { SmsInbox } from "./tools/smsInbox";
+} from "../../tools";
+import type { CallbackBackend, ToolBackends } from "../../tools/backends/types";
+import type { EmailAdapterResolver } from "../../tools/email/adapters";
+import type { SmsInbox } from "../../tools/smsInbox";
+import type { GrpcPentestContext } from "../specialized/attackSurface/grpcSchema";
+import type { SubagentSpawner } from "./subagentSpawner";
 
 // Backward-compatible Finding schema (toolCallDescription is optional for parsing old findings)
 export const ApexFindingObject = z.object({

@@ -23,13 +23,13 @@
 import path from "node:path";
 import { Daytona, Image } from "@daytona/sdk";
 import { inProcessSubagentSpawner } from "../src/core/agents/offSecAgent/subagentSpawner";
-import type { UnifiedSandbox } from "../src/core/agents/offSecAgent/tools/sandbox";
+import { sessions } from "../src/core/session";
+import type { UnifiedSandbox } from "../src/core/tools/sandbox";
 import {
   ensureSandboxPlaywright,
   SandboxBrowserBackend,
-} from "../src/core/agents/offSecAgent/tools/sandboxPlaywright";
-import type { ToolContext } from "../src/core/agents/offSecAgent/tools/types";
-import { sessions } from "../src/core/session";
+} from "../src/core/tools/sandboxPlaywright";
+import type { ToolContext } from "../src/core/tools/types";
 
 function arg(flag: string): string | undefined {
   const i = process.argv.indexOf(flag);
@@ -68,7 +68,7 @@ const daytona = new Daytona({
 // the build cost; later runs boot in seconds — exactly the production model.
 const dockerfile = path.resolve(
   import.meta.dir,
-  "../src/core/agents/offSecAgent/tools/offsec-sandbox/offsec-camoufox.Dockerfile",
+  "../src/core/tools/offsec-sandbox/offsec-camoufox.Dockerfile",
 );
 console.log(
   "🚀 Building image from offsec-camoufox.Dockerfile + creating sandbox…",

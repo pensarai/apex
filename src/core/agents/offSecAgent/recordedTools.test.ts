@@ -476,8 +476,8 @@ vi.mock("zod", () => {
   return { z, default: z };
 });
 
-vi.mock("./tools", async () => ({
-  BackgroundJobs: (await import("./tools/backgroundJobs")).BackgroundJobs,
+vi.mock("../../tools", async () => ({
+  BackgroundJobs: (await import("../../tools/backgroundJobs")).BackgroundJobs,
   createToolsForNames: () => ({}),
   createResponseTool: () => ({}),
   RESPONSE_TOOL_NAME: "response",

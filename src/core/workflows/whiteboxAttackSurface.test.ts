@@ -410,12 +410,8 @@ describe("runWhiteboxAttackSurfaceApp — standalone, no runWhiteboxAttackSurfac
 describe("opt-in incremental recon on the existing root", () => {
   it("roundtrips unchanged, modified, deleted and new assets through real backend tools without app fanout", async () => {
     const { LocalBackends } = await import("../tools/backends/local");
-    const { documentEndpoint } = await import(
-      "../agents/offSecAgent/tools/documentEndpoint"
-    );
-    const { documentApp } = await import(
-      "../agents/offSecAgent/tools/documentApp"
-    );
+    const { documentEndpoint } = await import("../tools/documentEndpoint");
+    const { documentApp } = await import("../tools/documentApp");
     const { readFileSync, existsSync } = await import("node:fs");
     const ownedRoot = join(rootPath, "owned-sandbox");
     const assetsPath = join(ownedRoot, "assets");

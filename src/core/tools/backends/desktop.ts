@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
-import type { ToolContext } from "../../agents/offSecAgent/tools/types";
+import type { ToolContext } from "../types";
 import {
   MAC_DESKTOP_SCRIPT,
   MAX_SCREENSHOT_EDGE,

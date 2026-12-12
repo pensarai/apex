@@ -256,7 +256,7 @@ const SessionConfigObject = z.object({
    * operations). Defaults to off — when absent or false, the
    * destructive-action guard blocks those operations at the `http_request`,
    * `execute_command`, and `document_vulnerability` tool boundaries. See
-   * `agents/offSecAgent/tools/destructiveGuard.ts`.
+   * `tools/destructiveGuard.ts`.
    */
   allowDestructiveActions: z.boolean().optional(),
   /**
