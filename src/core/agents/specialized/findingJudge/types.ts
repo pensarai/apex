@@ -17,6 +17,8 @@ export interface FindingJudgeInput {
   pocPath?: string;
   /** Target URL/host being assessed */
   target?: string;
+  /** Names of the environment variables the POC ran with, also set for the judge's commands */
+  pocEnvironment?: string[];
   /** POC execution output */
   pocOutput: {
     stdout: string;

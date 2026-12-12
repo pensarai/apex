@@ -220,6 +220,7 @@ function requestLines(
 export function buildHttpPocScript(
   requests: HttpPocRequest[] | undefined,
   ctx: ToolContext,
+  extraEnv?: Record<string, string>,
 ): string {
   if (!requests || requests.length === 0) {
     throw new HttpPocError(
@@ -244,7 +245,7 @@ export function buildHttpPocScript(
     );
   }
 
-  const env = ctx.environmentVariables ?? {};
+  const env = { ...ctx.environmentVariables, ...extraEnv };
   for (const [i, request] of requests.entries()) {
     const url = canonicalUrl(request.url, i + 1);
     assertUrlInScope(url, ctx);

@@ -38,6 +38,7 @@ import {
   httpPocRequestSchema,
 } from "./httpPoc";
 import { PerCommandShell } from "./perCommandShell";
+import { BROWSER_COOKIE_ENV, readPocBrowserSession } from "./pocBrowserSession";
 import {
   assertCommandInScope,
   assertFindingEndpointInScope,
@@ -143,6 +144,12 @@ export const documentVulnerabilityInputSchema = z.object({
     .describe(
       "IDs of the session credentials used by the successful POC. Empty means the proof was unauthenticated. Non-empty IDs must exist in Available Credentials.",
     ),
+  useBrowserSession: z
+    .boolean()
+    .optional()
+    .describe(
+      `Set true when the proof needs the session you signed in to with the browser tools (SSO, MFA, rotating cookies). The POC then runs with ${BROWSER_COOKIE_ENV} set to the browser's current Cookie header for the target, read at run time. Send it yourself: curl -H "Cookie: $${BROWSER_COOKIE_ENV}", or a pocRequests header {"Cookie": "$${BROWSER_COOKIE_ENV}"}. Never paste cookie values into the POC`,
+    ),
 });
 
 export type DocumentVulnerabilityInput = z.infer<
@@ -210,12 +217,13 @@ type ScriptPocInput = Omit<
 function resolvePocScript(
   input: DocumentVulnerabilityInput,
   ctx: ToolContext,
+  pocEnv?: Record<string, string>,
 ): ScriptPocInput {
   if (input.pocType === "http") {
     return {
       ...input,
       pocType: "bash",
-      pocContent: buildHttpPocScript(input.pocRequests, ctx),
+      pocContent: buildHttpPocScript(input.pocRequests, ctx, pocEnv),
     };
   }
   if (input.pocContent === undefined) {
@@ -244,6 +252,10 @@ const EVIDENCE_FILE_THRESHOLD = 20_000;
 
 const POC_PAYLOAD_URL_GUIDANCE =
   ' If that URL is a payload the POC sends to the target (SSRF, open redirect, webhook) rather than a host it requests, use pocType "http" and put the URL in a request body, header or query string in pocRequests. Only each request\'s url is checked as a target.';
+
+const AUTH_FAILURE_PATTERN = /\b(?:401|403)\b|unauthori[sz]ed|forbidden/i;
+
+const POC_BROWSER_SESSION_GUIDANCE = ` The output looks like an authentication failure. If you confirmed this in a browser session, the POC's shell does not have that session: set useBrowserSession to true and send "Cookie: $${BROWSER_COOKIE_ENV}".`;
 
 function isRealSandbox(ctx: ToolContext): boolean {
   return ctx.backends?.sandboxed === true;
@@ -365,6 +377,7 @@ CRITICAL RULES — READ BEFORE CALLING:
 - Fill the materiality checklist with the concrete exploit path, material security impact, affected non-public asset or abuse path, and why common false-positive traps do not apply
 - When a finding spans multiple System members, populate attackPath with every hop in order; do not leave the chain only in the description or evidence
 - credentialIds must list the exact session credential IDs used by the successful POC. Use an empty array when the proof was unauthenticated. Do not guess IDs.
+- If you confirmed the issue in a browser session (SSO, MFA, an interactive login), set useBrowserSession and send "Cookie: $${BROWSER_COOKIE_ENV}" instead of re-implementing the login in the POC or pasting a cookie that may have rotated
 - If the tool returns a POC failure or judge rejection, revise your approach and call again
 - The pre-run syntax check covers only the submitted POC script itself. If your POC generates and runs other executables, declare them via generatedExecutableArtifacts so their emitted bytes are checked too; data files are never checked
 - Do NOT use this for: positive observations, informational notes, testing limitations, or anything that is not an exploitable security vulnerability
@@ -548,9 +561,24 @@ async function validateAndDocument(
   }
   const credentialIds = credentialIdsCheck.credentialIds;
 
+  let pocEnv: Record<string, string> | undefined;
+  let pocSecrets: string[] | undefined;
+  if (input.useBrowserSession) {
+    const browserSession = await readPocBrowserSession(ctx, input.endpoint);
+    if (!browserSession.ok) {
+      return {
+        success: false,
+        error: browserSession.message,
+        message: `Finding PoC rejected: ${browserSession.message}`,
+      };
+    }
+    pocEnv = browserSession.env;
+    pocSecrets = browserSession.secrets;
+  }
+
   let poc: ScriptPocInput;
   try {
-    poc = resolvePocScript(input, ctx);
+    poc = resolvePocScript(input, ctx, pocEnv);
   } catch (error) {
     if (
       error instanceof ScopeViolationError ||
@@ -631,7 +659,7 @@ async function validateAndDocument(
 
     // Phase 1: Write & execute POC
     onProgress?.("Running proof of concept…");
-    const pocResult = await executePoc(ctx, poc);
+    const pocResult = await executePoc(ctx, poc, pocEnv, pocSecrets);
 
     if (!pocResult.success) {
       if (pocResult.syntaxCheck?.status === "invalid") {
@@ -649,7 +677,12 @@ async function validateAndDocument(
         stderr: pocResult.stderr,
         exitCode: pocResult.exitCode,
         syntaxCheck: pocResult.syntaxCheck,
-        message: `POC exited with code ${pocResult.exitCode ?? "unknown"}. Review the output and revise pocContent.`,
+        message: `POC exited with code ${pocResult.exitCode ?? "unknown"}. Review the output and revise pocContent.${
+          !input.useBrowserSession &&
+          AUTH_FAILURE_PATTERN.test(`${pocResult.stdout}\n${pocResult.stderr}`)
+            ? POC_BROWSER_SESSION_GUIDANCE
+            : ""
+        }`,
       };
     }
 
@@ -693,6 +726,7 @@ async function validateAndDocument(
       pocType: poc.pocType,
       pocPath,
       target: ctx.target ?? ctx.session.targets[0],
+      ...(pocEnv ? { pocEnvironment: Object.keys(pocEnv) } : {}),
       pocOutput: {
         stdout: stdout || "",
         stderr: stderr || "",
@@ -727,6 +761,19 @@ async function validateAndDocument(
           sandbox: ctx.sandbox,
           ...inheritRuntime(ctx),
           callbacks: ctx.callbacks,
+          // The judge reruns the PoC, so it needs the session the PoC ran with.
+          ...(pocEnv
+            ? {
+                environmentVariables: {
+                  ...ctx.environmentVariables,
+                  ...pocEnv,
+                },
+                secretValues: [
+                  ...(ctx.secretValues ?? []),
+                  ...(pocSecrets ?? []),
+                ],
+              }
+            : {}),
         },
         parentBus: ctx.eventBus,
         subagentName: "Finding Judge",
@@ -1256,6 +1303,8 @@ function stagedPocPath(ctx: ToolContext, filename: string): string {
 async function executePoc(
   ctx: ToolContext,
   input: ScriptPocInput,
+  envVars?: Record<string, string>,
+  secrets?: string[],
 ): Promise<PocExecResult> {
   const { filename, pocContent } = preparePoc(input);
   const pocPath = artifactPath(ctx, pocsRoot(ctx), filename);
@@ -1304,12 +1353,17 @@ async function executePoc(
     return { success: false, filename, syntaxCheck };
   }
 
-  const { stdout, stderr, exitCode } = await runPocScript(
+  const ran = await runPocScript(
     ctx,
     POC_RUNNERS[input.pocType],
     executionPath,
     60,
+    envVars,
   );
+  const exitCode = ran.exitCode;
+  // Output is returned to the model and persisted with the finding.
+  const stdout = redactSecretValues(ran.stdout, secrets);
+  const stderr = redactSecretValues(ran.stderr, secrets);
 
   if (exitCode !== 0) {
     await deleteArtifact(ctx, pocPath);
@@ -1495,11 +1549,13 @@ async function runPocScript(
   runner: string,
   scriptPath: string,
   timeoutSeconds: number,
+  envVars?: Record<string, string>,
 ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
   const result = await collectCommand(
     resolveScriptRunner(ctx)(runner, scriptPath, {
       timeoutSeconds,
       abortSignal: ctx.abortSignal,
+      ...(envVars ? { envVars } : {}),
     }),
   );
   return {
