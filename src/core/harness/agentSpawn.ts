@@ -1,20 +1,36 @@
 import {
+  hasToolCall,
   type LanguageModelMiddleware,
+  type StopCondition,
   type StreamTextResult,
   stepCountIs,
   type ToolSet,
 } from "ai";
 import { z } from "zod";
 import type { AgentEventBus, AgentEventMap } from "../eventBus";
-import {
-  type AgentLimits,
-  type AnyAgentConfig,
-  isLegacyAgentConfig,
-  type Names,
-  type NativeAgentConfig,
+import type {
+  AgentLimits,
+  AgentRunContext,
+  AgentRunTools,
+  AnyAgentConfig,
+  ApexNames,
+  Names,
+  NativeAgentConfig,
 } from "../registry/agentConfig";
 import type { Registry } from "../registry/registry";
+import { callbackDomains } from "../tools/backends/callbacks";
+import {
+  createReportErrorTool,
+  PentestReportedError,
+  REPORT_ERROR_TOOL_NAME,
+  type ReportedError,
+} from "../tools/reportError";
+import { RESPONSE_TOOL_NAME } from "../tools/response";
 import type { AgentDefinition } from "./defineAgent";
+import {
+  type DocumentedFindings,
+  trackDocumentedFindings,
+} from "./findingAttribution";
 import type { AgentSubagentSpec, LegacySubagentSpec } from "./subagentSpawner";
 import type { SpecializedAgentInput } from "./types";
 
@@ -77,7 +93,7 @@ function parseInput(config: AnyAgentConfig, input: unknown): unknown {
 
 /**
  * Validates a spawn by name against one config and computes what the spawner
- * needs: parsed input, today's spec for a legacy agent, connectors and deadline.
+ * needs: parsed input, today's typed spec when the config names one, connectors and deadline.
  * @public Consumed by Console's durable subagent runtime.
  */
 export function resolveAgentSpawn(
@@ -92,12 +108,7 @@ export function resolveAgentSpawn(
     connectors: config.connectors ?? "none",
     deadline: agentDeadline(config.limits),
   } as const;
-  if (isLegacyAgentConfig(config)) {
-    if (!config.toSpec) {
-      throw new AgentSpawnError(
-        `Agent "${config.name}" runs only as a root agent and cannot be spawned by name`,
-      );
-    }
+  if (config.toSpec) {
     const legacySpec = config.toSpec(spec.task, input);
     return {
       ...base,
@@ -127,52 +138,223 @@ const PROMPT_FILE = /^\.{0,2}\/.*\.md$/;
 
 type NativeConfig = NativeAgentConfig<Names, unknown, unknown>;
 
-/** The definition a native config runs as in-process, for one spawn. */
-export function nativeAgentDefinition(
-  config: NativeConfig,
-  input: unknown,
-  task: string,
-): AgentDefinition<SpecializedAgentInput, unknown> {
-  const prompt =
-    "build" in config.prompt
-      ? config.prompt.build(input)
-      : { system: config.prompt.system, task: config.prompt.task?.(input) };
-  if (prompt.system && PROMPT_FILE.test(prompt.system)) {
+/** What one native run shares between its builders. */
+interface NativeRunState {
+  run: AgentRunContext;
+  output?: z.ZodType;
+  prompt: { system?: string; task: string };
+  extra?: AgentRunTools;
+  reportedError: ReportedError | null;
+  findings?: DocumentedFindings;
+}
+
+/** @public Consumed by Console's durable subagent runtime. */
+export interface NativeDefinitionOptions {
+  /** Adds the host's own fields to the run context. */
+  extendRun?(
+    run: AgentRunContext,
+    opts: SpecializedAgentInput,
+  ): AgentRunContext;
+}
+
+function agentRunContext(
+  opts: SpecializedAgentInput,
+  target: string | undefined,
+  findings: DocumentedFindings | undefined,
+): AgentRunContext {
+  const config = opts.session.config;
+  return {
+    session: opts.session,
+    subagentId: opts.subagentId,
+    subagentName: opts.subagentName,
+    backends: opts.backends,
+    sandbox: opts.sandbox,
+    // Read from the operator's session config, never from the spawn input.
+    policy: {
+      allowDestructiveActions: config?.allowDestructiveActions === true,
+      allowRateLimitTesting: config?.allowRateLimitTesting === true,
+    },
+    credentialsText:
+      (
+        opts.credentialManager ?? opts.session.credentialManager
+      )?.formatForPrompt() || undefined,
+    environmentVariableNames: opts.environmentVariables
+      ? Object.keys(opts.environmentVariables)
+      : undefined,
+    findingPolicy: opts.findingPolicy,
+    knownFindings: opts.findingsRegistry?.getFindings() ?? [],
+    callbackDomains: callbackDomains({ ...opts, target }),
+    grpc: opts.grpc,
+    systemScope: opts.systemScope,
+    findingsRegistry: opts.findingsRegistry,
+    browserSession: opts.browserSession,
+    documentedFindingIds: () => findings?.ids ?? [],
+    documentedFindingTitles: new Set<string>(),
+  };
+}
+
+function assertPromptText(config: NativeConfig, system: string | undefined) {
+  if (system && PROMPT_FILE.test(system)) {
     throw new AgentSpawnError(
-      `Agent "${config.name}" names a prompt file (${prompt.system}); in-process spawns need the prompt text`,
+      `Agent "${config.name}" names a prompt file (${system}); in-process spawns need the prompt text`,
     );
   }
-  const userPrompt = [prompt.task, task].filter(Boolean).join("\n\n");
-  const tools = [...config.tools];
-  if (config.agents?.length && !tools.includes("spawn_agent")) {
-    tools.push("spawn_agent");
-  }
+}
+
+function stopConditions(
+  ...conditions: (
+    | StopCondition<ToolSet>
+    | StopCondition<ToolSet>[]
+    | undefined
+  )[]
+): StopCondition<ToolSet>[] {
+  return conditions.flat().filter((c) => c !== undefined);
+}
+
+/**
+ * The definition a native config runs as, for one spawn. A config with
+ * `output` gets the `response` tool for it and, unless `reportError` is
+ * false, `report_error` to end the run as a failure. Hooks and `prompt.task` receive the run context.
+ * @public Consumed by Console's durable subagent runtime.
+ */
+export function nativeAgentDefinition(
+  config: NativeConfig,
+  spawnInput: unknown,
+  spawnTask: string,
+  options: NativeDefinitionOptions = {},
+): AgentDefinition<SpecializedAgentInput, unknown, NativeRunState> {
+  if (!("build" in config.prompt))
+    assertPromptText(config, config.prompt.system);
   const hooks = config.hooks;
+  const folded = spawnTask !== "" && hooks?.withTask !== undefined;
+  const input = folded ? hooks?.withTask?.(spawnInput, spawnTask) : spawnInput;
+  const task = folded ? "" : spawnTask;
+  const reportsError = (state: NativeRunState) =>
+    state.output !== undefined && config.reportError !== false;
   return {
     name: config.name,
     role: "worker",
-    system: () => prompt.system,
-    prompt: () => userPrompt,
-    activeTools: () => tools,
-    responseSchema: () => config.output,
-    validateResponse: () =>
-      hooks?.validateResponse
-        ? (answer) => hooks.validateResponse?.(input, answer)
+    recoverIncompleteResponse: config.recoverIncompleteResponse,
+    createState: (opts) => {
+      const findings = opts.eventBus
+        ? trackDocumentedFindings(opts.eventBus, opts.subagentId)
+        : undefined;
+      try {
+        const base = agentRunContext(
+          opts,
+          hooks?.target?.(input) ?? opts.target,
+          findings,
+        );
+        const extended = options.extendRun?.(base, opts) ?? base;
+        const run = hooks?.setup?.(input, extended) ?? extended;
+        const output =
+          typeof config.output === "function"
+            ? config.output(input, run)
+            : config.output;
+        const prompt =
+          "build" in config.prompt
+            ? config.prompt.build(input, run)
+            : {
+                system: config.prompt.system,
+                task: config.prompt.task?.(input, run),
+              };
+        assertPromptText(config, prompt.system);
+        return {
+          run,
+          output,
+          prompt: {
+            system: prompt.system,
+            task: [prompt.task, task].filter(Boolean).join("\n\n"),
+          },
+          extra: hooks?.extraTools?.(input, run),
+          reportedError: null,
+          findings,
+        };
+      } catch (error) {
+        findings?.dispose();
+        throw error;
+      }
+    },
+    system: (_opts, state) => state.prompt.system,
+    prompt: (_opts, state) => state.prompt.task,
+    activeTools: (_opts, state) => {
+      const declared = new Set<string>(config.tools);
+      if (config.agents?.length) declared.add("spawn_agent");
+      const tools = new Set<string>(
+        hooks?.activeTools?.(input, [...declared], state.run) ?? declared,
+      );
+      if (state.output) tools.add(RESPONSE_TOOL_NAME);
+      if (reportsError(state)) tools.add(REPORT_ERROR_TOOL_NAME);
+      for (const name of Object.keys(state.extra?.tools ?? {})) tools.add(name);
+      return [...tools];
+    },
+    responseSchema: (_opts, state) => state.output,
+    extraTools: (opts, state) => {
+      const tools: ToolSet = { ...state.extra?.tools };
+      if (reportsError(state)) {
+        tools[REPORT_ERROR_TOOL_NAME] = createReportErrorTool((error) => {
+          state.reportedError = error;
+        }, opts.findingPolicy);
+      }
+      return Object.keys(tools).length > 0 ? tools : undefined;
+    },
+    validateResponse: (_opts, state) =>
+      hooks?.validateResponse &&
+      hooks.validatesResponse?.(input, state.run) !== false
+        ? (answer) => hooks.validateResponse?.(input, answer, state.run)
         : undefined,
-    stopWhen: () => stepCountIs(config.limits.steps),
-    resolveResult: hooks?.resolveResult
-      ? (_opts, _state, stream, validated) =>
-          hooks.resolveResult?.(
+    stopWhen: (_opts, state) => {
+      const stops = stopConditions(
+        config.limits.steps === undefined
+          ? undefined
+          : stepCountIs(config.limits.steps),
+        reportsError(state) ? hasToolCall(REPORT_ERROR_TOOL_NAME) : undefined,
+        state.extra?.stopWhen,
+        hooks?.stopWhen?.(input, state.run),
+      );
+      return stops.length > 0 ? stops : undefined;
+    },
+    onStepFinish: (opts, state) =>
+      hooks?.onStepFinish?.(input, state.run, opts.onStepFinish),
+    resolveResult: async (_opts, state, stream, validated) => {
+      if (state.reportedError) {
+        throw new PentestReportedError(state.reportedError);
+      }
+      return hooks?.resolveResult
+        ? await hooks.resolveResult(
             input,
             validated,
             stream as StreamTextResult<ToolSet, never>,
+            state.run,
           )
-      : undefined,
-    target: () => hooks?.target?.(input),
-    browserEngine: () => hooks?.browserEngine?.(input),
-    agentCwd: () => hooks?.cwd?.(input),
-    fileWorkspaceRoot: () => hooks?.fileRoot?.(input),
+        : validated;
+    },
+    documentedFindingTitles: (_opts, state) =>
+      state.run.documentedFindingTitles,
+    dispose: (state) => state.findings?.dispose(),
+    target: (_opts, state) => hooks?.target?.(input, state.run),
+    browserEngine: (_opts, state) => hooks?.browserEngine?.(input, state.run),
+    agentCwd: (_opts, state) => hooks?.cwd?.(input, state.run),
+    fileWorkspaceRoot: (_opts, state) => hooks?.fileRoot?.(input, state.run),
+    subagentId: (_opts, state) => hooks?.subagentId?.(input, state.run),
+    subagentName: (_opts, state) => hooks?.subagentName?.(input, state.run),
   };
+}
+
+/** The definition a class built from a native config runs as; `input` is the class's own options. */
+export function nativeClassDefinition<
+  TOpts extends SpecializedAgentInput & I,
+  I,
+  TResult,
+>(
+  config: NativeAgentConfig<ApexNames, I, unknown>,
+  input: TOpts,
+): AgentDefinition<TOpts, TResult, unknown> {
+  return nativeAgentDefinition(
+    config as NativeConfig,
+    input,
+    "",
+  ) as AgentDefinition<TOpts, TResult, unknown>;
 }
 
 // ---------------------------------------------------------------------------

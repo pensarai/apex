@@ -98,47 +98,66 @@ export class AgentRuntime<
   TResult = void,
   TState = void,
 > extends OffensiveSecurityAgent<TResult> {
+  private readonly disposeState: () => void;
+
   constructor(
     definition: AgentDefinition<TOpts, TResult, TState>,
     opts: TOpts,
   ) {
     const state = (definition.createState?.(opts) ?? undefined) as TState;
     const resolveResult = definition.resolveResult;
+    const disposeState = () => definition.dispose?.(state);
 
-    super({
-      ...opts,
-      ...assembleAgentHooks(opts),
-      system: definition.system?.(opts, state),
-      prompt: definition.prompt(opts, state),
-      activeTools: definition.activeTools(opts, state),
-      responseSchema: definition.responseSchema?.(opts, state),
-      recoverIncompleteResponse: definition.recoverIncompleteResponse,
-      validateResponse: definition.validateResponse?.(opts, state),
-      stopWhen: definition.stopWhen?.(opts, state) ?? opts.stopWhen,
-      extraTools: mergeExtraTools(
-        opts.extraTools,
-        definition.extraTools?.(opts, state),
-      ),
-      resolveResult: resolveResult
-        ? (streamResult, validatedResponse) =>
-            resolveResult(opts, state, streamResult, validatedResponse)
-        : undefined,
-      target: definition.target?.(opts, state) ?? opts.target,
-      grpc: definition.grpc?.(opts, state) ?? opts.grpc,
-      browserEngine:
-        definition.browserEngine?.(opts, state) ?? opts.browserEngine,
-      agentCwd: definition.agentCwd?.(opts, state) ?? opts.agentCwd,
-      fileWorkspaceRoot:
-        definition.fileWorkspaceRoot?.(opts, state) ?? opts.fileWorkspaceRoot,
-      systemScope: definition.systemScope?.(opts, state) ?? opts.systemScope,
-      documentedFindingTitles: definition.documentedFindingTitles?.(
-        opts,
-        state,
-      ),
-      subagentId: definition.subagentId?.(opts, state) ?? opts.subagentId,
-      subagentName: definition.subagentName?.(opts, state) ?? opts.subagentName,
-      mode: definition.mode?.(opts, state) ?? opts.mode,
-      onStepFinish: definition.onStepFinish?.(opts, state) ?? opts.onStepFinish,
-    });
+    try {
+      super({
+        ...opts,
+        ...assembleAgentHooks(opts),
+        system: definition.system?.(opts, state),
+        prompt: definition.prompt(opts, state),
+        activeTools: definition.activeTools(opts, state),
+        responseSchema: definition.responseSchema?.(opts, state),
+        recoverIncompleteResponse: definition.recoverIncompleteResponse,
+        validateResponse: definition.validateResponse?.(opts, state),
+        stopWhen: definition.stopWhen?.(opts, state) ?? opts.stopWhen,
+        extraTools: mergeExtraTools(
+          opts.extraTools,
+          definition.extraTools?.(opts, state),
+        ),
+        resolveResult: resolveResult
+          ? (streamResult, validatedResponse) =>
+              resolveResult(opts, state, streamResult, validatedResponse)
+          : undefined,
+        target: definition.target?.(opts, state) ?? opts.target,
+        grpc: definition.grpc?.(opts, state) ?? opts.grpc,
+        browserEngine:
+          definition.browserEngine?.(opts, state) ?? opts.browserEngine,
+        agentCwd: definition.agentCwd?.(opts, state) ?? opts.agentCwd,
+        fileWorkspaceRoot:
+          definition.fileWorkspaceRoot?.(opts, state) ?? opts.fileWorkspaceRoot,
+        systemScope: definition.systemScope?.(opts, state) ?? opts.systemScope,
+        documentedFindingTitles: definition.documentedFindingTitles?.(
+          opts,
+          state,
+        ),
+        subagentId: definition.subagentId?.(opts, state) ?? opts.subagentId,
+        subagentName:
+          definition.subagentName?.(opts, state) ?? opts.subagentName,
+        mode: definition.mode?.(opts, state) ?? opts.mode,
+        onStepFinish:
+          definition.onStepFinish?.(opts, state) ?? opts.onStepFinish,
+      });
+    } catch (error) {
+      disposeState();
+      throw error;
+    }
+    this.disposeState = disposeState;
+  }
+
+  override async consume(): Promise<TResult> {
+    try {
+      return await super.consume();
+    } finally {
+      this.disposeState();
+    }
   }
 }

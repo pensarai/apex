@@ -1,12 +1,12 @@
 import { tool } from "ai";
 import { z } from "zod";
 import type { AttackSurfaceResult } from "../agents/specialized/attackSurface/blackboxAgent";
+import type { WhiteboxAttackSurfaceResult } from "../agents/specialized/whiteboxAttackSurface";
+import { getModelSettings } from "../ai";
 import {
   grpcAuthorityTarget,
   toGrpcPentestContext,
-} from "../agents/specialized/attackSurface/grpcSchema";
-import type { WhiteboxAttackSurfaceResult } from "../agents/specialized/whiteboxAttackSurface";
-import { getModelSettings } from "../ai";
+} from "../attack-surface/grpcSchema";
 import { inheritRuntime } from "../harness/inheritRuntime";
 import { createLogger } from "../logger/structured";
 import { scopedLogger } from "../util/lazyLogger";

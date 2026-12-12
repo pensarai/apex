@@ -3,7 +3,6 @@ import type {
   StreamTextOnStepFinishCallback,
   ToolSet,
 } from "ai";
-import type { GrpcPentestContext } from "../agents/specialized/attackSurface/grpcSchema";
 import type {
   AgentToolProtocolPreference,
   AIAuthConfig,
@@ -14,6 +13,7 @@ import type {
   ThinkingEffort,
   UsageRecorder,
 } from "../ai";
+import type { GrpcPentestContext } from "../attack-surface/grpcSchema";
 import type { CredentialManager } from "../credentials";
 import type { AgentEventBus } from "../eventBus";
 import type { AttackSurfaceRegistry } from "../findings/attackSurfaceRegistry";

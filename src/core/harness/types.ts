@@ -11,7 +11,6 @@ import { z } from "zod";
 import { AttackPathSchema } from "../../lib/attack-path/types";
 import { CweEntrySchema, ValidatedCweEntrySchema } from "../../lib/cwe/types";
 import { EvidenceFileEntrySchema } from "../../lib/evidence/types";
-import type { GrpcPentestContext } from "../agents/specialized/attackSurface/grpcSchema";
 import type {
   AgentHarness,
   AgentToolProtocolPreference,
@@ -25,6 +24,7 @@ import type {
   ThinkingEffort,
   UsageRecorder,
 } from "../ai";
+import type { GrpcPentestContext } from "../attack-surface/grpcSchema";
 import type { CodeCellResult } from "../code-mode";
 import type { ConnectorToolProvider } from "../connectors";
 import type { CredentialManager } from "../credentials";

@@ -6,8 +6,8 @@ import { simulateReadableStream, stepCountIs } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import type { FindingJudgeResult } from "../agents/specialized/findingJudge";
 import { AgentEventBus, type BackgroundJobState } from "../eventBus";
+import type { FindingJudgeResult } from "../findings/judge";
 import { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
 import type { OffensiveSecurityAgentInput } from "./types";
 
@@ -15,10 +15,10 @@ const state: {
   model?: MockLanguageModelV3;
   judge?: () => Promise<FindingJudgeResult>;
 } = {};
-vi.mock("../agents/specialized/findingJudge", async () => ({
-  ...(await vi.importActual<
-    typeof import("../agents/specialized/findingJudge")
-  >("../agents/specialized/findingJudge")),
+vi.mock("../findings/judge", async () => ({
+  ...(await vi.importActual<typeof import("../findings/judge")>(
+    "../findings/judge",
+  )),
   judgeFinding: () => state.judge!(),
 }));
 vi.mock("../ai/utils", async () => ({

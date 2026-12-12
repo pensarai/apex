@@ -1,26 +1,19 @@
-import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { hasToolCall, stepCountIs } from "ai";
+import {
+  finishUpdate,
+  type ReconUpdate,
+  startUpdate,
+} from "../../../attack-surface/reconUpdate";
+import type {
+  AttackSurfaceAnalysisResults,
+  PentestTarget,
+} from "../../../attack-surface/types";
 import type { SpecializedAgentInput } from "../../../harness";
 import { AgentRuntime } from "../../../harness/agentRuntime";
-import { defineAgent } from "../../../harness/defineAgent";
+import { nativeClassDefinition } from "../../../harness/agentSpawn";
 import { describeDocumentedTopology } from "../../../tools/documentTopology";
-import {
-  type TopologyChangeSet,
-  writeClientArtifacts,
-} from "../../../tools/topologyRecords";
-import {
-  buildCredentialsBlock,
-  buildGeneralizedAttackSurfacePrompt,
-  GENERALIZED_ATTACK_SURFACE_SYSTEM_PROMPT,
-} from "./generalizedPrompts";
-import { GENERALIZED_ATTACK_SURFACE_TOOLS } from "./reconToolset";
-import { finishUpdate, type ReconUpdate, startUpdate } from "./reconUpdate";
-import {
-  type AttackSurfaceAnalysisResults,
-  loadAttackSurfaceResults,
-  type PentestTarget,
-} from "./types";
+import type { TopologyChangeSet } from "../../../tools/topologyRecords";
+import { generalizedAttackSurfaceConfig } from "../../generalized-attack-surface/config";
 
 /** A built client app the host placed in the session workspace before the run. */
 export interface ClientArtifact {
@@ -69,84 +62,6 @@ export interface GeneralizedAttackSurfaceResult {
   /** Update runs the agent did not need to run for, and why. */
   skipped?: string;
 }
-
-interface GeneralizedState {
-  target: string;
-  subagentFolder: string;
-}
-
-export const generalizedAttackSurfaceDefinition = defineAgent<
-  GeneralizedAttackSurfaceAgentInput,
-  GeneralizedAttackSurfaceResult,
-  GeneralizedState
->({
-  name: "generalized-attack-surface",
-  role: "orchestrator",
-  createState: (opts) => {
-    const subagentFolder = join(
-      opts.session.rootPath,
-      "subagents",
-      "generalized-attack-surface",
-    );
-    if (!existsSync(subagentFolder)) {
-      mkdirSync(subagentFolder, { recursive: true });
-    }
-    writeClientArtifacts(
-      opts.session.rootPath,
-      (opts.clientArtifacts ?? []).map(({ id, name, platform }) => ({
-        id,
-        name,
-        platform,
-      })),
-    );
-    return { target: opts.target, subagentFolder };
-  },
-  system: () => GENERALIZED_ATTACK_SURFACE_SYSTEM_PROMPT,
-  activeTools: (opts) => {
-    if (!opts.excludeTools?.length)
-      return [...GENERALIZED_ATTACK_SURFACE_TOOLS];
-    const excluded = new Set(opts.excludeTools);
-    return GENERALIZED_ATTACK_SURFACE_TOOLS.filter((t) => !excluded.has(t));
-  },
-  stopWhen: () => [
-    hasToolCall("create_attack_surface_report"),
-    stepCountIs(10_000),
-  ],
-  target: (_opts, state) => state.target,
-  prompt: (opts, state) =>
-    buildGeneralizedAttackSurfacePrompt(
-      [...new Set([state.target, ...opts.session.targets])],
-      opts.session.config?.connectedRepositories ?? [],
-      opts.session.config?.prompt,
-      opts.continuation,
-      opts.updateBrief,
-      buildCredentialsBlock(
-        (
-          opts.credentialManager ?? opts.session.credentialManager
-        )?.formatForPrompt(),
-        opts.session.config?.authenticationInstructions,
-      ),
-      opts.clientArtifacts,
-    ),
-  resolveResult: (opts) => {
-    const resultsPath = join(
-      opts.session.rootPath,
-      "attack-surface-results.json",
-    );
-    const assetsPath = join(opts.session.rootPath, "assets");
-    let results: AttackSurfaceAnalysisResults | null = null;
-    let targets: PentestTarget[] = [];
-    if (existsSync(resultsPath)) {
-      try {
-        results = loadAttackSurfaceResults(resultsPath);
-        targets = results.targets || [];
-      } catch {
-        // Report may not have been written yet.
-      }
-    }
-    return { results, targets, resultsPath, assetsPath };
-  },
-});
 
 /**
  * The generalized, origin-driven attack-surface agent. Given only an origin
@@ -216,9 +131,9 @@ export async function runGeneralizedReconToReport(
 export class GeneralizedAttackSurfaceAgent extends AgentRuntime<
   GeneralizedAttackSurfaceAgentInput,
   GeneralizedAttackSurfaceResult,
-  GeneralizedState
+  unknown
 > {
   constructor(opts: GeneralizedAttackSurfaceAgentInput) {
-    super(generalizedAttackSurfaceDefinition, opts);
+    super(nativeClassDefinition(generalizedAttackSurfaceConfig, opts), opts);
   }
 }

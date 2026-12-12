@@ -2,18 +2,15 @@ import path, { join, posix, win32 } from "node:path";
 import { tool } from "ai";
 import { z } from "zod";
 import { AttackPathSchema } from "../../lib/attack-path/types";
-import { hasCanonicalName } from "../../lib/cwe/types";
-import type { EvidenceFileEntry } from "../../lib/evidence/types";
 import {
   type CVSSScorerInput,
   type CVSSScorerResult,
   scoreFindingWithCVSS,
-} from "../agents/specialized/cvssScorer";
-import type {
-  FindingJudgeInput,
-  FindingJudgeResult,
-} from "../agents/specialized/findingJudge";
+} from "../../lib/cvss/scorer";
+import { hasCanonicalName } from "../../lib/cwe/types";
+import type { EvidenceFileEntry } from "../../lib/evidence/types";
 import { getModelSettings } from "../ai";
+import type { FindingJudgeInput, FindingJudgeResult } from "../findings/judge";
 import { inheritRuntime } from "../harness/inheritRuntime";
 import type { Finding } from "../harness/types";
 import { createLogger } from "../logger/structured";

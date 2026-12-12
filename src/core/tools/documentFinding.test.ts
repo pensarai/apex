@@ -13,13 +13,10 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { scoreFindingWithCVSS } from "../agents/specialized/cvssScorer";
-import {
-  type FindingJudgeResult,
-  judgeFinding,
-} from "../agents/specialized/findingJudge";
+import { scoreFindingWithCVSS } from "../../lib/cvss/scorer";
 import { CredentialManager } from "../credentials";
 import { AgentEventBus, type AgentEventMap } from "../eventBus";
+import { type FindingJudgeResult, judgeFinding } from "../findings/judge";
 import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
 import type { Finding } from "../harness/types";
 import { setLogSink } from "../logger/structured";
@@ -48,18 +45,16 @@ vi.mock("node:path", async (importOriginal) => {
   };
 });
 
-vi.mock("../agents/specialized/findingJudge", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("../agents/specialized/findingJudge")>();
+vi.mock("../findings/judge", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../findings/judge")>();
   return {
     ...actual,
     judgeFinding: vi.fn(),
   };
 });
 
-vi.mock("../agents/specialized/cvssScorer", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("../agents/specialized/cvssScorer")>();
+vi.mock("../../lib/cvss/scorer", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../lib/cvss/scorer")>();
   return {
     ...actual,
     scoreFindingWithCVSS: vi.fn().mockResolvedValue({

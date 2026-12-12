@@ -2,11 +2,11 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tool } from "ai";
 import { z } from "zod";
-import { computeBlackboxRiskScore } from "../agents/specialized/attackSurface/blackboxRiskScoring";
+import { computeBlackboxRiskScore } from "../attack-surface/blackboxRiskScoring";
 import {
   EndpointTransportEnum,
   GrpcEndpointMetadataSchema,
-} from "../agents/specialized/attackSurface/grpcSchema";
+} from "../attack-surface/grpcSchema";
 import { resolveArtifactFs } from "./backends/resolve";
 import { endpointAssetFileName } from "./endpointAssetFileName";
 import { generateThreatModelForEndpoint } from "./threatModelGenerator";

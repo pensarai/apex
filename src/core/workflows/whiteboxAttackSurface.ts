@@ -11,7 +11,6 @@ import { join } from "node:path";
 import type { StreamTextOnStepFinishCallback, ToolSet } from "ai";
 import pLimit from "p-limit";
 import { z } from "zod";
-import type { DocumentedEndpointRecord } from "../agents/specialized/attackSurface/schemas";
 import { CodeAgent } from "../agents/specialized/codeAgent/agent";
 import {
   type App,
@@ -27,10 +26,6 @@ import {
   WHITEBOX_DISCOVERY_SYSTEM_PROMPT,
   type WhiteboxAttackSurfaceResult,
 } from "../agents/specialized/whiteboxAttackSurface";
-import {
-  type AgentConcurrencyLimiter,
-  runAppEndpointDocumentation,
-} from "../agents/specialized/whiteboxAttackSurface/endpointDocumentationAgent";
 import type {
   AIAuthConfig,
   AIModel,
@@ -39,6 +34,7 @@ import type {
   ReasoningSetting,
   ThinkingEffort,
 } from "../ai";
+import type { DocumentedEndpointRecord } from "../attack-surface/schemas";
 import type { AgentEventBus } from "../eventBus";
 import type { AgentHooks } from "../harness";
 import { inheritRuntime } from "../harness/inheritRuntime";
@@ -55,6 +51,10 @@ import { collectCommand } from "../tools/backends/collectCommand";
 import type { ToolBackends } from "../tools/backends/types";
 import { endpointAssetFileName } from "../tools/endpointAssetFileName";
 import { scopedLogger } from "../util/lazyLogger";
+import {
+  type AgentConcurrencyLimiter,
+  runAppEndpointDocumentation,
+} from "./endpointDocumentation";
 import {
   assertDepth,
   inProcessSeams,

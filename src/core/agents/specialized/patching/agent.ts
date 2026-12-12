@@ -1,80 +1,22 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { AgentRuntime } from "../../../harness/agentRuntime";
-import { defineAgent } from "../../../harness/defineAgent";
-import { buildPatchingPrompt, buildSystemPrompt } from "./prompts";
+import { nativeAgentDefinition } from "../../../harness/agentSpawn";
+import type { AgentDefinition } from "../../../harness/defineAgent";
 import {
-  type PatchingAgentInput,
-  type PatchResult,
-  PatchResultSchema,
-} from "./types";
+  PATCHING_TOOLS,
+  patchingAgentConfig,
+} from "../../patching-agent/config";
+import type {
+  PatchingAgentInput,
+  PatchResult,
+} from "../../patching-agent/types";
 
-const AGENTS_MD_FILENAMES = [
-  "AGENTS.md",
-  "agents.md",
-  "CLAUDE.md",
-  "claude.md",
-];
-const MAX_AGENTS_MD_SIZE = 50_000;
+export {
+  readAgentsMd,
+  resolvePatchingAgentsMd,
+} from "../../patching-agent/task";
 
-/**
- * Tools available to the autonomous patching agent.
- * Mirrors a Cursor / Claude Code coding loop: explore, research, todo,
- * multi-file edit, git self-check, verify, structured finalize.
- */
-export const PATCHING_ACTIVE_TOOLS = [
-  "read_file",
-  "list_files",
-  "glob",
-  "grep",
-  "profile_codebase",
-  "run_code_query",
-  "web_search",
-  "get_page",
-  "create_task",
-  "update_task",
-  "list_tasks",
-  "create_file",
-  "update_file",
-  "delete_file",
-  "apply_patch",
-  "git_status",
-  "git_diff",
-  "execute_command",
-  "response",
-] as const;
-
-/**
- * Try to read an AGENTS.md (or similar) file from the repository root.
- * Returns the file content or undefined if none is found.
- */
-export function readAgentsMd(cwd: string): string | undefined {
-  for (const name of AGENTS_MD_FILENAMES) {
-    try {
-      const content = readFileSync(join(cwd, name), "utf-8");
-      if (content.length > MAX_AGENTS_MD_SIZE) {
-        return `${content.slice(0, MAX_AGENTS_MD_SIZE)}\n\n(truncated)`;
-      }
-      return content;
-    } catch {
-      // file doesn't exist, try next
-    }
-  }
-  return undefined;
-}
-
-/**
- * Resolve the project instructions for a patching run.
- *
- * Sandbox runs must not import host-side files: the agent reads the repo's own
- * instructions from the actual runtime via read_file instead.
- */
-export function resolvePatchingAgentsMd(
-  cwd: string,
-  sandboxed: boolean,
-): string | undefined {
-  return sandboxed ? undefined : readAgentsMd(cwd);
-}
+/** The patching agent's tools, ending in the `response` tool. */
+export const PATCHING_ACTIVE_TOOLS = [...PATCHING_TOOLS, "response"] as const;
 
 /**
  * A security patching agent that analyzes vulnerabilities and applies fixes.
@@ -109,38 +51,19 @@ export function resolvePatchingAgentsMd(
  * });
  * ```
  */
-export const patchingAgentDefinition = defineAgent<
-  PatchingAgentInput,
-  PatchResult
->({
-  name: "patching-agent",
-  role: "worker",
-  system: () => buildSystemPrompt(),
-  activeTools: () => [...PATCHING_ACTIVE_TOOLS],
-  responseSchema: () => PatchResultSchema,
-  // Sandbox runs read the repo's own AGENTS.md via read_file at runtime rather
-  // than inlining a host file (canary #1099); the cwd is the agent's working
-  // directory so commands and relative file-tool paths resolve at the repo.
-  prompt: (opts) =>
-    buildPatchingPrompt(
-      opts.vulnerability,
-      opts.cwd,
-      resolvePatchingAgentsMd(
-        opts.cwd,
-        Boolean(opts.backends?.sandboxed || opts.sandbox),
-      ),
-      {
-        runtimeInstructions: Boolean(opts.backends?.sandboxed || opts.sandbox),
-      },
-    ),
-  agentCwd: (opts) => opts.cwd,
-});
-
 export class PatchingAgent extends AgentRuntime<
   PatchingAgentInput,
-  PatchResult
+  PatchResult,
+  unknown
 > {
   constructor(opts: PatchingAgentInput) {
-    super(patchingAgentDefinition, opts);
+    super(
+      nativeAgentDefinition(
+        patchingAgentConfig,
+        opts,
+        "",
+      ) as unknown as AgentDefinition<PatchingAgentInput, PatchResult, unknown>,
+      opts,
+    );
   }
 }

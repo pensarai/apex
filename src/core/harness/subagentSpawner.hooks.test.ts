@@ -10,8 +10,8 @@ const mocks = vi.hoisted(() => ({
   pentestInput: undefined as Record<string, unknown> | undefined,
 }));
 
-// runSpawnedPentestWorker does: await import("../agents/specialized/pentest/agent")
-vi.mock("../agents/specialized/pentest/agent", () => ({
+// runSpawnedPentestWorker does: await import("../agents/pentest/agent")
+vi.mock("../agents/pentest/agent", () => ({
   TargetedPentestAgent: class {
     drained = Promise.resolve();
     constructor(input: Record<string, unknown>) {
@@ -40,8 +40,8 @@ vi.mock("../agents/specialized/authenticationAgent/agent", () => ({
   }),
 }));
 
-// runJudgeChild does: await import("../agents/specialized/findingJudge")
-vi.mock("../agents/specialized/findingJudge", () => ({
+// runJudgeChild does: await import("../findings/judge")
+vi.mock("../findings/judge", () => ({
   judgeFinding: vi.fn(async (input: unknown, ctx: Record<string, unknown>) => {
     mocks.judgeInput = input;
     mocks.judgeCtx = ctx;

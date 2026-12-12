@@ -110,9 +110,9 @@
       "types": "./build/lib/core/harness/types.d.ts"
     },
     "./agents/siemTriage/aws": {
-      "default": "./build/lib/core/agents/specialized/siemTriage/aws.js",
-      "import": "./build/lib/core/agents/specialized/siemTriage/aws.js",
-      "types": "./build/lib/core/agents/specialized/siemTriage/aws.d.ts"
+      "default": "./build/lib/core/agents/siem-triage/aws.js",
+      "import": "./build/lib/core/agents/siem-triage/aws.js",
+      "types": "./build/lib/core/agents/siem-triage/aws.d.ts"
     },
     "./agents/specialized/attackSurface/blackboxAgent": {
       "default": "./build/lib/core/agents/specialized/attackSurface/blackboxAgent.js",
@@ -125,14 +125,14 @@
       "types": "./build/lib/core/agents/specialized/attackSurface/generalizedAgent.d.ts"
     },
     "./agents/specialized/attackSurface/reconUpdate": {
-      "default": "./build/lib/core/agents/specialized/attackSurface/reconUpdate.js",
-      "import": "./build/lib/core/agents/specialized/attackSurface/reconUpdate.js",
-      "types": "./build/lib/core/agents/specialized/attackSurface/reconUpdate.d.ts"
+      "default": "./build/lib/core/attack-surface/reconUpdate.js",
+      "import": "./build/lib/core/attack-surface/reconUpdate.js",
+      "types": "./build/lib/core/attack-surface/reconUpdate.d.ts"
     },
     "./agents/specialized/attackSurface/schemas": {
-      "default": "./build/lib/core/agents/specialized/attackSurface/schemas.js",
-      "import": "./build/lib/core/agents/specialized/attackSurface/schemas.js",
-      "types": "./build/lib/core/agents/specialized/attackSurface/schemas.d.ts"
+      "default": "./build/lib/core/attack-surface/schemas.js",
+      "import": "./build/lib/core/attack-surface/schemas.js",
+      "types": "./build/lib/core/attack-surface/schemas.d.ts"
     },
     "./agents/specialized/authenticationAgent": {
       "default": "./build/lib/core/agents/specialized/authenticationAgent/index.js",
@@ -145,14 +145,14 @@
       "types": "./build/lib/core/agents/specialized/codeAgent/agent.d.ts"
     },
     "./agents/specialized/codeAgent/schemas": {
-      "default": "./build/lib/core/agents/specialized/codeAgent/schemas.js",
-      "import": "./build/lib/core/agents/specialized/codeAgent/schemas.js",
-      "types": "./build/lib/core/agents/specialized/codeAgent/schemas.d.ts"
+      "default": "./build/lib/core/agents/code-agent/schemas.js",
+      "import": "./build/lib/core/agents/code-agent/schemas.js",
+      "types": "./build/lib/core/agents/code-agent/schemas.d.ts"
     },
     "./agents/specialized/findingJudge": {
-      "default": "./build/lib/core/agents/specialized/findingJudge/index.js",
-      "import": "./build/lib/core/agents/specialized/findingJudge/index.js",
-      "types": "./build/lib/core/agents/specialized/findingJudge/index.d.ts"
+      "default": "./build/lib/core/findings/judge.js",
+      "import": "./build/lib/core/findings/judge.js",
+      "types": "./build/lib/core/findings/judge.d.ts"
     },
     "./agents/specialized/findingJudge/agent": {
       "default": "./build/lib/core/agents/specialized/findingJudge/agent.js",
@@ -165,9 +165,9 @@
       "types": "./build/lib/core/agents/specialized/patching/index.d.ts"
     },
     "./agents/specialized/pentest/agent": {
-      "default": "./build/lib/core/agents/specialized/pentest/agent.js",
-      "import": "./build/lib/core/agents/specialized/pentest/agent.js",
-      "types": "./build/lib/core/agents/specialized/pentest/agent.d.ts"
+      "default": "./build/lib/core/agents/pentest/agent.js",
+      "import": "./build/lib/core/agents/pentest/agent.js",
+      "types": "./build/lib/core/agents/pentest/agent.d.ts"
     },
     "./agents/specialized/reconWorker/agent": {
       "default": "./build/lib/core/agents/specialized/reconWorker/agent.js",
@@ -180,9 +180,9 @@
       "types": "./build/lib/core/agents/specialized/whiteboxAttackSurface/index.d.ts"
     },
     "./agents/specialized/whiteboxAttackSurface/types": {
-      "default": "./build/lib/core/agents/specialized/whiteboxAttackSurface/types.js",
-      "import": "./build/lib/core/agents/specialized/whiteboxAttackSurface/types.js",
-      "types": "./build/lib/core/agents/specialized/whiteboxAttackSurface/types.d.ts"
+      "default": "./build/lib/core/agents/whitebox-attack-surface/types.js",
+      "import": "./build/lib/core/agents/whitebox-attack-surface/types.js",
+      "types": "./build/lib/core/agents/whitebox-attack-surface/types.d.ts"
     },
     "./api/targetedPentest": {
       "default": "./build/lib/core/api/targetedPentest.js",
@@ -299,7 +299,7 @@
     "./src/core/agents/offSecAgent": "./src/core/harness/index.ts",
     "./src/core/agents/offSecAgent/tools": "./src/core/tools/index.ts",
     "./src/core/agents/specialized/authenticationAgent": "./src/core/agents/specialized/authenticationAgent/index.ts",
-    "./src/core/agents/specialized/findingJudge": "./src/core/agents/specialized/findingJudge/index.ts",
+    "./src/core/agents/specialized/findingJudge": "./src/core/findings/judge.ts",
     "./src/core/agents/specialized/patching": "./src/core/agents/specialized/patching/index.ts",
     "./src/core/agents/specialized/whiteboxAttackSurface": "./src/core/agents/specialized/whiteboxAttackSurface/index.ts",
     "./src/core/ai": "./src/core/ai/index.ts",

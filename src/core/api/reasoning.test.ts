@@ -26,7 +26,7 @@ const mocks = vi.hoisted(() => {
 vi.mock("../harness", () => ({
   OffensiveSecurityAgent: mocks.Agent,
 }));
-vi.mock("../agents/specialized/pentest/agent", () => ({
+vi.mock("../agents/pentest/agent", () => ({
   TargetedPentestAgent: mocks.Agent,
 }));
 vi.mock("../session", () => ({

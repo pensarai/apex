@@ -1,0 +1,71 @@
+import { stepCountIs } from "ai";
+import { z } from "zod";
+import { RECON_WORKER_TOOLS } from "../../attack-surface/reconToolset";
+import {
+  type ApexNames,
+  defineAgentConfig,
+  requireRun,
+} from "../../registry/agentConfig";
+import { buildCredentialsBlock } from "../generalized-attack-surface/prompts";
+import type { ReconWorkerInput } from "../specialized/reconWorker/agent";
+import { buildReconWorkerPrompt, RECON_WORKER_SYSTEM_PROMPT } from "./prompts";
+
+/** What the config reads of {@link ReconWorkerInput}; a spawn by name supplies the goal as its task. */
+export type ReconWorkerConfigInput = Partial<
+  Pick<
+    ReconWorkerInput,
+    "goal" | "target" | "codebasePath" | "excludeTools" | "stopWhen"
+  >
+>;
+
+export const reconWorkerConfig = defineAgentConfig<
+  ApexNames,
+  ReconWorkerConfigInput,
+  unknown
+>({
+  name: "recon-worker",
+  description:
+    "Pursues one scoped reconnaissance goal for the attack-surface orchestrator.",
+  tools: RECON_WORKER_TOOLS,
+  skills: [],
+  connectors: "inherit",
+  input: z.object({
+    target: z.string().optional().describe("Origin the goal concerns"),
+    codebasePath: z
+      .string()
+      .optional()
+      .describe("Cloned-repo path the goal concerns"),
+    excludeTools: z.array(z.string()).optional(),
+  }),
+  limits: {},
+  prompt: {
+    build: (input, run) => {
+      if (input.goal === undefined) throw new Error("recon-worker has no goal");
+      const { session, credentialsText } = requireRun(run);
+      return {
+        system: RECON_WORKER_SYSTEM_PROMPT,
+        task: buildReconWorkerPrompt(
+          input.goal,
+          input.target,
+          input.codebasePath,
+          buildCredentialsBlock(
+            credentialsText,
+            session.config?.authenticationInstructions,
+          ),
+        ),
+      };
+    },
+  },
+  hooks: {
+    target: (input) => input.target,
+    activeTools: (input, tools) => {
+      if (!input.excludeTools?.length) return tools;
+      const excluded = new Set(input.excludeTools);
+      return tools.filter((tool) => !excluded.has(tool));
+    },
+    stopWhen: (input) => input.stopWhen ?? stepCountIs(10000),
+    withTask: (input, task) => ({ ...input, goal: task }),
+    resolveResult: async (_input, _answer, stream) =>
+      (await stream.text).trim(),
+  },
+});
