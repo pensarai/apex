@@ -6,8 +6,9 @@
  * candidate that never gets documented is still reported when the run ends.
  */
 
+import { z } from "zod";
 import { redactSecretValues } from "./executeCommand";
-import type { HttpPocRequest } from "./httpPoc";
+import { type HttpPocRequest, httpPocRequestSchema } from "./httpPoc";
 
 const MAX_CANDIDATES = 20;
 const MAX_REASON_CHARS = 2_000;
@@ -18,21 +19,24 @@ const MAX_HEADER_CHARS = 1_000;
 /** Budget for the whole continuation block, so it cannot crowd out the resumed prompt. */
 const MAX_CONTINUATION_CHARS = 60_000;
 
-export interface PendingFindingCandidate {
-  title: string;
-  endpoint: string;
+export const pendingFindingCandidateSchema = z.object({
+  title: z.string(),
+  endpoint: z.string(),
   /** The selected assessment target that owns the candidate, when one was named. */
-  targetId?: string;
-  vulnerabilityClass?: string;
-  evidence: string;
-  pocType: "bash" | "python" | "javascript" | "http";
+  targetId: z.string().optional(),
+  vulnerabilityClass: z.string().optional(),
+  evidence: z.string(),
+  pocType: z.enum(["bash", "python", "javascript", "http"]),
   /** The reproducing requests of an HTTP PoC. */
-  pocRequests?: HttpPocRequest[];
+  pocRequests: z.array(httpPocRequestSchema).optional(),
   /** The reproducing script of a script PoC. */
-  pocContent?: string;
+  pocContent: z.string().optional(),
   /** Why the last `document_vulnerability` attempt failed. */
-  failureReason: string;
-}
+  failureReason: z.string(),
+});
+export type PendingFindingCandidate = z.infer<
+  typeof pendingFindingCandidateSchema
+>;
 
 function cap(text: string, max: number): string {
   return text.length <= max
