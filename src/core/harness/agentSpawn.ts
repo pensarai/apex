@@ -13,7 +13,6 @@ import type {
   AgentRunContext,
   AgentRunTools,
   AnyAgentConfig,
-  ApexNames,
   Names,
   NativeAgentConfig,
 } from "../registry/agentConfig";
@@ -344,22 +343,6 @@ export function nativeAgentDefinition(
     subagentId: (_opts, state) => hooks?.subagentId?.(input, state.run),
     subagentName: (_opts, state) => hooks?.subagentName?.(input, state.run),
   };
-}
-
-/** The definition a class built from a native config runs as; `input` is the class's own options. */
-export function nativeClassDefinition<
-  TOpts extends SpecializedAgentInput & I,
-  I,
-  TResult,
->(
-  config: NativeAgentConfig<ApexNames, I, unknown>,
-  input: TOpts,
-): AgentDefinition<TOpts, TResult, unknown> {
-  return nativeAgentDefinition(
-    config as NativeConfig,
-    input,
-    "",
-  ) as AgentDefinition<TOpts, TResult, unknown>;
 }
 
 // ---------------------------------------------------------------------------
