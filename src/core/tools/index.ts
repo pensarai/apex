@@ -164,6 +164,7 @@ export {
   sessionHasSmsPasswordless,
   smsListMessages,
 } from "./smsListMessages";
+export { spawnAgent } from "./spawnAgent";
 export { spawnCodingAgent } from "./spawnCodingAgent";
 export { spawnPentestAgent } from "./spawnPentestAgent";
 export { spawnPentestSwarm } from "./spawnPentestSwarm";
@@ -280,6 +281,7 @@ import { runCodeQuery } from "./runCodeQuery";
 import { runPentestWorkflow } from "./runPentestWorkflow";
 import { runWhiteboxScan } from "./runWhiteboxScan";
 import { smsListMessages } from "./smsListMessages";
+import { spawnAgent } from "./spawnAgent";
 import { spawnCodingAgent } from "./spawnCodingAgent";
 import { spawnPentestAgent } from "./spawnPentestAgent";
 import { spawnPentestSwarm } from "./spawnPentestSwarm";
@@ -673,6 +675,13 @@ export const TOOL_REGISTRY = [
     factory: spawnReconAgent,
     effect: "write",
     toolset: "orchestration",
+  },
+  {
+    name: "spawn_agent",
+    factory: spawnAgent,
+    effect: "write",
+    toolset: "orchestration",
+    available: (ctx: ToolContext) => Boolean(ctx.spawnableAgents?.length),
   },
   {
     name: "run_pentest_workflow",

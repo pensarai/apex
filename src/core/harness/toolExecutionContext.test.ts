@@ -54,6 +54,25 @@ it("lets the host reject a tool before any effect", async () => {
   expect(execute).not.toHaveBeenCalled();
 });
 
+it("hands the host the input the tool runs with", async () => {
+  const calls: unknown[] = [];
+  const tools = wrapToolExecutionContext(
+    { probe: { execute: vi.fn(async () => "ok") } } as unknown as ToolSet,
+    {
+      run(call, body) {
+        calls.push(call);
+        return body();
+      },
+    },
+  );
+  await collect(
+    tools.probe!.execute!({ done: ["b"] }, { toolCallId: "c1", messages: [] }),
+  );
+  expect(calls).toEqual([
+    { toolName: "probe", toolCallId: "c1", input: { done: ["b"] } },
+  ]);
+});
+
 async function collect(output: unknown): Promise<unknown[]> {
   if (output && typeof output === "object" && Symbol.asyncIterator in output) {
     const values: unknown[] = [];
@@ -303,6 +322,7 @@ it.each([
   expect(finish).toHaveBeenCalledWith({
     toolCallId: "failed",
     toolName: "probe",
+    input: {},
   });
 });
 

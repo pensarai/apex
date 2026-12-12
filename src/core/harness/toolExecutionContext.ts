@@ -15,7 +15,7 @@ export function wrapToolExecutionContext(
           ...entry,
           // The SDK detects AsyncIterable before awaiting execute's return value.
           execute: async function* (input, options) {
-            const call = { toolName, toolCallId: options.toolCallId };
+            const call = { toolName, toolCallId: options.toolCallId, input };
             let iterator: AsyncIterator<unknown> | undefined;
             let completed = false;
             const errors: unknown[] = [];

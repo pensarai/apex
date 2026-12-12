@@ -324,7 +324,11 @@ describe("connector tools in the harness", () => {
     );
     expect(recorder.beforeExecute).toHaveBeenCalledOnce();
     expect(context.run).toHaveBeenCalledWith(
-      { toolName: "cx_tickets__comment", toolCallId: "call_1" },
+      {
+        toolName: "cx_tickets__comment",
+        toolCallId: "call_1",
+        input: { query: "x" },
+      },
       expect.any(Function),
     );
     expect(provider.invoke).toHaveBeenCalledOnce();

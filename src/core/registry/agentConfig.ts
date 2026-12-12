@@ -2,6 +2,7 @@ import type { StreamTextResult, ToolSet } from "ai";
 import type { z } from "zod";
 import type { ApexAgentName } from "../agents";
 import type { AgentDefinition } from "../harness/defineAgent";
+import type { LegacySubagentSpec } from "../harness/subagentSpawner";
 import type { ApexSkillName } from "../skills";
 import type { ToolName } from "../tools";
 import type { BrowserEngine } from "../tools/playwrightMcp";
@@ -121,6 +122,8 @@ export interface LegacyAgentConfig<
   prompt: PromptBuilder<I>;
   limits?: AgentLimits;
   legacy: LegacyAgentSource;
+  /** Today's typed spawn spec for a spawn by name; absent means it runs only as a root. */
+  toSpec?(task: string, input: I): LegacySubagentSpec;
 }
 
 export type AgentConfig<N extends Names = ApexNames, I = unknown, O = unknown> =
@@ -156,7 +159,7 @@ export function legacyAgentDefinition(
 }
 
 /** Registers a builder-style definition by its own name, behaviour unchanged. */
-export function legacyAgentConfig<N extends Names = ApexNames>(
+export function legacyAgentConfig<N extends Names = ApexNames, I = unknown>(
   legacy: LegacyAgentSource,
   meta: {
     description: string;
@@ -164,8 +167,11 @@ export function legacyAgentConfig<N extends Names = ApexNames>(
     skills?: readonly N["skill"][];
     agents?: readonly N["agent"][];
     limits?: AgentLimits;
+    connectors?: "inherit" | "none";
+    input?: z.ZodType<I>;
+    toSpec?(task: string, input: I): LegacySubagentSpec;
   },
-): LegacyAgentConfig<N> {
+): LegacyAgentConfig<N, I> {
   return {
     name: resolveLegacySource(legacy).name,
     description: meta.description,
@@ -173,6 +179,9 @@ export function legacyAgentConfig<N extends Names = ApexNames>(
     skills: meta.skills ?? [],
     agents: meta.agents ?? [],
     limits: meta.limits,
+    ...(meta.connectors ? { connectors: meta.connectors } : {}),
+    ...(meta.input ? { input: meta.input } : {}),
+    ...(meta.toSpec ? { toSpec: meta.toSpec } : {}),
     legacy,
     prompt: {
       build: (input) => {

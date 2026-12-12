@@ -33,6 +33,12 @@ import { AgentEventBus } from "../eventBus";
 import type { AttackSurfaceRegistry } from "../findings/attackSurfaceRegistry";
 import type { FindingsRegistry } from "../findings/registry";
 import { createLogger } from "../logger/structured";
+import type {
+  AnyAgentConfig,
+  Names,
+  NativeAgentConfig,
+} from "../registry/agentConfig";
+import type { Registry } from "../registry/registry";
 import type { SessionInfo } from "../session";
 import type { PlaywrightMcpSession, UnifiedSandbox } from "../tools";
 import type { CallbackBackend, ToolBackends } from "../tools/backends/types";
@@ -46,6 +52,15 @@ import {
   type SessionIdFactory,
   type WorkflowSeams,
 } from "../workflows/seams";
+import {
+  DEFAULT_DEADLINE_TIMINGS,
+  type DeadlineTimings,
+  DeadlineWatch,
+  isChildDeadlineResult,
+  nativeAgentDefinition,
+  type ResolvedAgentSpawn,
+  resolveNamedAgent,
+} from "./agentSpawn";
 import { inheritRuntime } from "./inheritRuntime";
 import type {
   AgentHooks,
@@ -66,8 +81,39 @@ export type SubagentType =
   | "authentication"
   | "finding-judge";
 
-/** Type-specific construction fields; the `type` also selects the registry entry. */
-export type SubagentSpec =
+export {
+  type AgentDeadline,
+  AgentSpawnError,
+  agentDeadline,
+  type ChildDeadlineResult,
+  childDeadlineResult,
+  isChildDeadlineResult,
+  type ResolvedAgentSpawn,
+  resolveAgentSpawn,
+  resolveNamedAgent,
+  WRAP_UP_INSTRUCTION,
+} from "./agentSpawn";
+
+/**
+ * A child spawned by name from an agent registry. The spawner validates
+ * `input` against the config's `input` schema and reads limits and connectors
+ * from the config.
+ */
+export type AgentSubagentSpec = {
+  type: "agent";
+  agent: string;
+  task: string;
+  input?: unknown;
+};
+
+/**
+ * What a spawn builds: a registry agent by name, or one of the typed shapes
+ * (still accepted so journaled durable children replay).
+ */
+export type SubagentSpec = AgentSubagentSpec | LegacySubagentSpec;
+
+/** Type-specific construction fields; the `type` also selects the runner. */
+export type LegacySubagentSpec =
   | {
       type: "pentest";
       target: string;
@@ -185,14 +231,15 @@ export interface SpawnRuntime {
 
 /** @public Consumed by Console's durable subagent runtime. */
 export interface SpawnOptions<TResult = unknown> {
-  /** Type-specific construction fields + the registry discriminator. */
+  /** What to build: a registry agent by name, or a typed shape. */
   spec: SubagentSpec;
 
   /** Harness inherited from the parent runtime. */
   runtime: SpawnRuntime;
 
   /**
-   * Which of the parent's connector tools the child gets. Unset → the type's
+   * Which of the parent's connector tools the child gets. Unset → the config's
+   * `connectors` for a named agent, else the type's
    * {@link defaultConnectorToolSelection}. A durable spawner that rebuilds the
    * provider applies the same resolution to the rebuilt one.
    */
@@ -328,7 +375,7 @@ export async function spawnBatch<TResult>(
  * {@link SpawnedPentestWorkerInput} instead.
  */
 export type SpawnedPentestWorkerSpec = Omit<
-  Extract<SubagentSpec, { type: "pentest" }>,
+  Extract<LegacySubagentSpec, { type: "pentest" }>,
   "type" | "findingsRegistry" | "browserSession"
 >;
 
@@ -427,12 +474,12 @@ interface AgentHandle<TResult> {
 }
 
 type SubagentRunner<T extends SubagentType> = (
-  spec: Extract<SubagentSpec, { type: T }>,
+  spec: Extract<LegacySubagentSpec, { type: T }>,
   ctx: ChildRuntime,
 ) => Promise<AgentHandle<unknown>>;
 
 type AnyRunner = (
-  spec: SubagentSpec,
+  spec: LegacySubagentSpec,
   ctx: ChildRuntime,
 ) => Promise<AgentHandle<unknown>>;
 
@@ -638,6 +685,41 @@ const RUNNERS: { [T in SubagentType]: SubagentRunner<T> } = {
   "finding-judge": runJudgeChild,
 };
 
+async function runNativeChild(
+  resolved: ResolvedAgentSpawn,
+  agents: Registry<AnyAgentConfig>,
+  ctx: ChildRuntime,
+  spawner: SubagentSpawner,
+): Promise<AgentHandle<unknown>> {
+  const { AgentRuntime } = await import("./agentRuntime");
+  const config = resolved.config as NativeAgentConfig<Names>;
+  const agent = new AgentRuntime(
+    nativeAgentDefinition(config, resolved.input, resolved.task),
+    {
+      findingPolicy: ctx.findingPolicy,
+      ...getModelSettings(ctx),
+      session: ctx.session,
+      abortSignal: ctx.abortSignal,
+      eventBus: ctx.eventBus,
+      subagentId: ctx.subagentId,
+      subagentName: ctx.subagentName,
+      sandbox: ctx.sandbox,
+      ...inheritRuntime(ctx),
+      callbacks: ctx.callbacks,
+      credentialManager: ctx.credentialManager,
+      environmentVariables: ctx.environmentVariables,
+      secretValues: ctx.secretValues,
+      display: ctx.display,
+      onStepFinish: ctx.onStepFinish,
+      onCacheMetrics: ctx.onCacheMetrics,
+      // The child's own spawns resolve in the registry its agent list came from.
+      subagentSpawner: spawner,
+      spawnableAgents: (config.agents ?? []).map((name) => agents.get(name)),
+    },
+  );
+  return { run: () => agent.consume(), drained: () => agent.drained };
+}
+
 function drainBounded(
   drained: Promise<void> | undefined,
   graceMs: number,
@@ -666,15 +748,29 @@ class InProcessSubagentSpawner implements SubagentSpawner {
   constructor(
     private readonly ids: SessionIdFactory = randomSessionIdFactory,
     private readonly browser?: BrowserSessionProvider,
+    private readonly agents?: Registry<AnyAgentConfig>,
+    private readonly deadlineTimings: DeadlineTimings = DEFAULT_DEADLINE_TIMINGS,
   ) {}
 
   private mintChildId(name?: string): string {
     return this.ids.newSessionId(name ?? "subagent", this.ordinal++);
   }
 
+  private async agentRegistry(): Promise<Registry<AnyAgentConfig>> {
+    // Loaded lazily: the registry imports every agent, which imports this module.
+    return this.agents ?? (await import("../registry")).apexRegistries.agents;
+  }
+
   async spawn<TResult = unknown>(
     opts: SpawnOptions<TResult>,
   ): Promise<TResult> {
+    const agents =
+      opts.spec.type === "agent" ? await this.agentRegistry() : undefined;
+    // Resolved before any lifecycle event, so a bad spawn never shows a child.
+    const named =
+      opts.spec.type === "agent" && agents
+        ? resolveNamedAgent(agents, opts.spec)
+        : undefined;
     const childId = opts.subagentId ?? this.mintChildId(opts.subagentName);
     opts.onSpawned?.(childId);
     const parentSessionId =
@@ -699,56 +795,92 @@ class InProcessSubagentSpawner implements SubagentSpawner {
     });
 
     let handle: AgentHandle<unknown> | undefined;
+    let deadline: DeadlineWatch | undefined;
     let connectorTools = opts.runtime.connectorTools;
     try {
       connectorTools = selectConnectorTools(
         opts.runtime.connectorTools,
-        opts.connectorTools ?? defaultConnectorToolSelection(opts.spec.type),
+        opts.connectorTools ??
+          named?.connectors ??
+          defaultConnectorToolSelection((opts.spec as LegacySubagentSpec).type),
       );
       const childBus = new AgentEventBus();
       AgentEventBus.attachChild(childBus, opts.parentBus, childId);
 
-      const spec =
-        opts.spec.type === "pentest" &&
-        !opts.spec.browserSession &&
-        this.browser
-          ? {
-              ...opts.spec,
-              browserSession: this.browser.forChild({
-                subagentId: childId,
-                subagentName: opts.subagentName,
-              }),
-            }
-          : opts.spec;
-
-      const runner = RUNNERS[spec.type] as unknown as AnyRunner;
-      handle = await runner(spec, {
+      let childRuntime: ChildRuntime = {
         ...opts.runtime,
         connectorTools,
         eventBus: childBus,
         subagentId: childId,
         subagentName: opts.subagentName,
-      });
+      };
+      if (named?.deadline) {
+        deadline = new DeadlineWatch(
+          named.config.name,
+          named.deadline,
+          this.deadlineTimings,
+          childBus,
+          childId,
+        );
+        childRuntime = {
+          ...childRuntime,
+          abortSignal: opts.runtime.abortSignal
+            ? AbortSignal.any([opts.runtime.abortSignal, deadline.signal])
+            : deadline.signal,
+          languageModelMiddleware: [
+            ...[opts.runtime.languageModelMiddleware ?? []].flat(),
+            deadline.middleware,
+          ],
+        };
+      }
+
+      if (named && agents && !named.legacySpec) {
+        handle = await runNativeChild(named, agents, childRuntime, this);
+      } else {
+        const typed = named?.legacySpec ?? (opts.spec as LegacySubagentSpec);
+        const spec =
+          typed.type === "pentest" && !typed.browserSession && this.browser
+            ? {
+                ...typed,
+                browserSession: this.browser.forChild({
+                  subagentId: childId,
+                  subagentName: opts.subagentName,
+                }),
+              }
+            : typed;
+        const runner = RUNNERS[spec.type] as unknown as AnyRunner;
+        handle = await runner(spec, childRuntime);
+      }
 
       opts.beforeConsume?.(childBus);
 
-      const result = (await (opts.parentToolCallId && parentSessionId
-        ? runWithNativeRolloutSession(
-            {
-              sessionId: childId,
-              parentSessionId,
-              parentToolCallId: opts.parentToolCallId,
-            },
-            handle.run,
-          )
-        : handle.run())) as TResult;
+      const run = handle.run;
+      deadline?.start();
+      const consumed =
+        opts.parentToolCallId && parentSessionId
+          ? runWithNativeRolloutSession(
+              {
+                sessionId: childId,
+                parentSessionId,
+                parentToolCallId: opts.parentToolCallId,
+              },
+              run,
+            )
+          : run();
+      const result = (
+        deadline
+          ? await settleDeadline(consumed, deadline, opts.runtime.abortSignal)
+          : await consumed
+      ) as TResult;
       await opts.onConsumed?.(result);
       if (opts.drainGraceMs != null) {
         await drainBounded(handle.drained?.(), opts.drainGraceMs);
       }
       opts.parentBus?.emit("subagent-complete", {
         ...lifecycleBase,
-        status: opts.resolveStatus?.(result) ?? "completed",
+        status:
+          opts.resolveStatus?.(result) ??
+          (isChildDeadlineResult(result) ? "failed" : "completed"),
       });
       return result;
     } catch (error) {
@@ -765,6 +897,7 @@ class InProcessSubagentSpawner implements SubagentSpawner {
       }
       throw error;
     } finally {
+      deadline?.dispose();
       if (connectorTools && connectorTools !== opts.runtime.connectorTools) {
         await connectorTools.close?.().catch((error: unknown) => {
           log.warn("Closing a child's connector tools failed", {
@@ -790,6 +923,21 @@ class InProcessSubagentSpawner implements SubagentSpawner {
   }
 }
 
+/** A child stopped for time returns a structured result instead of its abort error. */
+async function settleDeadline(
+  consumed: Promise<unknown>,
+  deadline: DeadlineWatch,
+  parentSignal: AbortSignal | undefined,
+): Promise<unknown> {
+  try {
+    const result = await consumed;
+    return deadline.stopped ? deadline.result(result) : result;
+  } catch (error) {
+    if (deadline.stopped && !parentSignal?.aborted) return deadline.result();
+    throw error;
+  }
+}
+
 /** Shared default used by every spawn call site when none is injected. */
 export const inProcessSubagentSpawner = new InProcessSubagentSpawner();
 
@@ -797,9 +945,20 @@ export const inProcessSubagentSpawner = new InProcessSubagentSpawner();
  * Build an in-process spawner wired to the `ids` / `browser` seams of a
  * {@link WorkflowSeams} (`../../workflows/seams.ts`), e.g.
  * `createInProcessSubagentSpawner(inProcessSeams({ ids: myFactory }))`.
+ * `options.agents` is the registry spawns by name resolve against (default:
+ * Apex's agents).
  */
 export function createInProcessSubagentSpawner(
   seams?: Partial<Pick<WorkflowSeams, "ids" | "browser">>,
+  options?: {
+    agents?: Registry<AnyAgentConfig>;
+    deadlineTimings?: Partial<DeadlineTimings>;
+  },
 ): SubagentSpawner {
-  return new InProcessSubagentSpawner(seams?.ids, seams?.browser);
+  return new InProcessSubagentSpawner(
+    seams?.ids,
+    seams?.browser,
+    options?.agents,
+    { ...DEFAULT_DEADLINE_TIMINGS, ...options?.deadlineTimings },
+  );
 }
