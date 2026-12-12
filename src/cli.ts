@@ -614,11 +614,13 @@ Findings:  ${findings.length}
 Path:      ${findingsPath}
 POCs:      ${pocsPath}`);
         if (undocumentedCandidates?.length) {
+          // Candidate text can come from the target; keep it from driving the terminal.
+          const plain = (text: string) => text.replace(/\p{Cc}/gu, " ");
           console.log(
             `Undocumented candidates: ${undocumentedCandidates.length}\n${undocumentedCandidates
               .map(
                 (c) =>
-                  `  - ${c.title} (${c.endpoint}): ${c.failureReason.split("\n")[0]}`,
+                  `  - ${plain(c.title)} (${plain(c.endpoint)}): ${plain(c.failureReason.split("\n")[0])}`,
               )
               .join("\n")}`,
           );
