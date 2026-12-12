@@ -262,6 +262,9 @@ export type ToolContext = {
   /** Agents `spawn_agent` may run, from the owning agent's config `agents` list. */
   spawnableAgents?: readonly AnyAgentConfig[];
 
+  /** Cap on this agent's live background children. Unset → the spawn tool's default. */
+  subagentConcurrency?: number;
+
   /**
    * Callback listeners started by this agent's callback helper tools.
    * The owning agent drains it on run finalization (and after abort), so

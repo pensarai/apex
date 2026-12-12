@@ -81,7 +81,11 @@ import {
   UNKNOWN_FACTS,
 } from "./runtimeContext";
 import { responseArgBytes, StreamDiagnostics } from "./streamDiagnostics";
-import { inProcessSubagentSpawner } from "./subagentSpawner";
+import {
+  inProcessSubagentSpawner,
+  type LiveChild,
+  type SubagentSpawner,
+} from "./subagentSpawner";
 import { wrapToolExecutionContext } from "./toolExecutionContext";
 import { ToolLifecycleTracker } from "./toolLifecycle";
 import { StepTraceWriter } from "./trace";
@@ -117,6 +121,7 @@ const log = scopedLogger(() => createLogger("approval-gate"));
 const RESPONSE_DEBUG =
   process.env.RESPONSE_DEBUG === "1" || process.env.RESPONSE_DEBUG === "true";
 const rlog = scopedLogger(() => createLogger("response-debug"));
+const mlog = scopedLogger(() => createLogger("inbox"));
 
 const WORKSPACE_TOOL_NAME_SET = new Set<string>(WORKSPACE_TOOL_NAMES);
 const WORKSPACE_WRITE_TOOL_NAME_SET = new Set<string>(
@@ -333,6 +338,7 @@ export class OffensiveSecurityAgent<TResult = void> {
 
   /** Set synchronously when `response` fires, ahead of any async `resolveResult`, to distinguish a clean finish from an abort. */
   private _responseToolFired = false;
+  private _runEndingToolFired = false;
   private responseValidationError: Error | undefined;
 
   /** Raw structured result submitted to the response tool, retained for root-span output. */
@@ -415,6 +421,7 @@ export class OffensiveSecurityAgent<TResult = void> {
   private readonly backgroundJobs?: BackgroundJobs;
   private readonly inbox?: AgentInbox;
   private readonly localInbox?: InProcessInbox;
+  private readonly spawner: SubagentSpawner;
   private unregisterInbox?: () => void;
   /** Drained at a refused `response`, handed to the model at the next step. */
   private readonly heldInbound: InboundMessage[] = [];
@@ -638,6 +645,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       }
     }
     const spawner = input.subagentSpawner ?? inProcessSubagentSpawner;
+    this.spawner = spawner;
     if (
       !input.inbox &&
       !input.contextRecorder &&
@@ -707,6 +715,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       // Spawn seam + durable hooks inherited by any sub-agent this agent spawns.
       // Resolve the default once here so every tool sees a guaranteed spawner.
       subagentSpawner: spawner,
+      subagentConcurrency: input.subagentConcurrency,
       spawnableAgents: input.spawnableAgents,
       // Owned-listener cleanup seam: drained by finalizeRun/abortAndDrain.
       callbackListeners: this.callbackListeners,
@@ -843,22 +852,18 @@ export class OffensiveSecurityAgent<TResult = void> {
       };
     }
 
-    const responseTool = tools[RESPONSE_TOOL_NAME];
-    const inbox = this.inbox;
-    if (responseTool?.execute && inbox) {
-      const accept = responseTool.execute;
-      // The turn is about to finish: queued messages are read before the response is accepted.
-      tools[RESPONSE_TOOL_NAME] = {
-        ...responseTool,
+    // The turn is about to finish: queued messages are read and background children settled before a run-ending tool is accepted.
+    for (const name of [RESPONSE_TOOL_NAME, ...(input.runEndingTools ?? [])]) {
+      const endingTool = tools[name];
+      if (!endingTool?.execute) continue;
+      const accept = endingTool.execute;
+      tools[name] = {
+        ...endingTool,
         execute: async (args, options) => {
-          if (this.onFinalStep) return accept(args, options);
-          const queued = await inbox.drain({ wait: false, mode: "all" });
-          if (!queued.length) return accept(args, options);
-          this.heldInbound.push(...queued);
-          return {
-            success: false,
-            message: `${queued.length} queued message${queued.length === 1 ? "" : "s"} arrived; read ${queued.length === 1 ? "it" : "them"} before giving your response.`,
-          };
+          const refusal = await this.refuseRunEnd(name);
+          if (refusal) return refusal;
+          if (name !== RESPONSE_TOOL_NAME) this._runEndingToolFired = true;
+          return accept(args, options);
         },
       };
     }
@@ -877,9 +882,9 @@ export class OffensiveSecurityAgent<TResult = void> {
     }
 
     let stopWhen = input.stopWhen;
-    if (input.responseSchema) {
+    if (input.responseSchema || input.runEndingTools?.length) {
       const responseStop: StopCondition<ToolSet> = () =>
-        this._responseToolFired;
+        this._responseToolFired || this._runEndingToolFired;
       if (!stopWhen) {
         stopWhen = responseStop;
       } else if (Array.isArray(stopWhen)) {
@@ -1132,14 +1137,16 @@ export class OffensiveSecurityAgent<TResult = void> {
         tools: streamTools,
         activeTools: streamActiveTools,
         stopWhen,
-        finalStepTools: input.responseSchema
-          ? [
-              RESPONSE_TOOL_NAME,
-              ...(streamActiveTools.includes(REPORT_ERROR_TOOL_NAME)
-                ? [REPORT_ERROR_TOOL_NAME]
-                : []),
-            ]
-          : undefined,
+        finalStepTools: (input.responseSchema
+          ? [RESPONSE_TOOL_NAME]
+          : input.runEndingTools?.length
+            ? input.runEndingTools
+            : undefined
+        )?.concat(
+          streamActiveTools.includes(REPORT_ERROR_TOOL_NAME)
+            ? [REPORT_ERROR_TOOL_NAME]
+            : [],
+        ),
         toolChoice: "auto",
         getFinalResponseMessages:
           input.recoverIncompleteResponse && input.responseSchema
@@ -1817,6 +1824,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       // fire-and-forget: hosts rely on drained before closeout, so an
       // active command must settle (bounded) before finalization continues.
       try {
+        this.cancelBackgroundChildren();
         await this.backgroundJobs?.dispose();
         this.unregisterInbox?.();
         await this.disposeOwnedShell();
@@ -1928,6 +1936,72 @@ export class OffensiveSecurityAgent<TResult = void> {
     return this.shellDisposeBarrier;
   }
 
+  private backgroundChildren(): LiveChild[] {
+    return (this.spawner.liveChildren?.(this.busSessionId) ?? []).filter(
+      (c) => !c.blocking,
+    );
+  }
+
+  /** Why a run-ending call must wait, or undefined to accept it. The last step is never refused: its children are stopped instead. */
+  private async refuseRunEnd(
+    toolName: string,
+  ): Promise<{ success: false; message: string } | undefined> {
+    const [before, then] =
+      toolName === RESPONSE_TOOL_NAME
+        ? ["giving your response", "give your response"]
+        : [`calling ${toolName}`, `call ${toolName}`];
+    const inbox = this.inbox;
+    if (!inbox) return undefined;
+    if (this.onFinalStep) {
+      await this.stopBackgroundChildren();
+      return undefined;
+    }
+    const queued = await inbox.drain({ wait: false, mode: "all" });
+    if (queued.length) {
+      this.heldInbound.push(...queued);
+      return {
+        success: false,
+        message: `${queued.length} queued message${queued.length === 1 ? "" : "s"} arrived; read ${queued.length === 1 ? "it" : "them"} before ${before}.`,
+      };
+    }
+    const running = this.backgroundChildren();
+    if (!running.length) return undefined;
+    return {
+      success: false,
+      message: `Background agents you started are still running: ${running.map((c) => (c.name ? `${c.name} (${c.childId})` : c.childId)).join(", ")}. Wait for their completions, which arrive as messages (end with a brief waiting message; do not sleep or poll), or stop them with stop_agent. Then ${then}.`,
+    };
+  }
+
+  /** The last step's response cannot be refused, so children still running are stopped as stop_agent would. */
+  private async stopBackgroundChildren(): Promise<void> {
+    const running = this.backgroundChildren();
+    if (!running.length) return;
+    mlog.warn("Stopping background subagents still running at the last step", {
+      sessionId: this.busSessionId,
+      subagentIds: running.map((c) => c.childId),
+    });
+    const { stop } = this.spawner;
+    if (!stop) {
+      this.spawner.cancelLive?.(this.busSessionId);
+      return;
+    }
+    await Promise.all(
+      running.map((c) =>
+        stop.call(this.spawner, this.busSessionId, c.childId, "parent"),
+      ),
+    );
+  }
+
+  /** A child still live at finalization has no one left to deliver its completion to. */
+  private cancelBackgroundChildren(): void {
+    const cancelled = this.spawner.cancelLive?.(this.busSessionId) ?? [];
+    if (cancelled.length === 0) return;
+    mlog.warn("Cancelled background subagents still running at finalization", {
+      sessionId: this.busSessionId,
+      subagentIds: cancelled.map((child) => child.childId),
+    });
+  }
+
   private deliver(inbound: readonly InboundMessage[]): ModelMessage[] {
     return inbound.map((message) => {
       this.eventBus.emit("message-delivered", {
@@ -1956,6 +2030,7 @@ export class OffensiveSecurityAgent<TResult = void> {
   async abortAndDrain(): Promise<void> {
     await this.codeModeRuntime?.dispose();
     await this.disconnectOwnedBrowser();
+    this.cancelBackgroundChildren();
     await this.backgroundJobs?.dispose();
     this.unregisterInbox?.();
     await this.disposeOwnedShell().catch(() => {});

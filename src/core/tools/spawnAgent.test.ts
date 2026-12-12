@@ -5,7 +5,10 @@ import { findingJudgeConfig } from "../agents/finding-judge/config";
 import { AgentEventBus } from "../eventBus";
 import { FindingsRegistry } from "../findings/registry";
 import type { SpawnOptions } from "../harness/subagentSpawner";
-import { childDeadlineResult } from "../harness/subagentSpawner";
+import {
+  childDeadlineResult,
+  StoppedByParentError,
+} from "../harness/subagentSpawner";
 import type { AnyAgentConfig } from "../registry/agentConfig";
 import { listToolRegistryNames, type PlaywrightMcpSession } from "./index";
 import { spawnAgent } from "./spawnAgent";
@@ -68,11 +71,17 @@ function fixture(
       agent: string;
       task: string;
       input?: Record<string, unknown>;
+      wait?: boolean;
     },
     abortSignal?: AbortSignal,
   ) =>
     execute(
-      { name: "Login check", ...args, toolCallDescription: "Spawn" },
+      {
+        name: "Login check",
+        wait: true,
+        ...args,
+        toolCallDescription: "Spawn",
+      },
       { toolCallId: "call-1", messages: [], abortSignal },
     );
   return { tool, run, spawn };
@@ -368,6 +377,22 @@ describe("spawn_agent", () => {
     );
   });
 
+  it("returns a stopped blocking child as stopped, never as a success", async () => {
+    const resolved = fixture({ status: "stopped", message: "A user stopped" });
+    expect(await resolved.run({ agent: "reviewer", task: "t" })).toMatchObject({
+      success: false,
+      stopped: true,
+      status: "stopped",
+    });
+
+    const rejected = fixture();
+    rejected.spawn.mockRejectedValueOnce(new StoppedByParentError());
+    expect(await rejected.run({ agent: "reviewer", task: "t" })).toMatchObject({
+      success: false,
+      stopped: true,
+    });
+  });
+
   it("passes the run's findings registry, browser, gRPC context and system scope to the child", async () => {
     const findingsRegistry = { size: 0 } as unknown as FindingsRegistry;
     const browserSession = { id: "browser" } as unknown as PlaywrightMcpSession;
@@ -404,5 +429,170 @@ describe("spawn_agent", () => {
       "https://app.example.test/shop.Orders/Get",
     );
     expect(sandboxed.browserSession).toBeUndefined();
+  });
+
+  describe("wait: false", () => {
+    function background(live = 0, concurrency?: number) {
+      let settle!: (value: unknown) => void;
+      let reject!: (error: Error) => void;
+      const result = new Promise((resolve, rej) => {
+        settle = resolve;
+        reject = rej;
+      });
+      const start = vi.fn(async (opts: SpawnOptions<unknown>) => {
+        opts.onSpawned?.("ses_child");
+        return { childId: "ses_child", result };
+      });
+      const push = vi.fn();
+      const spawn = vi.fn();
+      const liveChildren = vi.fn(() =>
+        Array.from({ length: live }, (_, i) => ({ childId: `c${i}` })),
+      );
+      const f = fixture(undefined, {
+        subagentSpawner: { spawn, start, liveChildren },
+        inbox: { push },
+        subagentConcurrency: concurrency,
+      } as unknown as Partial<ToolContext>);
+      return { ...f, start, spawn, push, settle, reject, liveChildren };
+    }
+
+    it("refuses a background spawn on a host whose spawner cannot start one", async () => {
+      const spawn = vi.fn();
+      const { run } = fixture(undefined, {
+        subagentSpawner: { spawn },
+        inbox: { push: vi.fn() },
+      } as unknown as Partial<ToolContext>);
+      const result = await run({ agent: "reviewer", task: "t", wait: false });
+      expect(result).toMatchObject({
+        success: false,
+        error:
+          "This host cannot run subagents in the background. Run the agent with wait: true.",
+      });
+      expect(spawn).not.toHaveBeenCalled();
+    });
+
+    it("returns the running handle at once and delivers the completion to the inbox", async () => {
+      const { run, start, spawn, push, settle } = background();
+      const result = await run({
+        agent: "reviewer",
+        task: "t",
+        wait: false,
+      });
+      expect(result).toMatchObject({
+        success: true,
+        status: "running",
+        subagentId: "ses_child",
+        sessionId: "ses_child",
+      });
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(spawn).not.toHaveBeenCalled();
+      expect(push).not.toHaveBeenCalled();
+
+      settle({ verdict: "done" });
+      await vi.waitFor(() => expect(push).toHaveBeenCalledTimes(1));
+      expect(push.mock.calls[0][0]).toMatchObject({
+        origin: "subagent-completed",
+        outcome: "completed",
+        from: { sessionId: "ses_child", name: "Login check" },
+      });
+      expect(push.mock.calls[0][0].text).toContain("done");
+    });
+
+    it("keeps the whole structured result in the completion so its ids can be cited", async () => {
+      const { run, push, settle } = background();
+      await run({ agent: "reviewer", task: "t", wait: false });
+      settle({ findingIds: ["f-1"], notes: "x".repeat(30_000) });
+      await vi.waitFor(() => expect(push).toHaveBeenCalledTimes(1));
+      const payload = JSON.parse(push.mock.calls[0][0].text);
+      expect(payload.result.findingIds).toEqual(["f-1"]);
+      expect(payload.result.notes).toHaveLength(30_000);
+    });
+
+    it("reports a stopped-for-time child as such", async () => {
+      const { run, push, settle } = background();
+      await run({ agent: "reviewer", task: "t", wait: false });
+      settle({ status: "stopped-for-time", agent: "reviewer", message: "m" });
+      await vi.waitFor(() => expect(push).toHaveBeenCalled());
+      expect(push.mock.calls[0][0].outcome).toBe("stopped-for-time");
+    });
+
+    it("reports a child its parent stopped as stopped, and any other failure as failed", async () => {
+      const stopped = background();
+      await stopped.run({ agent: "reviewer", task: "t", wait: false });
+      stopped.reject(new StoppedByParentError());
+      await vi.waitFor(() => expect(stopped.push).toHaveBeenCalled());
+      expect(stopped.push.mock.calls[0][0].outcome).toBe("stopped");
+
+      const failed = background();
+      await failed.run({ agent: "reviewer", task: "t", wait: false });
+      failed.reject(new Error("Stopped by its parent agent"));
+      await vi.waitFor(() => expect(failed.push).toHaveBeenCalled());
+      expect(failed.push.mock.calls[0][0].outcome).toBe("failed");
+    });
+
+    it("refuses a spawn over the concurrency cap without starting a child", async () => {
+      const { run, start, liveChildren } = background(4);
+      const result = await run({ agent: "reviewer", task: "t", wait: false });
+      expect(result).toMatchObject({
+        success: false,
+        error:
+          "Concurrent subagent limit reached (4). Do not retry; wait for a completion message.",
+      });
+      expect(liveChildren).toHaveBeenCalledWith("parent");
+      expect(start).not.toHaveBeenCalled();
+    });
+
+    it("refuses when the run has no inbox to deliver the completion to", async () => {
+      const start = vi.fn();
+      const { run } = fixture(undefined, {
+        subagentSpawner: { spawn: vi.fn(), start, liveChildren: () => [] },
+      } as unknown as Partial<ToolContext>);
+      const result = await run({ agent: "reviewer", task: "t", wait: false });
+      expect(result).toMatchObject({
+        success: false,
+        error: expect.stringContaining("wait: true"),
+      });
+      expect(start).not.toHaveBeenCalled();
+    });
+
+    it("counts starts still in flight against the cap and frees a failed one", async () => {
+      const started: Array<() => void> = [];
+      const start = vi.fn(
+        (opts: SpawnOptions<unknown>) =>
+          new Promise((resolve, reject) => {
+            const id = `ses_${started.length}`;
+            started.push(() =>
+              opts.subagentName === "fails"
+                ? reject(new Error("no sandbox"))
+                : resolve({ childId: id, result: new Promise(() => {}) }),
+            );
+          }),
+      );
+      const { run } = fixture(undefined, {
+        subagentSpawner: { spawn: vi.fn(), start, liveChildren: () => [] },
+        inbox: { push: vi.fn() },
+        subagentConcurrency: 2,
+      } as unknown as Partial<ToolContext>);
+      const bg = (name: string) =>
+        run({ agent: "reviewer", task: "t", wait: false, name } as never);
+      const batch = [bg("fails"), bg("ok"), bg("ok")];
+      expect(await batch[2]).toMatchObject({
+        success: false,
+        error: expect.stringContaining("limit reached (2)"),
+      });
+      for (const settle of started) settle();
+      expect(await batch[0]).toMatchObject({ success: false });
+      expect(await batch[1]).toMatchObject({ success: true });
+      const again = bg("ok");
+      await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(3));
+      started[2]();
+      expect(await again).toMatchObject({ success: true });
+    });
+
+    it("reads the cap from the context", async () => {
+      const { run, start } = background(4, 5);
+      await run({ agent: "reviewer", task: "t", wait: false });
+      expect(start).toHaveBeenCalledTimes(1);
+    });
   });
 });

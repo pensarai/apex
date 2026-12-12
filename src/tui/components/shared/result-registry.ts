@@ -743,6 +743,17 @@ function getResultSummaryRaw(
       };
     }
 
+    // A started or stopped background agent or job, e.g. { status: "running" }
+    if (typeof obj.status === "string" && Number.isNaN(Number(obj.status))) {
+      return {
+        text:
+          typeof obj.message === "string"
+            ? (obj.message.split(/(?<=\.)\s/)[0] ?? "").slice(0, 80)
+            : `Status: ${obj.status}`,
+        isError: false,
+      };
+    }
+
     // HTTP responses
     if (obj.status || obj.statusCode) {
       const status = Number(obj.status || obj.statusCode);

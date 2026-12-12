@@ -686,6 +686,9 @@ function buildStubAgent(overrides: {
   Object.defineProperty(agent, "commandShell", {
     value: overrides.commandShell,
   });
+  Object.defineProperty(agent, "spawner", {
+    value: { liveChildren: () => [] },
+  });
   Object.defineProperty(agent, "abortSignal", {
     value: overrides.abortSignal,
   });

@@ -185,6 +185,8 @@ interface AgentConfigFields<
   connectors?: "inherit" | "none";
   output?: z.ZodType<O> | OutputSchemaBuilder<I, O, R>;
   approval?: "human" | "none";
+  /** Tools besides `response` whose call ends the run. The harness stops on an accepted call and refuses one while messages are queued or background children run. */
+  runEndingTools?: readonly N["tool"][];
   hooks?: AgentHooks<I, O, R>;
 }
 

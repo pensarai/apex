@@ -124,6 +124,7 @@ export class AgentRuntime<
         responseSchema: definition.responseSchema?.(opts, state),
         recoverIncompleteResponse: definition.recoverIncompleteResponse,
         validateResponse: definition.validateResponse?.(opts, state),
+        runEndingTools: definition.runEndingTools?.(opts, state),
         stopWhen: definition.stopWhen?.(opts, state) ?? opts.stopWhen,
         extraTools: mergeExtraTools(
           opts.extraTools,

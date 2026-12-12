@@ -3,10 +3,12 @@ import { z } from "zod";
 import { parseTargetUrl, withHttpScheme } from "../../util/url";
 import { getModelSettings } from "../ai";
 import { RECON_WORKER_TOOLS } from "../attack-surface/reconToolset";
+import { isChildDeadlineResult } from "../harness/agentSpawn";
 import { inheritRuntime } from "../harness/inheritRuntime";
 import { type SpawnOptions, spawnBatch } from "../harness/subagentSpawner";
 import { describeMapForWorker } from "./documentTopology";
 import { assertUrlInScope, ScopeViolationError } from "./scopeGuard";
+import { startInBackground } from "./spawnAgent";
 import type { ToolContext } from "./types";
 
 /** Default max concurrent recon workers. */
@@ -35,7 +37,7 @@ Each task needs:
 - target (optional): the origin/host the goal concerns
 - codebasePath (optional): a cloned-repo path the goal concerns
 
-Returns an array of results with each worker's text output.`,
+Returns an array of results with each worker's text output. With wait: false the workers run in the background: you get their session ids at once, and each worker's completion arrives as a message carrying its result.`,
     inputSchema: z.object({
       tasks: z
         .array(
@@ -61,13 +63,19 @@ Returns an array of results with each worker's text output.`,
           }),
         )
         .describe("Array of goals to fan out to recon sub-agents"),
+      wait: z
+        .boolean()
+        .optional()
+        .describe(
+          "Defaults to true. false runs the workers in the background: you get their session ids at once and keep working. Each completion will be delivered to you as a message; do not sleep or poll for it. Read a worker's progress with read_session, message it with send_message and stop it with stop_agent.",
+        ),
       toolCallDescription: z
         .string()
         .describe(
           "A concise, human-readable description of what this tool call is doing",
         ),
     }),
-    execute: async ({ tasks }, { toolCallId }) => {
+    execute: async ({ tasks, wait }, { toolCallId }) => {
       if (!ctx.model) {
         return {
           success: false,
@@ -104,6 +112,37 @@ Returns an array of results with each worker's text output.`,
       }
 
       const total = tasks.length;
+      if (wait === false) {
+        const started = await Promise.all(
+          tasks.map(async (item) => {
+            const begun = await startInBackground(
+              ctx,
+              reconSpawnOptions(ctx, item, toolCallId),
+              item.name,
+              (value: unknown) =>
+                isChildDeadlineResult(value)
+                  ? {
+                      success: false,
+                      name: item.name,
+                      goal: item.goal,
+                      ...value,
+                    }
+                  : completion(workerResult(item, { value })),
+              (error) => completion(workerResult(item, { error })),
+            );
+            return { name: item.name, goal: item.goal, ...begun };
+          }),
+        );
+        const refused = started.filter((r) => "error" in r).length;
+        return {
+          success: refused === 0,
+          status: "running",
+          totalTasks: total,
+          failedTasks: refused,
+          results: started,
+          message: `${total - refused}/${total} recon workers running in the background. Each completion will be delivered to you as a message; do not sleep or poll for it.`,
+        };
+      }
       const settled = await spawnBatch(
         ctx.subagentSpawner,
         tasks.map((item) => reconSpawnOptions(ctx, item, toolCallId)),
@@ -112,26 +151,12 @@ Returns an array of results with each worker's text output.`,
 
       const results = tasks.map((item, index) => {
         const result = settled[index]!;
-        if (result.status === "rejected") {
-          return {
-            name: item.name,
-            goal: item.goal,
-            output: "",
-            error:
-              result.reason instanceof Error
-                ? result.reason.message
-                : String(result.reason),
-          };
-        }
-        const output = result.value ?? "";
-        return {
-          name: item.name,
-          goal: item.goal,
-          output,
-          error: output.trim()
-            ? undefined
-            : "Worker returned no final summary.",
-        };
+        return workerResult(
+          item,
+          result.status === "rejected"
+            ? { error: result.reason }
+            : { value: result.value },
+        );
       });
 
       const failed = results.filter((r) => r.error);
@@ -147,6 +172,33 @@ Returns an array of results with each worker's text output.`,
     },
   });
 }
+
+function workerResult(
+  item: { name: string; goal: string },
+  outcome: { value: unknown } | { error: unknown },
+) {
+  if ("error" in outcome) {
+    const { error } = outcome;
+    return {
+      name: item.name,
+      goal: item.goal,
+      output: "",
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+  const output = typeof outcome.value === "string" ? outcome.value : "";
+  return {
+    name: item.name,
+    goal: item.goal,
+    output,
+    error: output.trim() ? undefined : "Worker returned no final summary.",
+  };
+}
+
+const completion = <T extends { error?: string }>(result: T) => ({
+  success: result.error === undefined,
+  ...result,
+});
 
 function reconSpawnOptions(
   ctx: ToolContext,

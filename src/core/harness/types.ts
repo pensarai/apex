@@ -362,6 +362,9 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
   /** Agents this one may spawn by name with `spawn_agent`; empty or unset → no `spawn_agent`. */
   spawnableAgents?: readonly AnyAgentConfig[];
 
+  /** Cap on live background children, from the owning config's `limits.subagentConcurrency`. */
+  subagentConcurrency?: number;
+
   /**
    * Transport for inbound SMS reads. Forwarded into the {@link ToolContext};
    * unset → the Console agent API over HTTP, which needs sandbox dispatch.
@@ -467,6 +470,8 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
   validateResponse?: (result: unknown) => string | undefined;
   /** Allow two in-context corrections when the model ends without a result. */
   recoverIncompleteResponse?: boolean;
+  /** Tools besides `response` whose accepted call ends the run; refused like `response` while messages are queued or background children run. */
+  runEndingTools?: readonly string[];
 
   /**
    * Skills registry for on-demand skill loading.
@@ -716,6 +721,9 @@ export interface SpecializedAgentInput extends AgentHooks {
 
   /** Children spawnable by name, forwarded to {@link OffensiveSecurityAgentInput}. */
   spawnableAgents?: readonly AnyAgentConfig[];
+
+  /** Cap on live background children, from the owning config's `limits.subagentConcurrency`. */
+  subagentConcurrency?: number;
 }
 
 /**

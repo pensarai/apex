@@ -1099,6 +1099,7 @@ class InProcessSubagentSpawner implements SubagentSpawner {
           opts.parentBus?.emit("subagent-complete", {
             ...lifecycleBase,
             status: "failed",
+            ...(error instanceof StoppedByParentError && { stopped: true }),
           });
         }
         throw error;
