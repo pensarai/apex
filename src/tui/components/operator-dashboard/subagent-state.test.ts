@@ -88,6 +88,7 @@ describe("SubagentStore counts", () => {
       running: 0,
       completed: 0,
       failed: 0,
+      stopped: 0,
       cancelled: 0,
     });
     expect(listener).not.toHaveBeenCalled();
@@ -146,6 +147,7 @@ describe("SubagentStore counts", () => {
         running: sessions.filter((s) => s.status === "running").length,
         completed: sessions.filter((s) => s.status === "completed").length,
         failed: sessions.filter((s) => s.status === "failed").length,
+        stopped: sessions.filter((s) => s.status === "stopped").length,
         cancelled: sessions.filter((s) => s.status === "cancelled").length,
       });
     };
@@ -165,18 +167,64 @@ describe("SubagentStore counts", () => {
     helpers.completeSession("sub-1", "failed");
     const failed = store.getCountsSnapshot();
     helpers.spawnSession("sub-1");
+    helpers.completeSession("sub-1", "stopped");
+    const stopped = store.getCountsSnapshot();
+    helpers.spawnSession("sub-1");
     store.setState(markSubagentsInterrupted);
     const cancelled = store.getCountsSnapshot();
 
-    expect([initial, running, completed, failed, cancelled]).toEqual([
-      { total: 0, running: 0, completed: 0, failed: 0, cancelled: 0 },
-      { total: 1, running: 1, completed: 0, failed: 0, cancelled: 0 },
-      { total: 1, running: 0, completed: 1, failed: 0, cancelled: 0 },
-      { total: 1, running: 0, completed: 0, failed: 1, cancelled: 0 },
-      { total: 1, running: 0, completed: 0, failed: 0, cancelled: 1 },
+    expect([initial, running, completed, failed, stopped, cancelled]).toEqual([
+      {
+        total: 0,
+        running: 0,
+        completed: 0,
+        failed: 0,
+        stopped: 0,
+        cancelled: 0,
+      },
+      {
+        total: 1,
+        running: 1,
+        completed: 0,
+        failed: 0,
+        stopped: 0,
+        cancelled: 0,
+      },
+      {
+        total: 1,
+        running: 0,
+        completed: 1,
+        failed: 0,
+        stopped: 0,
+        cancelled: 0,
+      },
+      {
+        total: 1,
+        running: 0,
+        completed: 0,
+        failed: 1,
+        stopped: 0,
+        cancelled: 0,
+      },
+      {
+        total: 1,
+        running: 0,
+        completed: 0,
+        failed: 0,
+        stopped: 1,
+        cancelled: 0,
+      },
+      {
+        total: 1,
+        running: 0,
+        completed: 0,
+        failed: 0,
+        stopped: 0,
+        cancelled: 1,
+      },
     ]);
-    expect(fullListener).toHaveBeenCalledTimes(7);
-    expect(countListener).toHaveBeenCalledTimes(5);
+    expect(fullListener).toHaveBeenCalledTimes(9);
+    expect(countListener).toHaveBeenCalledTimes(7);
   });
 
   it("counts bulk restore, removal, clear and discovery after clear", () => {
@@ -196,6 +244,7 @@ describe("SubagentStore counts", () => {
       running: 0,
       completed: 1,
       failed: 1,
+      stopped: 0,
       cancelled: 1,
     });
     store.setState((previous) => {
@@ -208,6 +257,7 @@ describe("SubagentStore counts", () => {
       running: 0,
       completed: 1,
       failed: 0,
+      stopped: 0,
       cancelled: 1,
     });
     expect(restored.size).toBe(3);
@@ -218,6 +268,7 @@ describe("SubagentStore counts", () => {
       running: 0,
       completed: 0,
       failed: 0,
+      stopped: 0,
       cancelled: 0,
     });
     store.setState(new Map());

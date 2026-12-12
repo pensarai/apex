@@ -50,6 +50,7 @@ import {
   writeGoalFile,
 } from "../../../core/goals";
 import type {
+  AgentInbox,
   AskUserQuestion,
   AskUserQuestionAnswer,
   AskUserQuestionsResult,
@@ -59,6 +60,8 @@ import {
   type AgentMode,
   ALL_TOOL_NAMES,
   ASK_USER_QUESTIONS_TOOL_NAME,
+  inboxFor,
+  inProcessSubagentSpawner,
   PLAN_MODE_TOOL_NAMES,
   SKILL_TOOL_NAMES,
 } from "../../../core/harness";
@@ -137,7 +140,10 @@ import {
   resolveOperatorAgentMode,
   resolveSubmit,
   routeCommand,
+  sendNow,
   shouldHandleQueuedMessageKey,
+  stopSubagent,
+  unreadSendNow,
 } from "./logic";
 import {
   createQueuedMessage,
@@ -310,7 +316,9 @@ export default function OperatorDashboard({
   }, [subagentCounts, hasRunningSubagent]);
 
   const openSubagentDialog = useCallback(() => {
-    replaceDialog(<SubagentDialog store={subagentStore} />, {
+    const stopChild = (childId: string) =>
+      stopSubagent(inProcessSubagentSpawner, childId);
+    replaceDialog(<SubagentDialog store={subagentStore} onStop={stopChild} />, {
       selfHandlesEscape: true,
       size: "large",
     });
@@ -342,6 +350,9 @@ export default function OperatorDashboard({
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessage[]>([]);
   const [selectedQueueIndex, setSelectedQueueIndex] = useState(-1);
   const queuedMessagesRef = useRef<QueuedMessage[]>([]);
+  const sentNowRef = useRef<
+    { id: string; inbox: AgentInbox; text: string; shown: DisplayMessage }[]
+  >([]);
 
   // Keep queue ref in sync and clamp selection
   useEffect(() => {
@@ -854,6 +865,8 @@ export default function OperatorDashboard({
       const retiredSession = retiredSessionRef.current;
       if (retiredSession && opts.hidden) return;
       const gen = ++generationRef.current;
+      const sentNow: typeof sentNowRef.current = [];
+      sentNowRef.current = sentNow;
       if (retiredSession) {
         try {
           const adopted = await sessions.adoptOperatorWorkflow(retiredSession);
@@ -1248,6 +1261,19 @@ export default function OperatorDashboard({
         // Detach trace listeners and flush the uploader on all paths
         // (abort, error, success).
         await runTrace.cleanupRun();
+        const unread = await unreadSendNow(sentNow);
+        if (gen === generationRef.current && unread.length) {
+          // The turn ended before reading them, so they go back to the front of the queue.
+          setMessages((prev) =>
+            prev.filter((m) => !unread.some((u) => u.shown === m)),
+          );
+          const restored = [
+            ...unread.map((u) => createQueuedMessage(u.text)),
+            ...queuedMessagesRef.current,
+          ];
+          queuedMessagesRef.current = restored;
+          setQueuedMessages(restored);
+        }
         if (gen === generationRef.current) {
           setModelLoading(null);
           setStatus(pendingToolCallIdRef.current ? "waiting" : "idle");
@@ -1956,6 +1982,25 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
           const removeIdx = selectedQueueIndex;
           setQueuedMessages((prev) => prev.filter((_, i) => i !== removeIdx));
           setSelectedQueueIndex(-1);
+
+          const client = agentClientRef.current;
+          const runSessionId = runSessionIdRef.current;
+          const inbox = runSessionId ? inboxFor(runSessionId) : undefined;
+          const id =
+            client && inbox
+              ? sendNow({ inbox, interrupt: client.interrupt }, msg)
+              : undefined;
+          if (id && inbox) {
+            const shown: DisplayMessage = {
+              role: "user",
+              content: msg,
+              createdAt: new Date(),
+            };
+            sentNowRef.current.push({ id, inbox, text: msg, shown });
+            displayEvents.breakText();
+            setMessages((prev) => [...prev, shown]);
+            return;
+          }
 
           displayEvents.finish();
           setMessages((prev) =>
