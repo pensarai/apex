@@ -19,6 +19,11 @@ export {
   toModelMessage,
 } from "./inbox";
 export { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
+export {
+  createStepInterrupt,
+  type StepInterrupt,
+  type StepInterruptOptions,
+} from "./stepInterrupt";
 /** Runtime marker for hosts that require Apex's externally graded finding policy. */
 export const EXTERNAL_FINDING_POLICY_CAPABILITY = "v1" as const;
 export type {

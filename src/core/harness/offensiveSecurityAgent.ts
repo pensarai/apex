@@ -80,6 +80,7 @@ import {
   resolveCommandPlatform,
   UNKNOWN_FACTS,
 } from "./runtimeContext";
+import { createStepInterrupt } from "./stepInterrupt";
 import { responseArgBytes, StreamDiagnostics } from "./streamDiagnostics";
 import {
   inProcessSubagentSpawner,
@@ -427,6 +428,7 @@ export class OffensiveSecurityAgent<TResult = void> {
   private readonly heldInbound: InboundMessage[] = [];
   /** The step in flight is the last the stop conditions allow, so its response cannot be refused. */
   private onFinalStep = false;
+  private readonly stepInterrupt = createStepInterrupt();
   /** Listeners started by this agent's callback helper tools; drained on finalization. */
   private readonly callbackListeners = new CallbackListenerRegistry();
   // Cached dispose barrier — repeat disposeOwnedShell() calls return the
@@ -1198,9 +1200,11 @@ export class OffensiveSecurityAgent<TResult = void> {
                 })) ?? [],
               );
             },
-        languageModelMiddleware: startup
-          ? [...[middleware ?? []].flat(), startup]
-          : middleware,
+        languageModelMiddleware: [
+          ...[middleware ?? []].flat(),
+          ...(startup ? [startup] : []),
+          this.stepInterrupt.middleware,
+        ],
         usageRecorder: input.usageRecorder,
         contextRecorder: input.contextRecorder,
         inferenceRecorder: input.inferenceRecorder,
@@ -2019,6 +2023,11 @@ export class OffensiveSecurityAgent<TResult = void> {
     if (!this.ownsBrowserSession || !this.browserSession) return;
     this.browserDisconnected = true;
     await this.browserSession.disconnect().catch(() => {});
+  }
+
+  /** Ends the model step in flight so a promoted message is read now; see {@link StepInterrupt}. */
+  interrupt(): boolean {
+    return this.stepInterrupt.interrupt();
   }
 
   /**
