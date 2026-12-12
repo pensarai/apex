@@ -31,18 +31,17 @@ export {
 } from "./callbackListener";
 // Observability tools
 export { checkpointState } from "./checkpointState";
+export { CLI_OPERATOR_TOOL_NAMES } from "./cliOperatorTools";
 // Repository cloning (connected repos only) — generalized attack surface
 export { cloneRepository } from "./cloneRepository";
 // Authentication tools
 export { completeAuthentication } from "./completeAuthentication";
-export { crawlAuthenticated } from "./crawlAuthenticated";
 export { createAttackSurfaceReport } from "./createAttackSurfaceReport";
 export { type CreateFileResult, createFile } from "./createFile";
 // Task decomposition tools
 export { createTask } from "./createTask";
 export { delegateAuth } from "./delegateAuth";
 export { deleteFile } from "./deleteFile";
-export { detectAuthScheme } from "./detectAuthScheme";
 // Attack surface / recon tools
 export { documentApp } from "./documentApp";
 export { documentEndpoint } from "./documentEndpoint";
@@ -66,7 +65,6 @@ export {
 } from "./email";
 export { endpointAssetFileName } from "./endpointAssetFileName";
 export { type ExecuteCommandResult, executeCommand } from "./executeCommand";
-export { extractJsEndpoints } from "./extractJsEndpoints";
 export { getMemory } from "./getMemory";
 export { getPage } from "./getPage";
 export { gitDiff } from "./gitDiff";
@@ -112,11 +110,8 @@ export {
   setViewportSize,
   transformScriptToFunction,
 } from "./playwrightMcp";
-export { probeAuthEndpoints } from "./probeAuthEndpoints";
 export { profileCodebase } from "./profileCodebase";
-// Reporting / benchmark tools
 // export { generateReport } from "./generateReport";
-export { provideComparisonResults } from "./provideComparisonResults";
 // Filesystem / search tools
 export { queryWhiteboxCatalog } from "./queryWhiteboxCatalog";
 export { type ReadFileResult, readFile } from "./readFile";
@@ -175,11 +170,9 @@ export { spawnPentestAgent } from "./spawnPentestAgent";
 export { spawnPentestSwarm } from "./spawnPentestSwarm";
 export { spawnReconAgent } from "./spawnReconAgent";
 export { submitPlan } from "./submitPlan";
-export { testEndpointVariations } from "./testEndpointVariations";
 export type { ToolContext } from "./types";
 export { updateFile } from "./updateFile";
 export { updateTask } from "./updateTask";
-export { validateDiscovery } from "./validateDiscovery";
 // Web search tools (requires Pensar account)
 export { webSearch } from "./webSearch";
 export {
@@ -237,13 +230,11 @@ import { checkpointState } from "./checkpointState";
 import { cloneRepository } from "./cloneRepository";
 import { completeAuthentication } from "./completeAuthentication";
 import { computerUse, hasDesktop } from "./computerUse";
-import { crawlAuthenticated } from "./crawlAuthenticated";
 import { createAttackSurfaceReport } from "./createAttackSurfaceReport";
 import { createFile } from "./createFile";
 import { createTask } from "./createTask";
 import { delegateAuth } from "./delegateAuth";
 import { deleteFile } from "./deleteFile";
-import { detectAuthScheme } from "./detectAuthScheme";
 import { documentApp } from "./documentApp";
 import { documentEndpoint } from "./documentEndpoint";
 import { documentVulnerability } from "./documentFinding";
@@ -268,7 +259,6 @@ import {
   sendEmail,
 } from "./email";
 import { executeCommand } from "./executeCommand";
-import { extractJsEndpoints } from "./extractJsEndpoints";
 import { getMemory } from "./getMemory";
 import { getPage } from "./getPage";
 import { gitDiff } from "./gitDiff";
@@ -280,10 +270,8 @@ import { listFiles } from "./listFiles";
 import { listMemories } from "./listMemories";
 import { listPromptInjections } from "./listPromptInjections";
 import { listTasksTool } from "./listTasks";
-import { probeAuthEndpoints } from "./probeAuthEndpoints";
 import { profileCodebase } from "./profileCodebase";
 // import { generateReport } from "./generateReport";
-import { provideComparisonResults } from "./provideComparisonResults";
 import { queryWhiteboxCatalog } from "./queryWhiteboxCatalog";
 import { readFile } from "./readFile";
 import { readSkill } from "./readSkill";
@@ -297,11 +285,9 @@ import { spawnPentestAgent } from "./spawnPentestAgent";
 import { spawnPentestSwarm } from "./spawnPentestSwarm";
 import { spawnReconAgent } from "./spawnReconAgent";
 import { submitPlan } from "./submitPlan";
-import { testEndpointVariations } from "./testEndpointVariations";
 import type { ToolContext } from "./types";
 import { updateFile } from "./updateFile";
 import { updateTask } from "./updateTask";
-import { validateDiscovery } from "./validateDiscovery";
 import { webSearch } from "./webSearch";
 import {
   createWhiteboxCandidate,
@@ -415,16 +401,10 @@ const TOOL_REGISTRY = [
   { name: "create_workspace_endpoint", factory: createWorkspaceEndpoint },
   { name: "update_workspace_endpoint", factory: updateWorkspaceEndpoint },
   { name: "delegate_to_auth_subagent", factory: delegateAuth },
-  { name: "extract_js_endpoints", factory: extractJsEndpoints },
-  { name: "crawl_authenticated_area", factory: crawlAuthenticated },
-  { name: "test_endpoint_variations", factory: testEndpointVariations },
-  { name: "validate_discovery_completeness", factory: validateDiscovery },
   { name: "create_attack_surface_report", factory: createAttackSurfaceReport },
 
   // Authentication tools
   { name: "complete_authentication", factory: completeAuthentication },
-  { name: "detect_auth_scheme", factory: detectAuthScheme },
-  { name: "probe_auth_endpoints", factory: probeAuthEndpoints },
 
   // Orchestration tools
   { name: "run_attack_surface", factory: runAttackSurface },
@@ -464,9 +444,6 @@ const TOOL_REGISTRY = [
     factory: readCallbackHits,
     available: (ctx) => callbackDomains(ctx).length > 0,
   },
-
-  // Reporting / benchmark tools
-  { name: "provide_comparison_results", factory: provideComparisonResults },
 
   // Memory tools (persistent cross-session knowledge)
   { name: "add_memory", factory: addMemory },
@@ -731,7 +708,6 @@ export const ALL_TOOL_NAMES: ToolName[] = [
   "stop_callback_listener",
   "read_callback_hits",
   // "generate_report",
-  "provide_comparison_results",
   // Memory
   "add_memory",
   "list_memories",
@@ -797,11 +773,6 @@ export const PLAN_MODE_TOOL_NAMES: ToolName[] = [
   // Recon (read-only probing and discovery)
   "delegate_to_auth_subagent",
   "complete_authentication",
-  "extract_js_endpoints",
-  "crawl_authenticated_area",
-  "detect_auth_scheme",
-  "probe_auth_endpoints",
-  "provide_comparison_results",
   "list_whitebox_candidates",
   "poll_whitebox_job",
   "read_whitebox_artifact",

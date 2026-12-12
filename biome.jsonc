@@ -12,7 +12,6 @@
       "!dist",
       "!bin",
       "!node_modules",
-      "!benchmarks",
       "!sst-env.d.ts",
       "!*.tgz"
     ]
@@ -150,13 +149,6 @@
                   "!**/core/agents/specialized/whiteboxAttackSurface/index"
                 ],
                 "message": "Import from the whiteboxAttackSurface barrel (index), not its internals."
-              },
-              {
-                "group": [
-                  "**/core/agents/specialized/benchmark/*",
-                  "!**/core/agents/specialized/benchmark/index"
-                ],
-                "message": "Import from the benchmark barrel (index), not its internals."
               },
               {
                 "group": ["**/tui/theme/*", "!**/tui/theme/index"],
