@@ -119,6 +119,7 @@ function normalizeJudgeResult(
     verificationSteps: result.verificationSteps,
     toolEvidence: result.toolEvidence,
     reproducedPoc: result.reproducedPoc,
+    impactAssessment: result.impactAssessment,
     webResearchUsed: result.webResearchUsed,
     limitations: result.limitations,
   };

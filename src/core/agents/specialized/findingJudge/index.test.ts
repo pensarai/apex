@@ -81,6 +81,11 @@ describe("judgeFinding", () => {
       concerns: [],
       verificationSteps: ["Reran the POC."],
       toolEvidence: ["stdout included leaked data."],
+      impactAssessment: {
+        status: "demonstrated",
+        effect: "The target exposed private data.",
+        prerequisites: ["Known resource ID"],
+      },
       reproducedPoc: true,
       webResearchUsed: false,
       limitations: [],
@@ -91,6 +96,10 @@ describe("judgeFinding", () => {
     expect(result.valid).toBe(true);
     expect(result.confidence).toBe(0.92);
     expect(result.verificationSteps).toEqual(["Reran the POC."]);
+    expect(result.impactAssessment).toMatchObject({
+      status: "demonstrated",
+      prerequisites: ["Known resource ID"],
+    });
     expect(mocks.constructorArgs).toHaveBeenCalledWith(
       expect.objectContaining({
         model: "test-model",
