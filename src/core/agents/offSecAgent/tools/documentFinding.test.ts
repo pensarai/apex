@@ -105,6 +105,7 @@ type DocumentToolResult = {
   judgeConcerns?: string[];
   finding?: {
     credentialIds?: string[];
+    targetId?: string;
     judge: {
       confidence: number;
       concerns: string[];
@@ -666,6 +667,21 @@ describe("documentVulnerability credential provenance", () => {
 
     expect(result.success).toBe(true);
     expect(result.finding?.credentialIds).toEqual([]);
+  });
+
+  it.each([
+    ["carries the named assessment target", "app-api", "app-api"],
+    ["omits the target when none is named", undefined, undefined],
+  ])("%s on the finding", async (_, targetId, expected) => {
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+    const tool = documentVulnerability(makeToolContext(rootPath));
+    const result = (await tool.execute?.(
+      { ...makeDocumentInput(), targetId },
+      { toolCallId: "test", messages: [] },
+    )) as DocumentToolResult;
+
+    expect(result.success).toBe(true);
+    expect(result.finding?.targetId).toBe(expected);
   });
 
   it("persists known credential IDs on the finding without secret values", async () => {
