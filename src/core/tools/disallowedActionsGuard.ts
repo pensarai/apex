@@ -75,7 +75,7 @@ function accountMutation({ method, url, body, headers }: HttpAction): boolean {
     url.replace(/^(?:https?:)?\/\/[^/?#\s]+/i, "").split(/[?#]/, 1)[0] ?? "",
   );
   if (
-    /(?:^|\/)(?:login|signin|sign-in|logout|signout|sign-out|token|session|refresh|mfa|2fa|verify-otp)(?:\.[\w-]+)?\/?$/i.test(
+    /(?:^|\/)(?:login|log[-_]in|signin|sign[-_]in|logout|log[-_]out|signout|sign[-_]out|token|session|refresh|mfa|2fa|verify[-_]otp)(?:\.[\w-]+)?\/?$/i.test(
       path,
     ) ||
     /(?:^|\/)oauth2?(?:\/(?:authorize|callback|introspect|revoke|userinfo))?\/?$/i.test(
@@ -85,13 +85,23 @@ function accountMutation({ method, url, body, headers }: HttpAction): boolean {
     return false;
   }
 
-  return (
-    /(?:^|\/)(?:users?|accounts?|members?|roles?|permissions?|register|signup|sign-up|invites?|invitations?|block|unblock|ban|unban|suspend|unsuspend|deactivate|disable|promote|demote|grant|revoke|assign[-_]role|set[-_]role)(?=[/;. ]|$)/i.test(
-      path,
-    ) ||
+  const hasMutationPayload =
     /\b(?:(?:create|delete|update|modify|edit|remove|block|unblock|suspend|unsuspend|ban|unban|disable|enable|deactivate|activate|invite|register|promote|demote)[_.:-]?(?:users?|accounts?|members?|roles?|permissions?)(?:[_.:-]?(?:role|permissions?))?|(?:set|update|change)[_.:-]?(?:user|account|member)[_.:-]?(?:role|permissions?)|(?:assign|revoke|grant|set|change)[_.:-]?(?:roles?|permissions?))\b/i.test(
       payload,
+    );
+  if (
+    !hasMutationPayload &&
+    /(?:^|\/)(?:search|query|lookup|list|filter|count|exists|check)(?:\.[\w-]+)?\/?$/i.test(
+      path,
     )
+  ) {
+    return false;
+  }
+
+  return (
+    /(?:^|\/)(?:users?|accounts?|members?|roles?|permissions?|register|signup|sign[-_]up|invites?|invitations?|block|unblock|ban|unban|suspend|unsuspend|deactivate|disable|promote|demote|grant|revoke|assign[-_]role|set[-_]role)(?=[/;. ]|$)/i.test(
+      path,
+    ) || hasMutationPayload
   );
 }
 
