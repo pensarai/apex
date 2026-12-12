@@ -1,0 +1,90 @@
+{
+  "pentest": {
+    "manifest": {
+      "name": "Automated Pentest",
+      "description": "Run an autonomous penetration test against a target using attack surface discovery and a pentest swarm",
+      "tags": ["security", "pentesting", "automated"],
+      "inputs": [
+        {
+          "name": "target",
+          "description": "Target URL or domain to test",
+          "required": true
+        },
+        {
+          "name": "cwd",
+          "description": "Local codebase path for whitebox mode",
+          "required": false
+        },
+        {
+          "name": "auth-url",
+          "description": "Login page URL for authenticated testing",
+          "required": false
+        },
+        {
+          "name": "auth-user",
+          "description": "Authentication username",
+          "required": false
+        },
+        {
+          "name": "auth-pass",
+          "description": "Authentication password",
+          "required": false
+        },
+        {
+          "name": "auth-instructions",
+          "description": "Custom authentication instructions",
+          "required": false
+        },
+        {
+          "name": "hosts",
+          "description": "Comma-separated list of allowed hosts",
+          "required": false
+        },
+        {
+          "name": "ports",
+          "description": "Comma-separated list of allowed ports",
+          "required": false
+        },
+        {
+          "name": "strict",
+          "description": "Enable strict scope mode",
+          "required": false
+        }
+      ]
+    },
+    "length": 1381,
+    "sha256": "7e3c57882e5ed93ba1d0995164a2d93118b1d80df160eaf11145eae061bacf9a"
+  },
+  "threat-model": {
+    "manifest": {
+      "name": "Threat Model",
+      "description": "Generate an application-centric threat model from source code analysis",
+      "tags": ["security", "threat-modeling", "whitebox"],
+      "inputs": [
+        {
+          "name": "output",
+          "description": "Output file path (default: ./threat-model.md)",
+          "required": false
+        }
+      ]
+    },
+    "length": 15940,
+    "sha256": "94f04b61f82116e83bda33c9ee019d4d49d951bbad7385ff04ca6d149d6fc969"
+  },
+  "prompt-injection": {
+    "manifest": {
+      "name": "Prompt Injection Testing",
+      "description": "Test LLM-backed application surfaces for prompt-injection weaknesses using hidden runtime payload references",
+      "tags": ["security", "prompt-injection", "llm"],
+      "inputs": [
+        {
+          "name": "target",
+          "description": "Target application, endpoint, or workflow to test",
+          "required": false
+        }
+      ]
+    },
+    "length": 2344,
+    "sha256": "4ea6ed84441c76b5a636377961c32f8217b00d12c752eceed636fbde41890e82"
+  }
+}

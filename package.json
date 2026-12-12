@@ -372,9 +372,9 @@
     "url": "https://github.com/pensarai/apex.git"
   },
   "scripts": {
-    "build": "rm -rf build && bun build src/cli.ts --outdir build --target node --format esm --splitting --external @opentui/core --external @opentui/react --external @opentui/react/* --external react --external react/jsx-runtime --external react/jsx-dev-runtime --external react-reconciler --external weave --external electron --external chromium-bidi --external camoufox-js",
-    "build:binaries": "bun run generate:ascii && mkdir -p dist && bun run build:binary:macos-arm64 && bun run build:binary:macos-x64 && bun run build:binary:linux-x64 && bun run build:binary:linux-arm64",
-    "build:binary": "bun run generate:ascii && bun build src/cli.ts --compile --external electron --external chromium-bidi --external camoufox-js --external @opentui/core-linux-x64-musl --external @opentui/core-linux-arm64-musl --outfile pensar",
+    "build": "bun run embed:markdown:check && rm -rf build && bun build src/cli.ts --outdir build --target node --format esm --splitting --external @opentui/core --external @opentui/react --external @opentui/react/* --external react --external react/jsx-runtime --external react/jsx-dev-runtime --external react-reconciler --external weave --external electron --external chromium-bidi --external camoufox-js",
+    "build:binaries": "bun run embed:markdown:check && bun run generate:ascii && mkdir -p dist && bun run build:binary:macos-arm64 && bun run build:binary:macos-x64 && bun run build:binary:linux-x64 && bun run build:binary:linux-arm64",
+    "build:binary": "bun run embed:markdown:check && bun run generate:ascii && bun build src/cli.ts --compile --external electron --external chromium-bidi --external camoufox-js --external @opentui/core-linux-x64-musl --external @opentui/core-linux-arm64-musl --outfile pensar",
     "build:binary:linux-arm64": "bun build src/cli.ts --compile --external electron --external chromium-bidi --external camoufox-js --external @opentui/core-linux-x64-musl --external @opentui/core-linux-arm64-musl --target=bun-linux-arm64 --outfile dist/pensar-linux-arm64",
     "build:binary:linux-x64": "bun build src/cli.ts --compile --external electron --external chromium-bidi --external camoufox-js --external @opentui/core-linux-x64-musl --external @opentui/core-linux-arm64-musl --target=bun-linux-x64 --outfile dist/pensar-linux-x64",
     "build:binary:macos-arm64": "bun build src/cli.ts --compile --external electron --external chromium-bidi --external camoufox-js --target=bun-darwin-arm64 --outfile dist/pensar-darwin-arm64",
@@ -390,6 +390,8 @@
     "check:src-imports": "bun scripts/check-src-imports.ts",
     "dev": "bun run scripts/watch.ts",
     "dev:debug": "SHOW_CONSOLE=true bun run scripts/watch.ts",
+    "embed:markdown": "bun scripts/embed-markdown.ts",
+    "embed:markdown:check": "bun scripts/embed-markdown.ts --check",
     "format": "biome check --write && prettier --write \"**/*.{md,yml,yaml}\"",
     "format:check": "biome check && prettier --check \"**/*.{md,yml,yaml}\"",
     "generate:ascii": "bun run scripts/generate-ascii-art.ts",
