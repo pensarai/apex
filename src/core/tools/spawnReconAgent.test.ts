@@ -7,7 +7,7 @@ function fixture(
   response = "Inspected the OAuth callback.",
 ) {
   const spawnBatch = vi.fn(async () => [
-    { status: "fulfilled", value: { response } },
+    { status: "fulfilled", value: response },
   ]);
   const tool = spawnReconAgent({
     model: "test-model",
@@ -48,7 +48,10 @@ describe("recon worker targets", () => {
     expect(spawnBatch).toHaveBeenCalledWith(
       [
         expect.objectContaining({
-          spec: expect.objectContaining({ target }),
+          spec: expect.objectContaining({
+            agent: "recon-worker",
+            input: expect.objectContaining({ target }),
+          }),
         }),
       ],
       expect.anything(),
@@ -61,10 +64,12 @@ describe("recon worker targets", () => {
       [
         expect.objectContaining({
           spec: expect.objectContaining({
-            excludeTools: expect.arrayContaining([
-              "clone_repository",
-              "execute_command",
-            ]),
+            input: expect.objectContaining({
+              excludeTools: expect.arrayContaining([
+                "clone_repository",
+                "execute_command",
+              ]),
+            }),
           }),
           runtime: expect.objectContaining({ toolProtocol: "direct" }),
         }),

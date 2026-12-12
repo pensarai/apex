@@ -1,4 +1,3 @@
-import type { SpecializedAgentInput } from "../../../harness";
 import { AgentRuntime } from "../../../harness/agentRuntime";
 import { nativeAgentDefinition } from "../../../harness/agentSpawn";
 import type { AgentDefinition } from "../../../harness/defineAgent";
@@ -6,7 +5,7 @@ import {
   type SiemTriageResult,
   siemTriageConfig,
 } from "../../siem-triage/config";
-import type { SiemTriageInput } from "../../siem-triage/task";
+import type { SiemTriageAgentInput } from "../../siem-triage/task";
 
 export {
   SiemTriageEvidenceSchema,
@@ -32,11 +31,7 @@ export {
   compactLogEvents,
   SEARCH_SIEM_LOGS_TOOL_NAME,
 } from "../../siem-triage/task";
-export type { SiemTriageResult };
-
-export interface SiemTriageAgentInput
-  extends SpecializedAgentInput,
-    SiemTriageInput {}
+export type { SiemTriageAgentInput, SiemTriageResult };
 
 export class SiemTriageAgent extends AgentRuntime<
   SiemTriageAgentInput,

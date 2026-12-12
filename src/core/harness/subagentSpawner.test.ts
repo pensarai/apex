@@ -6,21 +6,24 @@ let consumeStarted = false;
 let consumeHook: (() => Promise<void>) | undefined;
 let lastConstructorProps: Record<string, unknown> | undefined;
 
-vi.mock("../agents/pentest/agent", () => ({
-  TargetedPentestAgent: class {
-    drained = Promise.resolve();
-
-    constructor(props: Record<string, unknown>) {
-      lastConstructorProps = props;
-      if (constructorError) throw constructorError;
-    }
-
-    async consume() {
-      consumeStarted = true;
-      await consumeHook?.();
-      this.drained = drain.promise;
-      return { findings: [], objectiveResults: [] };
-    }
+vi.mock("./agentRunner", () => ({
+  createAgentFromConfig: (
+    _config: unknown,
+    _input: unknown,
+    props: Record<string, unknown>,
+  ) => {
+    lastConstructorProps = props;
+    if (constructorError) throw constructorError;
+    const agent = {
+      drained: Promise.resolve(),
+      async consume() {
+        consumeStarted = true;
+        await consumeHook?.();
+        agent.drained = drain.promise;
+        return { findings: [], objectiveResults: [] };
+      },
+    };
+    return agent;
   },
 }));
 

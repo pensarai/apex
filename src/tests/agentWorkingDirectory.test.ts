@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PATCHING_ACTIVE_TOOLS } from "../core/agents/specialized/patching";
+import { PATCHING_ACTIVE_TOOLS } from "../core/agents/patching-agent/config";
 import {
   BASE_SYSTEM_PROMPT,
   buildBaseSystemPrompt,

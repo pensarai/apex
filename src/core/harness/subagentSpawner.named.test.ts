@@ -1,27 +1,32 @@
 import { describe, expect, it, vi } from "vitest";
 
-const built: Array<{ agent: string; props: Record<string, unknown> }> = [];
+const built: Array<{
+  agent: string;
+  input: unknown;
+  props: Record<string, unknown>;
+}> = [];
 
-vi.mock("../agents/pentest/agent", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  TargetedPentestAgent: class {
-    drained = Promise.resolve();
-    constructor(props: Record<string, unknown>) {
-      built.push({ agent: "pentest", props });
-    }
-    async consume() {
-      return { findings: [], objectiveResults: [] };
-    }
+vi.mock("./agentRunner", () => ({
+  createAgentFromConfig: (
+    config: { name: string },
+    input: unknown,
+    props: Record<string, unknown>,
+  ) => {
+    built.push({ agent: config.name, input, props });
+    return {
+      drained: Promise.resolve(),
+      consume: async () => ({ findings: [], objectiveResults: [] }),
+    };
   },
 }));
 
-// Loaded before the agents, whose pentest configs resolve the mocked module
-// first; the spawner's own import of it then sees the mock.
-import "./subagentSpawner";
 import { APEX_AGENTS } from "../agents";
 import type { ConnectorToolProvider } from "../connectors";
+import type { FindingsRegistry } from "../findings/registry";
 import type { SessionInfo } from "../session";
+import type { PlaywrightMcpSession } from "../tools";
 import {
+  createInProcessSubagentSpawner,
   defaultConnectorToolSelection,
   inProcessSubagentSpawner,
   type SpawnRuntime,
@@ -41,11 +46,14 @@ const runtime: SpawnRuntime = {
   environmentVariables: { TOKEN_NAME: "value" },
 };
 
-async function build(spec: SubagentSpec) {
+async function build(
+  spec: SubagentSpec,
+  extraRuntime: Partial<SpawnRuntime> = {},
+) {
   built.length = 0;
   const result = await inProcessSubagentSpawner.spawn({
     spec,
-    runtime,
+    runtime: { ...runtime, ...extraRuntime },
     subagentId: "ses_child",
     subagentName: "child",
   });
@@ -57,25 +65,65 @@ async function build(spec: SubagentSpec) {
 }
 
 describe("spawning a legacy agent by name", () => {
-  it("builds the same pentest worker as the typed spec", async () => {
-    const typed = await build({
-      type: "pentest",
-      target: "https://app.example.test/api/users/1",
-      objectives: ["Test for IDOR."],
-      context: "Signed in as a regular user.",
-      role: "worker",
-    });
-    const named = await build({
-      type: "agent",
-      agent: "targeted-pentest-worker",
-      task: "Test for IDOR.",
-      input: {
-        target: "https://app.example.test/api/users/1",
-        context: "Signed in as a regular user.",
+  it("builds a pentest worker from its config, with the task and the run's live objects", async () => {
+    const findingsRegistry = {} as FindingsRegistry;
+    const named = await build(
+      {
+        type: "agent",
+        agent: "targeted-pentest-worker",
+        task: "Test for IDOR.",
+        input: {
+          target: "https://app.example.test/api/users/1",
+          context: "Signed in as a regular user.",
+        },
       },
+      { findingsRegistry },
+    );
+    expect(built[0]?.agent).toBe("targeted-pentest-worker");
+    expect(built[0]?.input).toEqual({
+      target: "https://app.example.test/api/users/1",
+      context: "Signed in as a regular user.",
     });
-    expect(named).toEqual(typed);
+    expect(named.props).toMatchObject({
+      task: "Test for IDOR.",
+      findingsRegistry,
+      subagentId: "ses_child",
+      subagentName: "child",
+    });
     expect(named.props.connectorTools).toBe(connectors);
+  });
+
+  it("reattaches the browser its scope owns for a pentest worker spawned by name, unless the run shares one", async () => {
+    const owned = { id: "owned" } as unknown as PlaywrightMcpSession;
+    const shared = { id: "shared" } as unknown as PlaywrightMcpSession;
+    const forChild = vi.fn(() => owned);
+    const spawner = createInProcessSubagentSpawner({ browser: { forChild } });
+    const spawn = (agent: string, browserSession?: PlaywrightMcpSession) =>
+      spawner.spawn({
+        spec: {
+          type: "agent",
+          agent,
+          task: "Test.",
+          input: { target: "https://app.example.test/" },
+        } as SubagentSpec,
+        runtime: { ...runtime, browserSession },
+        subagentId: "ses_child",
+        subagentName: "child",
+      });
+
+    built.length = 0;
+    await spawn("targeted-pentest-worker");
+    expect(built[0]?.props.browserSession).toBe(owned);
+    expect(forChild).toHaveBeenCalledWith({
+      subagentId: "ses_child",
+      subagentName: "child",
+    });
+
+    forChild.mockClear();
+    built.length = 0;
+    await spawn("targeted-pentest-worker", shared);
+    expect(built[0]?.props.browserSession).toBe(shared);
+    expect(forChild).not.toHaveBeenCalled();
   });
 
   it("refuses a native agent spawned without the input it needs", async () => {

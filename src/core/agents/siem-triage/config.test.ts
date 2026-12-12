@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { nativeAgentDefinition } from "../../../harness/agentSpawn";
-import { siemTriageConfig } from "../../siem-triage/config";
+import { nativeAgentDefinition } from "../../harness/agentSpawn";
+import { siemTriageConfig } from "./config";
 
-vi.mock("../../../harness/offensiveSecurityAgent", () => ({
+vi.mock("../../harness/offensiveSecurityAgent", () => ({
   OffensiveSecurityAgent: class {},
 }));
 
+import { SiemTriageResponseSchema, SiemTriageResultSchema } from "./config";
 import {
   buildAwsInvestigationTool,
   buildSearchSiemLogsTool,
@@ -14,9 +15,7 @@ import {
   compactLogEvents,
   SEARCH_SIEM_LOGS_TOOL_NAME,
   type SiemLogSearch,
-  SiemTriageResponseSchema,
-  SiemTriageResultSchema,
-} from "./agent";
+} from "./task";
 
 const SESSION = { targets: [] } as never;
 
@@ -54,7 +53,7 @@ const validResult = {
   ],
 };
 
-describe("SiemTriageAgent contracts", () => {
+describe("siem-triage contracts", () => {
   it("requires impact on newly generated immediate actions while preserving legacy reads", () => {
     expect(SiemTriageResultSchema.safeParse(validResult).success).toBe(true);
     expect(SiemTriageResponseSchema.safeParse(validResult).success).toBe(false);

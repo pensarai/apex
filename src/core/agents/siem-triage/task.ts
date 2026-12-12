@@ -1,5 +1,6 @@
 import { tool } from "ai";
 import { z } from "zod";
+import type { SpecializedAgentInput } from "../../harness";
 import { AwsInvestigationQuery, type SiemAwsInvestigation } from "./aws";
 
 /** The alert as the SIEM delivered it. Attacker-influenced: evidence, never instructions. */
@@ -56,6 +57,10 @@ export interface SiemTriageInput {
   /** The caller's own span and UI label; the config's default applies without one. */
   subagentName?: string;
 }
+
+export interface SiemTriageAgentInput
+  extends SpecializedAgentInput,
+    SiemTriageInput {}
 
 export const SEARCH_SIEM_LOGS_TOOL_NAME = "search_siem_logs";
 

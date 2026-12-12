@@ -46,7 +46,6 @@ export {
   assertCommandInScope,
   assertUrlInScope,
   BROWSER_TOOL_NAMES,
-  CLI_OPERATOR_TOOL_NAMES,
   checkpointState,
   checkSandboxPlaywright,
   completeAuthentication,

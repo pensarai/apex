@@ -1,4 +1,3 @@
-import type { SpecializedAgentInput } from "../../../harness";
 import { AgentRuntime } from "../../../harness/agentRuntime";
 import { nativeAgentDefinition } from "../../../harness/agentSpawn";
 import type { AgentDefinition } from "../../../harness/defineAgent";
@@ -6,17 +5,13 @@ import { createLogger } from "../../../logger/structured";
 import { scopedLogger } from "../../../util/lazyLogger";
 import { authenticationAgentConfig } from "../../authentication-agent/config";
 import type {
-  AuthenticationInput,
+  AuthenticationAgentInput,
   AuthenticationResult,
 } from "../../authentication-agent/task";
 
-export type { AuthenticationResult };
+export type { AuthenticationAgentInput, AuthenticationResult };
 
 const log = scopedLogger(() => createLogger("authentication-agent"));
-
-export interface AuthenticationAgentInput
-  extends Omit<SpecializedAgentInput, "target">,
-    AuthenticationInput {}
 
 /**
  * An authentication-focused specialisation of {@link OffensiveSecurityAgent}.

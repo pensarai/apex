@@ -1,18 +1,9 @@
-import type { SpecializedAgentInput } from "../../../harness";
 import { AgentRuntime } from "../../../harness/agentRuntime";
 import { nativeClassDefinition } from "../../../harness/agentSpawn";
+import type { ReconWorkerInput } from "../../recon-worker/config";
 import { reconWorkerConfig } from "../../recon-worker/config";
 
-export interface ReconWorkerInput extends SpecializedAgentInput {
-  /** The scoped goal this worker was spawned to pursue. */
-  goal: string;
-  /** Origin (domain / IP / URL) the goal concerns, when applicable. */
-  target?: string;
-  /** Cloned-repo path the goal concerns, when applicable. */
-  codebasePath?: string;
-  /** Tool names to exclude from the default recon-worker roster. */
-  excludeTools?: string[];
-}
+export type { ReconWorkerInput } from "../../recon-worker/config";
 
 /**
  * A reconnaissance worker: the same primitive toolset as the generalized

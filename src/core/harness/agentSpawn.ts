@@ -33,7 +33,7 @@ import {
   trackDocumentedFindings,
   trackSpawnedAgents,
 } from "./findingAttribution";
-import type { AgentSubagentSpec, LegacySubagentSpec } from "./subagentSpawner";
+import type { AgentSubagentSpec } from "./subagentSpawner";
 import type { SpecializedAgentInput } from "./types";
 
 /** A spawn by name the spawner cannot run: unknown agent, bad input, or a root-only agent. */
@@ -53,8 +53,6 @@ export interface ResolvedAgentSpawn {
   /** `spec.input` parsed by the config's `input` schema. */
   input: unknown;
   task: string;
-  /** Today's typed spec, for a legacy agent; the spawner runs it unchanged. */
-  legacySpec?: LegacySubagentSpec;
   connectors: "inherit" | "none";
   deadline?: AgentDeadline;
   /** The child's target, for the parent to check against its own scope. */
@@ -95,7 +93,7 @@ function parseInput(config: AnyAgentConfig, input: unknown): unknown {
 
 /**
  * Validates a spawn by name against one config and computes what the spawner
- * needs: parsed input, today's typed spec when the config names one, connectors and deadline.
+ * needs: parsed input, connectors, deadline and target.
  * @public Consumed by Console's durable subagent runtime.
  */
 export function resolveAgentSpawn(
@@ -103,22 +101,14 @@ export function resolveAgentSpawn(
   spec: Pick<AgentSubagentSpec, "task" | "input">,
 ): ResolvedAgentSpawn {
   const input = parseInput(config, spec.input);
-  const base = {
+  return {
     config,
     input,
     task: spec.task,
     connectors: config.connectors ?? "none",
     deadline: agentDeadline(config.limits),
-  } as const;
-  if (config.toSpec) {
-    const legacySpec = config.toSpec(spec.task, input);
-    return {
-      ...base,
-      legacySpec,
-      target: "target" in legacySpec ? legacySpec.target : undefined,
-    };
-  }
-  return { ...base, target: config.hooks?.target?.(input) };
+    target: config.hooks?.target?.(input),
+  };
 }
 
 /** Resolves `spec.agent` in `agents`, then {@link resolveAgentSpawn}. @public */

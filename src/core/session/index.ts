@@ -261,7 +261,7 @@ const SessionConfigObject = z.object({
    * agent that burst/volumetric testing is out of scope. Independent of this
    * flag, endpoints with real-world side effects (email/SMS, notifications,
    * contact forms, payments) are never looped — see the side-effect safety
-   * section in `agents/specialized/pentest/agent.ts`.
+   * section in `agents/pentest/core.ts`.
    */
   allowRateLimitTesting: z.boolean().optional(),
   operatorSettings: OperatorSettingsObject.optional(),

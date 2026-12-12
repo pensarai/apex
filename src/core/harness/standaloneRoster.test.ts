@@ -30,8 +30,10 @@ vi.mock("./runtimeContext", async (importOriginal) => {
 });
 
 import type { ToolSet } from "ai";
-import { SiemTriageAgent } from "../agents/specialized/siemTriage/agent";
+import { siemTriageConfig } from "../agents/siem-triage/config";
+import type { SiemTriageAgentInput } from "../agents/siem-triage/task";
 import { buildConnectorTools, type ConnectorToolProvider } from "../connectors";
+import { createAgentFromConfig } from "./agentRunner";
 import { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
 
 const root = mkdtempSync(join(tmpdir(), "apex-roster-"));
@@ -122,7 +124,7 @@ function makeAgent(overrides: Record<string, unknown>) {
 }
 
 function makeSiemAgent(overrides: Record<string, unknown>) {
-  return new SiemTriageAgent({
+  const input: SiemTriageAgentInput = {
     model: "claude-sonnet-4-5",
     session: session() as never,
     toolProtocol: "direct",
@@ -132,7 +134,8 @@ function makeSiemAgent(overrides: Record<string, unknown>) {
       search: async () => ({ events: [], truncated: false }),
     },
     ...overrides,
-  });
+  };
+  return createAgentFromConfig(siemTriageConfig, input, input);
 }
 
 describe("standalone tool roster and prompt bytes", () => {

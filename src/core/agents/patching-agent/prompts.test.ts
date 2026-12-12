@@ -2,12 +2,12 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { readAgentsMd } from "../specialized/patching/agent";
 import {
   buildPatchingPrompt,
   buildSystemPrompt,
   PROJECT_INSTRUCTIONS_TAG,
 } from "./prompts";
+import { readAgentsMd } from "./task";
 import type { VulnerabilityDetails } from "./types";
 
 const VULN: VulnerabilityDetails = {

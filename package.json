@@ -69,6 +69,11 @@
       "import": "./build/lib/index.js",
       "types": "./build/lib/index.d.ts"
     },
+    "./agentRunner": {
+      "default": "./build/lib/core/harness/agentRunner.js",
+      "import": "./build/lib/core/harness/agentRunner.js",
+      "types": "./build/lib/core/harness/agentRunner.d.ts"
+    },
     "./agents/offSecAgent": {
       "default": "./build/lib/core/harness/index.js",
       "import": "./build/lib/core/harness/index.js",

@@ -35,6 +35,9 @@ export const PATCHING_TOOLS = [
   "execute_command",
 ] as const;
 
+/** The patching agent's tools, ending in the `response` tool. */
+export const PATCHING_ACTIVE_TOOLS = [...PATCHING_TOOLS, "response"] as const;
+
 const VulnerabilityDetailsSchema: z.ZodType<VulnerabilityDetails> = z.object({
   name: z.string(),
   severity: z.string(),
