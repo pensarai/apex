@@ -1,13 +1,10 @@
 import { execFile, spawnSync } from "node:child_process";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { computerUse } from "../../agents/offSecAgent/tools/computerUse";
-import {
-  createToolsForNames,
-  PLAN_MODE_TOOL_NAMES,
-} from "../../agents/offSecAgent/tools/index";
-import type { ToolContext } from "../../agents/offSecAgent/tools/types";
 import { CODE_MODE_DIRECT_TOOL_NAMES } from "../../code-mode/tools";
+import { computerUse } from "../computerUse";
+import { createToolsForNames, PLAN_MODE_TOOL_NAMES } from "../index";
+import type { ToolContext } from "../types";
 import { nativeDesktopBrowserHeadless } from "./desktop";
 import {
   MAC_DESKTOP_SCRIPT,

@@ -1,11 +1,4 @@
 import { randomBytes } from "node:crypto";
-import type {
-  BodyCaptureStopReason,
-  HttpRequestResult,
-} from "../../agents/offSecAgent/tools/httpRequest";
-import { resolverSessionFromCtx } from "../../agents/offSecAgent/tools/scopeGuard";
-import type { ToolContext } from "../../agents/offSecAgent/tools/types";
-import { buildWindowsCurlCommand } from "../../agents/offSecAgent/tools/windowsCurl";
 import {
   isRedirectStatus,
   MAX_TARGET_REDIRECTS,
@@ -15,6 +8,10 @@ import {
 } from "../../http/redirects";
 import { resolveEffectiveHeaders, shellQuote } from "../../http/targetHeaders";
 import { isUrlInSessionScope } from "../../http/targetScope";
+import type { BodyCaptureStopReason, HttpRequestResult } from "../httpRequest";
+import { resolverSessionFromCtx } from "../scopeGuard";
+import type { ToolContext } from "../types";
+import { buildWindowsCurlCommand } from "../windowsCurl";
 
 const MAX_DOWNLOAD_BYTES = 5 * 1024 * 1024;
 

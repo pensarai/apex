@@ -1,6 +1,6 @@
 import { isAbsolute } from "node:path";
 import { z } from "zod";
-import type { ToolName } from "../agents/offSecAgent";
+import type { ToolName } from "../harness";
 import { isSessionId } from "../id/id";
 
 // Browser and orchestration tools require additional environment/child state.

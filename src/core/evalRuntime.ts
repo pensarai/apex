@@ -1,7 +1,4 @@
-import {
-  AgentModeSchema,
-  EXTERNAL_FINDING_POLICY_CAPABILITY,
-} from "./agents/offSecAgent";
+import { AgentModeSchema, EXTERNAL_FINDING_POLICY_CAPABILITY } from "./harness";
 
 /**
  * Stable runtime boundary for external evaluation hosts.
@@ -25,29 +22,9 @@ export {
   runWithCliNativeRolloutEvidence,
 } from "../cli/native-rollout-evidence";
 export {
-  AgentEventBus,
-  type AgentEventMap,
-  type AgentMode,
-  AgentModeSchema,
-  ALL_TOOL_NAMES,
-  type CreateAgentInput,
-  type CreateFileResult,
-  createFile,
-  EXTERNAL_FINDING_POLICY_CAPABILITY,
-  type ExecuteCommandResult,
-  executeCommand,
-  type FindingPolicy,
-  type OffensiveSecurityAgentInput,
-  type ReadFileResult,
-  readFile,
-  SKILL_TOOL_NAMES,
-  type ToolContext,
-  type UnifiedSandbox,
-} from "./agents/offSecAgent";
-export {
   type HelperSandboxType,
   pentestHelperWorkspaceRoot,
-} from "./agents/specialized/pentest/helperWorkspace";
+} from "./agents/pentest/helperWorkspace";
 export {
   type AIAuthConfig,
   type AIModel,
@@ -67,6 +44,26 @@ export {
   type CustomProviders,
   loadCustomProviders,
 } from "./config/customProviders";
+export {
+  AgentEventBus,
+  type AgentEventMap,
+  type AgentMode,
+  AgentModeSchema,
+  ALL_TOOL_NAMES,
+  type CreateAgentInput,
+  type CreateFileResult,
+  createFile,
+  EXTERNAL_FINDING_POLICY_CAPABILITY,
+  type ExecuteCommandResult,
+  executeCommand,
+  type FindingPolicy,
+  type OffensiveSecurityAgentInput,
+  type ReadFileResult,
+  readFile,
+  SKILL_TOOL_NAMES,
+  type ToolContext,
+  type UnifiedSandbox,
+} from "./harness";
 export { runWithAiPayloadCapture } from "./observability";
 export {
   type ObservabilityRuntime,

@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { ModelMessage } from "ai";
-import { buildSessionWorkspaceSection } from "../agents/offSecAgent";
+import { buildSessionWorkspaceSection } from "../harness";
 import type { SessionInfo } from "../session";
 import type { ContextReference } from "./runContext";
 import type { RunRecord } from "./runStore";

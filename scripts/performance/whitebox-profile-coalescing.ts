@@ -43,7 +43,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const SCRIPT = "scripts/performance/whitebox-profile-coalescing.ts";
-const TOOL_SOURCE = "src/core/agents/offSecAgent/tools/queryWhiteboxCatalog.ts";
+const TOOL_SOURCE = "src/core/tools/queryWhiteboxCatalog.ts";
 const FIXTURE_DIRS = 120;
 const FIXTURE_FILES = 10;
 const TRIALS_DEFAULT = 5;
@@ -142,7 +142,7 @@ async function measure(
 
   try {
     const { queryWhiteboxCatalog } = await import(
-      "../../src/core/agents/offSecAgent/tools/queryWhiteboxCatalog"
+      "../../src/core/tools/queryWhiteboxCatalog"
     );
     const ctx = {
       session: { id: "coalescing-bench" },

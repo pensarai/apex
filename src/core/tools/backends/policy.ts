@@ -11,14 +11,14 @@ import {
   assertCommandActionAllowed,
   assertHttpActionAllowed,
   DestructiveActionError,
-} from "../../agents/offSecAgent/tools/destructiveGuard";
+} from "../destructiveGuard";
 import {
   assertCommandInScope,
   assertRequestInScope,
   assertUrlInScope,
   ScopeViolationError,
-} from "../../agents/offSecAgent/tools/scopeGuard";
-import type { ToolContext } from "../../agents/offSecAgent/tools/types";
+} from "../scopeGuard";
+import type { ToolContext } from "../types";
 
 export type BackendName =
   | "fs"

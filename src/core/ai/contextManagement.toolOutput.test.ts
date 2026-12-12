@@ -18,11 +18,11 @@ import {
 import { MockLanguageModelV3 } from "ai/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { grep } from "../agents/offSecAgent/tools/grep";
-import { readFile } from "../agents/offSecAgent/tools/readFile";
-import { resolveToolOutput } from "../agents/offSecAgent/tools/toolOutput";
-import type { ToolContext } from "../agents/offSecAgent/tools/types";
 import { LocalBackends } from "../tools/backends/local";
+import { grep } from "../tools/grep";
+import { readFile } from "../tools/readFile";
+import { resolveToolOutput } from "../tools/toolOutput";
+import type { ToolContext } from "../tools/types";
 import {
   applyToolResultBudget,
   fitMessagesToContext,
