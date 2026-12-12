@@ -204,6 +204,31 @@ function hostnameFromSourceUrl(url: string): string | null {
   return extractHostname(url);
 }
 
+const URL_RUN_END = /[\s"'`;|)<>]/;
+
+/**
+ * Whether the URL at `start` is a query-string value of another URL in the
+ * same quoted string, like `next=` in `"https://a/r?x=1&next=https://b/"`. The
+ * regex in {@link extractHostsFromCommand} splits a URL at `&`, which inside
+ * quotes is a query separator and not a shell operator. The quotes must stand
+ * alone: glued to another word (`""https://…`) they can be empty strings
+ * around an unquoted `&`.
+ */
+function isQueryValueOfQuotedUrl(source: string, start: number): boolean {
+  if (source[start - 1] !== "=") return false;
+  let runStart = start;
+  while (runStart > 0 && !URL_RUN_END.test(source[runStart - 1])) runStart--;
+  let runEnd = start;
+  while (runEnd < source.length && !URL_RUN_END.test(source[runEnd])) runEnd++;
+  const quote = source[runStart - 1];
+  if (!quote || !`"'\``.includes(quote) || source[runEnd] !== quote) {
+    return false;
+  }
+  if (/[\w"'`$\\]/.test(source[runStart - 2] ?? "")) return false;
+  if (/[\w"'`$]/.test(source[runEnd + 1] ?? "")) return false;
+  return /^(?:https?|snmp):\/\/[^?&]*\?/i.test(source.slice(runStart, start));
+}
+
 /**
  * Extract URLs and hostnames from a shell command string.
  *
@@ -217,6 +242,7 @@ export function extractHostsFromCommand(command: string): string[] {
   // 1. Extract explicit URLs
   const urlPattern = /(?:https?|snmp):\/\/[^\s"'`;|&)<>]+/gi;
   for (const match of command.matchAll(urlPattern)) {
+    if (isQueryValueOfQuotedUrl(command, match.index)) continue;
     const hostname = hostnameFromSourceUrl(match[0]);
     if (hostname) hosts.add(hostname);
   }

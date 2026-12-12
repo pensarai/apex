@@ -666,6 +666,40 @@ describe("extractHostsFromCommand", () => {
     }
   });
 
+  it("skips a URL that is a query-string value of a quoted URL", () => {
+    for (const command of [
+      'curl -s "https://app.example.com/r?a=1&next=https://evil.example.org/"',
+      "curl -s 'https://app.example.com/r?a=1&next=https://evil.example.org/x?b=2&c=3'",
+      'requests.get("https://app.example.com/fetch?id=7&url=http://169.254.169.254/latest/meta-data/")',
+      "fetch(`https://app.example.com/r?a=1&next=https://evil.example.org/`)",
+      'curl "https://app.example.com/r?a=1&next=https://evil.example.org/&cb=https://other.example.org/"',
+    ]) {
+      expect(extractHostsFromCommand(command)).toEqual(["app.example.com"]);
+    }
+  });
+
+  it("still reports a URL after an ampersand that is not inside one quoted URL", () => {
+    const ctx = makeCtx({ target: "https://app.example.com" });
+    for (const command of [
+      "curl https://app.example.com/r?a=1&u=https://evil.example.org/;curl $u",
+      "curl https://app.example.com/r?a=1&next=https://evil.example.org/",
+      'curl "https://app.example.com/r?a=1"&curl "https://evil.example.org/"',
+      'curl "https://app.example.com/r?a=1&next=" "https://evil.example.org/"',
+      'requests.get("https://app.example.com/r?a=1&next=" + "https://evil.example.org/")',
+      'curl "https://app.example.com/r?a=1&next=https://evil.example.org/$(id)"',
+      'U="u=1&v=https://evil.example.org/"; curl "${U#*v=}"',
+      'curl "https://app.example.com/a&https://evil.example.org/"',
+      '"a"https://app.example.com/r?x&u=https://evil.example.org/"";curl $u',
+      "a=''https://app.example.com/r?x&u=https://evil.example.org/'';curl $u",
+      "'https://app.example.com/r?x&u=https://evil.example.org/'$(curl $u)",
+      'bash -c "a=\\"https://app.example.com/r?x&u=https://evil.example.org/\\";curl \\$u"',
+    ]) {
+      expect(() => assertCommandInScope(command, ctx)).toThrow(
+        ScopeViolationError,
+      );
+    }
+  });
+
   it("extracts bare hostname after nmap", () => {
     const hosts = extractHostsFromCommand("nmap -sV -sC example.com");
     expect(hosts).toContain("example.com");

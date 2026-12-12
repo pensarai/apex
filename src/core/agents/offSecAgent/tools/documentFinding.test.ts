@@ -268,6 +268,23 @@ describe("documentVulnerability judge handling", () => {
     expect(result.error ?? "").not.toContain("Scope violation");
   });
 
+  it("accepts a script PoC whose payload URL is a query-string value", async () => {
+    const ctx = makeToolContext(rootPath);
+    const tool = documentVulnerability(ctx);
+    const result = (await tool.execute?.(
+      {
+        ...makeDocumentInput(),
+        pocName: "open_redirect_query",
+        pocType: "python",
+        pocContent:
+          'import requests\nrequests.get("https://example.com/login?lang=en&next=https://attacker.example.org/")',
+      },
+      { toolCallId: "test", messages: [] },
+    )) as DocumentToolResult;
+
+    expect(result.error ?? "").not.toContain("Scope violation");
+  });
+
   it("tells the agent how to send payload URLs when a PoC is out of scope", async () => {
     const ctx = makeToolContext(rootPath);
     const tool = documentVulnerability(ctx);
