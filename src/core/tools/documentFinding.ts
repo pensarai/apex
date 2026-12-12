@@ -1080,15 +1080,24 @@ ${finding.evidenceFiles.map((ef) => `- **[${ef.type}]** \`${ef.path}\` — ${ef.
         ? `**Verified effect:** ${finding.impact}`
         : finding.impact;
 
+      // The submitted impact is the agent's claim; for an observation the judge did not confirm it.
+      const judgeSection = isVulnerability
+        ? ""
+        : `## Judge Assessment
+
+**Not a vulnerability (${judgeResult.findingType}).** ${judgeResult.reasoning}
+
+`;
+
       const markdown = `# ${finding.title}
 
 ${headerLines.join("  \n")}
 
-## Description
+${judgeSection}## Description
 
 ${finding.description}
 
-## Impact
+## ${isVulnerability ? "Impact" : "Claimed Impact (not confirmed by the judge)"}
 
 ${impactSection}
 

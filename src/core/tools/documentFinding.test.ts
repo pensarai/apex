@@ -444,11 +444,16 @@ describe("documentVulnerability judge handling", () => {
     expect(register).not.toHaveBeenCalled();
     expect(mockedScoreFindingWithCVSS).not.toHaveBeenCalled();
     expect(readdirSync(ctx.session.findingsPath)).toEqual([]);
-    expect(
-      readdirSync(join(ctx.session.rootPath, "informational")).filter((f) =>
-        f.endsWith(".json"),
-      ),
-    ).toHaveLength(1);
+    const informationalDir = join(ctx.session.rootPath, "informational");
+    const files = readdirSync(informationalDir);
+    expect(files.filter((f) => f.endsWith(".json"))).toHaveLength(1);
+    const report = readFileSync(
+      join(informationalDir, files.find((f) => f.endsWith(".md")) as string),
+      "utf8",
+    );
+    expect(report).toContain("**Not a vulnerability (informational).**");
+    expect(report).toContain(informationalVerdict.reasoning);
+    expect(report).toContain("## Claimed Impact (not confirmed by the judge)");
   });
 
   it("still rejects when the judge fell back to informational on an infrastructure failure", async () => {
