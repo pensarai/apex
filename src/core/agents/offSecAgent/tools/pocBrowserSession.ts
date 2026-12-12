@@ -21,22 +21,26 @@ function inScopeUrl(raw: string, ctx: ToolContext): string | undefined {
 }
 
 /**
- * Read the browser's current cookies for the in-scope target and finding
- * endpoint, so a PoC run in a fresh shell carries the session the browser
+ * Read the browser's current cookies for the finding endpoint's host (the
+ * target's when the endpoint is a path), so a PoC run in a fresh shell carries the session the browser
  * holds now. Read at PoC time: a cookie copied earlier may have rotated.
  */
 export async function readPocBrowserSession(
   ctx: ToolContext,
   endpoint: string,
 ): Promise<PocBrowserSession> {
-  const urls = [
+  const inScope = [
     ...new Set(
-      [ctx.target, ...ctx.session.targets, endpoint]
+      [endpoint, ctx.target, ...ctx.session.targets]
         .filter((raw): raw is string => !!raw && !raw.startsWith("/"))
         .map((raw) => inScopeUrl(raw, ctx))
         .filter((url): url is string => url !== undefined),
     ),
   ];
+  // One host's session only: another in-scope target's cookies must not ride
+  // along to the host this finding is on.
+  const host = inScope[0] && new URL(inScope[0]).host;
+  const urls = inScope.filter((url) => new URL(url).host === host);
   if (urls.length === 0) {
     return {
       ok: false,
