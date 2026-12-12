@@ -482,6 +482,8 @@ function trackPendingFinding(
     ctx.pendingFindings.resolve(input.title);
     return;
   }
+  // A failed re-submission of an already documented title is not a candidate.
+  if (ctx.documentedFindingTitles?.has(input.title.trim())) return;
   const output =
     "pocFailed" in result && result.pocFailed
       ? [result.stdout, result.stderr].filter(Boolean).join("\n")

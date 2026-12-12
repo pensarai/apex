@@ -433,6 +433,29 @@ describe("documentVulnerability judge handling", () => {
     expect(ctx.pendingFindings.list()).toEqual([]);
   });
 
+  it("does not mark an already documented title as pending when a re-submission fails", async () => {
+    const ctx = makeToolContext(rootPath);
+    ctx.pendingFindings = new PendingFindings();
+    const { pocContent: _, ...input } = makeDocumentInput();
+    ctx.documentedFindingTitles = new Set([input.title.trim()]);
+    await documentVulnerability(ctx).execute?.(
+      {
+        ...input,
+        pocName: "ssrf_direct",
+        pocType: "http",
+        pocRequests: [
+          {
+            method: "GET",
+            url: "http://169.254.169.254/latest/meta-data/",
+            expectStatus: 200,
+          },
+        ],
+      },
+      { toolCallId: "test", messages: [] },
+    );
+    expect(ctx.pendingFindings.list()).toEqual([]);
+  });
+
   it("rejects an HTTP PoC that requests a host outside scope before running it", async () => {
     const ctx = makeToolContext(rootPath);
     const tool = documentVulnerability(ctx);
