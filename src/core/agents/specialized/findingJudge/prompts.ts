@@ -133,7 +133,11 @@ ${truncate(claim.evidence, MAX_EVIDENCE_CHARS)}
 ${truncate(pocScript, MAX_POC_SCRIPT_CHARS)}
 \`\`\`
 
-## Previous POC Execution Output
+${
+  input.pocEnvironment?.length
+    ? `The POC ran with these environment variables set: ${input.pocEnvironment.join(", ")}. They hold the live authenticated session and are set for your execute_command calls too, so rerun the POC as written. Never print their values.\n\n`
+    : ""
+}## Previous POC Execution Output
 
 **Exit Code:** ${pocOutput.exitCode}
 
