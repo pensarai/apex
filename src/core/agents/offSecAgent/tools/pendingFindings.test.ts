@@ -93,4 +93,48 @@ describe("PendingFindings", () => {
     expect(titles.at(-1)).toBe("Finding 24");
     expect(pending.formatForContinuation().length).toBeLessThan(300_000);
   });
+
+  it("redacts a secret that the size cap would otherwise cut in half", () => {
+    const pending = new PendingFindings();
+    const secret = "hunter2-secret-value";
+    pending.record(
+      candidate({ failureReason: `${"f".repeat(1_990)}${secret}` }),
+      [secret],
+    );
+    expect(pending.list()[0].failureReason).toContain("[REDACTED]");
+    expect(JSON.stringify(pending.list())).not.toContain("hunter2");
+  });
+
+  it("keeps the continuation text within budget, dropping the oldest details first", () => {
+    const pending = new PendingFindings();
+    for (let i = 0; i < 20; i++) {
+      pending.record(
+        candidate({
+          title: `Finding ${i}`,
+          pocRequests: Array.from({ length: 10 }, () => ({
+            method: "POST",
+            url: "https://example.com/orders",
+            body: "b".repeat(4_000),
+          })),
+        }),
+      );
+    }
+    const text = pending.formatForContinuation();
+    expect(text.length).toBeLessThan(65_000);
+    expect(text).toContain('"title": "Finding 19"');
+    expect(text).not.toContain('"title": "Finding 0"');
+    expect(text).toMatch(/details omitted for size: Finding 0; /);
+  });
+
+  it("tells a resumed prompt that earlier pending lists are settled", () => {
+    const pending = new PendingFindings();
+    pending.record(candidate());
+    expect(pending.formatForContinuation()).toContain(
+      "replaces any earlier one",
+    );
+    pending.resolve(candidate().title);
+    expect(pending.formatForContinuation()).toMatch(
+      /^Pending candidate findings: none\./,
+    );
+  });
 });

@@ -15,6 +15,8 @@ const MAX_EVIDENCE_CHARS = 2_000;
 const MAX_POC_CHARS = 8_000;
 const MAX_BODY_CHARS = 4_000;
 const MAX_HEADER_CHARS = 1_000;
+/** Budget for the whole continuation block, so it cannot crowd out the resumed prompt. */
+const MAX_CONTINUATION_CHARS = 60_000;
 
 export interface PendingFindingCandidate {
   title: string;
@@ -59,27 +61,31 @@ function key(title: string): string {
 
 export class PendingFindings {
   private readonly candidates = new Map<string, PendingFindingCandidate>();
+  private everRecorded = false;
 
   /** Records a failed attempt, replacing any earlier one with the same title. */
   record(candidate: PendingFindingCandidate, secretValues?: string[]): void {
+    // Redact before truncating: a cut through a secret would leave a fragment
+    // that no longer matches.
+    const redacted = JSON.parse(
+      redactSecretValues(JSON.stringify(candidate), secretValues),
+    ) as PendingFindingCandidate;
     const bounded: PendingFindingCandidate = {
-      ...candidate,
-      title: key(candidate.title),
-      evidence: cap(candidate.evidence, MAX_EVIDENCE_CHARS),
-      failureReason: cap(candidate.failureReason, MAX_REASON_CHARS),
-      ...(candidate.pocRequests && {
-        pocRequests: candidate.pocRequests.map(capRequest),
+      ...redacted,
+      title: key(redacted.title),
+      evidence: cap(redacted.evidence, MAX_EVIDENCE_CHARS),
+      failureReason: cap(redacted.failureReason, MAX_REASON_CHARS),
+      ...(redacted.pocRequests && {
+        pocRequests: redacted.pocRequests.map(capRequest),
       }),
-      ...(candidate.pocContent !== undefined && {
-        pocContent: cap(candidate.pocContent, MAX_POC_CHARS),
+      ...(redacted.pocContent !== undefined && {
+        pocContent: cap(redacted.pocContent, MAX_POC_CHARS),
       }),
     };
-    const redacted = JSON.parse(
-      redactSecretValues(JSON.stringify(bounded), secretValues),
-    ) as PendingFindingCandidate;
+    this.everRecorded = true;
     // Re-insert so the most recent attempt is last and the oldest is evicted first.
-    this.candidates.delete(redacted.title);
-    this.candidates.set(redacted.title, redacted);
+    this.candidates.delete(bounded.title);
+    this.candidates.set(bounded.title, bounded);
     while (this.candidates.size > MAX_CANDIDATES) {
       const oldest = this.candidates.keys().next().value;
       if (oldest === undefined) break;
@@ -96,14 +102,37 @@ export class PendingFindings {
     return [...this.candidates.values()];
   }
 
-  /** Text appended to the post-compaction prompt; empty when nothing is pending. */
+  /**
+   * Text appended to the post-compaction prompt; empty when nothing was ever
+   * pending. A resumed prompt can still carry the block from an earlier
+   * compaction, so each block says it replaces those.
+   */
   formatForContinuation(): string {
-    if (this.candidates.size === 0) return "";
+    if (!this.everRecorded) return "";
+    if (this.candidates.size === 0)
+      return "Pending candidate findings: none. Every candidate listed as pending earlier in this prompt has since been documented or ruled out.";
+    // Newest first, so the budget drops the oldest details.
+    const detailed: PendingFindingCandidate[] = [];
+    const titlesOnly: string[] = [];
+    let used = 0;
+    for (const candidate of this.list().reverse()) {
+      const size = JSON.stringify(candidate, null, 2).length;
+      if (used + size > MAX_CONTINUATION_CHARS) {
+        titlesOnly.push(candidate.title);
+        continue;
+      }
+      used += size;
+      detailed.push(candidate);
+    }
     return [
-      "Pending candidate findings: document_vulnerability failed for each of these and none is documented yet. The details below are exact; reuse them to fix the failure and resubmit, or report the candidate in your final response if it cannot be documented.",
+      "Pending candidate findings: document_vulnerability failed for each of these and none is documented yet. This list replaces any earlier one in this prompt. The details below are exact; reuse them to fix the failure and resubmit, or report the candidate in your final response if it cannot be documented.",
       "```json",
-      JSON.stringify(this.list(), null, 2),
+      JSON.stringify(detailed.reverse(), null, 2),
       "```",
-    ].join("\n");
+      titlesOnly.length > 0 &&
+        `Also pending, details omitted for size: ${titlesOnly.reverse().join("; ")}`,
+    ]
+      .filter(Boolean)
+      .join("\n");
   }
 }
