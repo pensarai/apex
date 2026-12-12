@@ -2,7 +2,7 @@ import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
 import { type ModelMessage, simulateReadableStream, stepCountIs } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { expect, it, vi } from "vitest";
-import { PendingFindings } from "../agents/offSecAgent/tools/pendingFindings";
+import { PendingFindings } from "../tools/pendingFindings";
 
 const state: { model?: MockLanguageModelV3 } = {};
 vi.mock("./utils", async () => ({

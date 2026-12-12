@@ -34,9 +34,9 @@ const runAgent = vi.hoisted(() => vi.fn());
 vi.mock("../session", () => ({ get: sessionGet, create: sessionGet }));
 vi.mock("./offesecAgent", () => ({ runOffensiveSecurityAgent: runAgent }));
 
-import { buildSessionWorkspaceSection } from "../agents/offSecAgent";
 import { getInferenceRecorder } from "../ai";
 import { startInferenceAttempt } from "../ai/inference-attempt";
+import { buildSessionWorkspaceSection } from "../harness";
 import { openSqliteRunStore } from "../runtime/sqliteRunStore";
 import {
   RunRecoveryBlockedError,

@@ -685,9 +685,7 @@ async function runOperator() {
   const { sessions, normalizeMessages, getResumeMessages } = await import(
     "./core/session"
   );
-  const { ALL_TOOL_NAMES, SKILL_TOOL_NAMES } = await import(
-    "./core/agents/offSecAgent"
-  );
+  const { CLI_OPERATOR_TOOL_NAMES } = await import("./core/tools");
   const { config: appConfig } = await import("./core/config");
   const { createInterface } = await import("node:readline");
   const { readFileSync, existsSync } = await import("node:fs");
@@ -789,7 +787,7 @@ ${sep}\n`);
             model,
             reasoning,
             target,
-            activeTools: [...ALL_TOOL_NAMES, ...SKILL_TOOL_NAMES] as string[],
+            activeTools: [...CLI_OPERATOR_TOOL_NAMES],
             stopWhen: stepCountIs(10000),
             authConfig: buildAuthConfig(pensarConfig),
             eventBus: bus,

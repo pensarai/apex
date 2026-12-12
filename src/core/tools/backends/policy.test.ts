@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ToolContext } from "../../agents/offSecAgent/tools/types";
+import type { ToolContext } from "../types";
 import { LocalBackends } from "./local";
 import { defaultPolicy, ToolPolicyDeniedError } from "./policy";
 import type { CommandEvent } from "./types";
