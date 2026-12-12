@@ -618,6 +618,8 @@ const runJudgeChild: SubagentRunner<"finding-judge"> = async (spec, ctx) => {
         ...inheritRuntime(ctx),
         callbacks: ctx.callbacks,
         target: spec.target,
+        environmentVariables: ctx.environmentVariables,
+        secretValues: ctx.secretValues,
       }),
   };
 };

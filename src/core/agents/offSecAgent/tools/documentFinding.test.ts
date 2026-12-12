@@ -2811,3 +2811,160 @@ describe("background vulnerability validation", () => {
     expect(mockedJudgeFinding).toHaveBeenCalledOnce();
   });
 });
+
+// A PoC runs in a fresh shell, so a session that only the browser holds
+// (SSO, MFA) must be handed to it at run time.
+describe("documentVulnerability browser session handoff", () => {
+  const SESSION_COOKIE = "sid=live-rotated-session-value";
+  let rootPath: string;
+  let server: ReturnType<typeof createServer>;
+  let origin: string;
+
+  beforeEach(async () => {
+    rootPath = mkdtempSync(join(tmpdir(), "apex-document-finding-"));
+    mockedJudgeFinding.mockReset();
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+    server = createServer((req, res) => {
+      const authed = req.headers.cookie === SESSION_COOKIE;
+      res.writeHead(authed ? 200 : 401, { "Content-Type": "text/plain" });
+      res.end(
+        authed
+          ? `other tenant invoice for ${req.headers.cookie}`
+          : "Unauthorized",
+      );
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterEach(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(rootPath, { recursive: true, force: true });
+  });
+
+  function browserCtx(
+    getCookies: ToolBackends["browser"]["getCookies"],
+  ): Parameters<typeof documentVulnerability>[0] {
+    const ctx = makeToolContext(rootPath);
+    ctx.target = origin;
+    ctx.session.targets = [origin];
+    ctx.backends = {
+      ...LocalBackends(ctx),
+      browser: { getCookies },
+    } as unknown as ToolBackends;
+    return ctx;
+  }
+
+  const liveCookies: ToolBackends["browser"]["getCookies"] = async () => ({
+    success: true,
+    cookies: [
+      {
+        name: "sid",
+        value: "live-rotated-session-value",
+        domain: "127.0.0.1",
+        path: "/",
+        httpOnly: true,
+        secure: false,
+      },
+    ],
+  });
+
+  function idorInput(headers?: Record<string, string>) {
+    return {
+      ...makeDocumentInput(),
+      endpoint: `${origin}/invoices/2`,
+      pocName: "idor_invoice",
+      pocType: "http" as const,
+      pocContent: undefined,
+      pocRequests: [
+        {
+          method: "GET",
+          url: `${origin}/invoices/2`,
+          headers,
+          expectStatus: 200,
+          expectBodyContains: "other tenant invoice",
+        },
+      ],
+    };
+  }
+
+  it("runs an http PoC with the browser's current cookies and gives the judge the same session", async () => {
+    const getCookies = vi.fn(liveCookies);
+    const ctx = browserCtx(getCookies);
+    // A second in-scope host: its cookies stay out of this finding's PoC.
+    ctx.session.targets = [origin, "http://localhost:1"];
+    ctx.environmentVariables = { API_TOKEN: "configured" };
+
+    const result = (await documentVulnerability(ctx).execute?.(
+      { ...idorInput({ Cookie: "$BROWSER_COOKIE" }), useBrowserSession: true },
+      { toolCallId: "browser-session", messages: [] },
+    )) as DocumentToolResult;
+
+    expect(result).toMatchObject({ success: true });
+    expect(getCookies).toHaveBeenCalledWith({
+      urls: [`${origin}/invoices/2`, `${origin}/`],
+    });
+    const [judgeInput, judgeCtx] = mockedJudgeFinding.mock.calls[0] ?? [];
+    expect(judgeInput?.pocEnvironment).toEqual(["BROWSER_COOKIE"]);
+    expect(judgeCtx?.environmentVariables).toEqual({
+      API_TOKEN: "configured",
+      BROWSER_COOKIE: SESSION_COOKIE,
+    });
+    expect(judgeCtx?.secretValues).toContain("live-rotated-session-value");
+    // The cookie reaches the PoC only through the environment.
+    expect(judgeInput?.pocScript).toContain("BROWSER_COOKIE");
+    expect(JSON.stringify(judgeInput)).not.toContain(
+      "live-rotated-session-value",
+    );
+    expect(judgeInput?.pocOutput.stdout).toContain("[REDACTED]");
+  });
+
+  it("runs a bash PoC with BROWSER_COOKIE in its environment", async () => {
+    const ctx = browserCtx(liveCookies);
+
+    const result = (await documentVulnerability(ctx).execute?.(
+      {
+        ...makeDocumentInput(),
+        endpoint: `${origin}/invoices/2`,
+        pocName: "idor_bash",
+        pocContent: `curl -sf -H "Cookie: $BROWSER_COOKIE" ${origin}/invoices/2 | grep -q "other tenant invoice"`,
+        useBrowserSession: true,
+      },
+      { toolCallId: "browser-session-bash", messages: [] },
+    )) as DocumentToolResult;
+
+    expect(result).toMatchObject({ success: true });
+  });
+
+  it("points a PoC that fails authentication at useBrowserSession", async () => {
+    const getCookies = vi.fn(liveCookies);
+    const ctx = browserCtx(getCookies);
+
+    const result = (await documentVulnerability(ctx).execute?.(idorInput(), {
+      toolCallId: "no-session",
+      messages: [],
+    })) as DocumentToolResult & { pocFailed?: boolean; message?: string };
+
+    expect(result).toMatchObject({ success: false, pocFailed: true });
+    expect(result.message).toContain("useBrowserSession");
+    expect(getCookies).not.toHaveBeenCalled();
+    expect(mockedJudgeFinding).not.toHaveBeenCalled();
+  });
+
+  it("rejects useBrowserSession when the browser holds no cookies for the target", async () => {
+    const ctx = browserCtx(async () => ({ success: true, cookies: [] }));
+
+    const result = (await documentVulnerability(ctx).execute?.(
+      { ...idorInput({ Cookie: "$BROWSER_COOKIE" }), useBrowserSession: true },
+      { toolCallId: "no-cookies", messages: [] },
+    )) as DocumentToolResult;
+
+    expect(result).toMatchObject({
+      success: false,
+      error: expect.stringContaining("found no browser cookies"),
+    });
+    expect(mockedJudgeFinding).not.toHaveBeenCalled();
+  });
+});
