@@ -40,6 +40,8 @@ import {
   createInProcessSubagentSpawner,
   inProcessSubagentSpawner,
   runSpawnedPentestWorker,
+  STOP_CONFIRM_TIMEOUT_MS,
+  StoppedByParentError,
 } from "./subagentSpawner";
 import type { AgentHooks } from "./types";
 
@@ -238,6 +240,266 @@ describe("inProcessSubagentSpawner", () => {
     ).rejects.toThrow("callback failed");
 
     expect(completions).toEqual(["failed"]);
+  });
+});
+
+describe("background start", () => {
+  const startOpts = (parentBus: AgentEventBus, parent = "parent-session") => ({
+    spec: {
+      type: "pentest" as const,
+      target: "https://example.com",
+      objectives: ["Test"],
+    },
+    runtime: {
+      session: { id: parent } as SessionInfo,
+      model: "test-model" as AIModel,
+    },
+    parentBus,
+    subagentId: "bg-child",
+  });
+
+  it("returns at once, tracks the child per parent until it settles, and emits each lifecycle event once", async () => {
+    drain = createDrain();
+    const spawner = createInProcessSubagentSpawner();
+    const parentBus = new AgentEventBus();
+    const events: string[] = [];
+    parentBus.on("subagent-spawn", () => events.push("spawn"));
+    parentBus.on("subagent-complete", ({ status }) => events.push(status));
+
+    const handle = await spawner.start({
+      ...startOpts(parentBus),
+      drainGraceMs: 10_000,
+    });
+    expect(handle.childId).toBe("bg-child");
+    expect(
+      spawner.liveChildren("parent-session").map((c) => c.childId),
+    ).toEqual(["bg-child"]);
+    expect(spawner.liveChildren("someone-else")).toEqual([]);
+    expect(events).toEqual(["spawn"]);
+
+    drain.resolve();
+    await handle.result;
+    await Promise.resolve();
+    expect(spawner.liveChildren()).toEqual([]);
+    expect(events).toEqual(["spawn", "completed"]);
+  });
+
+  it("aborts only the given parent's live children", async () => {
+    drain = createDrain();
+    drain.resolve();
+    const spawner = createInProcessSubagentSpawner();
+    let signal: AbortSignal | undefined;
+    consumeHook = () => {
+      const own = lastConstructorProps?.abortSignal as AbortSignal;
+      signal = own;
+      return new Promise((_, reject) =>
+        own.addEventListener("abort", () => reject(own.reason)),
+      );
+    };
+    const handle = await spawner.start(startOpts(new AgentEventBus()));
+    await vi.waitFor(() => expect(signal).toBeDefined());
+
+    expect(spawner.cancelLive?.("someone-else")).toEqual([]);
+    expect(signal?.aborted).toBe(false);
+    expect(
+      spawner.cancelLive?.("parent-session").map((c) => c.childId),
+    ).toEqual(["bg-child"]);
+    await expect(handle.result).rejects.toThrow("Its parent agent finished");
+    await Promise.resolve();
+    expect(spawner.liveChildren()).toEqual([]);
+  });
+
+  it("announces a child under the id cancelLive takes, as a child of the parent session", async () => {
+    drain = createDrain();
+    drain.resolve();
+    consumeHook = () => new Promise(() => {});
+    const spawner = createInProcessSubagentSpawner();
+    const parentBus = new AgentEventBus();
+    const spawned: string[] = [];
+    parentBus.on("subagent-spawn", (e) => spawned.push(e.subagentId));
+    await spawner.start({ ...startOpts(parentBus), subagentId: "child-1" });
+
+    expect(spawned).toEqual(["child-1"]);
+    expect(
+      spawner.liveChildren("parent-session").map((c) => c.childId),
+    ).toEqual(spawned);
+    spawner.cancelLive?.("parent-session");
+  });
+
+  it("aborts only the named child when given one", async () => {
+    drain = createDrain();
+    drain.resolve();
+    const spawner = createInProcessSubagentSpawner();
+    const signals = new Map<string, AbortSignal>();
+    consumeHook = () => {
+      const own = lastConstructorProps?.abortSignal as AbortSignal;
+      signals.set(`child-${signals.size + 1}`, own);
+      return new Promise((_, reject) =>
+        own.addEventListener("abort", () => reject(own.reason)),
+      );
+    };
+    const first = await spawner.start({
+      ...startOpts(new AgentEventBus()),
+      subagentId: "child-1",
+    });
+    await vi.waitFor(() => expect(signals.size).toBe(1));
+    await spawner.start({
+      ...startOpts(new AgentEventBus()),
+      subagentId: "child-2",
+    });
+    await vi.waitFor(() => expect(signals.size).toBe(2));
+
+    expect(spawner.cancelLive?.("someone-else", "child-1")).toEqual([]);
+    expect(
+      spawner.cancelLive?.("parent-session", "child-1").map((c) => c.childId),
+    ).toEqual(["child-1"]);
+    await expect(first.result).rejects.toBeInstanceOf(StoppedByParentError);
+    expect(signals.get("child-2")?.aborted).toBe(false);
+    expect(spawner.liveChildren().map((c) => c.childId)).toEqual(["child-2"]);
+    spawner.cancelLive?.("parent-session");
+  });
+
+  it("releases a child whose run fails, and tracks a blocking spawn as blocking until it settles", async () => {
+    drain = createDrain();
+    const spawner = createInProcessSubagentSpawner();
+    consumeHook = async () => {
+      throw new Error("boom");
+    };
+    const handle = await spawner.start(startOpts(new AgentEventBus()));
+    await expect(handle.result).rejects.toThrow("boom");
+    await Promise.resolve();
+    expect(spawner.liveChildren()).toEqual([]);
+
+    let finish!: () => void;
+    consumeHook = () =>
+      new Promise((resolve) => {
+        finish = () => resolve();
+      });
+    drain.resolve();
+    const blocking = spawner.spawn(startOpts(new AgentEventBus()));
+    await vi.waitFor(() =>
+      expect(spawner.liveChildren("parent-session")).toEqual([
+        expect.objectContaining({ childId: "bg-child", blocking: true }),
+      ]),
+    );
+    finish();
+    await blocking;
+    await Promise.resolve();
+    expect(spawner.liveChildren()).toEqual([]);
+  });
+
+  it("stops a blocking child by id, rejecting the spawn with StoppedByParentError", async () => {
+    drain = createDrain();
+    drain.resolve();
+    const spawner = createInProcessSubagentSpawner();
+    consumeHook = () => {
+      const own = lastConstructorProps?.abortSignal as AbortSignal;
+      return new Promise((_, reject) =>
+        own.addEventListener("abort", () => reject(own.reason)),
+      );
+    };
+    const blocking = spawner.spawn(startOpts(new AgentEventBus()));
+    await vi.waitFor(() => expect(spawner.liveChildren()).toHaveLength(1));
+    expect(
+      spawner.cancelLive?.("parent-session", "bg-child").map((c) => c.childId),
+    ).toEqual(["bg-child"]);
+    await expect(blocking).rejects.toBeInstanceOf(StoppedByParentError);
+  });
+
+  describe("stop", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    function rejectOnAbort(unwind: () => Promise<void> = async () => {}) {
+      return () => {
+        const own = lastConstructorProps?.abortSignal as AbortSignal;
+        return new Promise<void>((_, reject) =>
+          own.addEventListener("abort", () =>
+            unwind().then(() => reject(own.reason)),
+          ),
+        );
+      };
+    }
+
+    it("resolves stopped only after the child has unwound", async () => {
+      drain = createDrain();
+      drain.resolve();
+      const spawner = createInProcessSubagentSpawner();
+      let unwound = false;
+      let finishUnwinding: (() => void) | undefined;
+      consumeHook = rejectOnAbort(
+        () =>
+          new Promise((resolve) => {
+            finishUnwinding = () => {
+              unwound = true;
+              resolve();
+            };
+          }),
+      );
+      const handle = await spawner.start(startOpts(new AgentEventBus()));
+      await vi.waitFor(() => expect(consumeStarted).toBe(true));
+
+      let outcome: unknown;
+      const stopping = spawner
+        .stop?.("parent-session", "bg-child", "user")
+        .then((o) => {
+          outcome = o;
+        });
+      await vi.waitFor(() => expect(finishUnwinding).toBeDefined());
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(outcome).toBeUndefined();
+      finishUnwinding?.();
+      await stopping;
+
+      expect(unwound).toBe(true);
+      expect(outcome).toEqual({ status: "stopped" });
+      await expect(handle.result).rejects.toThrow("Stopped by a user");
+      expect(spawner.liveChildren()).toEqual([]);
+    });
+
+    it("reports stopping when the child does not unwind within the bound", async () => {
+      drain = createDrain();
+      drain.resolve();
+      const spawner = createInProcessSubagentSpawner();
+      consumeHook = rejectOnAbort(() => new Promise(() => {}));
+      await spawner.start(startOpts(new AgentEventBus()));
+      await vi.waitFor(() => expect(consumeStarted).toBe(true));
+
+      vi.useFakeTimers();
+      let settled = false;
+      const outcome = spawner
+        .stop?.("parent-session", "bg-child", "parent")
+        .finally(() => {
+          settled = true;
+        });
+      await vi.advanceTimersByTimeAsync(STOP_CONFIRM_TIMEOUT_MS - 1);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(outcome).resolves.toEqual({ status: "stopping" });
+    });
+
+    it("reports a child of another parent, or no child, as not found and leaves it running", async () => {
+      drain = createDrain();
+      drain.resolve();
+      const spawner = createInProcessSubagentSpawner();
+      consumeHook = rejectOnAbort();
+      const handle = await spawner.start(startOpts(new AgentEventBus()));
+      await vi.waitFor(() => expect(consumeStarted).toBe(true));
+
+      await expect(
+        spawner.stop?.("someone-else", "bg-child", "parent"),
+      ).resolves.toEqual({ status: "not_found" });
+      await expect(
+        spawner.stop?.("parent-session", "never-started", "parent"),
+      ).resolves.toEqual({ status: "not_found" });
+      expect(spawner.liveChildren()).toHaveLength(1);
+
+      await expect(
+        spawner.stop?.("parent-session", "bg-child", "parent"),
+      ).resolves.toEqual({ status: "stopped" });
+      await expect(handle.result).rejects.toBeInstanceOf(StoppedByParentError);
+    });
   });
 });
 
