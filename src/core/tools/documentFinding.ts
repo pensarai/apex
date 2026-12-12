@@ -477,6 +477,73 @@ async function runDocumentVulnerability(
   onProgress?: (message: string) => void,
   jobId?: string,
 ) {
+  const result = await validateAndDocument(
+    ctx,
+    input,
+    toolCallId,
+    onProgress,
+    jobId,
+  );
+  trackPendingFinding(ctx, input, result);
+  return result;
+}
+
+/**
+ * Keeps a failed attempt's reproducing details until the finding is
+ * documented. A judge rejection or a duplicate settles the candidate instead.
+ */
+function trackPendingFinding(
+  ctx: ToolContext,
+  input: DocumentVulnerabilityInput,
+  result: Awaited<ReturnType<typeof validateAndDocument>>,
+): void {
+  if (!ctx.pendingFindings) return;
+  if (
+    result.success ||
+    ("judgeRejected" in result && result.judgeRejected) ||
+    ("duplicate" in result && result.duplicate)
+  ) {
+    ctx.pendingFindings.resolve(input.title);
+    return;
+  }
+  // A failed re-submission of an already documented title is not a candidate.
+  if (ctx.documentedFindingTitles?.has(input.title.trim())) return;
+  const output =
+    "pocFailed" in result && result.pocFailed
+      ? [result.stdout, result.stderr].filter(Boolean).join("\n")
+      : "";
+  ctx.pendingFindings.record(
+    {
+      title: input.title,
+      endpoint: input.endpoint,
+      ...(input.targetId && { targetId: input.targetId }),
+      ...(input.vulnerabilityClass && {
+        vulnerabilityClass: input.vulnerabilityClass,
+      }),
+      evidence: input.evidence,
+      pocType: input.pocType,
+      ...(input.pocRequests && { pocRequests: input.pocRequests }),
+      ...(input.pocContent !== undefined && { pocContent: input.pocContent }),
+      failureReason: [
+        ("message" in result && result.message) ||
+          ("error" in result && result.error) ||
+          "document_vulnerability failed",
+        output && `PoC output:\n${output}`,
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    },
+    ctx.secretValues,
+  );
+}
+
+async function validateAndDocument(
+  ctx: ToolContext,
+  input: DocumentVulnerabilityInput,
+  toolCallId: string,
+  onProgress?: (message: string) => void,
+  jobId?: string,
+) {
   const { session } = ctx;
   ctx.abortSignal?.throwIfAborted();
 

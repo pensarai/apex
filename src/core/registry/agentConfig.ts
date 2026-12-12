@@ -18,6 +18,7 @@ import type { SessionInfo } from "../session";
 import type { ApexSkillName } from "../skills";
 import type { ToolName } from "../tools";
 import type { ToolBackends } from "../tools/backends/types";
+import type { PendingFindings } from "../tools/pendingFindings";
 import type {
   BrowserEngine,
   PlaywrightMcpSession,
@@ -89,6 +90,8 @@ export interface AgentRunContext {
   documentedFindingIds(): readonly string[];
   /** Titles of findings this run documented, including those its workers returned. */
   documentedFindingTitles: Set<string>;
+  /** Findings this run or its workers failed to document. */
+  pendingFindings: PendingFindings;
   /** Children this run spawned by name so far, with the findings each documented. */
   spawnedAgents(): readonly SpawnedAgentResult[];
 }

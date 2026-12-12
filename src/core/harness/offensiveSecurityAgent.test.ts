@@ -168,6 +168,7 @@ vi.mock("ai", () => ({ hasToolCall: () => () => false }));
 import type { InferenceRecorder } from "../ai";
 import { AgentEventBus } from "../eventBus";
 import type { RunContextRecorder } from "../runtime/runContext";
+import { PendingFindings } from "../tools/pendingFindings";
 import { createInterruptedStepFinalizer } from "./interruptedStepFinalization";
 import { AgentMessageWriter } from "./messagePersistence";
 import {
@@ -202,6 +203,52 @@ describe("compaction retained-output ownership", () => {
         subagentId ? join(rootPath, "subagents", subagentId) : rootPath,
       );
       expect(agent["messagesPath"]).toBe(join(messagesDir, "messages.json"));
+    } finally {
+      rmSync(rootPath, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("pending candidate findings across compaction", () => {
+  it("hands the stream the agent's pending findings as continuation context", () => {
+    const rootPath = mkdtempSync(join(tmpdir(), "apex-pending-findings-"));
+    streamResponseCalls.length = 0;
+    toolContexts.length = 0;
+    try {
+      const pendingFindings = new PendingFindings();
+      const agent = new OffensiveSecurityAgent({
+        prompt: "test",
+        model: "test-model",
+        session: {
+          id: "ses_pending_findings",
+          rootPath,
+          logsPath: join(rootPath, "logs"),
+          scratchpadPath: join(rootPath, "scratchpad"),
+        },
+        pendingFindings,
+        activeTools: [],
+      } as never);
+      void agent.streamResult;
+      const { getContinuationContext } = streamResponseCalls[0] as {
+        getContinuationContext: () => string;
+      };
+      expect(toolContexts[0].pendingFindings).toBe(pendingFindings);
+      expect(getContinuationContext()).toBe("");
+
+      pendingFindings.record({
+        title: "IDOR on GET /orders/{id}",
+        endpoint: "https://example.com/orders/42",
+        evidence: "Order 42 returned for another tenant.",
+        pocType: "http",
+        pocRequests: [{ method: "GET", url: "https://example.com/orders/42" }],
+        failureReason: "POC exited with code 1.",
+      });
+      expect(getContinuationContext()).toBe(
+        pendingFindings.formatForContinuation(),
+      );
+      expect(getContinuationContext()).toContain(
+        "https://example.com/orders/42",
+      );
     } finally {
       rmSync(rootPath, { recursive: true, force: true });
     }

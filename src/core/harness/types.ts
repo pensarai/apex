@@ -46,6 +46,7 @@ import type {
 } from "../tools";
 import type { CallbackBackend, ToolBackends } from "../tools/backends/types";
 import type { EmailAdapterResolver } from "../tools/email/adapters";
+import type { PendingFindings } from "../tools/pendingFindings";
 import type { SmsInbox } from "../tools/smsInbox";
 import type { SubagentSpawner } from "./subagentSpawner";
 
@@ -381,6 +382,9 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
 
   /** Collects titles of findings documented by this agent and its spawned workers. */
   documentedFindingTitles?: Set<string>;
+
+  /** Findings this agent failed to document, restored after context compaction. */
+  pendingFindings?: PendingFindings;
 
   /**
    * Shared attack surface registry for cross-agent asset dedup.

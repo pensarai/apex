@@ -30,6 +30,7 @@ import {
   validatePocPortability,
 } from "./documentFinding";
 import { executeCommand } from "./executeCommand";
+import { PendingFindings } from "./pendingFindings";
 import { PerCommandShell } from "./perCommandShell";
 import type { ScriptSyntaxResult } from "./scriptSyntaxCheck";
 
@@ -331,6 +332,135 @@ describe("documentVulnerability judge handling", () => {
     } finally {
       server.close();
     }
+  });
+
+  it("keeps a failed PoC's reproducing request as a pending candidate until a resubmission documents it", async () => {
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+    const server = createServer((_req, res) => res.end("order 42 owner: bob"));
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      const ctx = makeToolContext(rootPath);
+      ctx.target = origin;
+      ctx.session.targets = [origin];
+      ctx.pendingFindings = new PendingFindings();
+      const tool = documentVulnerability(ctx);
+      const { pocContent: _, ...input } = makeDocumentInput();
+      const request = {
+        method: "POST",
+        url: `${origin}/orders/42?expand=owner`,
+        headers: { "X-Tenant": "tenant-b" },
+        body: '{"include":"owner"}',
+        expectStatus: 200,
+      };
+      const failed = (await tool.execute?.(
+        {
+          ...input,
+          endpoint: `${origin}/orders/42`,
+          targetId: "orders-api",
+          pocName: "idor_orders",
+          pocType: "http",
+          pocRequests: [{ ...request, expectBodyContains: "owner: alice" }],
+        },
+        { toolCallId: "test", messages: [] },
+      )) as DocumentToolResult & { pocFailed?: boolean };
+      expect(failed.pocFailed).toBe(true);
+
+      const [candidate] = ctx.pendingFindings.list();
+      expect(candidate).toMatchObject({
+        title: input.title,
+        endpoint: `${origin}/orders/42`,
+        targetId: "orders-api",
+        evidence: input.evidence,
+        pocType: "http",
+        pocRequests: [{ ...request, expectBodyContains: "owner: alice" }],
+      });
+      expect(candidate.failureReason).toContain("POC exited with code");
+      expect(candidate.failureReason).toContain("order 42 owner: bob");
+
+      // Resubmit from the preserved candidate alone, fixing only the expectation.
+      const resubmitted = (await tool.execute?.(
+        {
+          ...input,
+          endpoint: candidate.endpoint,
+          pocName: "idor_orders",
+          pocType: candidate.pocType,
+          pocRequests: candidate.pocRequests?.map((r) => ({
+            ...r,
+            expectBodyContains: "owner: bob",
+          })),
+        },
+        { toolCallId: "test", messages: [] },
+      )) as DocumentToolResult;
+      expect(resubmitted.success).toBe(true);
+      expect(ctx.pendingFindings.list()).toEqual([]);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("records a scope-rejected PoC as pending and drops a judge-rejected one", async () => {
+    const ctx = makeToolContext(rootPath);
+    ctx.pendingFindings = new PendingFindings();
+    const tool = documentVulnerability(ctx);
+    const { pocContent: _, ...input } = makeDocumentInput();
+    await tool.execute?.(
+      {
+        ...input,
+        pocName: "ssrf_direct",
+        pocType: "http",
+        pocRequests: [
+          {
+            method: "GET",
+            url: "http://169.254.169.254/latest/meta-data/",
+            expectStatus: 200,
+          },
+        ],
+      },
+      { toolCallId: "test", messages: [] },
+    );
+    expect(ctx.pendingFindings.list()).toMatchObject([
+      {
+        title: input.title,
+        failureReason: expect.stringContaining("Scope violation"),
+      },
+    ]);
+
+    mockedJudgeFinding.mockResolvedValue({
+      ...makeAcceptedJudgeResult(),
+      valid: false,
+    });
+    const rejected = (await tool.execute?.(makeDocumentInput(), {
+      toolCallId: "test",
+      messages: [],
+    })) as DocumentToolResult;
+    expect(rejected.judgeRejected).toBe(true);
+    expect(ctx.pendingFindings.list()).toEqual([]);
+  });
+
+  it("does not mark an already documented title as pending when a re-submission fails", async () => {
+    const ctx = makeToolContext(rootPath);
+    ctx.pendingFindings = new PendingFindings();
+    const { pocContent: _, ...input } = makeDocumentInput();
+    ctx.documentedFindingTitles = new Set([input.title.trim()]);
+    await documentVulnerability(ctx).execute?.(
+      {
+        ...input,
+        pocName: "ssrf_direct",
+        pocType: "http",
+        pocRequests: [
+          {
+            method: "GET",
+            url: "http://169.254.169.254/latest/meta-data/",
+            expectStatus: 200,
+          },
+        ],
+      },
+      { toolCallId: "test", messages: [] },
+    );
+    expect(ctx.pendingFindings.list()).toEqual([]);
   });
 
   it("rejects an HTTP PoC that requests a host outside scope before running it", async () => {
