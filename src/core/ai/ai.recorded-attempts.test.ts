@@ -9,7 +9,7 @@ import { type ModelMessage, RetryError, simulateReadableStream } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import type { AgentHooks } from "../agents/offSecAgent/types";
+import type { AgentHooks } from "../harness/types";
 import { RunPersistenceError } from "../runtime/persistenceError";
 import { createRunInferenceRecorder } from "../runtime/runInference";
 import type { RunModelStore } from "../runtime/runModelStore";

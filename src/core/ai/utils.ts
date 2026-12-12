@@ -75,22 +75,6 @@ const log = scopedLogger(() => createLogger("ai:utils"));
 
 export class CompactionRejectedError extends Error {}
 
-/**
- * Check if a model is served by a provider that speaks Anthropic's thinking
- * options — direct Anthropic, AWS Bedrock, and the Pensar gateway (which routes
- * to Bedrock). Callers pair this with a model-level capability check, since the
- * Bedrock provider also serves non-Claude models.
- *
- * Not a prompt-caching check: cache breakpoints are namespaced per provider and
- * live in `cacheBreakpointFor` (see caching.ts).
- */
-export function isAnthropicProvider(model: AIModel): boolean {
-  const { provider } = getModelInfo(model);
-  return (
-    provider === "anthropic" || provider === "bedrock" || provider === "pensar"
-  );
-}
-
 // Last-resort backstop only — the primary liveness guard is the SSE/AI-SDK
 // read-idle timeout (90s of no bytes). This wall-clock bound just needs to
 // exceed the longest legitimate generation while staying below dispatchAgent's

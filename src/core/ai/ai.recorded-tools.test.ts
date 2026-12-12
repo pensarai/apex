@@ -9,7 +9,7 @@ import { simulateReadableStream, stepCountIs } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { wrapRecordedTools } from "../agents/offSecAgent/recordedTools";
+import { wrapRecordedTools } from "../harness/recordedTools";
 import { RunPersistenceError } from "../runtime/persistenceError";
 import { composeRecordedExecution } from "../runtime/recordedExecution";
 import type { ContextReference } from "../runtime/runContext";

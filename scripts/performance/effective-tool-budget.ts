@@ -26,13 +26,13 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ModelMessage } from "ai";
-import { createAllTools } from "../../src/core/agents/offSecAgent/tools";
 import { getContextWindow, resolveEffectiveTools } from "../../src/core/ai/ai";
 import {
   estimateToolsOverheadTokens,
   fitMessagesToContext,
 } from "../../src/core/ai/contextManagement";
 import { getMaxOutputTokens } from "../../src/core/ai/models";
+import { createAllTools } from "../../src/core/tools";
 
 const MODEL = "claude-sonnet-4-5";
 const JUDGE_TOOLS = [
