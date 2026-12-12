@@ -18,6 +18,7 @@ import type {
 } from "../registry/agentConfig";
 import type { Registry } from "../registry/registry";
 import { callbackDomains } from "../tools/backends/callbacks";
+import { PendingFindings } from "../tools/pendingFindings";
 import {
   createReportErrorTool,
   PentestReportedError,
@@ -183,6 +184,7 @@ function agentRunContext(
     browserSession: opts.browserSession,
     documentedFindingIds: () => findings?.ids ?? [],
     documentedFindingTitles: new Set<string>(),
+    pendingFindings: new PendingFindings(),
     spawnedAgents: () => children?.list() ?? [],
   };
 }
@@ -332,6 +334,7 @@ export function nativeAgentDefinition(
     },
     documentedFindingTitles: (_opts, state) =>
       state.run.documentedFindingTitles,
+    pendingFindings: (_opts, state) => state.run.pendingFindings,
     dispose: (state) => {
       state.findings?.dispose();
       state.children?.dispose();
