@@ -281,6 +281,10 @@ describe("background start", () => {
     await handle.result;
     await Promise.resolve();
     expect(spawner.liveChildren()).toEqual([]);
+    expect(spawner.startedChildren("parent-session")).toMatchObject([
+      { childId: "bg-child", parentId: "parent-session" },
+    ]);
+    expect(spawner.startedChildren("another-run")).toEqual([]);
     expect(events).toEqual(["spawn", "completed"]);
   });
 
@@ -506,6 +510,22 @@ describe("background start", () => {
       expect(settled).toBe(false);
       await vi.advanceTimersByTimeAsync(1);
       await expect(outcome).resolves.toEqual({ status: "stopping" });
+    });
+
+    it("reports a child that already settled as already finished, only to its own parent", async () => {
+      drain = createDrain();
+      drain.resolve();
+      const spawner = createInProcessSubagentSpawner();
+      const handle = await spawner.start(startOpts(new AgentEventBus()));
+      await handle.result;
+      await Promise.resolve();
+
+      await expect(
+        spawner.stop?.("parent-session", "bg-child", "parent"),
+      ).resolves.toEqual({ status: "already finished" });
+      await expect(
+        spawner.stop?.("someone-else", "bg-child", "parent"),
+      ).resolves.toEqual({ status: "not_found" });
     });
 
     it("reports a child of another parent, or no child, as not found and leaves it running", async () => {

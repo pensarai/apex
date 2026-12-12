@@ -280,6 +280,9 @@ import { runAttackSurface } from "./runAttackSurface";
 import { runCodeQuery } from "./runCodeQuery";
 import { runPentestWorkflow } from "./runPentestWorkflow";
 import { runWhiteboxScan } from "./runWhiteboxScan";
+import { listSessions } from "./sessions/listSessions";
+import { readSession } from "./sessions/readSession";
+import { searchSessions } from "./sessions/searchSessions";
 import { smsListMessages } from "./smsListMessages";
 import { spawnAgent } from "./spawnAgent";
 import { spawnCodingAgent } from "./spawnCodingAgent";
@@ -957,6 +960,28 @@ export const TOOL_REGISTRY = [
     effect: "input",
     toolset: "planning",
   },
+
+  // Sessions in the run's tree (the sessions backend)
+  {
+    name: "list_sessions",
+    factory: listSessions,
+    effect: "read",
+    toolset: "sessions",
+  },
+  {
+    name: "read_session",
+    factory: readSession,
+    effect: "read",
+    toolset: "sessions",
+    sensitive: true,
+  },
+  {
+    name: "search_sessions",
+    factory: searchSessions,
+    effect: "read",
+    toolset: "sessions",
+    sensitive: true,
+  },
 ] as const satisfies readonly ToolFactoryEntry[];
 
 /** Registry order is the canonical schema order; grouped factories appear once per member. */
@@ -1185,6 +1210,10 @@ export const ALL_TOOL_NAMES: ToolName[] = [
   // Plan mode
   "write_plan",
   "submit_plan",
+  // Sessions in the run's tree
+  "list_sessions",
+  "read_session",
+  "search_sessions",
   ASK_USER_QUESTIONS_TOOL_NAME,
 ];
 
@@ -1201,6 +1230,7 @@ const PLAN_MODE_DENIED_TOOLSETS: ReadonlySet<ApexToolset> = new Set([
   "workspace",
   "callbacks",
   "skills",
+  "sessions",
 ]);
 // Historical exceptions the effect rule alone would decide the other way.
 const PLAN_MODE_OVERRIDES: Partial<Record<ToolName, boolean>> = {

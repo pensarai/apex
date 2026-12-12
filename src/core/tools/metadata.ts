@@ -33,6 +33,7 @@ export const APEX_TOOLSETS = [
   "interaction",
   "observability",
   "planning",
+  "sessions",
 ] as const;
 
 export type ApexToolset = (typeof APEX_TOOLSETS)[number];

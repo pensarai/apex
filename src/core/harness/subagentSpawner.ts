@@ -351,6 +351,9 @@ export interface SubagentSpawner {
   /** Running children, background ones from {@link start} and blocking ones marked `blocking`. */
   liveChildren?(parentId?: string): readonly LiveChild[];
 
+  /** Every child this spawner started under `rootSessionId`'s run, live or finished, with the session that started it. */
+  startedChildren?(rootSessionId: string): readonly LiveChild[];
+
   /** Aborts `parentId`'s live children, or only `childId`, and returns them; hosts whose children end with the parent's workflow omit it. */
   cancelLive?(parentId: string, childId?: string): readonly LiveChild[];
 
@@ -833,6 +836,10 @@ class InProcessSubagentSpawner implements SubagentSpawner {
     string,
     { child: LiveChild; stop: AbortController }
   >();
+  private readonly started = new Map<
+    string,
+    { child: LiveChild; rootSessionId: string }
+  >();
 
   constructor(
     private readonly ids: SessionIdFactory = randomSessionIdFactory,
@@ -872,19 +879,18 @@ class InProcessSubagentSpawner implements SubagentSpawner {
       },
     });
     const key = handle.childId;
-    this.live.set(key, {
-      child: {
-        childId: key,
-        name: opts.subagentName,
-        startedAt: new Date().toISOString(),
-        parentId:
-          opts.parentSessionId ??
-          opts.parentSubagentId ??
-          opts.runtime.session.id,
-        ...(blocking && { blocking }),
-      },
-      stop,
-    });
+    const child: LiveChild = {
+      childId: key,
+      name: opts.subagentName,
+      startedAt: new Date().toISOString(),
+      parentId:
+        opts.parentSessionId ??
+        opts.parentSubagentId ??
+        opts.runtime.session.id,
+      ...(blocking && { blocking }),
+    };
+    this.live.set(key, { child, stop });
+    this.started.set(key, { child, rootSessionId: opts.runtime.session.id });
     const release = () => {
       this.live.delete(key);
       this.unwound.delete(key);
@@ -904,6 +910,12 @@ class InProcessSubagentSpawner implements SubagentSpawner {
     return [...this.live.values()]
       .map(({ child }) => child)
       .filter((child) => parentId === undefined || child.parentId === parentId);
+  }
+
+  startedChildren(rootSessionId: string): readonly LiveChild[] {
+    return [...this.started.values()]
+      .filter((s) => s.rootSessionId === rootSessionId)
+      .map((s) => s.child);
   }
 
   cancelLive(parentId: string, childId?: string): readonly LiveChild[] {
@@ -929,7 +941,9 @@ class InProcessSubagentSpawner implements SubagentSpawner {
     const live = this.live.get(childId);
     const unwound = this.unwound.get(childId);
     if (!unwound || live?.child.parentId !== parentId)
-      return { status: "not_found" };
+      return this.started.get(childId)?.child.parentId === parentId
+        ? { status: "already finished" }
+        : { status: "not_found" };
     live.stop.abort(new StoppedByParentError(stoppedBy));
     let timer: ReturnType<typeof setTimeout> | undefined;
     const unconfirmed = new Promise<StopOutcome>((resolve) => {
@@ -1175,7 +1189,10 @@ export function createInProcessSubagentSpawner(
     agents?: Registry<AnyAgentConfig>;
     deadlineTimings?: Partial<DeadlineTimings>;
   },
-): SubagentSpawner & Required<Pick<SubagentSpawner, "start" | "liveChildren">> {
+): SubagentSpawner &
+  Required<
+    Pick<SubagentSpawner, "start" | "liveChildren" | "startedChildren">
+  > {
   return new InProcessSubagentSpawner(
     seams?.ids,
     seams?.browser,
