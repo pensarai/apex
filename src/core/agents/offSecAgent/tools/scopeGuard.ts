@@ -191,23 +191,18 @@ const INTERPOLATED_HOST =
 /**
  * The hostname of a URL found in script source, or `null` when the source does
  * not name one. A host that is a single interpolation is only known at run
- * time, like a URL held whole in a variable. A `}` with no `{` before it in
- * the authority closes an interpolation around the URL and ends the host.
+ * time, like a URL held whole in a variable. A `}` that ends the authority
+ * with no `{` before it closes an interpolation around the URL.
  */
 function hostnameFromSourceUrl(url: string): string | null {
   const match = url.match(/^([a-z]+:\/\/)([^/?#\\]*)/i);
   if (!match) return extractHostname(url);
-  const [, scheme, rawAuthority] = match;
-  const close = rawAuthority.indexOf("}");
-  const open = rawAuthority.indexOf("{");
-  const authority =
-    close !== -1 && (open === -1 || open > close)
-      ? rawAuthority.slice(0, close)
-      : rawAuthority;
+  const [, scheme, authority] = match;
   if (INTERPOLATED_HOST.test(authority)) return null;
-  return extractHostname(
-    authority === rawAuthority ? url : `${scheme}${authority}`,
-  );
+  if (authority.endsWith("}") && !authority.includes("{")) {
+    return extractHostname(`${scheme}${authority.slice(0, -1)}`);
+  }
+  return extractHostname(url);
 }
 
 /**
