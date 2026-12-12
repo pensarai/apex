@@ -594,7 +594,7 @@ ${objectivesList}
       const { bus: targetedBus, cleanup: wandbCleanup } =
         await createInstrumentedBus(session, model);
       try {
-        const { findings, findingsPath, pocsPath } =
+        const { findings, findingsPath, pocsPath, undocumentedCandidates } =
           await runTargetedPentestAgent({
             target,
             objectives,
@@ -613,6 +613,16 @@ ${sep}
 Findings:  ${findings.length}
 Path:      ${findingsPath}
 POCs:      ${pocsPath}`);
+        if (undocumentedCandidates?.length) {
+          console.log(
+            `Undocumented candidates: ${undocumentedCandidates.length}\n${undocumentedCandidates
+              .map(
+                (c) =>
+                  `  - ${c.title} (${c.endpoint}): ${c.failureReason.split("\n")[0]}`,
+              )
+              .join("\n")}`,
+          );
+        }
       } finally {
         await mcp?.provider.close();
         await wandbCleanup();
