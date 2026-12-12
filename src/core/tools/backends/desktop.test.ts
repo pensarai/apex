@@ -127,10 +127,12 @@ describe("desktop tool routing", () => {
 
   it.each([
     "global.zai.glm-5.3",
+    "global.zai.glm-5.4",
+    "us.zai.glm-5.4",
     "z-ai/glm-5.3",
     "concentrate:glm-5.3",
     undefined,
-  ])("returns text instead of image-data for a screenshot on text-only model %s", async (model) => {
+  ])("returns text instead of image-data for a screenshot on model %s", async (model) => {
     const image = Buffer.from("image fixture");
     const perform = vi.fn().mockResolvedValue({
       action: "screenshot",

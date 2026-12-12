@@ -676,6 +676,58 @@ interface ModelEntry {
   provider: string;
   contextLength?: number;
   inputModalities: readonly InputModality[];
+  toolResultModalities?: readonly InputModality[];
+}
+
+// Per-model Bedrock Converse ToolResultContentBlock image support.
+// Source: https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_ToolResultContentBlock.html
+// ("This field is only supported by Amazon Nova and Anthropic Claude 3 and 4 models.")
+// Verified live via `aws bedrock-runtime converse` on 2026-12-12.
+const BEDROCK_TOOL_RESULT_IMAGE_SUPPORT: Record<string, boolean> = {
+  "anthropic.claude-fable-5": true,
+  "anthropic.claude-opus-4-8": true,
+  "anthropic.claude-opus-4-7": true,
+  "anthropic.claude-opus-4-6-v1": true,
+  "anthropic.claude-sonnet-4-6": true,
+  "anthropic.claude-sonnet-4-6-v1": true,
+  "anthropic.claude-haiku-5-5": true,
+  "anthropic.claude-opus-4-5-20251101-v1:0": true,
+  "anthropic.claude-haiku-4-5-20251001-v1:0": true,
+  "anthropic.claude-sonnet-4-5-20250929-v1:0": true,
+  "anthropic.claude-sonnet-4-20250514-v1:0": true,
+  "anthropic.claude-opus-4-20250514-v1:0": true,
+  "anthropic.claude-opus-4-1-20250805-v1:0": true,
+  "anthropic.claude-3-7-sonnet-20250219-v1:0": true,
+  "anthropic.claude-3-5-sonnet-20241022-v2:0": true,
+  "anthropic.claude-3-5-sonnet-20240620-v1:0": true,
+  "anthropic.claude-3-sonnet-20240229-v1:0": true,
+  "anthropic.claude-3-haiku-20240307-v1:0": true,
+  "anthropic.claude-3-opus-20240229-v1:0": true,
+  "amazon.nova-premier-v1:0": true,
+  "amazon.nova-pro-v1:0": true,
+  "amazon.nova-lite-v1:0": true,
+  "zai.glm-5.4": false,
+  "moonshotai.kimi-k2.5": false,
+  "mistral.pixtral-large-2502-v1:0": false,
+  "meta.llama3-2-11b-instruct-v1:0": false,
+  "meta.llama3-2-90b-instruct-v1:0": false,
+  "meta.llama4-scout-17b-instruct-v1:0": false,
+  "meta.llama4-maverick-17b-instruct-v1:0": false,
+};
+
+function getBedrockToolResultModalities(
+  modelId: string,
+  inputModalities: readonly InputModality[],
+): readonly InputModality[] | undefined {
+  if (!inputModalities.includes("image")) return undefined;
+  const bare = modelId.replace(/^(us\.|global\.|eu\.)/, "");
+  const supported = BEDROCK_TOOL_RESULT_IMAGE_SUPPORT[bare];
+  if (supported === undefined) {
+    throw new Error(
+      `Missing BEDROCK_TOOL_RESULT_IMAGE_SUPPORT entry for multimodal Bedrock model "${modelId}". Verify against AWS ToolResultContentBlock docs and add it to scripts/generate-models.ts.`,
+    );
+  }
+  return supported ? undefined : TEXT;
 }
 
 function generateFileContent(models: ModelEntry[], exportName: string): string {
@@ -694,10 +746,14 @@ function generateFileContent(models: ModelEntry[], exportName: string): string {
         ? `\n    contextLength: ${m.contextLength},`
         : "";
     const modalitiesLine = `\n    inputModalities: ${JSON.stringify(m.inputModalities)},`;
+    const toolResultLine =
+      m.toolResultModalities !== undefined
+        ? `\n    toolResultModalities: ${JSON.stringify(m.toolResultModalities)},`
+        : "";
     lines.push(`  {
     id: ${JSON.stringify(m.id)},
     name: ${JSON.stringify(m.name)},
-    provider: ${JSON.stringify(m.provider)},${ctxLine}${modalitiesLine}
+    provider: ${JSON.stringify(m.provider)},${ctxLine}${modalitiesLine}${toolResultLine}
   },`);
   }
 
@@ -846,13 +902,21 @@ function main() {
 
   const bedrockRegionalIds = generateBedrockRegionalVariants(bedrockBaseIds);
   const allBedrockIds = [...bedrockBaseIds, ...bedrockRegionalIds];
-  const bedrockModels: ModelEntry[] = allBedrockIds.map((id) => ({
-    id,
-    name: formatModelName(id, "bedrock"),
-    provider: "bedrock",
-    contextLength: getContextLength(id),
-    inputModalities: getInputModalities(id),
-  }));
+  const bedrockModels: ModelEntry[] = allBedrockIds.map((id) => {
+    const inputModalities = getInputModalities(id);
+    const toolResultModalities = getBedrockToolResultModalities(
+      id,
+      inputModalities,
+    );
+    return {
+      id,
+      name: formatModelName(id, "bedrock"),
+      provider: "bedrock",
+      contextLength: getContextLength(id),
+      inputModalities,
+      ...(toolResultModalities ? { toolResultModalities } : {}),
+    };
+  });
 
   // ---- Write files ----
   writeFileSync(
