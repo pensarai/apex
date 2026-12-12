@@ -257,6 +257,31 @@ describe("documentVulnerability judge handling", () => {
     expect(mockedJudgeFinding).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [
+      "bash",
+      'TARGET="${TARGET:-https://example.com}"\nHOST=example.com\ncurl -s "https://$HOST/api/users"\ncurl -s "${TARGET}/api/users"',
+    ],
+    [
+      "python",
+      'import requests\ntarget_host = "example.com"\nrequests.get(f"https://{target_host}/api/users")',
+    ],
+  ] as const)("does not read %s interpolation syntax as an out-of-scope host", async (pocType, pocContent) => {
+    const ctx = makeToolContext(rootPath);
+    const tool = documentVulnerability(ctx);
+    const result = (await tool.execute?.(
+      {
+        ...makeDocumentInput(),
+        pocName: `templated_${pocType}`,
+        pocType,
+        pocContent,
+      },
+      { toolCallId: "test", messages: [] },
+    )) as DocumentToolResult;
+
+    expect(result.error ?? "").not.toContain("Scope violation");
+  });
+
   it("tells the agent how to send payload URLs when a PoC is out of scope", async () => {
     const ctx = makeToolContext(rootPath);
     const tool = documentVulnerability(ctx);

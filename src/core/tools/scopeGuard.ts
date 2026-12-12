@@ -184,6 +184,26 @@ export function assertFindingEndpointInScope(
   assertUrlInScope(endpoint, ctx);
 }
 
+// A host written as one interpolation ($host, ${host}, {host}, {{host}}).
+const INTERPOLATED_HOST =
+  /^(?:\$\w+|\$\{[\w.]+\}|\{[\w.]+\}|\{\{[\w.]+\}\})(?::\d+)?$/;
+
+/**
+ * The hostname of a URL found in script source, or `null` when the source does
+ * not name one. A host that is a single interpolation is only known at run
+ * time, like a URL held whole in a variable. Unopened `}` at the end of the
+ * authority, before any port, close interpolations around the URL.
+ */
+function hostnameFromSourceUrl(url: string): string | null {
+  const match = url.match(/^([a-z]+:\/\/)([^/?#\\]*)/i);
+  if (!match) return extractHostname(url);
+  const [, scheme, authority] = match;
+  if (INTERPOLATED_HOST.test(authority)) return null;
+  const enclosed = authority.match(/^([^{}@]*)\}+(:\d+)?$/);
+  if (enclosed) return extractHostname(`${scheme}${enclosed[1]}`);
+  return extractHostname(url);
+}
+
 /**
  * Extract URLs and hostnames from a shell command string.
  *
@@ -197,7 +217,7 @@ export function extractHostsFromCommand(command: string): string[] {
   // 1. Extract explicit URLs
   const urlPattern = /(?:https?|snmp):\/\/[^\s"'`;|&)<>]+/gi;
   for (const match of command.matchAll(urlPattern)) {
-    const hostname = extractHostname(match[0]);
+    const hostname = hostnameFromSourceUrl(match[0]);
     if (hostname) hosts.add(hostname);
   }
 
@@ -413,7 +433,7 @@ export function extractHostsFromCommand(command: string): string[] {
 
       // Could be a URL
       if (token.match(/^(?:https?|snmp):\/\//i)) {
-        const h = extractHostname(token);
+        const h = hostnameFromSourceUrl(token);
         if (h) hosts.add(h);
         continue;
       }

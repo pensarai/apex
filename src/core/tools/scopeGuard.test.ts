@@ -622,6 +622,50 @@ describe("extractHostsFromCommand", () => {
     expect(hosts).toContain("b.com");
   });
 
+  it("skips a URL whose host is a single interpolation", () => {
+    for (const command of [
+      'curl -s "https://$target/api/users"',
+      "curl -s https://$target:8443/api/users",
+      'curl -s "https://${TARGET}/api/users"',
+      'requests.get(f"https://{target_host}/api/users")',
+      "fetch(`https://${config.host}/api/users`)",
+      "curl https://{{host}}/api/users",
+    ]) {
+      expect(extractHostsFromCommand(command)).toEqual([]);
+    }
+  });
+
+  it("ends a URL host at the brace that closes an enclosing interpolation", () => {
+    expect(
+      extractHostsFromCommand('BASE="${BASE:-https://app.example.com}/api"'),
+    ).toEqual(["app.example.com"]);
+    expect(
+      extractHostsFromCommand('BASE="${BASE:-https://evil.example.org}"'),
+    ).toEqual(["evil.example.org"]);
+    expect(
+      extractHostsFromCommand('BASE="${A:-${B:-https://app.example.com}}/api"'),
+    ).toEqual(["app.example.com"]);
+    expect(
+      extractHostsFromCommand('BASE="${BASE:-https://app.example.com}:8443/"'),
+    ).toEqual(["app.example.com"]);
+  });
+
+  it("still reports a host that only partly comes from an interpolation", () => {
+    const ctx = makeCtx({ target: "https://app.example.com" });
+    for (const command of [
+      'curl "https://$sub.evil.example.org/"',
+      'curl "https://app.example.com{x}.evil.example.org/"',
+      'requests.get(f"https://{sub}.evil.example.org/")',
+      'curl "https://$user:$pass@evil.example.org/"',
+      'curl "https://app.example.com}@evil.example.org/"',
+      'curl "https://app.example.com}.evil.example.org/"',
+    ]) {
+      expect(() => assertCommandInScope(command, ctx)).toThrow(
+        ScopeViolationError,
+      );
+    }
+  });
+
   it("extracts bare hostname after nmap", () => {
     const hosts = extractHostsFromCommand("nmap -sV -sC example.com");
     expect(hosts).toContain("example.com");
