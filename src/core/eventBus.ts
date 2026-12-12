@@ -12,7 +12,7 @@ export type BackgroundJobState = {
   command: string;
   toolName?: "document_vulnerability";
   success?: boolean;
-  verdict?: "accepted" | "rejected" | "duplicate";
+  verdict?: "accepted" | "rejected" | "duplicate" | "observation";
   status: "running" | "completed";
   startedAt: number;
   finishedAt?: number;
