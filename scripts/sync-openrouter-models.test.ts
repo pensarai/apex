@@ -69,6 +69,7 @@ describe("OpenRouter catalog sync", () => {
     expect(result.models[0]).toMatchObject({
       provider: "openrouter",
       contextLength: 1_000_000,
+      inputModalities: ["text"],
     });
     expect(result.budgets["openai/gpt-6.2-sol"]).toBe(131_072);
     expect(result.reasoning["openai/gpt-6.2-sol"]).toEqual(

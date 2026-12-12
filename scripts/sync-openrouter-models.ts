@@ -142,6 +142,7 @@ export function buildOpenRouterCatalog(
       name: model.name,
       provider: "openrouter",
       contextLength,
+      inputModalities: ["text"],
     });
     // Reserve input headroom and keep the agent's output ceiling at 128 Ki tokens.
     budgets[model.id] = Math.min(

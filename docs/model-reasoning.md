@@ -94,7 +94,8 @@ bunx biome format --write src/core/ai/models/openrouter.ts src/core/ai/models/op
 
 The sync adds tool-capable text models with published prices and at least 128K
 context across their active tool providers. Completion budgets use the lowest
-provider cap. Batch-only, prompt-only, small Qwen4 and unknown-limit routes stay
+provider cap. Newly synced routes are text-only until their input modalities
+are reviewed. Batch-only, prompt-only, small Qwen4 and unknown-limit routes stay
 out of the agent picker. Reviewed legacy limits and IDs live in `openrouter-reviewed.ts`.
 Use `--catalog-file .cache/openrouter-catalog.json` to replay the enriched catalog
 offline. Local selections use `local:<model>` so a new remote ID cannot capture
