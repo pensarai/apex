@@ -218,6 +218,50 @@ describe("admission commits before any session creation or inference", () => {
   });
 });
 
+describe("operator send now", () => {
+  it("interrupts the running agent once for a promoted undelivered message", async () => {
+    const { store } = makeStore();
+    const interrupt = vi.fn(() => true);
+    const promoted = {
+      id: "m1",
+      text: "now",
+      delivery: "steer" as const,
+      createdAt: new Date().toISOString(),
+      interruptRequestedAt: new Date().toISOString(),
+    };
+    let nextStep: unknown[] = [];
+    runAgent.mockImplementation(
+      (input: {
+        onAgentReady: (agent: unknown) => void;
+        inbox: { drain(o: { wait: boolean }): Promise<unknown[]> };
+      }) => {
+        input.onAgentReady({
+          interrupt: () => {
+            interrupt();
+            return true;
+          },
+        });
+        return new Promise((resolve) =>
+          setTimeout(async () => {
+            nextStep = await input.inbox.drain({ wait: false });
+            resolve(RUN_RESULT);
+          }, 700),
+        );
+      },
+    );
+    await runRecordedAgent({
+      spec: baseSpec(tempCwd()),
+      store: {
+        ...store,
+        claimMessages: vi.fn(async () => [promoted]),
+        listMessages: vi.fn(async () => [promoted]),
+      },
+    });
+    expect(interrupt).toHaveBeenCalledTimes(1);
+    expect(nextStep).toMatchObject([{ id: "m1", delivery: "steer" }]);
+  });
+});
+
 describe("duplicate admission never executes", () => {
   it("returns the existing record with started:false and no session or run", async () => {
     const { store } = makeStore();
@@ -400,6 +444,7 @@ describe("recorded context and evidence wiring", () => {
           },
         ],
       },
+      undefined,
     );
     expect(calls).toContain("dependent-work");
   });
