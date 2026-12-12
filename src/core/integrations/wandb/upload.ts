@@ -10,8 +10,8 @@
  * ```
  */
 
-import type { TraceRecord } from "../../agents/offSecAgent";
 import type { AgentEventBus } from "../../eventBus";
+import type { TraceRecord } from "../../harness";
 import type { SessionInfo } from "../../session";
 import { createWeaveTracer, resolveConfig, type WandbConfig } from "./client";
 

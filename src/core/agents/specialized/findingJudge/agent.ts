@@ -1,57 +1,33 @@
-import { stepCountIs } from "ai";
-import { callbackDomains } from "../../../tools/backends/callbacks";
-import { AgentRuntime } from "../../agentRuntime";
-import { defineAgent } from "../../defineAgent";
-import type { SpecializedAgentInput } from "../../offSecAgent";
-import { buildFindingJudgePrompt, findingJudgeSystemPrompt } from "./prompts";
+import type { SpecializedAgentInput } from "../../../harness";
+import { AgentRuntime } from "../../../harness/agentRuntime";
+import { nativeClassDefinition } from "../../../harness/agentSpawn";
 import {
-  type FindingJudgeAgentOutput,
-  type FindingJudgeInput,
-  FindingJudgeOutputSchema,
-} from "./types";
+  type FindingJudgeConfigInput,
+  findingJudgeConfig,
+} from "../../finding-judge/config";
+import type {
+  FindingJudgeAgentOutput,
+  FindingJudgeInput,
+} from "../../finding-judge/types";
 
 export interface FindingJudgeAgentInput extends SpecializedAgentInput {
   finding: FindingJudgeInput;
   target?: string;
 }
 
-const FINDING_JUDGE_ACTIVE_TOOLS = [
-  "execute_command",
-  "http_request",
-  "read_file",
-  "list_files",
-  "grep",
-  "web_search",
-  "get_page",
-  "response",
-] as const;
-
-function resolveTarget(opts: FindingJudgeAgentInput): string | undefined {
-  return opts.finding.target ?? opts.target ?? opts.session.targets[0];
-}
-
-export const findingJudgeDefinition = defineAgent<
-  FindingJudgeAgentInput,
-  FindingJudgeAgentOutput
->({
-  name: "finding-judge",
-  role: "judge",
-  system: (opts) => findingJudgeSystemPrompt(callbackDomains(opts)),
-  activeTools: () => [...FINDING_JUDGE_ACTIVE_TOOLS],
-  responseSchema: () => FindingJudgeOutputSchema,
-  stopWhen: () => stepCountIs(60),
-  target: resolveTarget,
-  prompt: (opts) =>
-    buildFindingJudgePrompt({ ...opts.finding, target: resolveTarget(opts) }),
-  subagentId: (opts) => opts.subagentId ?? "finding-judge",
-  subagentName: (opts) => opts.subagentName ?? "Finding Judge",
-});
-
 export class FindingJudgeAgent extends AgentRuntime<
   FindingJudgeAgentInput,
-  FindingJudgeAgentOutput
+  FindingJudgeAgentOutput,
+  unknown
 > {
   constructor(opts: FindingJudgeAgentInput) {
-    super(findingJudgeDefinition, opts);
+    super(
+      nativeClassDefinition<
+        FindingJudgeAgentInput,
+        FindingJudgeConfigInput,
+        FindingJudgeAgentOutput
+      >(findingJudgeConfig, opts),
+      opts,
+    );
   }
 }

@@ -1,5 +1,5 @@
-import type { TraceRecord } from "../../../core/agents/offSecAgent";
 import type { AgentEventBus } from "../../../core/eventBus";
+import type { TraceRecord } from "../../../core/harness";
 import { attachWandbToEventBus } from "../../../core/integrations/wandb/upload";
 import type { SessionInfo } from "../../../core/session";
 

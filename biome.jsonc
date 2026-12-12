@@ -12,7 +12,6 @@
       "!dist",
       "!bin",
       "!node_modules",
-      "!benchmarks",
       "!sst-env.d.ts",
       "!*.tgz"
     ]
@@ -102,25 +101,24 @@
                 "message": "Import from the core/ai barrel (index), not inference-attempt internals."
               },
               {
-                "group": [
-                  "**/core/agents/offSecAgent/*",
-                  "!**/core/agents/offSecAgent/index"
-                ],
+                "group": ["**/core/harness/*", "!**/core/harness/index"],
                 "message": "Import from the offSecAgent barrel (index), not its internals."
               },
               {
                 "group": [
-                  "**/core/agents/offSecAgent/tools/*",
-                  "!**/core/agents/offSecAgent/tools/index"
+                  "**/core/tools/*",
+                  "!**/core/tools/index",
+                  "!**/core/tools/daytonaSandbox",
+                  "!**/core/tools/backends"
                 ],
-                "message": "Import from the offSecAgent/tools barrel (index), not its internals."
+                "message": "Import from the core/tools barrel (index), not its internals."
               },
               {
                 "group": [
-                  "**/core/agents/offSecAgent/tools/email/*",
-                  "!**/core/agents/offSecAgent/tools/email/index"
+                  "**/core/tools/email/*",
+                  "!**/core/tools/email/index"
                 ],
-                "message": "Import from the offSecAgent/tools/email barrel (index), not its internals."
+                "message": "Import from the core/tools/email barrel (index), not its internals."
               },
               {
                 "group": [
@@ -150,13 +148,6 @@
                   "!**/core/agents/specialized/whiteboxAttackSurface/index"
                 ],
                 "message": "Import from the whiteboxAttackSurface barrel (index), not its internals."
-              },
-              {
-                "group": [
-                  "**/core/agents/specialized/benchmark/*",
-                  "!**/core/agents/specialized/benchmark/index"
-                ],
-                "message": "Import from the benchmark barrel (index), not its internals."
               },
               {
                 "group": ["**/tui/theme/*", "!**/tui/theme/index"],
@@ -246,7 +237,11 @@
       // Agent tools must route target HTTP through `targetFetch` so the
       // resolver applies session/credential headers. Raw fetch silently
       // bypasses it. Factor exceptions into src/core/http/*.
-      "includes": ["**/src/core/agents/offSecAgent/tools/**"],
+      "includes": [
+        "**/src/core/tools/**",
+        "!**/src/core/tools/backends/**",
+        "!**/src/core/tools/daytonaSandbox.ts"
+      ],
       "linter": {
         "rules": {
           "style": {

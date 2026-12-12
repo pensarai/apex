@@ -3,11 +3,11 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { PerCommandShell } from "../agents/offSecAgent/tools/perCommandShell";
-import type { ToolContext } from "../agents/offSecAgent/tools/types";
 import type { SessionInfo } from "../session";
 import { LocalBackends } from "../tools/backends";
 import type { CommandBackend } from "../tools/backends/types";
+import { PerCommandShell } from "../tools/perCommandShell";
+import type { ToolContext } from "../tools/types";
 import { readTextPrefix } from "./artifacts";
 import { runCommandBounded } from "./boundedProcess";
 import {
