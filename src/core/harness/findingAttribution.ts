@@ -13,11 +13,14 @@ export interface DocumentedFindings {
 /** The id of the finding a `document_vulnerability` result saved, if it saved one. */
 export function documentedFindingId(result: unknown): string | undefined {
   if (typeof result !== "object" || result === null) return undefined;
-  const { success, filepath } = result as {
+  const { success, filepath, observation } = result as {
     success?: unknown;
     filepath?: unknown;
+    observation?: unknown;
   };
   if (success !== true || typeof filepath !== "string") return undefined;
+  // A hardening observation is saved, but it is not a filed finding.
+  if (observation !== undefined) return undefined;
   const name = filepath.split(/[\\/]/).pop() ?? "";
   return name.replace(/\.(md|json)$/, "") || undefined;
 }
