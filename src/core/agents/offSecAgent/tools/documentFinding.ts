@@ -698,7 +698,10 @@ async function runDocumentVulnerability(
           // The judge reruns the PoC, so it needs the session the PoC ran with.
           ...(pocEnv
             ? {
-                environmentVariables: pocEnv,
+                environmentVariables: {
+                  ...ctx.environmentVariables,
+                  ...pocEnv,
+                },
                 secretValues: [
                   ...(ctx.secretValues ?? []),
                   ...(pocSecrets ?? []),

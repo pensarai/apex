@@ -2743,6 +2743,9 @@ describe("documentVulnerability browser session handoff", () => {
   it("runs an http PoC with the browser's current cookies and gives the judge the same session", async () => {
     const getCookies = vi.fn(liveCookies);
     const ctx = browserCtx(getCookies);
+    // A second in-scope host: its cookies stay out of this finding's PoC.
+    ctx.session.targets = [origin, "http://localhost:1"];
+    ctx.environmentVariables = { API_TOKEN: "configured" };
 
     const result = (await documentVulnerability(ctx).execute?.(
       { ...idorInput({ Cookie: "$BROWSER_COOKIE" }), useBrowserSession: true },
@@ -2751,11 +2754,12 @@ describe("documentVulnerability browser session handoff", () => {
 
     expect(result).toMatchObject({ success: true });
     expect(getCookies).toHaveBeenCalledWith({
-      urls: [`${origin}/`, `${origin}/invoices/2`],
+      urls: [`${origin}/invoices/2`, `${origin}/`],
     });
     const [judgeInput, judgeCtx] = mockedJudgeFinding.mock.calls[0] ?? [];
     expect(judgeInput?.pocEnvironment).toEqual(["BROWSER_COOKIE"]);
     expect(judgeCtx?.environmentVariables).toEqual({
+      API_TOKEN: "configured",
       BROWSER_COOKIE: SESSION_COOKIE,
     });
     expect(judgeCtx?.secretValues).toContain("live-rotated-session-value");
