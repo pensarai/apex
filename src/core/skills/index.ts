@@ -16,6 +16,8 @@ export const APEX_SKILL_NAMES = [
   "prompt-injection",
 ] as const;
 
+export type ApexSkillName = (typeof APEX_SKILL_NAMES)[number];
+
 /** Create a new SkillsRegistry instance. */
 export function createSkillsRegistry(): SkillsRegistry {
   return new SkillsRegistry();

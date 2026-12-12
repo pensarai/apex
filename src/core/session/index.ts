@@ -11,11 +11,6 @@ import { getCurrentVersion } from "../installation";
 import type { Message } from "../messages/types";
 import { RateLimiter } from "../services/rateLimiter";
 import * as Storage from "../storage";
-import {
-  type ToolsetState,
-  ToolsetStateSchema,
-  toggleTool as toolsetToggle,
-} from "../toolset";
 
 /**
  * Default outcome guidance (safe, non-destructive)
@@ -270,8 +265,14 @@ const SessionConfigObject = z.object({
    */
   allowRateLimitTesting: z.boolean().optional(),
   operatorSettings: OperatorSettingsObject.optional(),
-  /** Toolset state for controlling which tools are available */
-  toolsetState: ToolsetStateSchema.optional(),
+  /** Retired per-session tool toggles; kept so saved sessions still parse. */
+  toolsetState: z
+    .object({
+      baseToolsetId: z.string(),
+      enabledTools: z.record(z.string(), z.boolean()),
+      lastModified: z.number(),
+    })
+    .optional(),
   /** Whether to enumerate subdomains during attack surface discovery (default: false) */
   enumerateSubdomains: z.boolean().optional(),
   /** Local codebase path for whitebox analysis (source code access) */
@@ -1065,50 +1066,6 @@ export async function updateSessionHeaders(
       session.config = {};
     }
     session.config.headers = { ...headers };
-  });
-}
-
-// ============================================================================
-// Toolset State Management
-// ============================================================================
-
-/**
- * Update the toolset state for a session
- */
-async function updateToolsetState(
-  sessionId: string,
-  toolsetState: ToolsetState,
-): Promise<SessionInfo> {
-  return await update(sessionId, (session) => {
-    if (!session.config) {
-      session.config = {};
-    }
-    session.config.toolsetState = toolsetState;
-  });
-}
-
-/**
- * Toggle a specific tool's enabled state
- */
-async function toggleTool(
-  sessionId: string,
-  toolId: string,
-  enabled: boolean,
-): Promise<SessionInfo> {
-  return await update(sessionId, (session) => {
-    if (!session.config) {
-      session.config = {};
-    }
-    if (!session.config.toolsetState) {
-      // Initialize with all tools enabled if no state exists
-      const { createToolsetState } = require("../toolset");
-      session.config.toolsetState = createToolsetState("web-pentest");
-    }
-    session.config.toolsetState = toolsetToggle(
-      session.config.toolsetState!,
-      toolId,
-      enabled,
-    );
   });
 }
 
