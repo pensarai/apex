@@ -54,6 +54,8 @@ export interface Config {
   transparentBackground?: boolean;
   // Model preference
   selectedModelId?: string | null;
+  /** Absent when saved IDs may still be literal local model names. */
+  modelSelectionVersion?: 1;
   recentModelIds?: string[];
   // Extended thinking / reasoning
   reasoningEnabled?: boolean;
@@ -231,6 +233,12 @@ export async function update(config: Partial<Config>) {
     ? JSON.parse(await fs.readFile(file, "utf8"))
     : DEFAULT_CONFIG;
   const newConfig = stripRetiredSettings({ ...currentConfig, ...config });
+  if (
+    config.modelSelectionVersion === 1 ||
+    (config.selectedModelId !== undefined &&
+      config.selectedModelId !== currentConfig.selectedModelId)
+  )
+    newConfig.modelSelectionVersion = 1;
   delete newConfig.ollama;
   delete newConfig.hoonifyModels;
   delete newConfig.hoonifyCatalogError;

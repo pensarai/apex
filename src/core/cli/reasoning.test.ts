@@ -1,9 +1,34 @@
 import { describe, expect, it } from "vitest";
 import { buildReasoningProviderOptions } from "../ai";
 import type { Config } from "../config/config";
-import { getSavedReasoning, resolveCliReasoning } from "./reasoning";
+import {
+  getSavedReasoning,
+  resolveCliReasoning,
+  updateReasoningPreference,
+} from "./reasoning";
 
 describe("CLI reasoning selection", () => {
+  it("preserves OpenRouter preferences across equivalent IDs and keeps local aliases separate", () => {
+    const bare = "openai/gpt-oss-120b";
+    const qualified = `openrouter:${bare}`;
+    const previous = { [bare]: "high", [qualified]: "low" } as const;
+    expect(getSavedReasoning(qualified, { modelReasoning: previous })).toBe(
+      "low",
+    );
+    expect(
+      getSavedReasoning(qualified, { modelReasoning: { [bare]: "high" } }),
+    ).toBe("high");
+    expect(
+      getSavedReasoning(bare, { modelReasoning: { [qualified]: "low" } }),
+    ).toBe("low");
+    const updated = updateReasoningPreference(bare, "high", previous);
+    expect(getSavedReasoning(qualified, { modelReasoning: updated })).toBe(
+      "high",
+    );
+    expect(
+      getSavedReasoning(`local:${bare}`, { modelReasoning: updated }),
+    ).toBeUndefined();
+  });
   it.each([
     "claude-sonnet-4-5",
     "claude-opus-5-5",

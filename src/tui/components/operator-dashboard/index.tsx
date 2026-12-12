@@ -22,7 +22,11 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { buildAuthConfig, normalizeStepUsage } from "../../../core/ai";
+import {
+  buildAuthConfig,
+  getCanonicalModelId,
+  normalizeStepUsage,
+} from "../../../core/ai";
 import {
   createOffensiveSecurityAgentClient,
   type RunAgentResult,
@@ -439,7 +443,8 @@ export default function OperatorDashboard({
   const restoredReasoningSession = useRef<string | null>(null);
   const savedReasoning = session?.config?.modelReasoning;
   const restoredPreference =
-    savedReasoning?.model === model.id
+    savedReasoning &&
+    getCanonicalModelId(savedReasoning.model) === getCanonicalModelId(model.id)
       ? getSavedReasoning(model.id, {
           customProviders: config.data.customProviders,
           modelReasoning: { [model.id]: savedReasoning.setting },

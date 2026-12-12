@@ -105,7 +105,12 @@ export function getAvailableModels(config: Config): ModelInfo[] {
     const provider =
       model.provider === "bedrock-mantle" ? "bedrock" : model.provider;
     return isProviderConfigured(provider as ProviderType, config);
-  });
+  }).map((model) =>
+    model.provider === "openrouter" &&
+    config.selectedModelId === `openrouter:${model.id}`
+      ? { ...model, id: `openrouter:${model.id}` }
+      : model,
+  );
 
   for (const [providerId, provider] of Object.entries(
     config.customProviders ?? {},
@@ -122,7 +127,7 @@ export function getAvailableModels(config: Config): ModelInfo[] {
 
   if (isProviderConfigured("local", config) && config.localModelName) {
     models.push({
-      id: config.localModelName,
+      id: `local:${config.localModelName}`,
       name: config.localModelName,
       provider: "local",
     });
@@ -152,12 +157,33 @@ export function getAvailableModels(config: Config): ModelInfo[] {
 }
 
 export function getSavedModelForConfig(config: Config): ModelInfo | null {
-  const id = config.selectedModelId;
+  let id = config.selectedModelId;
   if (!id) return null;
+  const legacyLocal =
+    config.modelSelectionVersion !== 1 &&
+    id === config.localModelName &&
+    isProviderConfigured("local", config);
+  if (legacyLocal && id.startsWith("openrouter:")) id = `local:${id}`;
+  let info: ModelInfo;
+  try {
+    info = getModelInfo(id);
+  } catch {
+    return null;
+  }
+  if (
+    legacyLocal &&
+    id === config.localModelName &&
+    (info.provider === "local" || info.provider === "openrouter")
+  )
+    id = `local:${id}`;
   const available = getAvailableModels(config).find((model) => model.id === id);
   // Catalog outages must not silently switch an explicit provider selection.
   return (
     available ??
+    (info.provider === "openrouter" &&
+    isProviderConfigured("openrouter", config)
+      ? info
+      : null) ??
     (id.startsWith("ollama:") ? getModelInfo(id) : null) ??
     (id.startsWith("hoonify:") &&
     isProviderConfigured("hoonify", config) &&

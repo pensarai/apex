@@ -28,8 +28,12 @@ import { INFERENCE_MODELS } from "./inference";
 // Bedrock Mantle (OpenAI Responses API) — curated manually.
 import { MANTLE_MODELS } from "./mantle";
 import { OPENAI_MODELS } from "./openai";
-// OpenRouter — curated manually (SDK doesn't enumerate models).
+// OpenRouter's public catalog is synced separately from the SDK catalogs.
 import { OPENROUTER_MAX_OUTPUT_TOKENS, OPENROUTER_MODELS } from "./openrouter";
+import {
+  OPENROUTER_COMPATIBILITY_MODELS,
+  OPENROUTER_COMPATIBILITY_OUTPUT_TOKENS,
+} from "./openrouter-compatibility";
 import { PENSAR_MODELS } from "./pensar";
 
 export const AVAILABLE_MODELS: ModelInfo[] = [
@@ -45,7 +49,25 @@ export const AVAILABLE_MODELS: ModelInfo[] = [
   ...INCEPTION_MODELS,
 ];
 
+export function getCanonicalModelId(model: string): string {
+  return model.replace(/^openrouter:/, "");
+}
+
 export function getModelInfo(model: AIModel): ModelInfo {
+  if (model.startsWith("local:"))
+    return { id: model, name: model.slice("local:".length), provider: "local" };
+  if (model.startsWith("openrouter:")) {
+    const canonical = [
+      ...OPENROUTER_MODELS,
+      ...OPENROUTER_COMPATIBILITY_MODELS,
+    ].find(
+      (entry) =>
+        entry.id === model.slice("openrouter:".length) &&
+        entry.provider === "openrouter",
+    );
+    if (!canonical) throw new Error(`Unknown OpenRouter model ${model}`);
+    return { ...canonical, id: model };
+  }
   if (model.startsWith("ollama:"))
     return {
       id: model,
@@ -62,6 +84,10 @@ export function getModelInfo(model: AIModel): ModelInfo {
   if (custom) return { id: model, name: custom.modelId, provider: "custom" };
   const registeredModel = AVAILABLE_MODELS.find((m) => m.id === model);
   if (registeredModel) return registeredModel;
+  const compatibilityModel = OPENROUTER_COMPATIBILITY_MODELS.find(
+    (entry) => entry.id === model,
+  );
+  if (compatibilityModel) return compatibilityModel;
   if (model.startsWith("inference:"))
     throw new Error(
       `Unknown Inference.net model "${model}". Select an available Inference.net model in /models.`,
@@ -100,6 +126,7 @@ export function getMaxOutputTokens(
   hoonifyModels?: HoonifyModel[],
   ollama?: OllamaCatalog,
 ): number {
+  modelId = modelId.replace(/^openrouter:/, "");
   if (modelId.startsWith("ollama:"))
     return resolveOllamaModel(modelId, ollama).model.maxOutputTokens;
   if (modelId.startsWith("hoonify:"))
@@ -107,7 +134,9 @@ export function getMaxOutputTokens(
   if (parseCustomModelId(modelId))
     return resolveCustomModel(modelId, customProviders).model.maxOutputTokens;
   const fromPattern = lookupOutputBudgetByPattern(modelId);
-  const ctx = AVAILABLE_MODELS.find((m) => m.id === modelId)?.contextLength;
+  const ctx = [...AVAILABLE_MODELS, ...OPENROUTER_COMPATIBILITY_MODELS].find(
+    (entry) => entry.id === modelId,
+  )?.contextLength;
   // Reserve ≥25% of the window for input on tiny-context legacy models.
   if (ctx && fromPattern >= ctx * 0.75) {
     return Math.floor(ctx * 0.5);
@@ -119,7 +148,9 @@ function lookupOutputBudgetByPattern(modelId: string): number {
   if (modelId === "inference:deepseek-v4.1-flash-1017-cyber") return 393_216;
   if (modelId === "chat-latest") return 128_000;
   if (getClaudeCapabilities(modelId)) return 128_000;
-  const openRouterBudget = OPENROUTER_MAX_OUTPUT_TOKENS[modelId];
+  const openRouterBudget =
+    OPENROUTER_MAX_OUTPUT_TOKENS[modelId] ??
+    OPENROUTER_COMPATIBILITY_OUTPUT_TOKENS[modelId];
   if (openRouterBudget) return openRouterBudget;
   const concentrateBudget = CONCENTRATE_MAX_OUTPUT_TOKENS[modelId];
   if (concentrateBudget) return concentrateBudget;

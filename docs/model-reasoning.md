@@ -85,7 +85,32 @@ and [OpenRouter reasoning metadata](https://openrouter.ai/docs/guides/best-pract
 
 ## Maintenance
 
-After updating the model catalog, refresh the public OpenRouter metadata:
+Refresh OpenRouter models, output budgets and reasoning metadata together:
+
+```sh
+bun run generate:openrouter
+bunx biome format --write src/core/ai/models/openrouter.ts src/core/ai/models/openrouter-compatibility.ts src/core/ai/models/openrouter-reasoning.json
+```
+
+The sync adds tool-capable text models with published prices and at least 128K
+context across their active tool providers. Completion budgets use the lowest
+provider cap. Newly synced routes are text-only until their input modalities
+are reviewed. Batch-only, prompt-only, small Qwen4 and unknown-limit routes stay
+out of the agent picker. Reviewed legacy limits and IDs live in `openrouter-reviewed.ts`.
+Use `--catalog-file .cache/openrouter-catalog.json` to replay the enriched catalog
+offline. Local selections use `local:<model>` so a new remote ID cannot capture
+them; a colliding OpenRouter choice uses `openrouter:<model>`.
+Older saved local aliases retain local routing. If a CLI name is both a local
+alias and a qualified OpenRouter ID, choose `--model local:<literal-name>` for
+local or `--model-provider openrouter --model <route-id>` for OpenRouter.
+Terminal session resumes record a provider identity with `--model-id`, preserving
+the selected provider even when a local alias matches or Ollama is offline.
+Saved OpenRouter IDs remain valid after a local rename. Future syncs retain
+previously published routes in `openrouter-compatibility.ts` for restoration,
+while excluding ineligible routes from discovery. Keep that file formatted
+alongside the catalog after a sync.
+
+To refresh reasoning metadata alone:
 
 ```sh
 bun run generate:reasoning

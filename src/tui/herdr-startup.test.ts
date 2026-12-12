@@ -104,13 +104,30 @@ try {
 
 describe("Herdr startup report", () => {
   it.each([
-    { modelId: "claude-sonnet-4-6", expectedModel: "claude-sonnet-4-6" },
-    { modelId: undefined, expectedModel: "claude-opus-4-6" },
+    {
+      modelId: "claude-sonnet-4-6",
+      restoredModelId: undefined,
+      expectedModel: "claude-sonnet-4-6",
+    },
+    {
+      modelId: undefined,
+      restoredModelId: undefined,
+      expectedModel: "claude-opus-4-6",
+    },
+    {
+      modelId: undefined,
+      restoredModelId: "ollama:llama3:8b",
+      expectedModel: "ollama:llama3:8b",
+    },
   ])("can resume with $expectedModel before the dashboard mounts", async ({
     modelId,
+    restoredModelId,
     expectedModel,
   }) => {
-    const result = await start({ sessionId: "ses_fixture", modelId }, true);
+    const result = await start(
+      { sessionId: "ses_fixture", modelId, restoredModelId },
+      true,
+    );
     expect(result.error, result.stderr).toBeUndefined();
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual([
@@ -124,7 +141,7 @@ describe("Herdr startup report", () => {
               "pensar",
               "--resume",
               "ses_fixture",
-              "--model",
+              "--model-id",
               expectedModel,
               "--obfuscate",
             ],

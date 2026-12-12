@@ -98,8 +98,8 @@ describe("buildHerdrSnapshot resume argv", () => {
       "pensar",
       "--resume",
       "ses_123",
-      "--model",
-      "anthropic/claude-sonnet-4",
+      "--model-id",
+      "openrouter:anthropic/claude-sonnet-4",
       "--mcp-config",
       "/home/user/mcp.json",
     ]);
@@ -117,18 +117,23 @@ describe("buildHerdrSnapshot resume argv", () => {
         "pensar",
         "--resume",
         "ses_123",
-        "--model",
-        "anthropic/claude-sonnet-4",
+        "--model-id",
+        "openrouter:anthropic/claude-sonnet-4",
       ],
     });
   });
 
   it("keeps the resume argv fresh when the model changes", () => {
     const before = buildHerdrSnapshot(ready);
-    const after = buildHerdrSnapshot({ ...ready, modelId: "openai/gpt-5" });
+    const after = buildHerdrSnapshot({
+      ...ready,
+      modelId: "openai/gpt-6.2-sol",
+    });
 
     expect(after.session?.resumeArgv).not.toEqual(before.session?.resumeArgv);
-    expect(after.session?.resumeArgv).toContain("openai/gpt-5");
+    expect(after.session?.resumeArgv).toContain(
+      "openrouter:openai/gpt-6.2-sol",
+    );
   });
 
   it("keeps the resume argv fresh when the session switches", () => {
@@ -145,8 +150,8 @@ describe("buildHerdrSnapshot resume argv", () => {
       "pensar",
       "--resume",
       "ses_123",
-      "--model",
-      "anthropic/claude-sonnet-4",
+      "--model-id",
+      "openrouter:anthropic/claude-sonnet-4",
       "--obfuscate",
     ]);
   });
