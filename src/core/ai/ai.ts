@@ -1620,6 +1620,11 @@ export interface ModelInfo {
   provider: AIModelProvider;
   contextLength?: number;
   inputModalities?: readonly ModelInputModality[];
+  /**
+   * Input modalities accepted inside tool-result blocks when narrower than
+   * `inputModalities`. Defaults to `inputModalities` when omitted.
+   */
+  toolResultModalities?: readonly ModelInputModality[];
 }
 
 /**
@@ -1633,19 +1638,14 @@ export function modelSupportsImages(modelId: string): boolean {
 
 /**
  * Whether the model accepts image blocks inside tool-result messages (such as
- * `computer_use` screenshots). Bedrock's Converse API only supports images in
- * `toolResult` for Anthropic Claude and Amazon Nova models; other multimodal
- * Bedrock models (e.g. Z.AI GLM 5.4, Meta Llama 3.2) reject them with
- * `ValidationException` even though they accept images in user messages.
+ * `computer_use` screenshots). Reads `toolResultModalities` when declared on
+ * `ModelInfo`, falling back to `inputModalities`.
  */
 export function modelSupportsToolResultImages(modelId: string): boolean {
-  if (!modelSupportsImages(modelId)) return false;
+  if (!modelId) return false;
   const info = getModelInfo(modelId);
-  if (info.provider === "bedrock") {
-    const bare = modelId.replace(/^(?:us|global|eu|au|jp|ap)\./, "");
-    return bare.startsWith("anthropic.") || bare.startsWith("amazon.nova-");
-  }
-  return true;
+  const modalities = info.toolResultModalities ?? info.inputModalities;
+  return modalities?.includes("image") ?? false;
 }
 
 export function modelRequiresThinking(modelId: string): boolean {
