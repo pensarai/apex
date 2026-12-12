@@ -88,6 +88,15 @@ describe("CodeAgent stays a read-focused analysis agent", () => {
     expect(input.activeTools).toContain("read_file");
   });
 
+  it("recovers a structured run that ends without submitting its response", () => {
+    const input = makeAgent({
+      responseSchema: {
+        safeParse: () => ({ success: true, data: undefined }),
+      } as never,
+    }) as { recoverIncompleteResponse?: boolean };
+    expect(input.recoverIncompleteResponse).toBe(true);
+  });
+
   it("does not tell an externally graded code child to use the native finding tool", () => {
     const input = makeAgent({ findingPolicy: "external" });
     expect(input.system).toContain("sink-first work");

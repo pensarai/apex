@@ -1029,7 +1029,8 @@ function wrapStreamWithErrorHandler(
                   !stopped &&
                   notifications.length === 0 &&
                   (finish.finishReason === "stop" ||
-                    finish.finishReason === "length")
+                    finish.finishReason === "length" ||
+                    finish.finishReason === "other")
                 ) {
                   notifications.push(
                     ...(opts.getFinalResponseMessages?.(finish.finishReason) ??
@@ -1820,7 +1821,7 @@ export interface StreamResponseOpts {
   getPendingMessages?: (wait: boolean) => Promise<ModelMessage[]>;
   /** Bounded structured-output correction after a natural or truncated ending. */
   getFinalResponseMessages?: (
-    finishReason: "stop" | "length",
+    finishReason: "stop" | "length" | "other",
   ) => ModelMessage[];
   messages?: Array<ModelMessage>;
   stopWhen?:

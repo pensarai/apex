@@ -111,6 +111,7 @@ export function codeAgentDefinition<TResult = void>(): AgentDefinition<
       return activeTools;
     },
     responseSchema: (opts) => opts.responseSchema,
+    recoverIncompleteResponse: true,
     stopWhen: (opts) => opts.stopWhen ?? stepCountIs(10000),
     prompt: (opts) => buildPrompt(opts.codebasePath, opts.objective),
   });

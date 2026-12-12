@@ -61,7 +61,7 @@ afterEach(() => {
 });
 
 function fixture(
-  turns: Array<{ result: unknown } | "finish">,
+  turns: Array<{ result: unknown } | "finish" | "finish-other">,
   validateResponse?: (result: unknown) => string | undefined,
   recoverIncompleteResponse = false,
   stopWhen?: Parameters<typeof streamText>[0]["stopWhen"],
@@ -75,7 +75,7 @@ function fixture(
         stream: simulateReadableStream<LanguageModelV3StreamPart>({
           chunks: [
             { type: "stream-start", warnings: [] },
-            ...(turn === "finish"
+            ...(turn === "finish" || turn === "finish-other"
               ? []
               : [
                   {
@@ -88,8 +88,18 @@ function fixture(
             {
               type: "finish",
               finishReason: {
-                unified: turn === "finish" ? "stop" : "tool-calls",
-                raw: turn === "finish" ? "stop" : "tool_calls",
+                unified:
+                  turn === "finish"
+                    ? "stop"
+                    : turn === "finish-other"
+                      ? "other"
+                      : "tool-calls",
+                raw:
+                  turn === "finish"
+                    ? "stop"
+                    : turn === "finish-other"
+                      ? "unknown"
+                      : "tool_calls",
               },
               usage: {
                 inputTokens: {
@@ -136,6 +146,18 @@ function fixture(
 describe("structured response through the SDK loop", () => {
   it("corrects a prose-only ending in the same conversation", async () => {
     const f = fixture(["finish", { result: { done: true } }], undefined, true);
+    observed.useRecovery = true;
+    await expect(f.agent.consume()).resolves.toEqual({ done: true });
+    await f.agent.drained;
+    expect(f.calls()).toBe(2);
+  });
+
+  it("corrects an ending with an unrecognized provider finish reason", async () => {
+    const f = fixture(
+      ["finish-other", { result: { done: true } }],
+      undefined,
+      true,
+    );
     observed.useRecovery = true;
     await expect(f.agent.consume()).resolves.toEqual({ done: true });
     await f.agent.drained;
