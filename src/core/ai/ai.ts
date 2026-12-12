@@ -1836,6 +1836,8 @@ export interface StreamResponseOpts {
     finishReason: "stop" | "length" | "other",
   ) => ModelMessage[];
   messages?: Array<ModelMessage>;
+  /** Tool the model must call on the step the stop conditions make its last. */
+  finalStepTool?: string;
   stopWhen?:
     | StopCondition<NoInfer<ToolSet>>
     | StopCondition<NoInfer<ToolSet>>[];
@@ -1950,6 +1952,23 @@ function spanningPriorSteps(
   );
 }
 
+/** Probes the stop conditions with one more step, true when the next step is the last allowed. */
+async function isFinalStep(
+  stopWhen: StreamResponseOpts["stopWhen"],
+  priorSteps: StepResult<ToolSet>[],
+  steps: StepResult<ToolSet>[],
+): Promise<boolean> {
+  const last = steps.at(-1);
+  if (stopWhen === undefined || !last) return false;
+  const probe = [...steps, last];
+  const results = await Promise.all(
+    spanningPriorSteps(stopWhen, priorSteps).map((condition) =>
+      condition({ steps: probe }),
+    ),
+  );
+  return results.some(Boolean);
+}
+
 function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
   return (
     typeof value === "object" &&
@@ -2020,6 +2039,7 @@ function streamResponseWithinOperation(
     model,
     messages,
     stopWhen,
+    finalStepTool,
     toolChoice,
     tools,
     onStepFinish: userOnStepFinish,
@@ -2614,14 +2634,25 @@ function streamResponseWithinOperation(
           responseMessageOffset: responseMessageLength,
         });
         // Mark the last message so the growing conversation caches incrementally
+        const finalStep =
+          finalStepTool && (await isFinalStep(stopWhen, priorSteps, step.steps))
+            ? {
+                toolChoice: {
+                  type: "tool" as const,
+                  toolName: finalStepTool,
+                },
+                activeTools: [finalStepTool],
+              }
+            : undefined;
         if (cacheBreakpoint) {
           return {
             messages: withCachedLastMessage(stepMessages, cacheBreakpoint),
+            ...finalStep,
           };
         }
-        return stepMessages === step.messages
+        return stepMessages === step.messages && !finalStep
           ? undefined
-          : { messages: stepMessages };
+          : { messages: stepMessages, ...finalStep };
       },
       onError: async ({ error }: { error: unknown }) => {
         attemptFailed = true;

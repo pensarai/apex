@@ -184,6 +184,50 @@ describe("structured response through the SDK loop", () => {
     expect(f.calls()).toBe(1);
   });
 
+  it("forces the response on the last step an explicit step limit allows", async () => {
+    const f = fixture([], undefined, false, stepCountIs(2));
+    const forced: boolean[] = [];
+    observed.model = new MockLanguageModelV3({
+      doStream: async ({ toolChoice }) => {
+        const isForced =
+          toolChoice?.type === "tool" && toolChoice.toolName === "response";
+        forced.push(isForced);
+        return {
+          stream: simulateReadableStream<LanguageModelV3StreamPart>({
+            chunks: [
+              { type: "stream-start", warnings: [] },
+              {
+                type: "tool-call",
+                toolCallId: `response-${forced.length}`,
+                toolName: "response",
+                input: JSON.stringify({
+                  result: { done: isForced ? true : "not yet" },
+                }),
+              },
+              {
+                type: "finish",
+                finishReason: { unified: "tool-calls", raw: "tool_calls" },
+                usage: {
+                  inputTokens: {
+                    total: 1,
+                    noCache: 1,
+                    cacheRead: 0,
+                    cacheWrite: 0,
+                  },
+                  outputTokens: { total: 1, text: 1, reasoning: 0 },
+                },
+              },
+            ],
+          }),
+        };
+      },
+    });
+    observed.useRecovery = true;
+    await expect(f.agent.consume()).resolves.toEqual({ done: true });
+    await f.agent.drained;
+    expect(forced).toEqual([false, true]);
+  });
+
   it("recovers an unfinished response after output truncation with retained context", async () => {
     const f = fixture([], undefined, true);
     observed.useRecovery = true;
