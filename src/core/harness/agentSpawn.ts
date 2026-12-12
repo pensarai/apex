@@ -165,6 +165,9 @@ function agentRunContext(
     // Read from the operator's session config, never from the spawn input.
     policy: {
       allowDestructiveActions: config?.allowDestructiveActions === true,
+      ...(config?.disallowedActions !== undefined
+        ? { disallowedActions: config.disallowedActions }
+        : {}),
       allowRateLimitTesting: config?.allowRateLimitTesting === true,
     },
     credentialsText:

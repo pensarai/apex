@@ -348,6 +348,7 @@ async function executeRecordedRun(
               strictScope: spec.scope.strictScope,
             },
             allowDestructiveActions: spec.scope.allowDestructiveActions,
+            disallowedActions: spec.scope.disallowedActions,
             allowRateLimitTesting: spec.scope.allowRateLimitTesting,
             taskDriven: spec.activeTools.some((tool) =>
               TASK_TOOL_NAMES.has(tool),

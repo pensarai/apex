@@ -24,6 +24,7 @@ export interface ResolverSession {
   readonly targets?: ReadonlyArray<string>;
   readonly config?: {
     readonly headers?: HeaderRecord;
+    readonly disallowedActions?: string;
     readonly scopeConstraints?: {
       readonly allowedHosts?: ReadonlyArray<string>;
       readonly allowedPorts?: ReadonlyArray<number>;

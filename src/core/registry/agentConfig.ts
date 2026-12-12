@@ -58,6 +58,7 @@ export type AssertDisjoint<A extends string, B extends string> = [
 /** What the run may do; set by the operator, never by the model. */
 export interface AgentRunPolicy {
   allowDestructiveActions: boolean;
+  disallowedActions?: string;
   allowRateLimitTesting: boolean;
 }
 

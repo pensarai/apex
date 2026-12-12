@@ -254,6 +254,7 @@ const SessionConfigObject = z.object({
    * `tools/destructiveGuard.ts`.
    */
   allowDestructiveActions: z.boolean().optional(),
+  disallowedActions: z.string().optional(),
   /**
    * Opt-in: the client has authorized rate-limit / anti-automation / volumetric
    * (light-DoS) testing — request bursts to probe for missing throttling.

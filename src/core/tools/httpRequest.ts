@@ -14,6 +14,7 @@ import { agentLogsDir } from "./agentScratch";
 import { resolveBackends } from "./backends/resolve";
 import type { HttpResponse } from "./backends/types";
 import { assertHttpActionAllowed } from "./destructiveGuard";
+import { assertHttpDisallowedActionAllowed } from "./disallowedActionsGuard";
 import {
   assertRequestInScope,
   resolverSessionFromCtx,
@@ -381,10 +382,14 @@ COMMON TESTING PATTERNS:
           headers["Content-Type"] = "application/json";
           effectiveHeaders["Content-Type"] = "application/json";
         }
-        assertHttpActionAllowed(
-          { method, url, body: resolvedBody, headers: effectiveHeaders },
-          ctx,
-        );
+        const action = {
+          method,
+          url,
+          body: resolvedBody,
+          headers: effectiveHeaders,
+        };
+        assertHttpDisallowedActionAllowed(action, ctx);
+        assertHttpActionAllowed(action, ctx);
       } catch (e) {
         return notSent(e instanceof Error ? e.message : String(e));
       }

@@ -8,11 +8,17 @@ import {
   getSessionAllowedPorts,
 } from "../http/targetScope";
 import type { HeaderRecord } from "../http/types";
+import {
+  browserDisallowedActionsRouteBody,
+  type ParsedDisallowedRule,
+  parseDisallowedActions,
+} from "./disallowedActionsGuard";
 
 export interface BrowserHeaderPolicy {
   readonly allowedHosts: string[];
   readonly allowedPorts: number[];
   readonly headers: HeaderRecord;
+  readonly disallowedActions?: readonly ParsedDisallowedRule[];
 }
 
 export function resolveBrowserHeaderPolicy(
@@ -37,6 +43,13 @@ export function resolveBrowserHeaderPolicy(
     allowedHosts,
     allowedPorts,
     headers: headers ?? {},
+    ...(session.config?.disallowedActions
+      ? {
+          disallowedActions: parseDisallowedActions(
+            session.config.disallowedActions,
+          ),
+        }
+      : {}),
   };
 }
 
@@ -82,6 +95,7 @@ if (Object.keys(__apexHeaders).length > 0) {
     await route.fulfill({ response });
   });
 }
+${browserDisallowedActionsRouteBody(policy.disallowedActions ?? [])}
 `;
 }
 

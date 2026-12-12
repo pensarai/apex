@@ -491,12 +491,14 @@ export class PlaywrightMcpSession {
 
     this.headerPolicy =
       headerPolicy &&
-      headerPolicy.allowedHosts.length > 0 &&
-      Object.keys(headerPolicy.headers).length > 0
+      (headerPolicy.disallowedActions?.length ||
+        (headerPolicy.allowedHosts.length > 0 &&
+          Object.keys(headerPolicy.headers).length > 0))
         ? {
             allowedHosts: [...headerPolicy.allowedHosts],
             allowedPorts: [...headerPolicy.allowedPorts],
             headers: { ...headerPolicy.headers },
+            disallowedActions: headerPolicy.disallowedActions,
           }
         : undefined;
   }
@@ -628,6 +630,9 @@ export class PlaywrightMcpSession {
             },
             contextOptions: {
               ...(viewport ? { viewport } : {}),
+              ...(this.headerPolicy?.disallowedActions?.length
+                ? { serviceWorkers: "block" }
+                : {}),
             },
           },
         },
@@ -658,6 +663,9 @@ export class PlaywrightMcpSession {
       cfg: {
         browser: {
           browserName: "firefox",
+          ...(this.headerPolicy?.disallowedActions?.length
+            ? { contextOptions: { serviceWorkers: "block" } }
+            : {}),
           launchOptions: {
             executablePath: camou.executablePath,
             args: camou.args,
@@ -677,7 +685,7 @@ export class PlaywrightMcpSession {
 
   private async installHeaderRoute(client: Client): Promise<void> {
     if (!this.headerPolicy) return;
-    await withTimeout(
+    const result = await withTimeout(
       client.callTool({
         name: "browser_run_code",
         arguments: {
@@ -687,6 +695,9 @@ export class PlaywrightMcpSession {
       MCP_TOOL_CALL_TIMEOUT_MS,
       "Browser header route installation timed out",
     );
+    if (result.isError && this.headerPolicy.disallowedActions?.length) {
+      throw new Error("Browser disallowed-action route could not be installed");
+    }
   }
 
   /**

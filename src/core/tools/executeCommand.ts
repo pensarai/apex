@@ -14,6 +14,10 @@ import {
   DestructiveActionError,
 } from "./destructiveGuard";
 import {
+  assertCommandDisallowedActionAllowed,
+  DisallowedActionError,
+} from "./disallowedActionsGuard";
+import {
   assertCommandInScope,
   extractHostsFromCommand,
   resolverSessionFromCtx,
@@ -508,9 +512,13 @@ IMPORTANT: Always analyze results and adjust your approach based on findings.`,
       // referenced by env var below — never inlined into the command string —
       // so their content is out of scope for this string classifier.)
       try {
+        assertCommandDisallowedActionAllowed(commandWithHeaders, ctx);
         assertCommandActionAllowed(commandWithHeaders, ctx);
       } catch (e) {
-        if (e instanceof DestructiveActionError) {
+        if (
+          e instanceof DestructiveActionError ||
+          e instanceof DisallowedActionError
+        ) {
           return {
             success: false,
             error: e.message,

@@ -34,6 +34,10 @@ import {
   assertCommandActionAllowed,
   DestructiveActionError,
 } from "./destructiveGuard";
+import {
+  assertCommandDisallowedActionAllowed,
+  DisallowedActionError,
+} from "./disallowedActionsGuard";
 import { redactSecretValues } from "./executeCommand";
 import {
   buildHttpPocScript,
@@ -242,6 +246,7 @@ function resolvePocScript(
     );
   }
   assertCommandInScope(input.pocContent, ctx);
+  assertCommandDisallowedActionAllowed(input.pocContent, ctx);
   assertCommandActionAllowed(input.pocContent, ctx);
   return { ...input, pocType: input.pocType, pocContent: input.pocContent };
 }
@@ -528,6 +533,7 @@ async function runDocumentVulnerability(
     if (
       error instanceof ScopeViolationError ||
       error instanceof DestructiveActionError ||
+      error instanceof DisallowedActionError ||
       error instanceof HttpPocError
     ) {
       const guidance =

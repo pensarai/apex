@@ -13,6 +13,11 @@ import {
   DestructiveActionError,
 } from "../destructiveGuard";
 import {
+  assertCommandDisallowedActionAllowed,
+  assertHttpDisallowedActionAllowed,
+  DisallowedActionError,
+} from "../disallowedActionsGuard";
+import {
   assertCommandInScope,
   assertRequestInScope,
   assertUrlInScope,
@@ -90,11 +95,13 @@ export const defaultPolicy: ToolPolicy = {
       const { command } = call.args as CommandPolicyArgs;
       try {
         assertCommandInScope(command, ctx);
+        assertCommandDisallowedActionAllowed(command, ctx);
         assertCommandActionAllowed(command, ctx);
       } catch (e) {
         if (
           e instanceof ScopeViolationError ||
-          e instanceof DestructiveActionError
+          e instanceof DestructiveActionError ||
+          e instanceof DisallowedActionError
         ) {
           return { allow: false, reason: e.message };
         }
@@ -110,11 +117,13 @@ export const defaultPolicy: ToolPolicy = {
         if (!(extract === "readability" && fetchToken)) {
           assertRequestInScope(url, ctx);
         }
+        assertHttpDisallowedActionAllowed({ method, url, body, headers }, ctx);
         assertHttpActionAllowed({ method, url, body, headers }, ctx);
       } catch (e) {
         if (
           e instanceof ScopeViolationError ||
-          e instanceof DestructiveActionError
+          e instanceof DestructiveActionError ||
+          e instanceof DisallowedActionError
         ) {
           return { allow: false, reason: e.message };
         }

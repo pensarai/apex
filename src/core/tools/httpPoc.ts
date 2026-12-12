@@ -8,6 +8,7 @@
 
 import { z } from "zod";
 import { assertHttpActionAllowed } from "./destructiveGuard";
+import { assertHttpDisallowedActionAllowed } from "./disallowedActionsGuard";
 import { assertUrlInScope } from "./scopeGuard";
 import type { ToolContext } from "./types";
 
@@ -266,16 +267,15 @@ export function buildHttpPocScript(
       }
     }
     // Classified on the expanded values the request will actually carry.
-    assertHttpActionAllowed(
-      {
-        method: request.method,
-        url,
-        body:
-          request.body === undefined ? undefined : expandEnv(request.body, env),
-        headers,
-      },
-      ctx,
-    );
+    const action = {
+      method: request.method,
+      url,
+      body:
+        request.body === undefined ? undefined : expandEnv(request.body, env),
+      headers,
+    };
+    assertHttpDisallowedActionAllowed(action, ctx);
+    assertHttpActionAllowed(action, ctx);
   }
 
   const envNames = new Set(Object.keys(env));

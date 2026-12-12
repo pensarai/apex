@@ -34,6 +34,7 @@ const runScopeShape = {
   allowedPorts: z.array(z.number().int().min(1).max(65535)),
   strictScope: z.boolean(),
   allowDestructiveActions: z.boolean(),
+  disallowedActions: z.string().optional(),
   allowRateLimitTesting: z.boolean(),
 };
 

@@ -68,6 +68,9 @@ function requireSessionConsistency(
       "session destructive-action flag does not match the admitted spec",
     );
   }
+  if (config.disallowedActions !== spec.scope.disallowedActions) {
+    throw blocker("session disallowed actions do not match the admitted spec");
+  }
   if (
     (config.allowRateLimitTesting ?? false) !== spec.scope.allowRateLimitTesting
   ) {
