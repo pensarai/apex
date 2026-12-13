@@ -363,11 +363,21 @@ export async function listPentestTargets(
 }
 
 export interface DispatchPentestInput {
+  forceNew?: boolean;
+  allowRateLimitTesting?: boolean;
+  rateLimitRps?: number;
+  allowDestructiveActions?: boolean;
+  creditLimitUsd?: number;
   branch?: string;
   scanLevel?: "priority" | "full";
   endpointIds?: string[];
   applicationIds?: string[];
   knowledgeEntryIds?: string[];
+  reviewThreatRevisions?: string[];
+  customTest?: {
+    brief: string;
+    applications: { applicationId: string; endpointIds?: string[] }[];
+  };
 }
 
 export async function dispatchPentest(
@@ -639,5 +649,33 @@ export async function searchTargetLogs(
     "POST",
     `/targets/${targetId}/logs/search`,
     { query, ...opts },
+  );
+}
+
+export async function listPentestThreats(
+  query: {
+    applicationId?: string;
+    source?: string;
+    search?: string;
+    offset?: number;
+    limit?: number;
+  } = {},
+) {
+  const params = new URLSearchParams(
+    Object.entries(query)
+      .filter(([, v]) => v !== undefined)
+      .map(([k, v]) => [k, String(v)]),
+  );
+  return apiRequest<unknown>("GET", `/pentests/threats?${params}`);
+}
+export async function pentestSchedules(
+  method: "GET" | "POST" | "PATCH" | "DELETE",
+  id?: string,
+  input?: unknown,
+) {
+  return apiRequest<unknown>(
+    method,
+    `/pentest-schedules${id ? `/${encodeURIComponent(id)}` : ""}`,
+    input,
   );
 }
