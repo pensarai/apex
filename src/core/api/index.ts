@@ -176,7 +176,6 @@ export {
   listIssueRetests,
   listIssues,
   listPentestTargets,
-  listPentestThreats,
   listScans,
   listTargetLogs,
   pentestSchedules,
