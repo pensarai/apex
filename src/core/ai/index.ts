@@ -28,6 +28,7 @@ export {
   modelSupportsImages,
   modelSupportsOpenAIReasoning,
   modelSupportsThinking,
+  modelSupportsToolResultImages,
   normalizeOpenAIReasoningEffort,
   normalizeStepUsage,
   onUsage,
