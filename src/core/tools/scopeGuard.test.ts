@@ -622,17 +622,48 @@ describe("extractHostsFromCommand", () => {
     expect(hosts).toContain("b.com");
   });
 
-  it("skips a URL whose host is a single interpolation", () => {
+  it("resolves an interpolated host to the literal the source assigns it", () => {
+    for (const command of [
+      'HOST=app.example.com\ncurl -s "https://$HOST/api/users"',
+      'HOST="app.example.com"; curl -s https://$HOST:8443/api/users',
+      "export HOST='app.example.com'\ncurl -s \"https://${HOST}/api/users\"",
+      'target_host = "app.example.com"\nrequests.get(f"https://{target_host}/api/users")',
+      'const host = "app.example.com";\nfetch(`https://${host}/api/users`)',
+    ]) {
+      expect(extractHostsFromCommand(command)).toEqual(["app.example.com"]);
+    }
+    expect(
+      extractHostsFromCommand(
+        'HOST=app.example.com:8443\ncurl "https://$HOST/a"\nHOST=evil.example.org\ncurl "https://$HOST/b"',
+      ),
+    ).toEqual(["app.example.com", "evil.example.org"]);
+  });
+
+  it("reports an interpolated host whose value is only known at run time", () => {
+    const ctx = makeCtx({ target: "https://app.example.com" });
     for (const command of [
       'curl -s "https://$target/api/users"',
-      "curl -s https://$target:8443/api/users",
-      'curl -s "https://${TARGET}/api/users"',
-      'requests.get(f"https://{target_host}/api/users")',
-      "fetch(`https://${config.host}/api/users`)",
       "curl https://{{host}}/api/users",
+      "fetch(`https://${config.host}/api/users`)",
+      'for h in $(cat subs.txt); do curl -s "https://$h/"; done',
+      'h=app.example.com; for h in $(cat subs.txt); do curl -s "https://$h/"; done',
+      'H=evil.example.org; curl "https://$H/"',
+      "H=$(echo ZXZpbC5vcmc= | base64 -d); curl https://$H/",
+      'H=app.example.com; H+=.evil.example.org; curl "https://$H/"',
+      'H=app.example.com"".evil.example.org; curl "https://$H/"',
+      'while read -r h; do curl "https://$h/"; done < subs.txt',
+      'h=app.example.com; read h; curl "https://$h/"',
+      'n=h; h=app.example.com; declare "$n=evil.example.org"; curl "https://$h/"',
+      'for host in hosts:\n    requests.get(f"https://{host}/")',
+      'host = "app.example.com"\nhost = input()\nrequests.get(f"https://{host}/")',
     ]) {
-      expect(extractHostsFromCommand(command)).toEqual([]);
+      expect(() => assertCommandInScope(command, ctx)).toThrow(
+        ScopeViolationError,
+      );
     }
+    expect(() =>
+      assertCommandInScope('curl "https://$target/api/users"', ctx),
+    ).toThrow(/assign the variable one literal host/);
   });
 
   it("ends a URL host at the brace that closes an enclosing interpolation", () => {

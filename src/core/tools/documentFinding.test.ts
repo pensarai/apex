@@ -266,7 +266,7 @@ describe("documentVulnerability judge handling", () => {
       "python",
       'import requests\ntarget_host = "example.com"\nrequests.get(f"https://{target_host}/api/users")',
     ],
-  ] as const)("does not read %s interpolation syntax as an out-of-scope host", async (pocType, pocContent) => {
+  ] as const)("accepts a %s PoC whose host variable is assigned the target", async (pocType, pocContent) => {
     const ctx = makeToolContext(rootPath);
     const tool = documentVulnerability(ctx);
     const result = (await tool.execute?.(
