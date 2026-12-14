@@ -1,7 +1,7 @@
 /** Host- and engine-neutral tool backend contracts. */
 
-import type { CreateFileResult } from "../../agents/offSecAgent/tools/createFile";
-import type { EmailAdapterResolver } from "../../agents/offSecAgent/tools/email/adapters";
+import type { CreateFileResult } from "../createFile";
+import type { EmailAdapterResolver } from "../email/adapters";
 import type {
   BrowserClickResult,
   BrowserConsoleResult,
@@ -9,16 +9,17 @@ import type {
   BrowserFillResult,
   BrowserNavigateResult,
   BrowserScreenshotResult,
-} from "../../agents/offSecAgent/tools/playwrightMcp";
-import type { SmsInbox } from "../../agents/offSecAgent/tools/smsInbox";
+} from "../playwrightMcp";
+import type { SmsInbox } from "../smsInbox";
+import type { DesktopBackend } from "./desktop";
 
 export type {
   ApplyPatchResult,
   FilePatchResult,
-} from "../../agents/offSecAgent/tools/applyPatch";
-export type { GlobResult } from "../../agents/offSecAgent/tools/glob";
-export type { GrepResult } from "../../agents/offSecAgent/tools/grep";
-export type { ListFilesResult } from "../../agents/offSecAgent/tools/listFiles";
+} from "../applyPatch";
+export type { GlobResult } from "../glob";
+export type { GrepResult } from "../grep";
+export type { ListFilesResult } from "../listFiles";
 export type {
   BrowserClickResult,
   BrowserConsoleResult,
@@ -26,14 +27,14 @@ export type {
   BrowserFillResult,
   BrowserNavigateResult,
   BrowserScreenshotResult,
-} from "../../agents/offSecAgent/tools/playwrightMcp";
-export type { ReadFileResult } from "../../agents/offSecAgent/tools/readFile";
+} from "../playwrightMcp";
+export type { ReadFileResult } from "../readFile";
 
-import type { ApplyPatchResult } from "../../agents/offSecAgent/tools/applyPatch";
-import type { GlobResult } from "../../agents/offSecAgent/tools/glob";
-import type { GrepResult } from "../../agents/offSecAgent/tools/grep";
-import type { ListFilesResult } from "../../agents/offSecAgent/tools/listFiles";
-import type { ReadFileResult } from "../../agents/offSecAgent/tools/readFile";
+import type { ApplyPatchResult } from "../applyPatch";
+import type { GlobResult } from "../glob";
+import type { GrepResult } from "../grep";
+import type { ListFilesResult } from "../listFiles";
+import type { ReadFileResult } from "../readFile";
 
 /**
  * Whole-file write result. `create_file` returns this directly; `update_file`
@@ -213,9 +214,9 @@ export interface HttpResponse {
   error?: string;
   method?: string;
   title?: string;
-  capture?: import("../../agents/offSecAgent/tools/httpRequest").HttpRequestResult["capture"];
+  capture?: import("../httpRequest").HttpRequestResult["capture"];
   contentTruncated?: boolean;
-  stopReason?: import("../../agents/offSecAgent/tools/getPage").GetPageResponse["stopReason"];
+  stopReason?: import("../getPage").GetPageResponse["stopReason"];
 }
 
 export interface HttpBackend {
@@ -273,11 +274,35 @@ export interface CallbackHit {
   late: boolean;
 }
 
+/** Which limit stopped storing a path's callbacks. */
+export type CallbackUnstoredReason = "path-quota" | "storage-cap";
+
+/** A path with callbacks that were counted, not stored. */
+export interface CallbackUnstoredPath {
+  /** Path and query, as its first callback was received. */
+  path: string;
+  /** Every callback on this path, stored or not. */
+  hits: number;
+  storedHits: number;
+  lastReceivedAt: string;
+  lastSourceIp: string | null;
+  /** Hosts that don't say leave it out. */
+  reason?: CallbackUnstoredReason;
+}
+
 export interface CallbackHits {
   /** Every stored hit, oldest first. */
   hits: CallbackHit[];
   /** Every request received, including ones past the host's storage cap. */
   totalHits: number;
+  /**
+   * Paths with unstored callbacks, most recent first, matching the read's
+   * marker when it had one. Hosts without per-path quotas leave it out.
+   */
+  unstoredPaths?: CallbackUnstoredPath[];
+  unstoredPathsTruncated?: boolean;
+  /** Callbacks on new paths past the host's path limit: counted, path unknown. */
+  ungroupedHits?: number;
 }
 
 /** The host could not answer. Never the same as "no callback arrived". */
@@ -294,7 +319,10 @@ export interface CallbackHitsUnavailable {
 export interface CallbackBackend {
   /** Bare hostnames; validated against the target scope where read. */
   readonly domains: ReadonlyArray<string>;
-  readHits(): Promise<CallbackHits | CallbackHitsUnavailable>;
+  /** `marker` lets the host filter `unstoredPaths` by path substring. */
+  readHits(options?: {
+    marker?: string;
+  }): Promise<CallbackHits | CallbackHitsUnavailable>;
 }
 
 /** The #1051 inbox seams, relocated. */
@@ -342,6 +370,8 @@ export interface ToolBackends {
   http: HttpBackend;
   browser: BrowserBackend;
   inbox: InboxBackend;
+  /** Desktop capture and input for the current execution session, when enabled by its host. */
+  desktop?: DesktopBackend;
   /** Requests to the session's test domains. Only a host that owns them supplies it. */
   callbacks?: CallbackBackend;
   /**

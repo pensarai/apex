@@ -64,7 +64,7 @@ export function isHostInScope(
 export function getUrlPort(url: string): number | null {
   let value = url.trim();
   if (!value) return null;
-  if (!/^https?:\/\//i.test(value)) value = `https://${value}`;
+  if (!/^(?:https?|snmp):\/\//i.test(value)) value = `https://${value}`;
 
   try {
     const parsed = new URL(value);
@@ -73,6 +73,9 @@ export function getUrlPort(url: string): number | null {
     }
     if (parsed.protocol === "https:") {
       return parsed.port ? Number.parseInt(parsed.port, 10) : 443;
+    }
+    if (parsed.protocol === "snmp:") {
+      return parsed.port ? Number.parseInt(parsed.port, 10) : 161;
     }
     return null;
   } catch {

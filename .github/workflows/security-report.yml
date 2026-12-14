@@ -1,0 +1,93 @@
+# Security findings report
+# ========================
+# Reports the calling run's security scans in that run, which is the record:
+# scripts/security-findings.ts writes every finding no exception accepts and
+# every scan that did not complete to the job summary and to the
+# `security-findings` artifact (JSON: each finding's path, package, advisory,
+# severity, fixed version and likely fix), and fails the job when there is
+# one. Called last by security-daily.yml (source `daily`) with the scan's
+# result, which this job reads beside the artifacts the scans kept. Apex has
+# no daily image scan, so console's image inputs are left out.
+#
+# `redact: true` is for a public repo: it reads no artifacts and keeps none,
+# and the summary shows only which scans passed. Posts nothing anywhere and
+# uses no secrets. Rules: docs/agents/dependencies.md.
+
+name: Security findings report
+
+on:
+  workflow_call:
+    inputs:
+      source:
+        description: "`daily`: which run this is (console also reports a `deploy` source)"
+        required: true
+        type: string
+      ref:
+        description: "The scanned commit"
+        required: true
+        type: string
+      scan-result:
+        description: "The security-scan.yml call's result (its `osv` and `zizmor` jobs together)"
+        required: true
+        type: string
+      redact:
+        description: "Public repo: report only which scans passed, and keep no findings"
+        required: false
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  report:
+    name: report
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # reads this run's jobs, and the daily scan's runs to report a schedule that stopped
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref }}
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - name: Download the scan findings
+        if: ${{ !inputs.redact }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: security-scan-*
+          path: ${{ runner.temp }}/scans
+      # Fails on a finding or a scan that did not complete, with the reason
+      # in this step's log and the job summary.
+      - name: Report the findings
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMMIT: ${{ inputs.ref }}
+          SOURCE: ${{ inputs.source }}
+          SCAN_RESULT: ${{ inputs.scan-result }}
+          REDACT: ${{ inputs.redact }}
+        run: |
+          if [ "$REDACT" = true ]; then
+            bun scripts/security-findings.ts --source "$SOURCE" --redact
+          else
+            bun scripts/security-findings.ts --source "$SOURCE" \
+              --dir "$RUNNER_TEMP/scans" --out "$RUNNER_TEMP/security-findings.json"
+          fi
+      # Kept whether or not the report failed: a failing run is the one an
+      # automation reads. A rerun replaces it with the newer attempt's report.
+      - name: Keep the security-findings artifact
+        if: ${{ always() && !inputs.redact }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: security-findings
+          path: ${{ runner.temp }}/security-findings.json
+          retention-days: 30
+          overwrite: true
+          if-no-files-found: ignore

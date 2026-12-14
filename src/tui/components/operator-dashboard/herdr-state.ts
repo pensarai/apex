@@ -2,15 +2,20 @@ import type { HerdrReport, HerdrState } from "../../../core/integrations/herdr";
 import type { DashboardStatus } from "./logic";
 
 // Herdr reruns this argv after a server restart, so it must reproduce the
-// session exactly — model and redaction included — and start with a bare
-// command name on PATH.
+// session exactly — model, redaction and MCP flags included — and start with
+// a bare command name on PATH.
 function buildResumeArgv(
   sessionId: string | null,
   modelId: string | null,
   obfuscateEnabled: boolean,
+  launchArgs: readonly string[],
 ): string[] {
   if (!sessionId) {
-    return ["pensar", ...(obfuscateEnabled ? ["--obfuscate"] : [])];
+    return [
+      "pensar",
+      ...(obfuscateEnabled ? ["--obfuscate"] : []),
+      ...launchArgs,
+    ];
   }
   return [
     "pensar",
@@ -18,6 +23,7 @@ function buildResumeArgv(
     sessionId,
     ...(modelId ? ["--model", modelId] : []),
     ...(obfuscateEnabled ? ["--obfuscate"] : []),
+    ...launchArgs,
   ];
 }
 
@@ -30,6 +36,8 @@ export interface HerdrDashboardSnapshot {
   sessionId: string | null;
   modelId: string | null;
   obfuscateEnabled: boolean;
+  /** Launch flags to keep, such as the MCP config flags. */
+  launchArgs: readonly string[];
 }
 
 function resolveHerdrState(input: HerdrDashboardSnapshot): {
@@ -66,6 +74,7 @@ export function buildHerdrSnapshot(input: HerdrDashboardSnapshot): HerdrReport {
         input.sessionId,
         input.modelId,
         input.obfuscateEnabled,
+        input.launchArgs,
       ),
     },
   };
@@ -73,9 +82,14 @@ export function buildHerdrSnapshot(input: HerdrDashboardSnapshot): HerdrReport {
 
 // Home must not resurrect the session the user just left, so the resume argv
 // resets to a bare launch. The process still owns the pane — never release.
-export function buildHomeHerdrReport(obfuscateEnabled: boolean): HerdrReport {
+export function buildHomeHerdrReport(
+  obfuscateEnabled: boolean,
+  launchArgs: readonly string[],
+): HerdrReport {
   return {
     state: "idle",
-    session: { resumeArgv: buildResumeArgv(null, null, obfuscateEnabled) },
+    session: {
+      resumeArgv: buildResumeArgv(null, null, obfuscateEnabled, launchArgs),
+    },
   };
 }

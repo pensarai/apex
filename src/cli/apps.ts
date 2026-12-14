@@ -13,7 +13,8 @@
  *   pensar apps delete <appId>                              Delete an app
  *   pensar apps domains                                     List domains
  *   pensar apps domain-create <domain>                      Create a domain
- *   pensar apps endpoints <appId> [filters]                 List endpoints
+ *   pensar apps topology <appId>                            Show the app's place in the topology
+ *   pensar apps endpoints <appId> [filters]                 List endpoints (deprecated)
  *   pensar apps endpoint <endpointId>                       Show endpoint
  *   pensar apps endpoint-create <appId> --endpoint E ...    Create endpoint
  *   pensar apps endpoint-update <endpointId> [opts]         Update endpoint
@@ -33,6 +34,7 @@ import {
   type EndpointTransport,
   type EndpointType,
   getApp,
+  getAppTopology,
   getEndpoint,
   listApps,
   listDomains,
@@ -158,7 +160,8 @@ Usage:
   pensar apps delete <appId>                               Delete an app
   pensar apps domains                                      List workspace domains
   pensar apps domain-create <domain>                       Create/resolve a domain
-  pensar apps endpoints <appId> [filters]                  List endpoints
+  pensar apps topology <appId>                             Show the app's boundaries, flows, controls, threats
+  pensar apps endpoints <appId> [filters]                  List endpoints (deprecated: use "topology")
   pensar apps endpoint <endpointId>                        Show endpoint details
   pensar apps endpoint-create <appId> [options]            Create an endpoint
   pensar apps endpoint-update <endpointId> [options]       Update an endpoint
@@ -177,6 +180,10 @@ App fields (create requires --name and --description):
 Domains:
   API-created domains are canonicalized and created idempotently by Console.
   They stay unverified and do not start reconnaissance.
+
+Archived apps:
+  --include-archived           Include archived apps ("apps", "get", "search");
+                               each app carries archivedAt, null when it isn't archived
 
 List pagination (for "apps" and "endpoints <appId>"):
   --limit <n>                  Page size (default 100, max 200)
@@ -355,7 +362,12 @@ async function main(): Promise<void> {
         console.error("Usage: pensar apps get <appId>");
         return markCommandFailed();
       }
-      const app = await getApp(appId);
+      const app = await getApp(
+        appId,
+        hasFlag("--include-archived", args)
+          ? { includeArchived: true }
+          : undefined,
+      );
       console.log(JSON.stringify(app, null, 2));
     } else if (sub === "create") {
       const opts = parseAppCreateOptions(args);
@@ -392,7 +404,18 @@ async function main(): Promise<void> {
       }
       const result = await createDomain({ url });
       console.log(JSON.stringify(result, null, 2));
+    } else if (sub === "topology") {
+      const appId = args[1];
+      if (!appId) {
+        console.error("Error: app ID is required");
+        console.error("Usage: pensar apps topology <appId>");
+        return markCommandFailed();
+      }
+      console.log(JSON.stringify(await getAppTopology(appId), null, 2));
     } else if (sub === "endpoints") {
+      console.error(
+        'Warning: "pensar apps endpoints" is deprecated; use "pensar apps topology <appId>" or "pensar topology show --app <appId>".',
+      );
       const appId = args[1];
       if (!appId) {
         console.error("Error: app ID is required");
@@ -468,6 +491,9 @@ async function main(): Promise<void> {
       const offset = parseInteger("--offset", getFlag("--offset", args));
       const result = await searchApps(query, {
         ...(type !== undefined ? { type } : {}),
+        ...(hasFlag("--include-archived", args)
+          ? { includeArchived: true }
+          : {}),
         ...(limit !== undefined ? { limit } : {}),
         ...(offset !== undefined ? { offset } : {}),
       });
@@ -506,6 +532,9 @@ async function main(): Promise<void> {
       const limit = parseInteger("--limit", getFlag("--limit", args));
       const offset = parseInteger("--offset", getFlag("--offset", args));
       const result = await listApps({
+        ...(hasFlag("--include-archived", args)
+          ? { includeArchived: true }
+          : {}),
         ...(limit !== undefined ? { limit } : {}),
         ...(offset !== undefined ? { offset } : {}),
       });

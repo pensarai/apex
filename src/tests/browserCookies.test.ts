@@ -5,7 +5,7 @@
 
 import { config } from "dotenv";
 import { afterEach, describe, expect, it } from "vitest";
-import { PlaywrightMcpSession } from "../core/agents/offSecAgent";
+import { PlaywrightMcpSession } from "../core/harness";
 
 config();
 

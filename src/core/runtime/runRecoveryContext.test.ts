@@ -1,11 +1,11 @@
 import type { ModelMessage } from "ai";
 import { describe, expect, it } from "vitest";
-import { buildSessionWorkspaceSection } from "../agents/offSecAgent";
+import { buildSessionWorkspaceSection } from "../harness";
 import {
   buildBundledAssetsSection,
   buildRuntimeContextSection,
   UNKNOWN_FACTS,
-} from "../agents/offSecAgent/runtimeContext";
+} from "../harness/runtimeContext";
 import type { SessionInfo } from "../session";
 import { restoreRunContext } from "./runRecoveryContext";
 import type { RunRecord } from "./runStore";

@@ -20,6 +20,7 @@ describe("pensar apps CLI", () => {
 
     expect(status).toBe(0);
     expect(stdout).toContain("pensar apps domains");
+    expect(stdout).toContain("--include-archived");
     expect(stdout).toContain("pensar apps domain-create <domain>");
     expect(stdout).toContain("--transport <transport>");
     expect(stdout).toContain("http, grpc, grpc_web, connect");
@@ -59,5 +60,10 @@ describe("pensar apps CLI", () => {
 
     expect(status).toBe(1);
     expect(stderr).toContain("Usage: pensar apps domain-create <domain>");
+  });
+
+  it("warns that apps endpoints is deprecated", () => {
+    const { stderr } = runApps(["endpoints", "app-1"]);
+    expect(stderr).toContain('"pensar apps endpoints" is deprecated');
   });
 });

@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PerCommandShell } from "../../agents/offSecAgent/tools/perCommandShell";
-import type { ToolContext } from "../../agents/offSecAgent/tools/types";
+import { PerCommandShell } from "../perCommandShell";
+import type { ToolContext } from "../types";
 import { collectCommand } from "./collectCommand";
 import { LocalBackends } from "./local";
 import {
@@ -117,10 +117,7 @@ describe("artifact summary append", () => {
   it("preserves every entry across separate processes", async () => {
     const ctx = await context();
     const path = join(ctx.session.rootPath, "findings-summary.md");
-    const modulePath = new URL(
-      "../../agents/offSecAgent/tools/fileWorkspace.ts",
-      import.meta.url,
-    ).href;
+    const modulePath = new URL("../fileWorkspace.ts", import.meta.url).href;
     await Promise.all(
       Array.from({ length: 4 }, (_, worker) => {
         const program = `import { appendLocalWorkspaceFile } from ${JSON.stringify(modulePath)};

@@ -15,7 +15,14 @@ import packageJson from "../package.json";
 import { type AIModel, buildAuthConfig } from "./core/ai";
 import { setCurrentCommand } from "./core/api/clientIdentity";
 import { resolveCliLogLevel } from "./core/cli/logLevelArgs";
+import {
+  mcpLaunchArgs,
+  parseMcpFlags,
+  withoutMcpFlags,
+} from "./core/cli/mcpFlags";
 import { resolveExplicitCliModel } from "./core/cli/model";
+import { stripObfuscateFlags } from "./core/cli/obfuscateArgs";
+import { flagIsSet, readOptionValues } from "./core/cli/optionValues";
 import {
   assertSupportedPentestOptions,
   resolvePentestMode,
@@ -46,13 +53,8 @@ const version = packageJson.version;
 // Detect global --obfuscate flag and propagate to the TUI via env so the
 // flag works regardless of where it appears in argv. The flag is stripped
 // before any per-command parsing so it never collides with subcommand args.
-const OBFUSCATE_FLAGS = new Set(["--obfuscate", "--redact", "-O"]);
-const obfuscateRequested = args.some((a) => OBFUSCATE_FLAGS.has(a));
-if (obfuscateRequested) {
+if (stripObfuscateFlags(args)) {
   process.env.PENSAR_OBFUSCATE = "1";
-  for (let i = args.length - 1; i >= 0; i--) {
-    if (OBFUSCATE_FLAGS.has(args[i]!)) args.splice(i, 1);
-  }
 }
 
 // Resolve diagnostic log level from CLI flags early, before any subsystem logs.
@@ -83,9 +85,9 @@ loadEnv({ quiet: true });
 // Helpers
 // ---------------------------------------------------------------------------
 
+// An empty value is still a value: `--output ""` must never select the default.
 function getArg(flag: string, argv = args): string | undefined {
-  const idx = argv.indexOf(flag);
-  return idx !== -1 ? argv[idx + 1] : undefined;
+  return readOptions(flag, argv)[0];
 }
 
 function getArgRequired(flag: string, argv = args): string {
@@ -98,17 +100,33 @@ function getArgRequired(flag: string, argv = args): string {
 }
 
 function hasFlag(flag: string, argv = args): boolean {
-  return argv.includes(flag);
+  return flagIsSet(argv, flag);
+}
+
+/** The run's MCP connectors, or an exit with the config error before anything starts. */
+async function openMcpConnectorsOrExit() {
+  const { openCliMcpConnectors } = await import("./core/cli/mcp");
+  try {
+    const mcp = await openCliMcpConnectors(parseMcpFlags(args));
+    cliMcpProvider = mcp?.provider;
+    return mcp;
+  } catch (error) {
+    console.error(`Error: ${(error as Error).message}`);
+    process.exit(1);
+  }
 }
 
 function getAllArgs(flag: string, argv = args): string[] {
-  const values: string[] = [];
-  for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === flag && argv[i + 1]) {
-      values.push(argv[i + 1]!);
-    }
+  return readOptions(flag, argv).filter(Boolean);
+}
+
+function readOptions(flag: string, argv: readonly string[]): string[] {
+  try {
+    return readOptionValues(argv, flag);
+  } catch (error) {
+    console.error(`Error: ${(error as Error).message}`);
+    process.exit(1);
   }
-  return values;
 }
 
 function nativeRolloutEvidenceOutput(): string | undefined {
@@ -136,6 +154,7 @@ async function createInstrumentedBus(
       "--model",
       model,
       ...(process.env.PENSAR_OBFUSCATE === "1" ? ["--obfuscate"] : []),
+      ...mcpLaunchArgs(parseMcpFlags(args)),
     ],
   };
   reportHerdrState("working");
@@ -279,6 +298,7 @@ Usage:
   pensar uninstall                    Uninstall Pensar (keeps sessions, memories, skills)
   pensar apps                         Manage the attack surface (apps & endpoints)
   pensar pentests                     List and manage pentests
+  pensar topology                     Read and edit the system topology
   pensar agent-runs                   Record and inspect local agent runs
   pensar targets                      List pentest targets and view their agent logs
   pensar incidents                    Read incidents and record decisions
@@ -306,6 +326,8 @@ operator options (-p):
   --no-global-headers        Skip the global defaultHeaders snapshot
   --native-rollout-evidence <directory>
                              Capture this invocation's model-boundary evidence
+  --mcp-config <file>        MCP servers to use instead of ~/.pensar/mcp.json
+  --no-mcp                   Use no MCP servers
 
 pentest options:
   --target <url>           (required) Target URL / domain / IP
@@ -321,6 +343,8 @@ pentest options:
   --no-global-headers      Skip the global defaultHeaders snapshot
   --native-rollout-evidence <directory>
                            Capture this invocation's model-boundary evidence
+  --mcp-config <file>      MCP servers to use instead of ~/.pensar/mcp.json
+  --no-mcp                 Use no MCP servers
 
 targeted-pentest options:
   --target <url>          (required) Target URL / domain / IP
@@ -331,6 +355,8 @@ targeted-pentest options:
   --no-global-headers     Skip the global defaultHeaders snapshot
   --native-rollout-evidence <directory>
                           Capture this invocation's model-boundary evidence
+  --mcp-config <file>     MCP servers to use instead of ~/.pensar/mcp.json
+  --no-mcp                Use no MCP servers
 
 threat-model options:
   --output, -o <path>  Output file path (default: ./threat-model.md)
@@ -401,6 +427,7 @@ async function runPentest() {
   const reasoning = resolveCliReasoning(args, model, pensarConfig);
   const headers = await resolveCliHeaders();
   const { exfilMode, warning: modeWarning } = resolvePentestMode(mode);
+  const mcp = await openMcpConnectorsOrExit();
 
   if (modeWarning) {
     console.warn(modeWarning);
@@ -411,7 +438,7 @@ async function runPentest() {
 PENTEST ORCHESTRATION
 ${sep}
 Target:  ${target}${cwd ? `\nCwd:     ${cwd} (whitebox)` : ""}${exfilMode ? "\nMode:    exfil" : ""}
-Model:   ${model}${reasoning ? `\nReasoning: ${reasoning}` : ""}${taskDriven ? "\nTask-driven: enabled" : ""}${externalFindings ? "\nFindings: external evaluation" : ""}${headers ? `\nHeaders: ${Object.keys(headers).length} configured` : ""}
+Model:   ${model}${reasoning ? `\nReasoning: ${reasoning}` : ""}${taskDriven ? "\nTask-driven: enabled" : ""}${externalFindings ? "\nFindings: external evaluation" : ""}${headers ? `\nHeaders: ${Object.keys(headers).length} configured` : ""}${mcp ? `\nMCP:     ${mcp.summary}` : ""}
 `);
 
   const session = await sessions.create({
@@ -463,6 +490,7 @@ Model:   ${model}${reasoning ? `\nReasoning: ${reasoning}` : ""}${taskDriven ? "
           surfaceIntegrationEnabled: pensarConfig.surfaceIntegrationEnabled,
           authConfig: buildAuthConfig(pensarConfig),
           eventBus: pentestBus,
+          ...(mcp ? { hooks: { connectorTools: mcp.provider } } : {}),
         });
 
         if (externalFindings) {
@@ -492,6 +520,7 @@ Path:      ${findingsPath}
 POCs:      ${pocsPath}${reportPath ? `\nReport:    ${reportPath}` : ""}`);
         }
       } finally {
+        await mcp?.provider.close();
         await wandbCleanup();
       }
     },
@@ -520,6 +549,7 @@ async function runTargetedPentest() {
     console.error("Error: at least one --objective is required");
     process.exit(1);
   }
+  const mcp = await openMcpConnectorsOrExit();
 
   const sep = "=".repeat(60);
   const objectivesList = objectives
@@ -529,7 +559,7 @@ async function runTargetedPentest() {
 TARGETED PENTEST
 ${sep}
 Target:  ${target}
-Model:   ${model}
+Model:   ${model}${mcp ? `\nMCP:     ${mcp.summary}` : ""}
 Objectives:
 ${objectivesList}
 `);
@@ -573,6 +603,7 @@ ${objectivesList}
             reasoning,
             authConfig: buildAuthConfig(pensarConfig),
             eventBus: targetedBus,
+            ...(mcp ? { connectorTools: mcp.provider } : {}),
           });
 
         console.log(`
@@ -583,6 +614,7 @@ Findings:  ${findings.length}
 Path:      ${findingsPath}
 POCs:      ${pocsPath}`);
       } finally {
+        await mcp?.provider.close();
         await wandbCleanup();
       }
     },
@@ -641,9 +673,7 @@ async function runOperator() {
   const { sessions, normalizeMessages, getResumeMessages } = await import(
     "./core/session"
   );
-  const { ALL_TOOL_NAMES, SKILL_TOOL_NAMES } = await import(
-    "./core/agents/offSecAgent"
-  );
+  const { CLI_OPERATOR_TOOL_NAMES } = await import("./core/tools");
   const { config: appConfig } = await import("./core/config");
   const { createInterface } = await import("node:readline");
   const { readFileSync, existsSync } = await import("node:fs");
@@ -665,12 +695,13 @@ async function runOperator() {
   const pensarConfig = await appConfig.get();
   const model = await resolveCliModel();
   const reasoning = resolveCliReasoning(args, model, pensarConfig);
+  const mcp = await openMcpConnectorsOrExit();
 
   const sep = "─".repeat(60);
   console.log(`${sep}
 OPERATOR SESSION
 ${sep}
-Model:   ${model}${target ? `\nTarget:  ${target}` : ""}
+Model:   ${model}${target ? `\nTarget:  ${target}` : ""}${mcp ? `\nMCP:     ${mcp.summary}` : ""}
 ${sep}\n`);
 
   const headers = await resolveCliHeaders();
@@ -715,11 +746,21 @@ ${sep}\n`);
         output: process.stdout,
       });
 
+      // Closing stdin never calls a pending question's callback; treat it as exit.
+      let inputClosed = false;
+      rl.once("close", () => {
+        inputClosed = true;
+      });
+
       const askFollowUp = (): Promise<string | null> =>
         new Promise((resolve) => {
           reportHerdrState("idle");
           process.stdout.write(`\n${sep}\n`);
+          if (inputClosed) return resolve(null);
+          const onClose = () => resolve(null);
+          rl.once("close", onClose);
           rl.question("follow-up (empty to exit): ", (answer) => {
+            rl.off("close", onClose);
             const trimmed = answer.trim();
             resolve(trimmed || null);
           });
@@ -734,12 +775,13 @@ ${sep}\n`);
             model,
             reasoning,
             target,
-            activeTools: [...ALL_TOOL_NAMES, ...SKILL_TOOL_NAMES] as string[],
+            activeTools: [...CLI_OPERATOR_TOOL_NAMES],
             stopWhen: stepCountIs(10000),
             authConfig: buildAuthConfig(pensarConfig),
             eventBus: bus,
             session,
             messages,
+            ...(mcp ? { connectorTools: mcp.provider } : {}),
           });
 
           // Read back persisted messages for the next turn
@@ -762,6 +804,7 @@ ${sep}\n`);
         }
       } finally {
         rl.close();
+        await mcp?.provider.close();
         await wandbCleanup();
       }
 
@@ -789,7 +832,8 @@ async function runUpgrade() {
 // Router
 // ---------------------------------------------------------------------------
 
-const tuiRequested = args.length === 0 || command === "--resume";
+const tuiArgs = withoutMcpFlags(args);
+const tuiRequested = tuiArgs.length === 0 || tuiArgs[0] === "--resume";
 const headlessHerdr =
   !tuiRequested &&
   process.stdin.isTTY &&
@@ -802,6 +846,8 @@ const headlessHerdr =
     ? createHerdrReporter()
     : null;
 let headlessHerdrSession: HerdrReport["session"];
+// Closed on a signal too, which exits without reaching the run's finally.
+let cliMcpProvider: { close(): Promise<void> } | undefined;
 
 // Standalone CLI entrypoint: own the optional OTel runtime. No-op unless an
 // OTLP endpoint is configured; the TUI branch below takes over the process
@@ -814,6 +860,7 @@ const standaloneRuntime = observabilityRuntime && {
     const [result] = await Promise.all([
       observabilityRuntime.shutdown().catch(() => "completed" as const),
       headlessHerdr?.release(),
+      cliMcpProvider?.close(),
     ]);
     return result;
   },
@@ -876,6 +923,9 @@ try {
   } else if (command === "apps") {
     process.argv = [process.argv[0], process.argv[1], ...args.slice(1)];
     await import("./cli/apps");
+  } else if (command === "topology") {
+    process.argv = [process.argv[0], process.argv[1], ...args.slice(1)];
+    await import("./cli/topology");
   } else if (command === "pentests") {
     process.argv = [process.argv[0], process.argv[1], ...args.slice(1)];
     await import("./cli/pentests");

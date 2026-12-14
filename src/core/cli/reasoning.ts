@@ -7,6 +7,7 @@ import {
   validateReasoningSetting,
 } from "../ai";
 import type { Config } from "../config/config";
+import { optionValueIndexes } from "./optionValues";
 
 export function getSavedReasoning(
   model: string,
@@ -47,11 +48,18 @@ export function resolveCliReasoning(
     | "reasoningEnabled"
   >,
 ): ReasoningSetting | undefined {
+  const optionValues = optionValueIndexes(args);
+  const isFlag = (arg: string, i: number) => !optionValues.has(i) && arg;
   const index = args.findIndex(
-    (arg) => arg === "--effort" || arg.startsWith("--effort="),
+    (arg, i) =>
+      isFlag(arg, i) && (arg === "--effort" || arg.startsWith("--effort=")),
   );
-  const enable = args.includes("--extended-thinking");
-  const disable = args.includes("--no-extended-thinking");
+  const enable = args.some(
+    (arg, i) => isFlag(arg, i) === "--extended-thinking",
+  );
+  const disable = args.some(
+    (arg, i) => isFlag(arg, i) === "--no-extended-thinking",
+  );
   if (Number(index >= 0) + Number(enable) + Number(disable) > 1)
     throw new Error(
       "Use only one of --effort, --extended-thinking, or --no-extended-thinking.",
@@ -60,7 +68,7 @@ export function resolveCliReasoning(
     const value = args[index].startsWith("--effort=")
       ? args[index].slice("--effort=".length)
       : args[index + 1];
-    if (!value || value.startsWith("--"))
+    if (!value || value.startsWith("-"))
       throw new Error("--effort requires a level or default.");
     const cap = getReasoningCapabilities(model, config.customProviders);
     if (

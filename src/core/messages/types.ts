@@ -137,5 +137,3 @@ export const ModelMessageObject = z.discriminatedUnion("role", [
 ]);
 
 export type Message = z.infer<typeof ModelMessageObject>;
-
-type ToolMessage = z.infer<typeof ToolMessageObject>;

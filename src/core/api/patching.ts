@@ -1,12 +1,16 @@
-import { PatchingAgent } from "../agents/specialized/patching/agent";
+import { patchingAgentConfig } from "../agents/patching-agent/config";
 import type {
   PatchingAgentInput,
   PatchResult,
-} from "../agents/specialized/patching/types";
+} from "../agents/patching-agent/types";
+import { createAgentFromConfig } from "../harness/agentRunner";
+import type { OffensiveSecurityAgent } from "../harness/offensiveSecurityAgent";
 
 export type { PatchingAgentInput, PatchResult };
 
-function attachDefaultPatchingStreamListeners(agent: PatchingAgent): void {
+function attachDefaultPatchingStreamListeners(
+  agent: OffensiveSecurityAgent<PatchResult>,
+): void {
   agent.eventBus.on("text-delta", (e) => {
     process.stdout.write(e.text);
   });
@@ -36,7 +40,11 @@ function attachDefaultPatchingStreamListeners(agent: PatchingAgent): void {
 export async function runPatchingAgent(
   input: PatchingAgentInput,
 ): Promise<PatchResult> {
-  const agent = new PatchingAgent(input);
+  const agent = createAgentFromConfig<PatchResult>(
+    patchingAgentConfig,
+    input,
+    input,
+  );
   if (!input.eventBus) {
     attachDefaultPatchingStreamListeners(agent);
   }

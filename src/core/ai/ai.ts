@@ -776,6 +776,50 @@ function shouldSummarizeBeforeFitting(
   );
 }
 
+function isEmptyAssistantMessage(message: ModelMessage): boolean {
+  if (message.role !== "assistant") return false;
+  if (typeof message.content === "string")
+    return message.content.trim().length === 0;
+  return message.content.every(
+    (part) => part.type === "text" && part.text.trim().length === 0,
+  );
+}
+
+function hasAssistantToolCall(message: ModelMessage): boolean {
+  return (
+    message.role === "assistant" &&
+    Array.isArray(message.content) &&
+    message.content.some((part) => part.type === "tool-call")
+  );
+}
+
+function stripTrailingEmptyAssistantMessages(
+  messages: ModelMessage[],
+): ModelMessage[] {
+  let end = messages.length;
+  while (end > 0) {
+    const tail = messages[end - 1];
+    if (!tail || !isEmptyAssistantMessage(tail)) break;
+    end -= 1;
+  }
+  return end === messages.length ? messages : messages.slice(0, end);
+}
+
+/**
+ * Prepares accumulated history for a retry/resume call so models that forbid
+ * assistant prefill (e.g. Claude 4.6+) do not reject a trailing assistant turn.
+ */
+export function normalizeResumeMessages(
+  messages: ModelMessage[],
+): ModelMessage[] {
+  const trimmed = stripTrailingEmptyAssistantMessages(messages);
+  const last = trimmed.at(-1);
+  if (last?.role === "assistant" && !hasAssistantToolCall(last)) {
+    return [...trimmed, { role: "user", content: "Continue." }];
+  }
+  return trimmed;
+}
+
 function retryBudgetOf(opts: StreamResponseOpts): StreamRetryBudget {
   const budget = (opts as InternalStreamResponseOpts)[STREAM_RETRY_BUDGET];
   if (!budget) {
@@ -986,7 +1030,8 @@ function wrapStreamWithErrorHandler(
                   !stopped &&
                   notifications.length === 0 &&
                   (finish.finishReason === "stop" ||
-                    finish.finishReason === "length")
+                    finish.finishReason === "length" ||
+                    finish.finishReason === "other")
                 ) {
                   notifications.push(
                     ...(opts.getFinalResponseMessages?.(finish.finishReason) ??
@@ -998,8 +1043,10 @@ function wrapStreamWithErrorHandler(
                   const continued = streamResponse({
                     ...opts,
                     messages: [
-                      ...(messagesContainer.completed ??
-                        messagesContainer.current),
+                      ...stripTrailingEmptyAssistantMessages(
+                        messagesContainer.completed ??
+                          messagesContainer.current,
+                      ),
                       ...notifications,
                     ],
                   });
@@ -1175,7 +1222,7 @@ function wrapStreamWithErrorHandler(
                 yield* interruptedInputs;
                 const retriedStream = streamResponse({
                   ...opts,
-                  messages: resumeMessages,
+                  messages: normalizeResumeMessages(resumeMessages),
                   ...(connectionReset
                     ? { [TRANSPORT_RETRY_STEPS]: [...logicalSteps] }
                     : {}),
@@ -1239,7 +1286,7 @@ function wrapStreamWithErrorHandler(
                   ...opts,
                   messages:
                     messagesContainer.current.length > 0
-                      ? messagesContainer.current
+                      ? normalizeResumeMessages(messagesContainer.current)
                       : undefined,
                 });
 
@@ -1330,7 +1377,7 @@ function wrapStreamWithErrorHandler(
                     await recordContextRestart(postReactiveDepth + 1, opts);
                     const retried = streamResponse({
                       ...opts,
-                      messages: fitted.messages,
+                      messages: normalizeResumeMessages(fitted.messages),
                       _restartDepth: postReactiveDepth + 1,
                     });
                     finalAttempt = retried;
@@ -1566,12 +1613,41 @@ function wrapStreamWithErrorHandler(
   return new Proxy(originalStream, handler);
 }
 
+export type ModelInputModality = "text" | "image" | "video" | "audio" | "file";
+
 // Available models with names
 export interface ModelInfo {
   id: AIModel;
   name: string;
   provider: AIModelProvider;
   contextLength?: number;
+  inputModalities?: readonly ModelInputModality[];
+  /**
+   * Input modalities accepted inside tool-result blocks when narrower than
+   * `inputModalities`. Defaults to `inputModalities` when omitted.
+   */
+  toolResultModalities?: readonly ModelInputModality[];
+}
+
+/**
+ * Whether the model accepts image content blocks. Reads `inputModalities` from
+ * the model catalog so unknown models fail closed as text-only.
+ */
+export function modelSupportsImages(modelId: string): boolean {
+  if (!modelId) return false;
+  return getModelInfo(modelId).inputModalities?.includes("image") ?? false;
+}
+
+/**
+ * Whether the model accepts image blocks inside tool-result messages (such as
+ * `computer_use` screenshots). Reads `toolResultModalities` when declared on
+ * `ModelInfo`, falling back to `inputModalities`.
+ */
+export function modelSupportsToolResultImages(modelId: string): boolean {
+  if (!modelId) return false;
+  const info = getModelInfo(modelId);
+  const modalities = info.toolResultModalities ?? info.inputModalities;
+  return modalities?.includes("image") ?? false;
 }
 
 export function modelRequiresThinking(modelId: string): boolean {
@@ -1600,7 +1676,11 @@ export function modelSupportsOpenAIReasoning(modelId: string): boolean {
 }
 
 export function modelRequiresReasoning(modelId: string): boolean {
-  return modelId === CONCENTRATE_GLM_5_3_MODEL_ID;
+  const cap = getReasoningCapabilities(modelId);
+  return (
+    modelId === CONCENTRATE_GLM_5_3_MODEL_ID ||
+    (cap.transport === "bedrock" && !cap.thinking && !!cap.alwaysOn)
+  );
 }
 
 export function getOpenAIReasoningEfforts(
@@ -1771,9 +1851,11 @@ export interface StreamResponseOpts {
   getPendingMessages?: (wait: boolean) => Promise<ModelMessage[]>;
   /** Bounded structured-output correction after a natural or truncated ending. */
   getFinalResponseMessages?: (
-    finishReason: "stop" | "length",
+    finishReason: "stop" | "length" | "other",
   ) => ModelMessage[];
   messages?: Array<ModelMessage>;
+  /** Tool the model must call on the step the stop conditions make its last. */
+  finalStepTool?: string;
   stopWhen?:
     | StopCondition<NoInfer<ToolSet>>
     | StopCondition<NoInfer<ToolSet>>[];
@@ -1888,6 +1970,23 @@ function spanningPriorSteps(
   );
 }
 
+/** Probes the stop conditions with one more step, true when the next step is the last allowed. */
+async function isFinalStep(
+  stopWhen: StreamResponseOpts["stopWhen"],
+  priorSteps: StepResult<ToolSet>[],
+  steps: StepResult<ToolSet>[],
+): Promise<boolean> {
+  const last = steps.at(-1);
+  if (stopWhen === undefined || !last) return false;
+  const probe = [...steps, last];
+  const results = await Promise.all(
+    spanningPriorSteps(stopWhen, priorSteps).map((condition) =>
+      condition({ steps: probe }),
+    ),
+  );
+  return results.some(Boolean);
+}
+
 function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
   return (
     typeof value === "object" &&
@@ -1958,6 +2057,7 @@ function streamResponseWithinOperation(
     model,
     messages,
     stopWhen,
+    finalStepTool,
     toolChoice,
     tools,
     onStepFinish: userOnStepFinish,
@@ -2527,6 +2627,10 @@ function streamResponseWithinOperation(
             throw new InStreamCompactionRequired(fitted);
           }
         }
+        // Strip trailing empty assistant turns before checkpointing and
+        // dispatch so prefill-forbidding models (e.g. Claude 4.6+) and
+        // recorded transcripts never see a blank tail.
+        stepMessages = stripTrailingEmptyAssistantMessages(stepMessages);
         if (contextRecorder) {
           recorderBase = structuredClone(stepMessages);
           // Full logical context each turn — accepted step outputs must
@@ -2548,14 +2652,20 @@ function streamResponseWithinOperation(
           responseMessageOffset: responseMessageLength,
         });
         // Mark the last message so the growing conversation caches incrementally
+        const finalStep =
+          finalStepTool && (await isFinalStep(stopWhen, priorSteps, step.steps))
+            ? // A forced toolChoice is rejected alongside Anthropic extended thinking.
+              { activeTools: [finalStepTool] }
+            : undefined;
         if (cacheBreakpoint) {
           return {
             messages: withCachedLastMessage(stepMessages, cacheBreakpoint),
+            ...finalStep,
           };
         }
-        return stepMessages === step.messages
+        return stepMessages === step.messages && !finalStep
           ? undefined
-          : { messages: stepMessages };
+          : { messages: stepMessages, ...finalStep };
       },
       onError: async ({ error }: { error: unknown }) => {
         attemptFailed = true;

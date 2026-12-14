@@ -8,11 +8,6 @@
 //    eliminate the split. The lint rule for module barriers exempts this.
 
 export type {
-  FindingPolicy,
-  OffensiveSecurityAgentInput,
-} from "../agents/offSecAgent";
-export { EXTERNAL_FINDING_POLICY_CAPABILITY } from "../agents/offSecAgent";
-export type {
   CreateNativeRolloutEvidenceCaptureInput,
   NativeRolloutCaptureLimits,
   NativeRolloutCaptureReportV1,
@@ -25,6 +20,11 @@ export {
   createNativeRolloutEvidenceCapture,
   DEFAULT_NATIVE_ROLLOUT_CAPTURE_LIMITS,
 } from "../ai";
+export type {
+  FindingPolicy,
+  OffensiveSecurityAgentInput,
+} from "../harness";
+export { EXTERNAL_FINDING_POLICY_CAPABILITY } from "../harness";
 export type {
   RunCheckpointStore,
   SessionEvidence,
@@ -98,7 +98,6 @@ export type { AttackSurfaceInput } from "./attackSurface";
 export { runAttackSurfaceAgent } from "./attackSurface";
 export type { AuthenticationAgentInput } from "./authentication";
 export { runAuthenticationAgent } from "./authentication";
-export { runBenchmarkComparisonAgent } from "./benchmark";
 export { runPentestAgent } from "./blackboxPentest";
 export {
   getPensarApiUrl,
@@ -113,8 +112,6 @@ export type {
   ListDomainsResult,
 } from "./domains";
 export { createDomain, listDomains } from "./domains";
-export type { EnvironmentAgentInput, EnvironmentResult } from "./environment";
-export { runEnvironmentAgent } from "./environment";
 export type {
   IncidentDetail,
   IncidentEventPage,
@@ -132,8 +129,12 @@ export {
 } from "./incidents";
 export type {
   AgentLogEntry,
+  BulkUpdateIssuesInput,
+  BulkUpdateIssuesResult,
   ClosedDisposition,
   CommentAuthor,
+  CreateIssueInput,
+  CreateIssueResult,
   DispatchPentestInput,
   DispatchPentestResult,
   FixDetail,
@@ -154,10 +155,13 @@ export type {
   ScanSummary,
   SearchAgentLogsResult,
   SearchTargetLogsResult,
+  StaffIssueFields,
   UpdateIssueResult,
 } from "./issues";
 export {
+  bulkUpdateIssues,
   CLOSED_DISPOSITIONS,
+  createIssue,
   createIssueComment,
   dispatchPentest,
   getFix,
@@ -236,6 +240,22 @@ export type {
   ThreatModelWorkflowResult,
 } from "./threatModel";
 export { runThreatModelWorkflow } from "./threatModel";
+export type {
+  AppTopology,
+  TopologyListFilters,
+  TopologyPage,
+  TopologyRecordVersion,
+} from "./topology";
+export {
+  createTopologyRecord,
+  excludeTopologyRecord,
+  getAppTopology,
+  getTopologyRecord,
+  listTopology,
+  listTopologyVersions,
+  restoreTopologyVersion,
+  updateTopologyRecord,
+} from "./topology";
 export type {
   TrajectoryEvidenceFile,
   TrajectoryExportErrorCode,

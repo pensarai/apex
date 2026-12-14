@@ -244,8 +244,19 @@ describe("loadSubagentObjectiveResults", () => {
   it("roundtrips completed objective coverage, including an empty result", () => {
     const session = makeSession();
     const objectiveResults = [
-      { objective: "Test authorization", completed: true, result: "No bypass" },
-      { objective: "Test injection", completed: false },
+      {
+        objective: "Test authorization",
+        verdict: "not-vulnerable" as const,
+        findings: [],
+        completed: true,
+        result: "No bypass",
+      },
+      {
+        objective: "Test injection",
+        verdict: "not-tested" as const,
+        findings: [],
+        completed: false,
+      },
     ];
     saveSubagentData(session, {
       agentName: "pentest-agent-1",

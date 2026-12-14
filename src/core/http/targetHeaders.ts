@@ -3,7 +3,7 @@
 // Returns empty for out-of-scope URLs to prevent credential leakage.
 // Precedence: session < credential < request (later wins).
 // The Biome `noRestrictedGlobals` rule forbids raw `fetch` under
-// `src/core/agents/offSecAgent/tools/**` so callers must route here.
+// `src/core/tools/**` so callers must route here.
 
 import {
   fetchWithScopedRedirects,

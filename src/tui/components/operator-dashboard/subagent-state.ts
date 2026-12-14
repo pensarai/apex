@@ -190,8 +190,11 @@ export function markSubagentsInterrupted(
  */
 export function createSubagentSessionHelpers(setState: SetState) {
   // Streaming-delta buffers held outside the message shape so parser scratch
-  // never leaks into `args`. Keyed by toolCallId; cleared on finalization.
+  // never leaks into `args`. Keyed by subagent and toolCallId, since two
+  // children can stream the same id; cleared on finalization.
   const toolArgsDeltaBuffers = new Map<string, { accumulated: string }>();
+  const bufferKey = (id: string, toolCallId: string) =>
+    JSON.stringify([id, toolCallId]);
 
   const spawnSession = (id: string, name?: string, input?: unknown) => {
     setState((prev) => {
@@ -239,6 +242,8 @@ export function createSubagentSessionHelpers(setState: SetState) {
     toolCallId: string,
     toolName: string,
   ) => {
+    // A reused id starts over rather than append to the earlier call's text.
+    toolArgsDeltaBuffers.delete(bufferKey(id, toolCallId));
     setState((prev) => {
       const session = prev.get(id);
       if (!session) return prev;
@@ -267,9 +272,10 @@ export function createSubagentSessionHelpers(setState: SetState) {
     toolCallId: string,
     argsTextDelta: string,
   ) => {
-    const existing = toolArgsDeltaBuffers.get(toolCallId);
+    const key = bufferKey(id, toolCallId);
+    const existing = toolArgsDeltaBuffers.get(key);
     const accumulated = (existing?.accumulated ?? "") + argsTextDelta;
-    toolArgsDeltaBuffers.set(toolCallId, { accumulated });
+    toolArgsDeltaBuffers.set(key, { accumulated });
 
     const parsed = tryParsePartialJson(accumulated);
     if (!parsed) return;
@@ -281,7 +287,7 @@ export function createSubagentSessionHelpers(setState: SetState) {
       const session = prev.get(id);
       if (!session) return prev;
 
-      const idx = session.messages.findIndex(
+      const idx = session.messages.findLastIndex(
         (m) => m.role === "tool" && m.toolCallId === toolCallId,
       );
       if (idx === -1) return prev;
@@ -305,12 +311,12 @@ export function createSubagentSessionHelpers(setState: SetState) {
     toolName: string,
     args?: Record<string, unknown>,
   ) => {
-    toolArgsDeltaBuffers.delete(toolCallId);
+    toolArgsDeltaBuffers.delete(bufferKey(id, toolCallId));
     setState((prev) => {
       const session = prev.get(id);
       if (!session) return prev;
 
-      const idx = session.messages.findIndex(
+      const idx = session.messages.findLastIndex(
         (m) => m.role === "tool" && m.toolCallId === toolCallId,
       );
 
@@ -345,12 +351,12 @@ export function createSubagentSessionHelpers(setState: SetState) {
     toolCallId: string,
     result: unknown,
   ) => {
-    toolArgsDeltaBuffers.delete(toolCallId);
+    toolArgsDeltaBuffers.delete(bufferKey(id, toolCallId));
     setState((prev) => {
       const session = prev.get(id);
       if (!session) return prev;
 
-      const idx = session.messages.findIndex(
+      const idx = session.messages.findLastIndex(
         (m) => m.role === "tool" && m.toolCallId === toolCallId,
       );
       if (idx === -1) return prev;

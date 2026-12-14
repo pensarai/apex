@@ -250,8 +250,11 @@ function lookupOutputBudgetByPattern(modelId: string): number {
     return 131_072;
   }
 
-  // GLM 5 models ship a ~131K (128Ki) max-output window. Matching the family
-  // keeps Bedrock and OpenRouter model IDs on the same budget.
+  // Bedrock GLM 5.3 rejects the 128Ki output budget other GLM providers accept.
+  if (/^(?:global|us)\.zai\.glm-5\.3$/.test(modelId)) {
+    return 128_000;
+  }
+
   if (modelId.includes("glm-5")) {
     return 131_072;
   }

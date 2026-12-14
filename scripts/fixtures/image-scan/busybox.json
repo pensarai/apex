@@ -1,0 +1,59 @@
+{
+  "distro": {
+    "name": "busybox",
+    "version": "1.38.0"
+  },
+  "descriptor": {
+    "version": "0.122.1",
+    "db": {
+      "status": {
+        "built": "2026-12-03T06:27:31Z"
+      }
+    }
+  },
+  "matches": [
+    {
+      "vulnerability": {
+        "id": "CVE-2026-38754",
+        "namespace": "nvd:cpe",
+        "severity": "High",
+        "fix": {
+          "state": "",
+          "versions": []
+        }
+      },
+      "artifact": {
+        "name": "busybox",
+        "version": "1.38.0",
+        "type": "binary",
+        "locations": [
+          {
+            "path": "/bin/busybox"
+          }
+        ]
+      }
+    },
+    {
+      "vulnerability": {
+        "id": "CVE-2026-38755",
+        "namespace": "nvd:cpe",
+        "severity": "High",
+        "fix": {
+          "state": "",
+          "versions": []
+        }
+      },
+      "artifact": {
+        "name": "busybox",
+        "version": "1.38.0",
+        "type": "binary",
+        "locations": [
+          {
+            "path": "/bin/busybox"
+          }
+        ]
+      }
+    }
+  ],
+  "ignoredMatches": []
+}

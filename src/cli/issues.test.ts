@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,6 +22,7 @@ async function captureRequest(
   args: string[],
   response: unknown = { success: true, issue: {} },
   statusCode = 200,
+  stdin = "",
 ) {
   let request:
     | { method?: string; url?: string; body: Record<string, unknown> }
@@ -57,8 +58,9 @@ async function captureRequest(
           PENSAR_API_KEY: "test-key",
           PENSAR_API_URL: `http://127.0.0.1:${address.port}`,
         },
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: ["pipe", "pipe", "pipe"],
       });
+      child.stdin.end(stdin);
       child.stdout.on("data", (data) => {
         stdout += data.toString();
       });
@@ -242,6 +244,264 @@ describe("pensar issues CLI", () => {
 
     expect(status).toBe(0);
     expect(stdout).toContain("Posting requires a user login");
+  });
+});
+
+describe("bulk update", () => {
+  const RESULT = {
+    dryRun: false,
+    updated: [
+      {
+        id: "11111111-1111-4111-8111-111111111111",
+        issueLabel: "VULN-000045",
+        changes: [{ field: "status", from: "open", to: "closed" }],
+      },
+      {
+        id: "22222222-2222-4222-8222-222222222222",
+        issueLabel: "VULN-000046",
+        changes: [],
+      },
+    ],
+  };
+
+  it("closes several issues as duplicates of one original in one request", async () => {
+    const request = await captureRequest(
+      [
+        "bulk-update",
+        "VULN-000045",
+        "VULN-000046,VULN-000045",
+        "--status",
+        "closed",
+        "--disposition",
+        "duplicate",
+        "--duplicate-of",
+        "VULN-000044",
+      ],
+      RESULT,
+    );
+    expect(request.method).toBe("PATCH");
+    expect(request.url).toBe("/issues");
+    expect(request.body).toEqual({
+      issueIds: ["VULN-000045", "VULN-000046"],
+      status: "closed",
+      closedDisposition: "duplicate",
+      duplicateOf: "VULN-000044",
+    });
+    expect(request.stdout).toBe(
+      "VULN-000045: status open -> closed\nVULN-000046: no change\n",
+    );
+  });
+
+  it("maps --dry-run to dryRun and says nothing was written", async () => {
+    const request = await captureRequest(
+      ["bulk-update", "VULN-000045", "--status", "in-review", "--dry-run"],
+      { ...RESULT, dryRun: true },
+    );
+    expect(request.body).toEqual({
+      issueIds: ["VULN-000045"],
+      status: "in-review",
+      dryRun: true,
+    });
+    expect(request.stdout).toContain("Dry run: nothing written.");
+  });
+
+  it("prints the unchanged API JSON with --json", async () => {
+    const request = await captureRequest(
+      ["bulk-update", "VULN-000045", "--status", "closed", "--json"],
+      RESULT,
+    );
+    expect(JSON.parse(request.stdout)).toEqual(RESULT);
+  });
+
+  it("reads ids from --ids-file - on stdin, one per line", async () => {
+    const request = await captureRequest(
+      ["bulk-update", "VULN-000045", "--status", "closed", "--ids-file", "-"],
+      RESULT,
+      200,
+      "VULN-000046\n\n VULN-000045 \r\nVULN-000047\n",
+    );
+    expect(request.body.issueIds).toEqual([
+      "VULN-000045",
+      "VULN-000046",
+      "VULN-000047",
+    ]);
+  });
+});
+
+describe("issue renames", () => {
+  it("sends --name and --description to the single-issue update", async () => {
+    const request = await captureRequest([
+      "update",
+      "VULN-000045",
+      "--name",
+      "IDOR on order lookup",
+      "--description",
+      "Any user can read any order.",
+    ]);
+    expect(request.url).toBe("/issues/VULN-000045");
+    expect(request.body).toEqual({
+      name: "IDOR on order lookup",
+      description: "Any user can read any order.",
+    });
+  });
+
+  it("prints the API's 403 for a non-staff rename, without a stack trace", async () => {
+    const request = await captureRequest(
+      ["update", "VULN-000045", "--name", "Renamed"],
+      { error: "Only Pensar can change name on a finding" },
+      403,
+    );
+    expect(request.stderr).toContain(
+      "Error: API error (403): Only Pensar can change name on a finding",
+    );
+    expect(request.stderr).not.toContain("    at ");
+  });
+
+  it("refuses a flag where the new title should be, sending nothing", () => {
+    const { status, stderr } = runIssues([
+      "update",
+      "VULN-000045",
+      "--name",
+      "--description",
+      "text",
+    ]);
+    expect(status).toBe(1);
+    expect(stderr).toContain("--name");
+  });
+});
+
+describe("staff-only commands", () => {
+  const VECTOR =
+    "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N";
+
+  it("keeps create and every staff flag out of the main help", () => {
+    const { stdout } = runIssues(["--help"]);
+    for (const hidden of [
+      "issues create",
+      "--name",
+      "--cvss-vector",
+      "--cwe",
+    ]) {
+      expect(stdout).not.toContain(hidden);
+    }
+  });
+
+  it("lists them under help --staff", () => {
+    const { status, stdout } = runIssues(["help", "--staff"]);
+    expect(status).toBe(0);
+    for (const listed of [
+      "issues create",
+      "--name",
+      "--cvss-vector",
+      "--cwe",
+    ]) {
+      expect(stdout).toContain(listed);
+    }
+  });
+
+  it("creates a finding with the technical fields, reading JSON files", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pensar-create-"));
+    try {
+      const poc = join(dir, "poc.json");
+      const evidence = join(dir, "evidence.json");
+      writeFileSync(
+        poc,
+        JSON.stringify({ fileName: "poc.sh", contents: "curl" }),
+      );
+      writeFileSync(evidence, JSON.stringify({ status: "pending" }));
+      const request = await captureRequest(
+        [
+          "create",
+          "--name",
+          "IDOR on order lookup",
+          "--description",
+          "Any user can read any order.",
+          "--severity",
+          "high",
+          "--cwe",
+          "CWE-639, CWE-284",
+          "--start-line",
+          "12",
+          "--endpoint-id",
+          "11111111-1111-4111-8111-111111111111",
+          "--poc-file",
+          poc,
+          "--evidence-file",
+          evidence,
+          "--idempotency-key",
+          "run-42/finding-1",
+        ],
+        { success: true, created: true, issue: {} },
+        201,
+      );
+      expect(request.method).toBe("POST");
+      expect(request.url).toBe("/issues");
+      expect(request.body).toEqual({
+        name: "IDOR on order lookup",
+        description: "Any user can read any order.",
+        severity: "high",
+        cweMapping: ["CWE-639", "CWE-284"],
+        startLineNumber: 12,
+        endpointId: "11111111-1111-4111-8111-111111111111",
+        poc: { fileName: "poc.sh", contents: "curl" },
+        evidenceSteps: { status: "pending" },
+        idempotencyKey: "run-42/finding-1",
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("requires a name and description to create", () => {
+    const { status, stderr } = runIssues(["create", "--name", "Only a title"]);
+    expect(status).toBe(1);
+    expect(stderr).toContain("--name and --description are required");
+  });
+
+  it("sends the technical fields on update, with CVSS as a vector", async () => {
+    const request = await captureRequest([
+      "update",
+      "VULN-000045",
+      "--cvss-vector",
+      VECTOR,
+      "--cwe",
+      "CWE-89",
+      "--location=src/orders/search.ts",
+      "--end-line",
+      "52",
+      "--application-id",
+      "22222222-2222-4222-8222-222222222222",
+    ]);
+    expect(request.body).toEqual({
+      cvss: { vector: VECTOR },
+      cweMapping: ["CWE-89"],
+      location: "src/orders/search.ts",
+      endLineNumber: 52,
+      application: "22222222-2222-4222-8222-222222222222",
+    });
+  });
+
+  it("refuses two issue IDs instead of updating only the first", () => {
+    const { status, stderr } = runIssues([
+      "update",
+      "VULN-000045",
+      "VULN-000046",
+      "--cwe",
+      "CWE-79",
+    ]);
+    expect(status).toBe(1);
+    expect(stderr).toContain("give exactly one issue ID");
+  });
+
+  it("refuses a line number that is not a number, sending nothing", () => {
+    const { status, stderr } = runIssues([
+      "update",
+      "VULN-000045",
+      "--start-line",
+      "forty",
+    ]);
+    expect(status).toBe(1);
+    expect(stderr).toContain("not a line number: forty");
   });
 });
 
@@ -432,5 +692,90 @@ describe("finding reads", () => {
     );
     expect(stdout).toBe("");
     expect(stderr).toContain(`API error (${status}): Issue unavailable`);
+  });
+});
+
+describe("linking issues to an application", () => {
+  const APP = "33333333-3333-4333-8333-333333333333";
+  const OTHER_APP = "44444444-4444-4444-8444-444444444444";
+
+  it("documents --application on update and bulk-update", () => {
+    const { stdout } = runIssues(["--help"]);
+    expect(stdout).toMatch(/Update options:[\s\S]*--application <id>/);
+    expect(stdout).toMatch(/Bulk-update options:[\s\S]*--application <id>/);
+  });
+
+  it("sends --application as application on a single update", async () => {
+    const request = await captureRequest([
+      "update",
+      "VULN-000045",
+      "--application",
+      APP,
+    ]);
+    expect(request.method).toBe("PATCH");
+    expect(request.url).toBe("/issues/VULN-000045");
+    expect(request.body).toEqual({ application: APP });
+  });
+
+  it("sends --application on bulk-update without a status", async () => {
+    const request = await captureRequest(
+      ["bulk-update", "VULN-000045", "VULN-000046", "--application", APP],
+      { dryRun: false, updated: [] },
+    );
+    expect(request.body).toEqual({
+      issueIds: ["VULN-000045", "VULN-000046"],
+      application: APP,
+    });
+  });
+
+  it("sends a status and an application together on bulk-update", async () => {
+    const request = await captureRequest(
+      [
+        "bulk-update",
+        "VULN-000045",
+        "--status",
+        "in-review",
+        "--application",
+        APP,
+      ],
+      { dryRun: false, updated: [] },
+    );
+    expect(request.body).toEqual({
+      issueIds: ["VULN-000045"],
+      status: "in-review",
+      application: APP,
+    });
+  });
+
+  it("requires a status or an application on bulk-update, sending nothing", () => {
+    const { status, stderr } = runIssues(["bulk-update", "VULN-000045"]);
+    expect(status).toBe(1);
+    expect(stderr).toContain("--status or --application");
+  });
+
+  it("refuses --application together with a different --application-id", () => {
+    const { status, stderr } = runIssues([
+      "update",
+      "VULN-000045",
+      "--application",
+      APP,
+      "--application-id",
+      OTHER_APP,
+    ]);
+    expect(status).toBe(1);
+    expect(stderr).toContain("--application or --application-id, not both");
+  });
+
+  it.each([
+    ["archived", "application is archived or not available"],
+    ["outside the workspace", "application not found in this workspace"],
+    ["not accessible", "you do not have access to this application"],
+  ])("shows the server's detail when the application is %s", async (_, detail) => {
+    const request = await captureRequest(
+      ["update", "VULN-000045", "--application", APP],
+      { error: "not_found", detail },
+      404,
+    );
+    expect(request.stderr).toContain(`API error (404): not_found: ${detail}`);
   });
 });

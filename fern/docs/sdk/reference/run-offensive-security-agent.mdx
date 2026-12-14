@@ -30,7 +30,7 @@ import { runOffensiveSecurityAgent } from "@pensar/apex/core/api";
 </ParamField>
 
 <ParamField path="activeTools" type="string[]" required={true}>
-  Tools the agent may call. Use `ALL_TOOL_NAMES` and `SKILL_TOOL_NAMES` from `@pensar/apex/agents/offSecAgent` for the full operator toolset, or pass a subset to restrict it.
+  Tools the agent may call. Use `ALL_TOOL_NAMES` and `SKILL_TOOL_NAMES` from `@pensar/apex/harness` for the full operator toolset, or pass a subset to restrict it.
 </ParamField>
 
 <ParamField path="session" type="SessionInfo">
@@ -103,7 +103,7 @@ import { runOffensiveSecurityAgent } from "@pensar/apex/core/api";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { stepCountIs, type ModelMessage } from "ai";
-import { ALL_TOOL_NAMES, SKILL_TOOL_NAMES } from "@pensar/apex/agents/offSecAgent";
+import { ALL_TOOL_NAMES, SKILL_TOOL_NAMES } from "@pensar/apex/harness";
 import { buildAuthConfig } from "@pensar/apex/core/ai";
 import { runOffensiveSecurityAgent } from "@pensar/apex/core/api";
 import { config } from "@pensar/apex/core/config";

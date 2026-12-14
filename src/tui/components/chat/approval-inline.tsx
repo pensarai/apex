@@ -7,7 +7,7 @@
 
 import type { PendingApproval } from "../../../core/operator";
 import { useTheme } from "../../theme";
-import { deriveApprovedActionLabel, getToolSummary } from "../shared";
+import { deriveApprovedActionLabel, getApprovalSummary } from "../shared";
 
 interface InlineApprovalPromptProps {
   approval: PendingApproval;
@@ -17,7 +17,7 @@ export function InlineApprovalPrompt({ approval }: InlineApprovalPromptProps) {
   const { colors } = useTheme();
 
   const label = deriveApprovedActionLabel(approval);
-  const summary = getToolSummary(approval.toolName, approval.args || {});
+  const summary = getApprovalSummary(approval);
   const showSummaryLine = summary !== label;
 
   return (
@@ -27,13 +27,14 @@ export function InlineApprovalPrompt({ approval }: InlineApprovalPromptProps) {
 
       <box flexDirection="column">
         <box flexDirection="row" marginBottom={showSummaryLine ? 1 : 0}>
-          <text fg={colors.text} content={label} />
+          {/* Children, not `content`, so the obfuscation hooks see the text. */}
+          <text fg={colors.text}>{label}</text>
         </box>
 
         {showSummaryLine && (
           <box flexDirection="row" gap={1}>
-            <text fg={colors.warning} content="?" />
-            <text fg={colors.info} content={summary} />
+            <text fg={colors.warning}>?</text>
+            <text fg={colors.info}>{summary}</text>
           </box>
         )}
 

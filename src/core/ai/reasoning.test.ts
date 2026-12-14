@@ -72,13 +72,19 @@ describe("model reasoning capabilities", () => {
     expect(buildModelReasoningOptions("unknown", "default")).toBeUndefined();
   });
 
-  it("uses the route's published levels instead of guessing from a model family", () => {
-    expect(
-      getReasoningChoices(getReasoningCapabilities("z-ai/glm-5.3")),
-    ).toEqual(["default", "low", "high", "max"]);
-    expect(buildModelReasoningOptions("z-ai/glm-5.3", "default")).toMatchObject(
-      { openrouter: { reasoning: { effort: "max", enabled: true } } },
-    );
+  it.each([
+    "z-ai/glm-5.3",
+    "z-ai/glm-5.4",
+  ])("uses the published reasoning levels for %s", (id) => {
+    expect(getReasoningChoices(getReasoningCapabilities(id))).toEqual([
+      "default",
+      "low",
+      "high",
+      "max",
+    ]);
+    expect(buildModelReasoningOptions(id, "default")).toMatchObject({
+      openrouter: { reasoning: { effort: "max", enabled: true } },
+    });
   });
 
   it("requires declared capabilities for custom endpoints", () => {
@@ -242,6 +248,11 @@ describe("reasoning request serialization", () => {
       { thinking: { type: "enabled", budget_tokens: 10000 } },
     ],
     ["z-ai/glm-5.3", "high", { reasoning: { effort: "high" } }],
+    [
+      "z-ai/glm-5.4",
+      "high",
+      { model: "z-ai/glm-5.4", reasoning: { effort: "high", enabled: true } },
+    ],
     [
       "gemini-3.1-pro-preview",
       "low",

@@ -4,10 +4,10 @@ import { join } from "node:path";
 import { simulateReadableStream, streamText } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { inProcessSubagentSpawner } from "../agents/offSecAgent/subagentSpawner";
-import { CodeAgent } from "../agents/specialized/codeAgent/agent";
 import type { streamResponse } from "../ai";
 import { AgentEventBus, type AgentEventMap } from "../eventBus";
+import { OffensiveSecurityAgent } from "../harness/offensiveSecurityAgent";
+import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
 import type { SessionInfo } from "../session";
 import { LocalBackends } from "../tools/backends/local";
 import { inProcessSeams } from "./seams";
@@ -117,7 +117,7 @@ function fixture(result?: unknown) {
   return { input, spawns, completions, spawnMany, calls: () => calls };
 }
 
-describe("whitebox Phase 1 umbrella lifecycle with a real CodeAgent", () => {
+describe("whitebox Phase 1 umbrella lifecycle with a real code agent", () => {
   it.each([
     false,
     true,
@@ -166,7 +166,9 @@ describe("whitebox Phase 1 umbrella lifecycle with a real CodeAgent", () => {
     new DOMException("Phase 1 cancelled", "AbortError"),
   ])("preserves the exact Phase 1 rejection: %s", async (failure) => {
     const f = fixture();
-    vi.spyOn(CodeAgent.prototype, "consume").mockRejectedValueOnce(failure);
+    vi.spyOn(OffensiveSecurityAgent.prototype, "consume").mockRejectedValueOnce(
+      failure,
+    );
 
     await expect(runWhiteboxAttackSurfaceWorkflow(f.input)).rejects.toBe(
       failure,
@@ -183,7 +185,7 @@ describe("whitebox Phase 1 umbrella lifecycle with a real CodeAgent", () => {
   });
 
   it("keeps one successful completion for a validated empty discovery", async () => {
-    const drain = vi.spyOn(CodeAgent.prototype, "abortAndDrain");
+    const drain = vi.spyOn(OffensiveSecurityAgent.prototype, "abortAndDrain");
     const f = fixture({
       repoType: "single-app",
       packageManager: "bun",
@@ -210,13 +212,13 @@ describe("whitebox Phase 1 umbrella lifecycle with a real CodeAgent", () => {
     true,
   ])("registers the owned discovery drain before consume (incremental=%s)", async (incremental) => {
     const f = fixture();
-    const consume = vi.spyOn(CodeAgent.prototype, "consume");
+    const consume = vi.spyOn(OffensiveSecurityAgent.prototype, "consume");
     let finishDrain!: () => void;
     const pendingDrain = new Promise<void>((resolve) => {
       finishDrain = resolve;
     });
     const drain = vi
-      .spyOn(CodeAgent.prototype, "abortAndDrain")
+      .spyOn(OffensiveSecurityAgent.prototype, "abortAndDrain")
       .mockReturnValue(pendingDrain);
     const registerOwnedAgentDrain =
       vi.fn<(drain: () => Promise<void>) => void>();

@@ -1,0 +1,59 @@
+# Daily security scan
+# ===================
+# Finds a new advisory against something already merged:
+#
+#   security-scan.yml  every gated lockfile (osv-scanner) and every workflow
+#                      (zizmor online audits) on the trunk
+#
+# No daily image scan: apex builds its images per PR (image-scan.yml) and
+# nothing is deployed from them, so there is no running image to rescan.
+#
+# The run is the record; nothing is posted anywhere. It fails when a finding
+# no exception accepts, or a scan that did not complete, is found, with the
+# reason in the failing step. Nothing here blocks a PR or a release.
+#
+# Apex is public, so anyone can read its Actions logs, summaries and
+# artifacts: both calls set `redact: true`, and the run shows only pass or
+# fail and counts, and keeps no findings artifact. The detail comes from
+# running the scan in a checkout:
+# `GH_TOKEN=$(gh auth token) bun scripts/security-findings.ts --local`.
+# No secrets beyond the run's GITHUB_TOKEN. Rules: docs/agents/dependencies.md.
+
+name: Daily security scan
+
+on:
+  schedule:
+    # 8:52am Eastern in winter (EST), 9:52am in summer (EDT): GitHub cron is UTC and
+    # ignores DST. A finding then arrives with the working day ahead.
+    - cron: "52 13 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: security-daily
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  security-scan:
+    uses: $/.github/workflows/security-scan.yml
+    permissions:
+      contents: read
+    with:
+      ref: ${{ github.sha }}
+      redact: true
+
+  # Runs whatever the scan concluded, so a scan that failed or never ran is
+  # reported as well as one that found something. Fails when either is.
+  report:
+    needs: [security-scan]
+    if: always()
+    uses: $/.github/workflows/security-report.yml
+    permissions:
+      contents: read
+      actions: read # reads this run's jobs, to judge each scan by its latest attempt
+    with:
+      source: daily
+      redact: true
+      ref: ${{ github.sha }}
+      scan-result: ${{ needs.security-scan.result }}

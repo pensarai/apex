@@ -132,6 +132,18 @@ describe("CLI reasoning selection", () => {
   ])("rejects invalid flags before execution: %j", (...args) => {
     expect(() => resolveCliReasoning(args, "gpt-6.1-sol", {})).toThrow();
   });
+  it("ignores --effort given as another option's value", () => {
+    expect(
+      resolveCliReasoning(
+        ["-p", "--effort", "--target", "x"],
+        "gpt-6.1-sol",
+        {},
+      ),
+    ).toBe(resolveCliReasoning(["--target", "x"], "gpt-6.1-sol", {}));
+    expect(() =>
+      resolveCliReasoning(["--effort", "-v"], "gpt-6.1-sol", {}),
+    ).toThrow("--effort requires a level or default.");
+  });
   it("uses a toggle only where the model supports it", () => {
     expect(
       resolveCliReasoning(["--extended-thinking"], "claude-sonnet-4-5", {}),

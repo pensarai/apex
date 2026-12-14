@@ -1,6 +1,6 @@
-import type { ToolContext } from "../../agents/offSecAgent/tools/types";
 import { resolveBoundedCommandRunner } from "../../whitebox/boundedProcess";
 import { createRepoProfileIO } from "../../whitebox/profileTransport";
+import type { ToolContext } from "../types";
 import { resolveBackends } from "./resolve";
 
 /** Native argv/filesystem semantics for local callers; owned sandbox or injected transport otherwise. */

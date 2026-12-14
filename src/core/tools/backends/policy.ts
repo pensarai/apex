@@ -11,16 +11,22 @@ import {
   assertCommandActionAllowed,
   assertHttpActionAllowed,
   DestructiveActionError,
-} from "../../agents/offSecAgent/tools/destructiveGuard";
+} from "../destructiveGuard";
 import {
   assertCommandInScope,
   assertRequestInScope,
   assertUrlInScope,
   ScopeViolationError,
-} from "../../agents/offSecAgent/tools/scopeGuard";
-import type { ToolContext } from "../../agents/offSecAgent/tools/types";
+} from "../scopeGuard";
+import type { ToolContext } from "../types";
 
-export type BackendName = "fs" | "command" | "http" | "browser" | "inbox";
+export type BackendName =
+  | "fs"
+  | "command"
+  | "http"
+  | "browser"
+  | "inbox"
+  | "desktop";
 
 export type PolicyDecision = { allow: true } | { allow: false; reason: string };
 

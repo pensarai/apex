@@ -54,6 +54,9 @@ describe("npm launcher", () => {
     { args: ["--log-level", "INFO", "--resume", "ses_fixture"] },
     { args: ["--obfuscate", "--verbose"] },
     { args: ["--log-level", "--quiet", "INFO"] },
+    { args: ["--no-mcp"] },
+    { args: ["--mcp-config", "file.json"] },
+    { args: ["--mcp-config=file.json", "--resume", "ses_fixture"] },
   ])("forwards TUI arguments to Bun: $args", async ({ args }) => {
     const result = await run(args);
     expect(result.error).toBeUndefined();

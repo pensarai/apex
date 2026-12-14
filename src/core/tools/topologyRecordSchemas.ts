@@ -1,0 +1,321 @@
+import { z } from "zod";
+
+export const EVIDENCE_SOURCES = [
+  "observed",
+  "source",
+  "cloud",
+  "inferred",
+  "asserted",
+] as const;
+export type EvidenceSource = (typeof EVIDENCE_SOURCES)[number];
+
+export const BOUNDARY_KINDS = [
+  "edge-network",
+  "cloud-account",
+  "region",
+  "vpc",
+  "subnet",
+  "third-party",
+  "user-device",
+] as const;
+
+export const COMPONENT_KINDS = [
+  "application",
+  "client",
+  "entrypoint",
+  "compute",
+  "database",
+  "cache",
+  "queue",
+  "object-store",
+  "message-broker",
+  "proxy",
+  "identity-provider",
+  "llm-provider",
+  "saas",
+] as const;
+
+export const CONTROL_KINDS = [
+  "waf",
+  "ip-allowlist",
+  "geo-block",
+  "security-group",
+  "network-isolation",
+  "origin-secret",
+  "authentication",
+  "authorization",
+  "tenant-isolation",
+  "rate-limit",
+  "encryption",
+  "secret-management",
+  "iam-policy",
+  "input-validation",
+  "logging",
+] as const;
+
+export const THREAT_CATEGORIES = [
+  "spoofing",
+  "tampering",
+  "repudiation",
+  "information-disclosure",
+  "denial-of-service",
+  "elevation-of-privilege",
+] as const;
+
+export const evidenceSchema = z
+  .array(
+    z.object({
+      source: z
+        .enum(EVIDENCE_SOURCES)
+        .describe(
+          "observed = a live probe returned it; source = read in a connected repository (IaC, config, code); cloud = a cloud-provider API returned it; inferred = deduced, not confirmed; asserted = a person or integration told us, recon has not verified it (never tag your own findings asserted)",
+        ),
+      detail: z
+        .string()
+        .describe(
+          "State the result from this reference alone. For a live probe, record the host, protocol, ports actually tested and returned state. open|filtered is inconclusive. Put facts from config or inventory in separate source or cloud entries.",
+        ),
+      ref: z
+        .string()
+        .optional()
+        .describe("File path, URL, or API call the evidence came from."),
+    }),
+  )
+  .min(1)
+  .describe(
+    "At least one piece of evidence. Never claim 'cloud' unless a cloud API returned it.",
+  );
+
+/** Who told us a record is true, when recon has not verified it. */
+export const assertedBySchema = z.object({
+  type: z.enum(["user", "apiKey"]),
+  id: z.string(),
+  name: z.string(),
+  createdBy: z.string().optional(),
+});
+export type AssertedBy = z.infer<typeof assertedBySchema>;
+
+/** Absent means active. Retired records are gone; excluded ones are out of the map and testing but still known. */
+export const recordStatusSchema = z.enum(["retired", "excluded"]);
+export type RecordStatus = z.infer<typeof recordStatusSchema>;
+
+// What an agent writes for each kind, shared by the document_* tools and the stored records.
+export const boundaryFields = {
+  name: z
+    .string()
+    .describe(
+      "Unique boundary name, e.g. 'AWS production account', 'Console VPC', 'Private subnets'.",
+    ),
+  kind: z.enum(BOUNDARY_KINDS),
+  provider: z.string().optional().describe("e.g. 'aws', 'cloudflare', 'gcp'."),
+  parent: z
+    .string()
+    .optional()
+    .describe("Name of an already-documented boundary this one sits inside."),
+  description: z.string().optional(),
+};
+export const componentFields = {
+  name: z
+    .string()
+    .describe(
+      "Unique component name, e.g. 'Pensar Console (web)', 'Aurora PostgreSQL', 'api.example.com'.",
+    ),
+  kind: z.enum(COMPONENT_KINDS),
+  boundary: z
+    .string()
+    .describe("Name of the documented boundary its compute or data lives in."),
+  tech: z
+    .string()
+    .optional()
+    .describe(
+      "Technology, e.g. 'Next.js 16 on Lambda', 'Aurora PostgreSQL 16 behind RDS Proxy'.",
+    ),
+  exposure: z
+    .enum(["public", "private", "unknown"])
+    .describe(
+      "public = reachable from the internet; private = only from inside its boundary.",
+    ),
+  endpoints: z
+    .array(z.string())
+    .optional()
+    .describe(
+      "Hostnames or URLs it answers on; for a client, the URL schemes and app links it handles (e.g. 'example://pay').",
+    ),
+  usedBy: z
+    .array(z.string())
+    .optional()
+    .describe(
+      "Names of documented application components that depend on this one. Omit for applications.",
+    ),
+  repository: z
+    .string()
+    .optional()
+    .describe(
+      "Connected repository whose source backs or defines this component, when confirmed by reading it.",
+    ),
+  description: z.string().optional(),
+  atStake: z
+    .string()
+    .describe(
+      "What this component holds or does that is worth attacking — the data, credentials, privileges, money, or trust an attacker gains by compromising it. Concrete, not generic.",
+    ),
+  trustAssumptions: z
+    .array(z.string())
+    .describe(
+      "What this component trusts without verifying: callers in a security group, a header set by a proxy, a token's claims, content it ingests, an upstream service. One assumption per entry; empty only when it truly trusts nothing.",
+    ),
+  businessLogic: z
+    .string()
+    .optional()
+    .describe(
+      "For applications: what it does, its actors, and its sensitive operations, fusing wire observations with source. Markdown.",
+    ),
+  artifact: z
+    .object({
+      id: z.string(),
+      name: z.string().optional(),
+      platform: z.enum(["android", "ios"]).optional(),
+    })
+    .optional()
+    .describe(
+      "For a client mapped from an uploaded artifact: the id of that artifact in the run's client artifacts, copied exactly. name and platform are for display.",
+    ),
+  members: z
+    .array(z.string())
+    .optional()
+    .describe("For a collapsed group (e.g. 12 queues), the member names."),
+};
+export const flowFields = {
+  from: z
+    .string()
+    .describe("Name of the documented component traffic originates from."),
+  to: z.string().describe("Name of the documented component it reaches."),
+  label: z
+    .string()
+    .describe(
+      "Short protocol or purpose, e.g. 'HTTPS', 'RDS Proxy', 'enqueue jobs'.",
+    ),
+};
+export const controlFields = {
+  name: z
+    .string()
+    .describe(
+      "Unique control name, e.g. 'API WAF', 'Aurora security group', 'Workspace authorization in server actions'.",
+    ),
+  kind: z.enum(CONTROL_KINDS),
+  appliesTo: z
+    .array(z.string())
+    .min(1)
+    .describe(
+      "Names of the documented boundaries and components it is enforced on.",
+    ),
+  protects: z
+    .string()
+    .describe("What it is meant to stop or guarantee, concretely."),
+  gaps: z
+    .string()
+    .optional()
+    .describe(
+      "Where it does not apply, what can route around it, what it trusts, or weaknesses observed. Omit only when you found none.",
+    ),
+};
+export const threatFields = {
+  component: z
+    .string()
+    .describe("Exact name of the documented component the threat targets."),
+  title: z
+    .string()
+    .describe(
+      "Short, specific title, unique within the component, e.g. 'Read any account through legacy v1 IDs'.",
+    ),
+  category: z.enum(THREAT_CATEGORIES),
+  entryPoint: z
+    .string()
+    .describe(
+      "Where the attack starts, concretely enough to send a request to: a host plus method and route, and the parameter, header, cookie, or field involved — e.g. 'POST https://app.example.com/api/v1/orders, body.accountId'. For a non-HTTP surface: the queue, bucket, function URL, or API call.",
+    ),
+  scenario: z
+    .string()
+    .describe(
+      "Who does what, through which entry point and flow, exploiting which trust assumption or control gap, with what result — concrete to this system.",
+    ),
+  attackSteps: z
+    .array(z.string())
+    .min(2)
+    .describe(
+      "The attack in order, one action per step, as a tester would carry it out: what to request or do, with which values, and what each step yields for the next.",
+    ),
+  preconditions: z
+    .array(z.string())
+    .describe(
+      "What the attacker needs: network position, an account, a leaked key, a victim action. Empty when anyone on the internet can do it.",
+    ),
+  impact: z
+    .string()
+    .describe(
+      "What is lost and how widely: whose data, which privileges, how much money or availability.",
+    ),
+  severity: z
+    .enum(["critical", "high", "medium", "low"])
+    .describe(
+      "How bad it is if it holds, from the impact: critical for cross-tenant data, account takeover, or code execution; high for one tenant's sensitive data or privileged actions; medium for limited data or abuse; low for minor disclosure.",
+    ),
+  likelihood: z.enum(["low", "medium", "high"]),
+  likelihoodRationale: z
+    .string()
+    .describe(
+      "Why that likelihood: exposure, ease, what stands in the way, whether it was confirmed.",
+    ),
+  controls: z
+    .array(z.string())
+    .describe(
+      "Names of documented controls that should stop it — the threat usually exploits their gaps. Empty only when no documented control stands in the way; then say so in likelihoodRationale.",
+    ),
+  verification: z
+    .string()
+    .describe(
+      "How a pentest confirms it without causing harm: the request(s) to send and the response, data, or side effect that proves the threat holds — and what result shows it does not.",
+    ),
+};
+
+const recordBase = {
+  id: z.string(),
+  evidence: evidenceSchema,
+  assertedBy: assertedBySchema.optional(),
+  status: recordStatusSchema.optional(),
+  retiredReason: z.string().optional(),
+  conflicts: z.array(z.string()).optional(),
+  agentFields: z.array(z.string()).optional(),
+  recordedAt: z.string().optional(),
+  sessionId: z.string().optional(),
+};
+
+/** Stored shape of each record kind: the written fields, plus the ids its name references resolve to. */
+export const boundaryRecordSchema = z.object({
+  ...recordBase,
+  ...boundaryFields,
+  parentId: z.string().optional(),
+});
+export const componentRecordSchema = z.object({
+  ...recordBase,
+  ...componentFields,
+  boundaryId: z.string(),
+  usedByIds: z.array(z.string()).optional(),
+});
+export const flowRecordSchema = z.object({
+  ...recordBase,
+  ...flowFields,
+  fromId: z.string(),
+  toId: z.string(),
+});
+export const controlRecordSchema = z.object({
+  ...recordBase,
+  ...controlFields,
+  appliesToIds: z.array(z.string()),
+});
+export const threatRecordSchema = z.object({
+  ...recordBase,
+  ...threatFields,
+  componentId: z.string(),
+  controlIds: z.array(z.string()).optional(),
+});

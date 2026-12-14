@@ -56,3 +56,50 @@ describe("apiRequest client identity", () => {
     });
   });
 });
+
+describe("apiRequest errors", () => {
+  async function failWith(status: number, body: string): Promise<string> {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: false, status, text: async () => body })),
+    );
+    return apiRequest("POST", "/x", {}).then(
+      () => "",
+      (err: Error) => err.message,
+    );
+  }
+
+  it("uses the error text when there is no detail", async () => {
+    expect(await failWith(403, JSON.stringify({ error: "Forbidden" }))).toBe(
+      "API error (403): Forbidden",
+    );
+  });
+
+  it("appends the detail to an error code", async () => {
+    const message = await failWith(
+      422,
+      JSON.stringify({ error: "unknown_reference", detail: "No such app." }),
+    );
+    expect(message).toBe("API error (422): unknown_reference: No such app.");
+  });
+
+  it("shows a topology-view refusal on endpoint writes", async () => {
+    const refusal =
+      "This workspace uses the topology view; endpoints are derived from the map.";
+    expect(await failWith(409, JSON.stringify({ error: refusal }))).toBe(
+      `API error (409): ${refusal}`,
+    );
+  });
+
+  it("shows detail when the body has no error field", async () => {
+    expect(await failWith(404, JSON.stringify({ detail: "Gone." }))).toBe(
+      "API error (404): Gone.",
+    );
+  });
+
+  it("falls back to the raw body when it is not JSON", async () => {
+    expect(await failWith(502, "Bad gateway")).toBe(
+      "API error (502): Bad gateway",
+    );
+  });
+});

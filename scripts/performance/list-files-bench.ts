@@ -21,8 +21,8 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { listFiles } from "../../src/core/agents/offSecAgent/tools/listFiles";
-import type { ToolContext } from "../../src/core/agents/offSecAgent/tools/types";
+import { listFiles } from "../../src/core/tools/listFiles";
+import type { ToolContext } from "../../src/core/tools/types";
 
 const ITERATIONS = 5;
 

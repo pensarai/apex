@@ -31,6 +31,13 @@ describe("URL Parsing Utilities", () => {
       });
     });
 
+    it("should parse SNMP targets without treating the scheme as the host", () => {
+      expect(parseTargetUrl("snmp://18.215.69.208:161")).toEqual({
+        hostname: "18.215.69.208",
+        port: 161,
+      });
+    });
+
     it("should handle URLs with paths", () => {
       const result = parseTargetUrl("https://example.com:9000/api/v1/test");
       expect(result).toEqual({

@@ -11,7 +11,7 @@ export interface ParsedTarget {
 
 export function withHttpScheme(target: string): string {
   const value = target.trim();
-  return /^https?:\/\//i.test(value) ? value : `https://${value}`;
+  return /^(?:https?|snmp):\/\//i.test(value) ? value : `https://${value}`;
 }
 
 /**

@@ -5,7 +5,11 @@
  */
 
 // Action labels
-export { deriveActionLabel, deriveApprovedActionLabel } from "./action-label";
+export {
+  deriveActionLabel,
+  deriveApprovedActionLabel,
+  getApprovalSummary,
+} from "./action-label";
 export { AsciiSpinner } from "./ascii-spinner";
 export { CompactingIcon } from "./compacting-icon";
 // Components
