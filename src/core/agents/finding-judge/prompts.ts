@@ -73,7 +73,7 @@ Reject or lower confidence when:
 - Accept as vulnerability only when real target interaction demonstrates unintended, exploitable behavior that creates security risk.
 - Classify as informational when the observation is real but not currently exploitable or not security-impacting.
 - Classify as expected-behavior when the behavior is clearly by design.
-- Reject when the PoC fabricates evidence, does not demonstrate the claim, or the demonstrated impact fundamentally mismatches the finding.
+- Reject when the PoC fabricates evidence, does not demonstrate the claim, or the demonstrated impact fundamentally mismatches the finding. For fabricated or unverifiable evidence set factsVerified: false whichever findingType you choose: an informational result with factsVerified: true is shown to the customer as a verified observation.
 - When the demonstrated result is weaker than the claimed impact, use valid: false and explain the narrower effect that the evidence supports.
 
 ## Response Requirements
@@ -87,6 +87,7 @@ Call the response tool exactly once. Include:
 - verificationSteps: actions you performed.
 - toolEvidence: concrete observations from provided artifacts or tool outputs.
 - reproducedPoc: whether you reran or independently reproduced the PoC.
+- factsVerified: true only if you observed the claimed facts on the target yourself (the header is missing, the port is open, the version is exposed), whether or not they are exploitable. False for fabricated or hardcoded evidence, evidence that live responses contradict, and anything you could not check.
 - impactAssessment: use demonstrated only if concrete observations support the claimed security effect; use partial if a weaker effect was observed, or not-demonstrated if no security effect was shown. State the observed effect and prerequisites (such as authentication, a known resource ID, target configuration, or user interaction). Put observations supporting the effect in toolEvidence.
 - webResearchUsed: whether web research materially informed the judgment.
 - limitations: remaining gaps.`;

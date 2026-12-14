@@ -129,6 +129,7 @@ export function normalizeJudgeResult(
     verificationSteps: result.verificationSteps,
     toolEvidence: result.toolEvidence,
     reproducedPoc: result.reproducedPoc,
+    factsVerified: result.factsVerified,
     impactAssessment: result.impactAssessment,
     webResearchUsed: result.webResearchUsed,
     limitations: result.limitations,
@@ -166,6 +167,7 @@ export function createJudgeFailureResult(
     verificationSteps: [],
     toolEvidence: [],
     reproducedPoc: false,
+    factsVerified: false,
     webResearchUsed: false,
     limitations: [
       "No independent judge verification was completed due to infrastructure failure.",

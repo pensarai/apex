@@ -62,6 +62,8 @@ interface FindingJudgeVerificationDetails {
   toolEvidence?: string[];
   /** Whether the judge independently reran or otherwise reproduced the POC */
   reproducedPoc?: boolean;
+  /** Whether the judge itself observed the claimed facts on the target */
+  factsVerified?: boolean;
   /** Whether public web research influenced the decision */
   webResearchUsed?: boolean;
   /** Known gaps in verification */
@@ -125,6 +127,11 @@ export const FindingJudgeOutputSchema = z.object({
   reproducedPoc: z
     .boolean()
     .describe("Whether the judge reran or independently reproduced the POC."),
+  factsVerified: z
+    .boolean()
+    .describe(
+      "Whether you observed the claimed facts on the target yourself, whatever their impact. False when the evidence is fabricated, hardcoded, contradicted by live responses, or could not be checked.",
+    ),
   impactAssessment: ImpactAssessmentSchema,
   webResearchUsed: z
     .boolean()

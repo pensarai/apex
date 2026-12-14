@@ -412,6 +412,7 @@ describe("documentVulnerability judge handling", () => {
     verificationSteps: ["Requested the page and read the response headers."],
     toolEvidence: ["No Content-Security-Policy header in the response."],
     reproducedPoc: true,
+    factsVerified: true,
     webResearchUsed: false,
     limitations: [],
   };
@@ -459,6 +460,55 @@ describe("documentVulnerability judge handling", () => {
     expect(report).toContain("**Not a vulnerability (informational).**");
     expect(report).toContain(informationalVerdict.reasoning);
     expect(report).toContain("## Claimed Impact (not confirmed by the judge)");
+  });
+
+  it.each([
+    ["the judge did not verify the facts", { factsVerified: false }],
+    ["the judge left factsVerified out", { factsVerified: undefined }],
+    ["the judge cites no evidence", { toolEvidence: [" "] }],
+    ["the judge's confidence is low", { confidence: 0.5 }],
+    [
+      "the judge calls it expected behavior",
+      { findingType: "expected-behavior" as const },
+    ],
+  ])("rejects an informational verdict when %s", async (_case, override) => {
+    mockedJudgeFinding.mockResolvedValue({
+      ...informationalVerdict,
+      ...override,
+    });
+    const ctx = makeToolContext(rootPath);
+    const result = (await documentVulnerability(ctx).execute?.(
+      makeDocumentInput(),
+      { toolCallId: "test", messages: [] },
+    )) as DocumentToolResult & { observation?: unknown };
+
+    expect(result).toMatchObject({ success: false, judgeRejected: true });
+    expect(result.observation).toBeUndefined();
+    expect(existsSync(join(ctx.session.rootPath, "informational"))).toBe(false);
+  });
+
+  it.each([
+    "informational",
+    "expected-behavior",
+  ] as const)("still returns a valid %s result as a finding", async (findingType) => {
+    mockedJudgeFinding.mockResolvedValue({
+      ...informationalVerdict,
+      valid: true,
+      findingType,
+    });
+    const ctx = makeToolContext(rootPath);
+    const result = (await documentVulnerability(ctx).execute?.(
+      makeDocumentInput(),
+      { toolCallId: "test", messages: [] },
+    )) as DocumentToolResult & {
+      observation?: unknown;
+      message?: string;
+    };
+
+    expect(result.success).toBe(true);
+    expect(result.finding).toBeDefined();
+    expect(result.observation).toBeUndefined();
+    expect(result.message).toContain("Finding documented");
   });
 
   it("still rejects when the judge fell back to informational on an infrastructure failure", async () => {
