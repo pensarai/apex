@@ -1088,7 +1088,14 @@ export class OffensiveSecurityAgent<TResult = void> {
         tools: streamTools,
         activeTools: streamActiveTools,
         stopWhen,
-        finalStepTool: input.responseSchema ? RESPONSE_TOOL_NAME : undefined,
+        finalStepTools: input.responseSchema
+          ? [
+              RESPONSE_TOOL_NAME,
+              ...(streamActiveTools.includes(REPORT_ERROR_TOOL_NAME)
+                ? [REPORT_ERROR_TOOL_NAME]
+                : []),
+            ]
+          : undefined,
         toolChoice: "auto",
         getFinalResponseMessages:
           input.recoverIncompleteResponse && input.responseSchema

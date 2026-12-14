@@ -1853,8 +1853,8 @@ export interface StreamResponseOpts {
     finishReason: "stop" | "length" | "other",
   ) => ModelMessage[];
   messages?: Array<ModelMessage>;
-  /** Tool the model must call on the step the stop conditions make its last. */
-  finalStepTool?: string;
+  /** Tools the model may call on the step the stop conditions make its last. */
+  finalStepTools?: string[];
   stopWhen?:
     | StopCondition<NoInfer<ToolSet>>
     | StopCondition<NoInfer<ToolSet>>[];
@@ -2056,7 +2056,7 @@ function streamResponseWithinOperation(
     model,
     messages,
     stopWhen,
-    finalStepTool,
+    finalStepTools,
     toolChoice,
     tools,
     onStepFinish: userOnStepFinish,
@@ -2652,9 +2652,10 @@ function streamResponseWithinOperation(
         });
         // Mark the last message so the growing conversation caches incrementally
         const finalStep =
-          finalStepTool && (await isFinalStep(stopWhen, priorSteps, step.steps))
+          finalStepTools?.length &&
+          (await isFinalStep(stopWhen, priorSteps, step.steps))
             ? // A forced toolChoice is rejected alongside Anthropic extended thinking.
-              { activeTools: [finalStepTool] }
+              { activeTools: finalStepTools }
             : undefined;
         if (cacheBreakpoint) {
           return {
