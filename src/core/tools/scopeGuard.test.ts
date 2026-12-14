@@ -629,6 +629,7 @@ describe("extractHostsFromCommand", () => {
       "export HOST='app.example.com'\ncurl -s \"https://${HOST}/api/users\"",
       'target_host = "app.example.com"\nrequests.get(f"https://{target_host}/api/users")',
       'const host = "app.example.com";\nfetch(`https://${host}/api/users`)',
+      'host = "app.example.com"\nrequests.get(f"https://{host}/api/host")',
     ]) {
       expect(extractHostsFromCommand(command)).toEqual(["app.example.com"]);
     }
@@ -651,6 +652,10 @@ describe("extractHostsFromCommand", () => {
       "H=$(echo ZXZpbC5vcmc= | base64 -d); curl https://$H/",
       'H=app.example.com; H+=.evil.example.org; curl "https://$H/"',
       'H=app.example.com"".evil.example.org; curl "https://$H/"',
+      'host = "app.example.com" + ".evil.example.org"\nrequests.get(f"https://{host}/")',
+      'host = "app.example.com" if ok else "evil.example.org"\nrequests.get(f"https://{host}/")',
+      'const host = "app.example.com"\n  + ".evil.example.org";\nfetch(`https://${host}/`)',
+      'H=app.example.com\\\n.evil.example.org; curl "https://$H/"',
       'while read -r h; do curl "https://$h/"; done < subs.txt',
       'h=app.example.com; read h; curl "https://$h/"',
       'n=h; h=app.example.com; declare "$n=evil.example.org"; curl "https://$h/"',

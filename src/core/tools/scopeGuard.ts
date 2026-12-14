@@ -191,7 +191,9 @@ export function assertFindingEndpointInScope(
 const INTERPOLATED_HOST =
   /^(?:\$(\w+)|\$\{([\w.]+)\}|\{([\w.]+)\}|\{\{([\w.]+)\}\})(?::\d+)?$/;
 
-const LITERAL_HOST_VALUE = /^(["']?)([a-z0-9.-]+(?::\d+)?)\1(?=[\s;,)]|$)/i;
+// A literal host that is the whole assigned value: the statement ends after it.
+const LITERAL_HOST_VALUE =
+  /^(["']?)([a-z0-9.-]+(?::\d+)?)\1(?=[ \t]*(?:;|$|\r?\n\s*(?:[\w#$"'}]|$)))/i;
 
 /**
  * The literal hosts `name` is assigned in `source`, or `null` when the value is
@@ -203,7 +205,8 @@ function literalHostsOfVariable(source: string, name: string): string[] | null {
   if (!/^\w+$/.test(name)) return null;
   const hosts: string[] = [];
   for (const match of source.matchAll(new RegExp(`\\b${name}\\b`, "g"))) {
-    if (/[${]$/.test(source.slice(0, match.index).slice(-1))) continue;
+    // `$name` and `{name}` read the variable; `/name` is a path segment.
+    if (/[${/]/.test(source[match.index - 1] ?? "")) continue;
     const after = source.slice(match.index + name.length);
     const assigned = after.match(/^\s*=(?!=)\s*/);
     const value = assigned && after.slice(assigned[0].length);
