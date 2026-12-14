@@ -21,9 +21,16 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { compactedHistoryNotice } from "../ai";
+import type { InboundMessage } from "../harness/inbox";
+import type { RecordedEvent } from "../harness/recordedEvents";
 import { createLogger } from "../logger/structured";
+import {
+  renderToolOutput,
+  restoreToolOutput,
+  toolOutputId,
+} from "../tools/toolOutput";
 import { scopedLogger } from "../util/lazyLogger";
-import { getSessionRoot, normalizeMessages, type SessionInfo } from "./index";
+import { fixToolOutputs, getSessionRoot, type SessionInfo } from "./index";
 
 export type { SessionInfo };
 
@@ -893,6 +900,10 @@ export interface RehydrateResult {
   messages: ModelMessage[];
   /** childSessionId → that subagent's model messages. */
   subagentMessages: Map<string, ModelMessage[]>;
+  /** The root run's recorded events: pass them to the constructor as `recordedEvents` with `messages`, so its trackers know what it did. */
+  recordedEvents: RecordedEvent[];
+  /** childSessionId → that subagent's recorded events, its own descendants' included. */
+  subagentRecordedEvents: Map<string, RecordedEvent[]>;
 }
 
 // --- Part-data shapes (mirror @pensar/core executionTypes, declared inline) --
@@ -925,11 +936,19 @@ interface ToolPartData {
   toolCallId: string;
   tool: string;
   state: ToolState;
+  /** The text sent in place of this result once it was cleared to free context; replayed as is. */
+  cleared?: string;
+  /** The tool's full return value, as its tool-result event carried it, so the files the model's text names can be restored. */
+  fullOutput?: unknown;
 }
 interface CompactionPartData {
   kind: "summary" | "reset";
   summary: string;
   pinnedToolCallIds: string[];
+  /** The user message sent in place of the dropped history; absent from compactions recorded before it was kept. */
+  prompt?: string;
+  /** Whether the restart resent the latest user message after the prompt; absent from compactions recorded before it was kept. */
+  replayedLatestUser?: boolean;
 }
 
 /** Resolve a tool output blob to the AI-SDK structured tool-result `output`. */
@@ -987,7 +1006,18 @@ function consoleMessageToModelMessages(
         toolName: tool.tool,
         input: tool.state.input ?? {},
       });
-      if (tool.state.status === "completed") {
+      // A recorded clearing replaces a finished result, failed or not, as it did live.
+      if (
+        tool.cleared !== undefined &&
+        (tool.state.status === "completed" || tool.state.status === "error")
+      ) {
+        toolResults.push({
+          type: "tool-result",
+          toolCallId: tool.toolCallId,
+          toolName: tool.tool,
+          output: { type: "text", value: tool.cleared },
+        });
+      } else if (tool.state.status === "completed") {
         toolResults.push({
           type: "tool-result",
           toolCallId: tool.toolCallId,
@@ -1042,9 +1072,10 @@ function compactionNotice(data: CompactionPartData): ModelMessage {
   return {
     role: "user",
     content:
-      data.kind === "summary"
+      data.prompt ??
+      (data.kind === "summary"
         ? compactedHistoryNotice(data.summary)
-        : "The conversation before this point was discarded to fit the context window.",
+        : "The conversation before this point was discarded to fit the context window."),
   };
 }
 
@@ -1055,18 +1086,25 @@ function retainedAfterCompaction(
   boundary: { sequence: number; data: CompactionPartData },
 ): ConsoleMessageRow[] {
   const pinned = new Set(boundary.data.pinnedToolCallIds);
-  // A general-harness summary stands in for this message instead of summarizing it, so later turns need it verbatim.
-  const replayedUser = messages.findLast(
-    (message) =>
-      message.role === "user" && message.sequence < boundary.sequence,
+  // The restart resent the latest user message after its prompt; an older record without the flag assumes it did.
+  const replayedUser =
+    boundary.data.replayedLatestUser === false
+      ? undefined
+      : messages.findLast(
+          (message) =>
+            message.role === "user" && message.sequence < boundary.sequence,
+        );
+  // The restart resent its pending approvals as one tail, from the first pinned call on, with any user message inside it.
+  const firstPinned = messages.find((message) =>
+    (partsByMessage.get(message.id) ?? []).some(
+      (part) => part.toolCallId !== null && pinned.has(part.toolCallId),
+    ),
   );
   return messages.filter(
     (message) =>
       message.sequence >= boundary.sequence ||
       message === replayedUser ||
-      (partsByMessage.get(message.id) ?? []).some(
-        (part) => part.toolCallId !== null && pinned.has(part.toolCallId),
-      ),
+      (firstPinned !== undefined && message.sequence >= firstPinned.sequence),
   );
 }
 
@@ -1088,12 +1126,20 @@ function nodeToModelMessages(node: ConsoleSessionNode): ModelMessage[] {
   for (const message of boundary
     ? retainedAfterCompaction(messages, partsByMessage, boundary)
     : messages) {
-    out.push(
-      ...consoleMessageToModelMessages(
-        message,
-        partsByMessage.get(message.id) ?? [],
-      ),
+    const converted = consoleMessageToModelMessages(
+      message,
+      partsByMessage.get(message.id) ?? [],
     );
+    // A restart prompt that is the latest user message already resent it.
+    const resent =
+      boundary !== undefined &&
+      boundary.data.replayedLatestUser === undefined &&
+      boundary.data.prompt !== undefined &&
+      message.sequence < boundary.sequence &&
+      converted.length === 1 &&
+      converted[0]?.role === "user" &&
+      converted[0].content === boundary.data.prompt;
+    if (!resent) out.push(...converted);
   }
   return out;
 }
@@ -1144,9 +1190,207 @@ export function repairOrphanToolCalls(
   return result;
 }
 
-/** Run a message list through the resume normalizer + orphan-tool repair. */
+/** Repairs tool results and orphan calls; consecutive user turns stay separate, as they were sent. */
 function finalizeResumeMessages(messages: ModelMessage[]): ModelMessage[] {
-  return normalizeMessages(repairOrphanToolCalls(messages));
+  return fixToolOutputs(repairOrphanToolCalls(messages));
+}
+
+const SAVED_OUTPUT_REFERENCE = /tool-output:([0-9a-f-]{36})/g;
+
+/** Every text the live run could have saved for this result: the file name is a hash of it, so only the right one matches. */
+function savedOutputCandidates(tool: ToolPartData): string[] {
+  const { fullOutput, state } = tool;
+  const candidates: string[] = [];
+  if (typeof fullOutput === "string") candidates.push(fullOutput);
+  else if (fullOutput !== null && typeof fullOutput === "object")
+    candidates.push(renderToolOutput(fullOutput), JSON.stringify(fullOutput));
+  if (state.status === "completed" && typeof state.output === "string")
+    candidates.push(state.output);
+  if (state.status === "error")
+    candidates.push(state.errorMessage, `tool failed: ${state.errorMessage}`);
+  return candidates;
+}
+
+/**
+ * The model's text for a result (a bounded preview or a clearing notice) names
+ * the file its full output was saved to in the original run's logs. Writes each
+ * such file in the restored session from the output the tree holds, so the
+ * replayed text still resolves. Only a text whose hash is the named id is
+ * written; without one the reference stays dead, as live would leave it once
+ * its logs were gone.
+ */
+function restoreToolOutputFiles(node: ConsoleSessionNode, logsDir: string) {
+  for (const part of node.parts) {
+    if (part.type !== "tool") continue;
+    const tool = part.data as ToolPartData | null;
+    if (!tool) continue;
+    const modelText = [
+      tool.state.status === "completed" && typeof tool.state.output === "string"
+        ? tool.state.output
+        : "",
+      tool.cleared ?? "",
+    ].join("\n");
+    const ids = new Set(
+      [...modelText.matchAll(SAVED_OUTPUT_REFERENCE)].map((match) => match[1]),
+    );
+    if (ids.size === 0) continue;
+    const candidates = savedOutputCandidates(tool);
+    for (const id of ids) {
+      const text = candidates.find(
+        (candidate) => toolOutputId(tool.toolCallId, candidate) === id,
+      );
+      if (text === undefined) {
+        log.warn("A tool result's saved output is not in the session tree", {
+          sessionId: node.session.id,
+          toolCallId: tool.toolCallId,
+        });
+        continue;
+      }
+      try {
+        restoreToolOutput(logsDir, tool.toolCallId, text);
+      } catch (error) {
+        // The reference stays dead, as live would leave it once its logs were gone.
+        log.warn("Could not restore a tool result's saved output", {
+          sessionId: node.session.id,
+          toolCallId: tool.toolCallId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+  }
+}
+
+/** A stored tool output as the tool returned it, as far as the row holds it. */
+function storedResult(tool: ToolPartData): unknown {
+  if (tool.fullOutput !== undefined) return tool.fullOutput;
+  if (tool.state.status !== "completed") return undefined;
+  const { output } = tool.state;
+  // Only a preview survived: the result's own facts (status, success) are not known, so it cannot count as evidence.
+  if (typeof output !== "string")
+    return { unavailable: true, preview: output.preview };
+  try {
+    return JSON.parse(output);
+  } catch {
+    return output;
+  }
+}
+
+/** A delivered inbox row as the message the agent was handed. */
+function deliveredMessage(
+  message: ConsoleMessageRow,
+  parts: ConsolePartRow[],
+): InboundMessage | undefined {
+  const data = message.data as Record<string, unknown> | null;
+  if (message.role !== "user" || typeof data?.origin !== "string") return;
+  if (!data.deliveredAt || data.cancelledAt) return;
+  const text = parts
+    .filter((part) => part.type === "text")
+    .sort((a, b) => a.index - b.index)
+    .map((part) => (part.data as TextPartData | null)?.text ?? "")
+    .join("");
+  return {
+    id: message.id,
+    origin: data.origin,
+    from: {
+      userId: data.authorId,
+      sessionId: data.fromSessionId,
+      name: data.senderName,
+      jobId: data.fromJobId,
+      relation: data.relation,
+    },
+    text,
+    ...(data.outcome !== undefined && { outcome: data.outcome }),
+    ...(data.kind !== undefined && { kind: data.kind }),
+    createdAt: new Date(message.createdAt).toISOString(),
+  } as InboundMessage;
+}
+
+function nodeRecordedEvents(
+  node: ConsoleSessionNode,
+  subagentId: string | undefined,
+): RecordedEvent[] {
+  const partsByMessage = new Map<string, ConsolePartRow[]>();
+  for (const part of node.parts) {
+    const arr = partsByMessage.get(part.messageId);
+    if (arr) arr.push(part);
+    else partsByMessage.set(part.messageId, [part]);
+  }
+  const own = subagentId ? { subagentId } : {};
+  const events: RecordedEvent[] = [];
+  for (const message of [...node.messages].sort(
+    (a, b) => a.sequence - b.sequence,
+  )) {
+    const parts = partsByMessage.get(message.id) ?? [];
+    const delivered = deliveredMessage(message, parts);
+    if (delivered) {
+      events.push({
+        event: "message-delivered",
+        payload: { message: delivered, ...own },
+      });
+      continue;
+    }
+    for (const part of [...parts].sort((a, b) => a.index - b.index)) {
+      if (part.type !== "tool") continue;
+      const tool = part.data as ToolPartData | null;
+      if (!tool) continue;
+      const { toolCallId, tool: toolName, state } = tool;
+      events.push({
+        event: "tool-call-complete",
+        payload: { toolCallId, toolName, args: state.input, ...own },
+      });
+      if (state.status === "completed")
+        events.push({
+          event: "tool-result",
+          payload: { toolCallId, toolName, result: storedResult(tool), ...own },
+        });
+      else if (state.status === "error")
+        events.push({
+          event: "tool-result",
+          payload: {
+            toolCallId,
+            toolName,
+            result: { type: "error-text", value: state.errorMessage },
+            ...own,
+          },
+        });
+    }
+  }
+  return events;
+}
+
+/** Every session below `parentId` in a tree's flat list of descendants. */
+function descendantsOf(
+  parentId: string,
+  nodes: readonly ConsoleSessionNode[],
+): ConsoleSessionNode[] {
+  const children = nodes.filter(
+    (node) => node.session.parentSessionId === parentId,
+  );
+  return children.flatMap((child) => [
+    child,
+    ...descendantsOf(child.session.id, nodes),
+  ]);
+}
+
+/**
+ * The events a session's run recorded, rebuilt from its whole tree: every
+ * tool call, its result as the tool returned it, and every delivered inbox
+ * message, past any compaction and whatever was cleared from the model's
+ * history. Pass them as the continued agent's `recordedEvents`, so its
+ * trackers rebuild through the handlers they use live. The root's events
+ * carry no `subagentId`, as live; a descendant's carry its session id.
+ *
+ * @knipignore Console imports this from `@pensar/apex/core/session/persistence`.
+ */
+export function recordedEventsFromConsoleTree(
+  tree: ConsoleSessionTree,
+): RecordedEvent[] {
+  return [
+    ...nodeRecordedEvents(tree, undefined),
+    ...tree.descendants.flatMap((node) =>
+      nodeRecordedEvents(node, node.session.id),
+    ),
+  ];
 }
 
 /** Atomic JSON write: write to a temp sibling then rename into place. */
@@ -1174,6 +1418,7 @@ export function rehydrateFromConsoleTree(
   const rootPath = getSessionRoot(sessionId);
 
   const rootMessages = finalizeResumeMessages(nodeToModelMessages(tree));
+  restoreToolOutputFiles(tree, join(rootPath, "logs"));
 
   // Only write the stub if session.json doesn't exist yet, so we don't
   // clobber the richer metadata sessions.create() already wrote.
@@ -1191,17 +1436,35 @@ export function rehydrateFromConsoleTree(
   atomicWriteJson(join(rootPath, "messages.json"), rootMessages);
 
   const subagentMessages = new Map<string, ModelMessage[]>();
+  const subagentRecordedEvents = new Map<string, RecordedEvent[]>();
   for (const descendant of tree.descendants) {
     const childId = descendant.session.id;
     const childMessages = finalizeResumeMessages(
       nodeToModelMessages(descendant),
     );
+    restoreToolOutputFiles(
+      descendant,
+      join(rootPath, SUBAGENTS_DIR, childId, "logs"),
+    );
     subagentMessages.set(childId, childMessages);
+    subagentRecordedEvents.set(
+      childId,
+      recordedEventsFromConsoleTree({
+        ...descendant,
+        descendants: descendantsOf(childId, tree.descendants),
+      }),
+    );
     atomicWriteJson(
       join(rootPath, SUBAGENTS_DIR, childId, "messages.json"),
       childMessages,
     );
   }
 
-  return { rootPath, messages: rootMessages, subagentMessages };
+  return {
+    rootPath,
+    messages: rootMessages,
+    subagentMessages,
+    recordedEvents: recordedEventsFromConsoleTree(tree),
+    subagentRecordedEvents,
+  };
 }

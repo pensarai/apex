@@ -675,6 +675,7 @@ function buildStubAgent(overrides: {
   Object.defineProperty(agent, "_responseToolResult", {
     value: overrides.responseToolResult,
   });
+  Object.defineProperty(agent, "pendingClears", { value: [] });
   // Stub bypasses the constructor, so provide a minimal session for busSessionId.
   Object.defineProperty(agent, "_session", {
     value: { id: "ses_stub" },

@@ -115,6 +115,36 @@ const recorder: RunContextRecorder = {
 };
 
 describe("inbox delivery", () => {
+  it("sends a continued run's queued message before its first model call", async () => {
+    const inbox = new InProcessInbox(() => false);
+    inbox.push({
+      id: "msg_follow_up",
+      origin: "agent",
+      from: { sessionId: "ses_lead" },
+      text: "Retest /admin with the new token.",
+      delivery: "queue",
+      createdAt: "2026-12-14T00:00:00Z",
+    });
+    const prompts: string[] = [];
+    state.model = new MockLanguageModelV3({
+      doStream: async ({ prompt }) => {
+        prompts.push(JSON.stringify(prompt));
+        return textResponse("Retested.");
+      },
+    });
+    await makeAgent({
+      inbox,
+      messages: [
+        { role: "user", content: "Work the target" },
+        { role: "assistant", content: "Finished the first pass." },
+      ],
+    }).consume();
+    expect(prompts[0]).toContain("Retest /admin with the new token.");
+    expect(prompts[0].indexOf("Finished the first pass.")).toBeLessThan(
+      prompts[0].indexOf("Retest /admin"),
+    );
+  });
+
   it("injects a message pushed between steps before the next model call and persists it at its offset", async () => {
     const inbox = new FakeInbox();
     let calls = 0;

@@ -364,6 +364,11 @@
       "import": "./build/lib/core/session/persistence.js",
       "types": "./build/lib/core/session/persistence.d.ts"
     },
+    "./core/tools/toolOutput": {
+      "default": "./build/lib/core/tools/toolOutput.js",
+      "import": "./build/lib/core/tools/toolOutput.js",
+      "types": "./build/lib/core/tools/toolOutput.d.ts"
+    },
     "./eval-runtime": {
       "default": "./build/lib/core/evalRuntime.js",
       "import": "./build/lib/core/evalRuntime.js",

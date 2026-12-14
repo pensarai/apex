@@ -4,6 +4,7 @@ import {
   baseContainsToolCalls,
   buildInterruptedStepMessages,
   buildSyntheticToolResults,
+  closeDanglingToolCalls,
 } from "./interruptedStepMessages";
 
 // ---------------------------------------------------------------------------
@@ -292,5 +293,79 @@ describe("buildInterruptedStepMessages", () => {
       syntheticParts: [],
     });
     expect(base).toEqual(original);
+  });
+});
+
+describe("closeDanglingToolCalls", () => {
+  const interrupted = {
+    type: "error-text",
+    value:
+      "interrupted: this call did not return; do not assume it ran or did not run",
+  };
+  const call = (toolCallId: string, extra = {}) => ({
+    type: "tool-call" as const,
+    toolCallId,
+    toolName: "execute_command",
+    input: {},
+    ...extra,
+  });
+
+  it("closes every call a stopped run left open, beside the results it did get", () => {
+    const messages: ModelMessage[] = [
+      ...userBase,
+      { role: "assistant", content: [call("a"), call("b")] },
+      { role: "tool", content: completed(["a"]) },
+      { role: "assistant", content: [call("c")] },
+    ];
+    expect(closeDanglingToolCalls(messages)).toEqual([
+      ...userBase,
+      { role: "assistant", content: [call("a"), call("b")] },
+      {
+        role: "tool",
+        content: [
+          ...completed(["a"]),
+          {
+            type: "tool-result",
+            toolCallId: "b",
+            toolName: "execute_command",
+            output: interrupted,
+          },
+        ],
+      },
+      { role: "assistant", content: [call("c")] },
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "c",
+            toolName: "execute_command",
+            output: interrupted,
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("leaves a complete history, provider-run calls and calls awaiting approval alone", () => {
+    const messages: ModelMessage[] = [
+      ...userBase,
+      {
+        role: "assistant",
+        content: [
+          call("a"),
+          call("web", { providerExecuted: true }),
+          call("held"),
+          {
+            type: "tool-approval-request",
+            approvalId: "ap1",
+            toolCallId: "held",
+          },
+        ],
+      },
+      { role: "tool", content: completed(["a"]) },
+      { role: "assistant", content: "Done." },
+    ];
+    expect(closeDanglingToolCalls(messages)).toEqual(messages);
   });
 });

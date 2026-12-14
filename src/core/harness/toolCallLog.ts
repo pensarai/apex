@@ -1,4 +1,5 @@
 import type { AgentEventBus, AgentEventMap } from "../eventBus";
+import { type RecordedEvent, replayThenSubscribe } from "./recordedEvents";
 
 /** One tool call an agent made, as its event bus reported the result. */
 export interface ToolCallRecord {
@@ -12,6 +13,8 @@ export interface ToolCallRecord {
   complete?: boolean;
   /** For a call that ran a subagent and returned its objective results: whether one is a completed "not-vulnerable". */
   settlesNegative?: boolean;
+  /** A restored call whose saved result kept only a preview, so what it returned is not known. */
+  unavailable?: boolean;
 }
 
 export interface ToolCallLog {
@@ -24,11 +27,13 @@ export interface ToolCallLog {
  * Records every tool call one agent made from its `tool-result` events, so a
  * hook can check that an answer cites calls the agent actually made. A call
  * that threw reports an error result and is recorded as failed. Results from
- * the agent's own children are skipped when `subagentId` is given.
+ * the agent's own children are skipped when `subagentId` is given. `recorded`
+ * replays a continued run's earlier events through the same handler.
  */
 export function trackToolCalls(
   bus: AgentEventBus,
   subagentId?: string,
+  recorded: readonly RecordedEvent[] = [],
 ): ToolCallLog {
   const calls = new Map<string, ToolCallRecord>();
   const onResult = (event: AgentEventMap["tool-result"]) => {
@@ -42,6 +47,7 @@ export function trackToolCalls(
             type?: unknown;
             objectiveResults?: unknown;
             capture?: { complete?: unknown };
+            unavailable?: unknown;
           })
         : {};
     const threw = result.type === "error-text" || result.type === "error-json";
@@ -54,6 +60,7 @@ export function trackToolCalls(
           ? { success: result.success }
           : {}),
       ...(typeof result.status === "number" ? { status: result.status } : {}),
+      ...(result.unavailable === true ? { unavailable: true } : {}),
       ...(typeof result.capture?.complete === "boolean"
         ? { complete: result.capture.complete }
         : {}),
@@ -67,9 +74,10 @@ export function trackToolCalls(
         : {}),
     });
   };
-  bus.on("tool-result", onResult);
-  return {
-    list: () => [...calls.values()],
-    dispose: () => bus.off("tool-result", onResult),
-  };
+  const dispose = replayThenSubscribe(
+    bus,
+    { "tool-result": onResult },
+    recorded,
+  );
+  return { list: () => [...calls.values()], dispose };
 }
