@@ -37,7 +37,10 @@ export class ScopeViolationError extends Error {
       port !== undefined && allowedPorts.length > 0
         ? `Scope violation: port ${port} on "${hostname}" is not in the list of allowed target ports [${allowedPorts.join(", ")}].`
         : `Scope violation: "${hostname}" is not in the list of allowed target domains [${allowedHosts.join(", ")}]. ` +
-            `Only exact hosts and explicit wildcard grants are permitted.`,
+            `Only exact hosts and explicit wildcard grants are permitted.` +
+            (/^[${]/.test(hostname)
+              ? " This host is a variable whose value is not known before the command runs. Write the target host in the URL, or assign the variable one literal host in the same script."
+              : ""),
     );
     this.name = "ScopeViolationError";
   }
@@ -184,6 +187,71 @@ export function assertFindingEndpointInScope(
   assertUrlInScope(endpoint, ctx);
 }
 
+// A host written as one interpolation ($host, ${host}, {host}, {{host}}).
+const INTERPOLATED_HOST =
+  /^(?:\$(\w+)|\$\{([\w.]+)\}|\{([\w.]+)\}|\{\{([\w.]+)\}\})(?::\d+)?$/;
+
+// A literal host that is the whole assigned value: the statement ends after it.
+const LITERAL_HOST_VALUE =
+  /^(["']?)([a-z0-9.-]+(?::\d+)?)\1(?=[ \t]*(?:;|$|\r?\n\s*(?:[\w#$"'}]|$)))/i;
+
+// Text before a name that starts a statement, after an optional declaration.
+const STATEMENT_START =
+  /(?:^|[\n;]|&&|\|\|)[ \t]*(?:(?:export|declare|local|readonly|const|let|var)[ \t]+)?$/;
+
+// `source file` or `. file` can rebind any variable from outside the script.
+const SOURCES_A_FILE = /(?:^|[\n;&|])[ \t]*(?:source|\.)[ \t]+\S/;
+
+/**
+ * The literal hosts `name` is assigned in `source`, or `null` when the value is
+ * only known at run time. Every mention of the name must be an interpolation
+ * or a statement assigning a literal host, so a loop variable, a `read`, a
+ * command substitution, an assignment inside a comment or an argument, or any
+ * other binding leaves it unresolved.
+ */
+function literalHostsOfVariable(source: string, name: string): string[] | null {
+  if (!/^\w+$/.test(name) || SOURCES_A_FILE.test(source)) return null;
+  const hosts: string[] = [];
+  for (const match of source.matchAll(new RegExp(`\\b${name}\\b`, "g"))) {
+    // `$name` and `{name}` read the variable; `/name` is a path segment.
+    if (/[${/]/.test(source[match.index - 1] ?? "")) continue;
+    const after = source.slice(match.index + name.length);
+    const assigned = after.match(/^\s*=(?!=)\s*/);
+    const value = assigned && after.slice(assigned[0].length);
+    const literal = value?.match(LITERAL_HOST_VALUE);
+    if (!literal || !STATEMENT_START.test(source.slice(0, match.index))) {
+      return null;
+    }
+    hosts.push(literal[2]);
+  }
+  return hosts.length > 0 ? hosts : null;
+}
+
+/**
+ * The hostnames a URL found in script source names. A host that is a single
+ * interpolation resolves to the literal hosts the same source assigns that
+ * variable; one that does not resolve is returned as written, so it fails the
+ * allow-list. Unopened `}` at the end of the authority, before any port, close
+ * interpolations around the URL.
+ */
+function hostnamesFromSourceUrl(url: string, source: string): string[] {
+  const hostnames = (candidates: string[]) =>
+    candidates.flatMap((candidate) => extractHostname(candidate) ?? []);
+  const match = url.match(/^([a-z]+:\/\/)([^/?#\\]*)/i);
+  if (!match) return hostnames([url]);
+  const [, scheme, authority] = match;
+  const interpolated = authority.match(INTERPOLATED_HOST);
+  if (interpolated) {
+    const name = interpolated.slice(1).find((group) => group !== undefined);
+    const literals = literalHostsOfVariable(source, name ?? "");
+    if (!literals) return [authority.replace(/:\d+$/, "")];
+    return hostnames(literals.map((literal) => `${scheme}${literal}`));
+  }
+  const enclosed = authority.match(/^([^{}@]*)\}+(:\d+)?$/);
+  if (enclosed) return hostnames([`${scheme}${enclosed[1]}`]);
+  return hostnames([url]);
+}
+
 /**
  * Extract URLs and hostnames from a shell command string.
  *
@@ -197,8 +265,9 @@ export function extractHostsFromCommand(command: string): string[] {
   // 1. Extract explicit URLs
   const urlPattern = /(?:https?|snmp):\/\/[^\s"'`;|&)<>]+/gi;
   for (const match of command.matchAll(urlPattern)) {
-    const hostname = extractHostname(match[0]);
-    if (hostname) hosts.add(hostname);
+    for (const hostname of hostnamesFromSourceUrl(match[0], command)) {
+      hosts.add(hostname);
+    }
   }
 
   // 2. Extract hostnames after common networking tools.
@@ -413,8 +482,7 @@ export function extractHostsFromCommand(command: string): string[] {
 
       // Could be a URL
       if (token.match(/^(?:https?|snmp):\/\//i)) {
-        const h = extractHostname(token);
-        if (h) hosts.add(h);
+        for (const h of hostnamesFromSourceUrl(token, command)) hosts.add(h);
         continue;
       }
 
