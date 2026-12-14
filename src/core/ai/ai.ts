@@ -1621,6 +1621,11 @@ export interface ModelInfo {
   provider: AIModelProvider;
   contextLength?: number;
   inputModalities?: readonly ModelInputModality[];
+  /**
+   * Input modalities accepted inside tool-result blocks when narrower than
+   * `inputModalities`. Defaults to `inputModalities` when omitted.
+   */
+  toolResultModalities?: readonly ModelInputModality[];
 }
 
 /**
@@ -1630,6 +1635,18 @@ export interface ModelInfo {
 export function modelSupportsImages(modelId: string): boolean {
   if (!modelId) return false;
   return getModelInfo(modelId).inputModalities?.includes("image") ?? false;
+}
+
+/**
+ * Whether the model accepts image blocks inside tool-result messages (such as
+ * `computer_use` screenshots). Reads `toolResultModalities` when declared on
+ * `ModelInfo`, falling back to `inputModalities`.
+ */
+export function modelSupportsToolResultImages(modelId: string): boolean {
+  if (!modelId) return false;
+  const info = getModelInfo(modelId);
+  const modalities = info.toolResultModalities ?? info.inputModalities;
+  return modalities?.includes("image") ?? false;
 }
 
 export function modelRequiresThinking(modelId: string): boolean {

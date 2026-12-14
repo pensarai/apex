@@ -1,11 +1,11 @@
 import { tool } from "ai";
-import { modelSupportsImages } from "../ai";
+import { modelSupportsToolResultImages } from "../ai";
 import { desktopAction, desktopInput } from "./backends/desktop";
 import { resolveBackends } from "./backends/resolve";
 import type { ToolContext } from "./types";
 
 const TEXT_ONLY_SCREENSHOT_NOTE =
-  "Current model does not support image input; the screenshot cannot be viewed. Use DOM tools such as browser_snapshot or browser_evaluate instead.";
+  "Current model does not support image input in tool results; the screenshot cannot be viewed. Use DOM tools such as browser_snapshot or browser_evaluate instead.";
 
 export function hasDesktop(ctx: ToolContext): boolean {
   return resolveBackends(ctx).desktop !== undefined;
@@ -15,7 +15,9 @@ export function computerUse(ctx: ToolContext) {
   const desktop = resolveBackends(ctx).desktop;
   if (!desktop) throw new Error("Computer use requires a desktop backend.");
 
-  const acceptsImages = Boolean(ctx.model && modelSupportsImages(ctx.model));
+  const acceptsImages = Boolean(
+    ctx.model && modelSupportsToolResultImages(ctx.model),
+  );
   const screenshots = new Map<string, Buffer>();
   return tool({
     description:
