@@ -195,14 +195,22 @@ const INTERPOLATED_HOST =
 const LITERAL_HOST_VALUE =
   /^(["']?)([a-z0-9.-]+(?::\d+)?)\1(?=[ \t]*(?:;|$|\r?\n\s*(?:[\w#$"'}]|$)))/i;
 
+// Text before a name that starts a statement, after an optional declaration.
+const STATEMENT_START =
+  /(?:^|[\n;]|&&|\|\|)[ \t]*(?:(?:export|declare|local|readonly|const|let|var)[ \t]+)?$/;
+
+// `source file` or `. file` can rebind any variable from outside the script.
+const SOURCES_A_FILE = /(?:^|[\n;&|])[ \t]*(?:source|\.)[ \t]+\S/;
+
 /**
  * The literal hosts `name` is assigned in `source`, or `null` when the value is
  * only known at run time. Every mention of the name must be an interpolation
- * or an assignment of a literal host, so a loop variable, a `read`, a command
- * substitution or any other binding leaves it unresolved.
+ * or a statement assigning a literal host, so a loop variable, a `read`, a
+ * command substitution, an assignment inside a comment or an argument, or any
+ * other binding leaves it unresolved.
  */
 function literalHostsOfVariable(source: string, name: string): string[] | null {
-  if (!/^\w+$/.test(name)) return null;
+  if (!/^\w+$/.test(name) || SOURCES_A_FILE.test(source)) return null;
   const hosts: string[] = [];
   for (const match of source.matchAll(new RegExp(`\\b${name}\\b`, "g"))) {
     // `$name` and `{name}` read the variable; `/name` is a path segment.
@@ -211,7 +219,9 @@ function literalHostsOfVariable(source: string, name: string): string[] | null {
     const assigned = after.match(/^\s*=(?!=)\s*/);
     const value = assigned && after.slice(assigned[0].length);
     const literal = value?.match(LITERAL_HOST_VALUE);
-    if (!literal) return null;
+    if (!literal || !STATEMENT_START.test(source.slice(0, match.index))) {
+      return null;
+    }
     hosts.push(literal[2]);
   }
   return hosts.length > 0 ? hosts : null;
