@@ -3,9 +3,14 @@ import { type ApexNames, defineAgentConfig } from "../../registry/agentConfig";
 import { PATCHING_SYSTEM_PROMPT } from "./prompts";
 import { patchingTask } from "./task";
 import {
+  DependencyUpgradeDetailsSchema,
+  OUT_OF_REPO_CATEGORIES,
   type PatchingInput,
   type PatchResult,
   PatchResultSchema,
+  RemediationInstructionsSchema,
+  RemediationUnavailableSchema,
+  UNAVAILABLE_PERMANENCE,
   type VulnerabilityDetails,
 } from "./types";
 
@@ -48,12 +53,63 @@ const VulnerabilityDetailsSchema: z.ZodType<VulnerabilityDetails> = z.object({
   cweMapping: z.array(z.string()).optional(),
   dataflowAnalysis: z.unknown().optional(),
   poc: z.object({ fileName: z.string(), contents: z.string() }).optional(),
+  context: z
+    .array(
+      z.object({
+        title: z.string(),
+        status: z.enum(["available", "missing", "failed", "not_applicable"]),
+        reason: z.string().optional(),
+        body: z.string().optional(),
+      }),
+    )
+    .optional(),
 });
 
 export const PatchingInputSchema: z.ZodType<PatchingInput> = z.object({
   cwd: z.string().describe("Root path of the cloned repository"),
   vulnerability: VulnerabilityDetailsSchema,
 });
+
+/**
+ * Checks that `details` and `filesChanged` fit the declared category and
+ * permanence. An answer without a category is accepted as before.
+ */
+export function validatePatchResult(answer: PatchResult): string | undefined {
+  const { category, permanence, details, filesChanged } = answer;
+  if (!category) {
+    return details || permanence
+      ? "Set category whenever you set permanence or details."
+      : undefined;
+  }
+  if (permanence && UNAVAILABLE_PERMANENCE.includes(permanence)) {
+    if (filesChanged.length > 0) {
+      return `permanence ${permanence} means no remediation was produced, so filesChanged must be empty.`;
+    }
+    return RemediationUnavailableSchema.safeParse(details).success
+      ? undefined
+      : `permanence ${permanence} needs details with the reason: { reason, nextAction? }.`;
+  }
+  if (category === "source_code") {
+    if (details) return "Omit details for a source_code remediation.";
+    return filesChanged.length > 0
+      ? undefined
+      : "A source_code remediation must change at least one file; if the fix is not in code, choose the category that fits.";
+  }
+  if (OUT_OF_REPO_CATEGORIES.includes(category) && filesChanged.length > 0) {
+    return `A ${category} remediation is applied outside the repository, so filesChanged must be empty; revert your edits or choose another category.`;
+  }
+  if (!OUT_OF_REPO_CATEGORIES.includes(category) && filesChanged.length === 0) {
+    return `A ${category} remediation must change at least one repository file; if the change is made outside the repository, choose the category that fits.`;
+  }
+  if (category === "dependency_upgrade") {
+    return DependencyUpgradeDetailsSchema.safeParse(details).success
+      ? undefined
+      : "A dependency_upgrade remediation needs details: { ecosystem, package, fromVersion, toVersion, viaDirectDependency?, manifestPath, breakingChangeNotes }.";
+  }
+  return RemediationInstructionsSchema.safeParse(details).success
+    ? undefined
+    : `A ${category} remediation needs details: { summary, steps, requiredPermissions, operationalImpact, requiredInputs, target? }.`;
+}
 
 /**
  * The repository (`cwd`) is the agent's working directory: commands start
@@ -75,5 +131,8 @@ export const patchingAgentConfig = defineAgentConfig<
   output: PatchResultSchema,
   reportError: false,
   limits: {},
-  hooks: { cwd: (input) => input.cwd },
+  hooks: {
+    cwd: (input) => input.cwd,
+    validateResponse: (_input, answer) => validatePatchResult(answer),
+  },
 });
