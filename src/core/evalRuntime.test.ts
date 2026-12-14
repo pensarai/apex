@@ -25,6 +25,58 @@ describe("evalRuntime boundary contract", () => {
     expect(evalRuntime.ALL_TOOL_NAMES.length).toBeGreaterThan(0);
     expect(Array.isArray(evalRuntime.SKILL_TOOL_NAMES)).toBe(true);
     expect(evalRuntime.EXTERNAL_FINDING_POLICY_CAPABILITY).toBe("v1");
+    expect(evalRuntime.EVAL_RUNTIME_MARKER_VERSION).toBe("v1");
+    expect(typeof evalRuntime.createEvalRuntimeMarker).toBe("function");
+  });
+
+  it("emits an inert build and role marker without provider initialization", () => {
+    const control = evalRuntime.createEvalRuntimeMarker({
+      role: "operator",
+      entrypoint: "runOffensiveSecurityAgent",
+      workflow: "operator",
+      buildMarker: "control-build",
+      revision: "a".repeat(40),
+      sourceDigest: "b".repeat(64),
+    });
+    const candidate = evalRuntime.createEvalRuntimeMarker({
+      role: "operator",
+      entrypoint: "runOffensiveSecurityAgent",
+      workflow: "operator",
+      buildMarker: "candidate-build",
+      revision: "c".repeat(40),
+      sourceDigest: "d".repeat(64),
+    });
+
+    expect(Object.isFrozen(control)).toBe(true);
+    expect(control.schemaVersion).toBe("eval-runtime-marker-v1");
+    expect(control.packageName).toBe(pkg.name);
+    expect(control.packageVersion).toBe(pkg.version);
+    expect(control.role).toBe("operator");
+    expect(control.entrypoint).toBe("runOffensiveSecurityAgent");
+    expect(control.buildMarker).toBe("control-build");
+    expect(candidate.buildMarker).toBe("candidate-build");
+    expect(control.buildMarker).not.toBe(candidate.buildMarker);
+    expect(control.capabilities).toBe(evalRuntime.EVAL_RUNTIME_CAPABILITIES);
+
+    const defaulted = evalRuntime.createEvalRuntimeMarker({
+      role: "pentest-lead",
+      entrypoint: "runPentestAgent",
+    });
+    expect(defaulted.buildMarker).toBe(`${pkg.name}@${pkg.version}`);
+    expect(defaulted.workflow).toBeNull();
+
+    expect(() =>
+      evalRuntime.createEvalRuntimeMarker({
+        role: " ",
+        entrypoint: "runOffensiveSecurityAgent",
+      }),
+    ).toThrow("role");
+    expect(() =>
+      evalRuntime.createEvalRuntimeMarker({
+        role: "operator",
+        entrypoint: "",
+      }),
+    ).toThrow("entrypoint");
   });
 
   it("advertises immutable runtime capabilities aligned with core schemas", () => {
