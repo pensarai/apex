@@ -284,6 +284,11 @@
       "import": "./build/lib/core/attack-surface/schemas.js",
       "types": "./build/lib/core/attack-surface/schemas.d.ts"
     },
+    "./checks": {
+      "default": "./build/lib/core/checks/index.js",
+      "import": "./build/lib/core/checks/index.js",
+      "types": "./build/lib/core/checks/index.d.ts"
+    },
     "./connectors": {
       "default": "./build/lib/core/connectors/index.js",
       "import": "./build/lib/core/connectors/index.js",
