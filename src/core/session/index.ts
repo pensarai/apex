@@ -65,6 +65,9 @@ const ScopeConstraintsObject = z.object({
   allowedHosts: z.string().array().optional(),
   allowedPorts: z.number().array().optional(),
   strictScope: z.boolean().optional(),
+  // Hosts the targets' own pages call from the browser become reachable: any
+  // request on a target's registrable domain, PoCs only elsewhere.
+  allowObservedHosts: z.boolean().optional(),
 });
 
 type ScopeConstraints = z.infer<typeof ScopeConstraintsObject>;

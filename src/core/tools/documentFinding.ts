@@ -241,7 +241,7 @@ function resolvePocScript(
       `pocContent is required when pocType is "${input.pocType}".`,
     );
   }
-  assertCommandInScope(input.pocContent, ctx);
+  assertCommandInScope(input.pocContent, ctx, "poc");
   assertCommandActionAllowed(input.pocContent, ctx);
   return { ...input, pocType: input.pocType, pocContent: input.pocContent };
 }

@@ -1,0 +1,87 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { getDomain } from "tldts";
+import { parseTargetUrl } from "../../util/url";
+import { isUrlInSessionScope, type TargetScope } from "../http/targetScope";
+import type { ObservedRequest } from "./backends/types";
+import type { ToolContext } from "./types";
+
+const MAX_OBSERVED_HOSTS = 200;
+
+/** What a scope check is for: any request, or a PoC attached to a finding. */
+export type ScopeUse = "request" | "poc";
+
+/** Whether the session opted in to treating hosts its targets call as reachable. */
+export function observedHostsEnabled(ctx: ToolContext): boolean {
+  return ctx.session.config?.scopeConstraints?.allowObservedHosts === true;
+}
+
+function storePath(ctx: ToolContext): string {
+  return join(ctx.session.rootPath, "observed-hosts.json");
+}
+
+function normalizeHost(hostname: string): string {
+  return hostname.toLowerCase().replace(/\.$/, "");
+}
+
+/** Hosts an in-scope page of this session called from the browser. */
+export function readObservedHosts(ctx: ToolContext): string[] {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(storePath(ctx), "utf-8"));
+    return Array.isArray(parsed)
+      ? parsed.filter((host): host is string => typeof host === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Keeps the request hosts whose calling page is in scope; the rest are dropped. */
+export function recordObservedRequests(
+  requests: ReadonlyArray<ObservedRequest>,
+  ctx: ToolContext,
+  scope: TargetScope,
+): void {
+  const known = readObservedHosts(ctx);
+  const hosts = new Set(known);
+  for (const { url, pageUrl } of requests) {
+    if (hosts.size >= MAX_OBSERVED_HOSTS) break;
+    if (!isUrlInSessionScope(pageUrl, scope)) continue;
+    const parsed = parseTargetUrl(url);
+    if (parsed) hosts.add(normalizeHost(parsed.hostname));
+  }
+  if (hosts.size === known.length) return;
+  mkdirSync(ctx.session.rootPath, { recursive: true });
+  writeFileSync(storePath(ctx), JSON.stringify([...hosts]));
+}
+
+// Private suffixes count, so two tenants of one hosting domain stay separate.
+function registrableDomain(hostname: string): string {
+  const host = normalizeHost(hostname);
+  return getDomain(host, { allowPrivateDomains: true }) ?? host;
+}
+
+function sharesTargetDomain(hostname: string, scope: TargetScope): boolean {
+  const domain = registrableDomain(hostname);
+  return (scope.targets ?? []).some((target) => {
+    const parsed = parseTargetUrl(target);
+    return parsed !== null && registrableDomain(parsed.hostname) === domain;
+  });
+}
+
+/**
+ * Whether an observed host may be reached. A host on a target's registrable
+ * domain is reachable by any request; any other observed host only by a PoC,
+ * which replays what the target's own page already sent there.
+ */
+export function isObservedHostReachable(
+  hostname: string,
+  ctx: ToolContext,
+  scope: TargetScope,
+  use: ScopeUse,
+): boolean {
+  if (!observedHostsEnabled(ctx)) return false;
+  const host = normalizeHost(hostname);
+  if (!readObservedHosts(ctx).includes(host)) return false;
+  return use === "poc" || sharesTargetDomain(host, scope);
+}
