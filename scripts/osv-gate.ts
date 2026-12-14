@@ -585,8 +585,27 @@ export async function lookupLicenses(
 export const GATED_LOCKFILES = [
   'bun.lock',
   // Installed with `npm ci` into the offsec Camoufox sandbox images.
-  'src/core/agents/offSecAgent/tools/offsec-sandbox/package-lock.json',
+  'src/core/tools/offsec-sandbox/package-lock.json',
 ];
+
+/** Paths a gated lockfile had before it moved, so a merge base from before the move still has a baseline. */
+export const PREVIOUS_LOCKFILE_PATHS: Record<string, readonly string[]> = {
+  'src/core/tools/offsec-sandbox/package-lock.json': [
+    'src/core/agents/offSecAgent/tools/offsec-sandbox/package-lock.json',
+  ],
+};
+
+/** A gated lockfile at the merge base: under its current path, else under a path it had before. */
+export function baseLockfileText(
+  lockfile: string,
+  fileAt: (path: string) => string | null
+): string | null {
+  for (const path of [lockfile, ...(PREVIOUS_LOCKFILE_PATHS[lockfile] ?? [])]) {
+    const text = fileAt(path);
+    if (text !== null) return text;
+  }
+  return null;
+}
 
 function git(args: string[]): string {
   const res = spawnSync('git', args, {
@@ -1142,7 +1161,9 @@ async function main(): Promise<void> {
   try {
     const pairs = GATED_LOCKFILES.map((lockfile, i) => {
       const headText = readFileSync(lockfile, 'utf8');
-      const baseText = gitFileAt(mergeBase, lockfile);
+      const baseText = baseLockfileText(lockfile, (path) =>
+        gitFileAt(mergeBase, path)
+      );
       let base: string | null = null;
       if (baseText !== null) {
         // Same file name as the head lockfile, which is how osv-scanner picks its parser.

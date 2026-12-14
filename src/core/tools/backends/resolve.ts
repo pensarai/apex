@@ -1,6 +1,6 @@
 import { posix } from "node:path";
-import { appendLocalWorkspaceFile } from "../../agents/offSecAgent/tools/fileWorkspace";
-import type { ToolContext } from "../../agents/offSecAgent/tools/types";
+import { appendLocalWorkspaceFile } from "../fileWorkspace";
+import type { ToolContext } from "../types";
 import { LocalBackends, runLocalProgram } from "./local";
 import type { RunOpts, ToolBackends, WriteResult } from "./types";
 import { windowsProgramInvocation } from "./windowsProgram";

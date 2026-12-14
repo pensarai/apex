@@ -8,7 +8,7 @@
 
 import { join } from "node:path";
 import { asSchema, type ModelMessage, type ToolSet } from "ai";
-import { persistToolOutput } from "../agents/offSecAgent/tools/toolOutput";
+import { persistToolOutput } from "../tools/toolOutput";
 import type { AgentHarness } from "./ai";
 import {
   beginCompaction,

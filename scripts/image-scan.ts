@@ -32,7 +32,7 @@ export interface Image {
   distro?: string;
 }
 
-const OFFSEC_SANDBOX = "src/core/agents/offSecAgent/tools/offsec-sandbox";
+const OFFSEC_SANDBOX = "src/core/tools/offsec-sandbox";
 const OFFSEC_SANDBOX_LOCK = [
   `${OFFSEC_SANDBOX}/package.json`,
   `${OFFSEC_SANDBOX}/package-lock.json`,
@@ -47,12 +47,6 @@ export const IMAGES: Image[] = [
     // Kali rolling imports from Debian testing; Grype reads its os-release
     // as an unknown Debian version and would check no dpkg package.
     distro: "debian:14",
-  },
-  {
-    name: "benchmark",
-    dockerfile: "container/benchmark/Dockerfile",
-    context: "container/benchmark",
-    inputs: ["container/benchmark/Dockerfile"],
   },
   {
     name: "offsec-camoufox",

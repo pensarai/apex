@@ -678,7 +678,7 @@ describe("buildOperatorSystemPrompt", () => {
   // system prompt it assembles — custom personas included. The operator
   // persona must NOT embed them itself, or the assembled prompt carries the
   // blocks twice. Assembly coverage lives in
-  // src/core/agents/offSecAgent/offensiveSecurityAgent.runtimeContext.test.ts.
+  // src/core/harness/offensiveSecurityAgent.runtimeContext.test.ts.
   it("delegates [RUNTIME CONTEXT] and [BUNDLED ASSETS] to the agent harness", () => {
     const prompt = buildOperatorSystemPrompt(target, state);
     expect(prompt).not.toContain("[RUNTIME CONTEXT]");

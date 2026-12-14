@@ -1,7 +1,7 @@
 /** Host- and engine-neutral tool backend contracts. */
 
-import type { CreateFileResult } from "../../agents/offSecAgent/tools/createFile";
-import type { EmailAdapterResolver } from "../../agents/offSecAgent/tools/email/adapters";
+import type { CreateFileResult } from "../createFile";
+import type { EmailAdapterResolver } from "../email/adapters";
 import type {
   BrowserClickResult,
   BrowserConsoleResult,
@@ -9,17 +9,17 @@ import type {
   BrowserFillResult,
   BrowserNavigateResult,
   BrowserScreenshotResult,
-} from "../../agents/offSecAgent/tools/playwrightMcp";
-import type { SmsInbox } from "../../agents/offSecAgent/tools/smsInbox";
+} from "../playwrightMcp";
+import type { SmsInbox } from "../smsInbox";
 import type { DesktopBackend } from "./desktop";
 
 export type {
   ApplyPatchResult,
   FilePatchResult,
-} from "../../agents/offSecAgent/tools/applyPatch";
-export type { GlobResult } from "../../agents/offSecAgent/tools/glob";
-export type { GrepResult } from "../../agents/offSecAgent/tools/grep";
-export type { ListFilesResult } from "../../agents/offSecAgent/tools/listFiles";
+} from "../applyPatch";
+export type { GlobResult } from "../glob";
+export type { GrepResult } from "../grep";
+export type { ListFilesResult } from "../listFiles";
 export type {
   BrowserClickResult,
   BrowserConsoleResult,
@@ -27,14 +27,14 @@ export type {
   BrowserFillResult,
   BrowserNavigateResult,
   BrowserScreenshotResult,
-} from "../../agents/offSecAgent/tools/playwrightMcp";
-export type { ReadFileResult } from "../../agents/offSecAgent/tools/readFile";
+} from "../playwrightMcp";
+export type { ReadFileResult } from "../readFile";
 
-import type { ApplyPatchResult } from "../../agents/offSecAgent/tools/applyPatch";
-import type { GlobResult } from "../../agents/offSecAgent/tools/glob";
-import type { GrepResult } from "../../agents/offSecAgent/tools/grep";
-import type { ListFilesResult } from "../../agents/offSecAgent/tools/listFiles";
-import type { ReadFileResult } from "../../agents/offSecAgent/tools/readFile";
+import type { ApplyPatchResult } from "../applyPatch";
+import type { GlobResult } from "../glob";
+import type { GrepResult } from "../grep";
+import type { ListFilesResult } from "../listFiles";
+import type { ReadFileResult } from "../readFile";
 
 /**
  * Whole-file write result. `create_file` returns this directly; `update_file`
@@ -214,9 +214,9 @@ export interface HttpResponse {
   error?: string;
   method?: string;
   title?: string;
-  capture?: import("../../agents/offSecAgent/tools/httpRequest").HttpRequestResult["capture"];
+  capture?: import("../httpRequest").HttpRequestResult["capture"];
   contentTruncated?: boolean;
-  stopReason?: import("../../agents/offSecAgent/tools/getPage").GetPageResponse["stopReason"];
+  stopReason?: import("../getPage").GetPageResponse["stopReason"];
 }
 
 export interface HttpBackend {

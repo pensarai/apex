@@ -17,7 +17,6 @@ export const CODE_MODE_DIRECT_TOOL_NAMES = [
   "report_error",
   "complete_authentication",
   "create_attack_surface_report",
-  "provide_comparison_results",
   "submit_results",
   "submit_plan",
 ] as const;

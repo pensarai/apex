@@ -18,6 +18,7 @@ import {
   packageVersions,
 } from "./osv";
 import {
+  baseLockfileText,
   type Coverage,
   compareScans,
   exceptionFormatProblems,
@@ -1187,19 +1188,42 @@ describe("lookupLicenses", () => {
   });
 });
 
+describe("baseLockfileText", () => {
+  const moved = "src/core/tools/offsec-sandbox/package-lock.json";
+  const before =
+    "src/core/agents/offSecAgent/tools/offsec-sandbox/package-lock.json";
+
+  it("reads a moved lockfile from its old path when the merge base predates the move", () => {
+    const base: Record<string, string> = { [before]: "same lockfile" };
+    expect(baseLockfileText(moved, (path) => base[path] ?? null)).toBe(
+      "same lockfile",
+    );
+  });
+
+  it("prefers the current path, and has no baseline for a new lockfile", () => {
+    const base: Record<string, string> = {
+      [moved]: "current",
+      [before]: "old",
+    };
+    expect(baseLockfileText(moved, (path) => base[path] ?? null)).toBe(
+      "current",
+    );
+    expect(baseLockfileText("bun.lock", () => null)).toBeNull();
+  });
+});
+
 describe("GATED_LOCKFILES", () => {
   it("gates bun.lock and the sandbox image lockfile, and each exists", () => {
     expect(GATED_LOCKFILES).toEqual([
       "bun.lock",
-      "src/core/agents/offSecAgent/tools/offsec-sandbox/package-lock.json",
+      "src/core/tools/offsec-sandbox/package-lock.json",
     ]);
     for (const path of GATED_LOCKFILES)
       expect(existsSync(join(import.meta.dirname, "..", path))).toBe(true);
   });
 
   it("reads every entry of the sandbox image lockfile as a registry package", () => {
-    const path =
-      "src/core/agents/offSecAgent/tools/offsec-sandbox/package-lock.json";
+    const path = "src/core/tools/offsec-sandbox/package-lock.json";
     const locked = lockedPackages(
       path,
       readFileSync(join(import.meta.dirname, "..", path), "utf8"),

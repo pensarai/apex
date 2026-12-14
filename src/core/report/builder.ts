@@ -1,4 +1,4 @@
-import type { Finding } from "../agents/offSecAgent";
+import type { Finding } from "../harness";
 import { type PentestReport, REPORT_VERSION } from "./schemas";
 
 export interface ReportContext {

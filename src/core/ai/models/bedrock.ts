@@ -220,6 +220,7 @@ export const BEDROCK_MODELS: ModelInfo[] = [
     provider: "bedrock",
     contextLength: 128000,
     inputModalities: ["text", "image"],
+    toolResultModalities: ["text"],
   },
   {
     id: "meta.llama3-2-1b-instruct-v1:0",
@@ -241,6 +242,7 @@ export const BEDROCK_MODELS: ModelInfo[] = [
     provider: "bedrock",
     contextLength: 128000,
     inputModalities: ["text", "image"],
+    toolResultModalities: ["text"],
   },
   {
     id: "mistral.mistral-7b-instruct-v0:2",
@@ -437,6 +439,7 @@ export const BEDROCK_MODELS: ModelInfo[] = [
     provider: "bedrock",
     contextLength: 128000,
     inputModalities: ["text", "image"],
+    toolResultModalities: ["text"],
   },
   {
     id: "us.meta.llama3-2-3b-instruct-v1:0",
@@ -451,6 +454,7 @@ export const BEDROCK_MODELS: ModelInfo[] = [
     provider: "bedrock",
     contextLength: 128000,
     inputModalities: ["text", "image"],
+    toolResultModalities: ["text"],
   },
   {
     id: "us.meta.llama3-2-1b-instruct-v1:0",
@@ -519,6 +523,7 @@ export const BEDROCK_MODELS: ModelInfo[] = [
     provider: "bedrock",
     contextLength: 128000,
     inputModalities: ["text", "image"],
+    toolResultModalities: ["text"],
   },
   {
     id: "us.meta.llama4-scout-17b-instruct-v1:0",
@@ -526,6 +531,7 @@ export const BEDROCK_MODELS: ModelInfo[] = [
     provider: "bedrock",
     contextLength: 128000,
     inputModalities: ["text", "image"],
+    toolResultModalities: ["text"],
   },
   {
     id: "us.meta.llama4-maverick-17b-instruct-v1:0",
@@ -533,6 +539,7 @@ export const BEDROCK_MODELS: ModelInfo[] = [
     provider: "bedrock",
     contextLength: 128000,
     inputModalities: ["text", "image"],
+    toolResultModalities: ["text"],
   },
   {
     id: "moonshotai.kimi-k2.5",
@@ -540,6 +547,7 @@ export const BEDROCK_MODELS: ModelInfo[] = [
     provider: "bedrock",
     contextLength: 262000,
     inputModalities: ["text", "image"],
+    toolResultModalities: ["text"],
   },
   {
     id: "anthropic.claude-haiku-5-5",
@@ -736,6 +744,7 @@ export const BEDROCK_MODELS: ModelInfo[] = [
     provider: "bedrock",
     contextLength: 1048576,
     inputModalities: ["text", "image", "video"],
+    toolResultModalities: ["text"],
   },
   {
     id: "us.zai.glm-5.4",
@@ -743,5 +752,6 @@ export const BEDROCK_MODELS: ModelInfo[] = [
     provider: "bedrock",
     contextLength: 1048576,
     inputModalities: ["text", "image", "video"],
+    toolResultModalities: ["text"],
   },
 ];

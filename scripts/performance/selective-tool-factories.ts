@@ -30,13 +30,13 @@ if (
 const root = rootArg ? resolve(rootArg) : resolve(import.meta.dir, "../..");
 
 const MANIFEST_KEYS = [
-  "src/core/agents/offSecAgent/tools/index.ts",
-  "src/core/agents/offSecAgent/tools/browserTools.ts",
-  "src/core/agents/offSecAgent/tools/email/index.ts",
-  "src/core/agents/offSecAgent/tools/playwrightMcp.ts",
-  "src/core/agents/offSecAgent/tools/sandboxPlaywright.ts",
-  "src/core/agents/offSecAgent/offensiveSecurityAgent.ts",
-  "src/core/agents/offSecAgent/index.ts",
+  "src/core/tools/index.ts",
+  "src/core/tools/browserTools.ts",
+  "src/core/tools/email/index.ts",
+  "src/core/tools/playwrightMcp.ts",
+  "src/core/tools/sandboxPlaywright.ts",
+  "src/core/harness/offensiveSecurityAgent.ts",
+  "src/core/harness/index.ts",
 ];
 
 function gitText(root: string, args: string[]): string | null {
@@ -103,9 +103,7 @@ const JUDGE_TOOLS = [
 const fixtureRoot = mkdtempSync(join(tmpdir(), "apex-selective-bench-"));
 try {
   const ctx = makeCtx(fixtureRoot);
-  const mod = (await import(
-    join(root, "src/core/agents/offSecAgent/tools/index.ts")
-  )) as {
+  const mod = (await import(join(root, "src/core/tools/index.ts"))) as {
     createAllTools: (
       ctx: never,
     ) => Record<string, { description?: unknown; inputSchema?: unknown }>;

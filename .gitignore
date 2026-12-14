@@ -7,7 +7,7 @@ temp
 # lockfiles (using bun, not npm)
 package-lock.json
 # Installed with npm ci into the offsec sandbox images; gated by scripts/osv-gate.ts.
-!src/core/agents/offSecAgent/tools/offsec-sandbox/package-lock.json
+!src/core/tools/offsec-sandbox/package-lock.json
 yarn.lock
 
 # output
@@ -28,9 +28,6 @@ coverage
 # logs
 logs
 *.log
-# but keep benchmark execution logs
-!benchmarks/**/logs
-!benchmarks/**/*.log
 report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 
 # dotenv environment variable files
@@ -56,8 +53,6 @@ build
 .secrets
 
 .pensar
-
-.benchmark-logs
 
 .apex-cache
 # SST auto-generated env types

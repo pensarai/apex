@@ -23,7 +23,7 @@ import {
   tool,
 } from "ai";
 import { z } from "zod";
-import type { ToolContext } from "../src/core/agents/offSecAgent/tools/types";
+import type { ToolContext } from "../src/core/tools/types";
 
 const MODEL = "z-ai/glm-5.3";
 const OUTPUT_LIMIT = 2048;
@@ -136,7 +136,7 @@ async function checkpoint(record: unknown) {
 }
 
 async function loadVariant(label: Label, checkout: string): Promise<Variant> {
-  const directory = join(checkout, "src/core/agents/offSecAgent/tools");
+  const directory = join(checkout, "src/core/tools");
   const [execute, read, grep, shell] = await Promise.all(
     ["executeCommand", "readFile", "grep", "perCommandShell"].map(
       (name) => import(pathToFileURL(join(directory, `${name}.ts`)).href),

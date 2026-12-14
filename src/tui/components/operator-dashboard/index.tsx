@@ -22,19 +22,6 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type {
-  AskUserQuestion,
-  AskUserQuestionAnswer,
-  AskUserQuestionsResult,
-} from "../../../core/agents/offSecAgent";
-import {
-  AgentEventBus,
-  type AgentMode,
-  ALL_TOOL_NAMES,
-  ASK_USER_QUESTIONS_TOOL_NAME,
-  PLAN_MODE_TOOL_NAMES,
-  SKILL_TOOL_NAMES,
-} from "../../../core/agents/offSecAgent";
 import { buildAuthConfig, normalizeStepUsage } from "../../../core/ai";
 import {
   createOffensiveSecurityAgentClient,
@@ -62,6 +49,19 @@ import {
   UPDATE_GOAL_TOOL_NAME,
   writeGoalFile,
 } from "../../../core/goals";
+import type {
+  AskUserQuestion,
+  AskUserQuestionAnswer,
+  AskUserQuestionsResult,
+} from "../../../core/harness";
+import {
+  AgentEventBus,
+  type AgentMode,
+  ALL_TOOL_NAMES,
+  ASK_USER_QUESTIONS_TOOL_NAME,
+  PLAN_MODE_TOOL_NAMES,
+  SKILL_TOOL_NAMES,
+} from "../../../core/harness";
 import { formatParseError, parseHeaderLine } from "../../../core/http/parse";
 import {
   isSensitiveHeaderName,

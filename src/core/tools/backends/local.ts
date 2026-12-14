@@ -1,7 +1,4 @@
-import {
-  PerCommandShell,
-  readSandboxAgentEnv,
-} from "../../agents/offSecAgent/tools/perCommandShell";
+import { PerCommandShell, readSandboxAgentEnv } from "../perCommandShell";
 /**
  * `LocalBackends` — the apex (CLI/TUI) implementation of {@link ToolBackends}.
  *
@@ -14,24 +11,6 @@ import {
  */
 
 import { join } from "node:path";
-import { applyPatchImpl } from "../../agents/offSecAgent/tools/applyPatchImpl";
-import { resolveBrowserHeaderPolicy } from "../../agents/offSecAgent/tools/browserHeaderRouting";
-import {
-  deleteWorkspaceFile,
-  readWorkspaceFile,
-  resolveFilePath,
-  writeWorkspaceFile,
-} from "../../agents/offSecAgent/tools/fileWorkspace";
-import { globImpl } from "../../agents/offSecAgent/tools/globImpl";
-import { grepImpl } from "../../agents/offSecAgent/tools/grepImpl";
-import { listFilesImpl } from "../../agents/offSecAgent/tools/listFilesImpl";
-import { createPlaywrightBrowserBackend } from "../../agents/offSecAgent/tools/playwrightMcp";
-import { readFileImpl } from "../../agents/offSecAgent/tools/readFileImpl";
-import { SandboxBrowserBackend } from "../../agents/offSecAgent/tools/sandboxPlaywright";
-import { resolverSessionFromCtx } from "../../agents/offSecAgent/tools/scopeGuard";
-import { HttpSmsInbox } from "../../agents/offSecAgent/tools/smsInbox";
-import type { ToolContext } from "../../agents/offSecAgent/tools/types";
-import { postPensarWebSearch } from "../../agents/offSecAgent/tools/webSearch";
 import {
   redirectRequest,
   sanitizeRedirectHeaders,
@@ -40,6 +19,24 @@ import {
 import { verifyLocalResearchFetchToken } from "../../http/researchFetchToken";
 import { resolveEffectiveHeaders, targetFetch } from "../../http/targetHeaders";
 import type { HeaderRecord } from "../../http/types";
+import { applyPatchImpl } from "../applyPatchImpl";
+import { resolveBrowserHeaderPolicy } from "../browserHeaderRouting";
+import {
+  deleteWorkspaceFile,
+  readWorkspaceFile,
+  resolveFilePath,
+  writeWorkspaceFile,
+} from "../fileWorkspace";
+import { globImpl } from "../globImpl";
+import { grepImpl } from "../grepImpl";
+import { listFilesImpl } from "../listFilesImpl";
+import { createPlaywrightBrowserBackend } from "../playwrightMcp";
+import { readFileImpl } from "../readFileImpl";
+import { SandboxBrowserBackend } from "../sandboxPlaywright";
+import { resolverSessionFromCtx } from "../scopeGuard";
+import { HttpSmsInbox } from "../smsInbox";
+import type { ToolContext } from "../types";
+import { postPensarWebSearch } from "../webSearch";
 import { collectCommand } from "./collectCommand";
 import {
   allowsLocalDesktop,

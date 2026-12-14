@@ -36,7 +36,7 @@ The following components are considered security-relevant and fully in scope:
 
 The following components are evaluated under a **restricted threat model** with contextual severity:
 
-- Developer tooling and internal scripts (`scripts/`, benchmark runners, CI utilities)
+- Developer tooling and internal scripts (`scripts/`, CI utilities)
 - Test harnesses and local development utilities
 - Components that are present in the repository but **not distributed** as part of the packaged product (i.e., excluded by `package.json` `files` field and `.npmignore`)
 
@@ -61,9 +61,9 @@ We reserve the right to classify reports as **informational** if they do not pre
 Apex assumes the following trust boundaries:
 
 - **The user running the CLI has full control over their local machine.** Local developer tooling and service scripts operate in a trusted-user context.
-- **Files within the repository are trusted.** Internal scripts, benchmark utilities, and CI tooling assume trusted inputs from the repository itself.
+- **Files within the repository are trusted.** Internal scripts and CI tooling assume trusted inputs from the repository itself.
 - **The CLI and hosted services are the primary security boundary.** These are the components through which untrusted external input enters the system during normal product usage.
-- **Non-shipped components are not part of the product attack surface.** Code excluded from the npm package (`src/core/benchmark/`, `scripts/`, etc.) is internal tooling and is not designed to be executed by end users or against adversarial inputs as part of product functionality.
+- **Non-shipped components are not part of the product attack surface.** Code excluded from the npm package (`scripts/`, etc.) is internal tooling and is not designed to be executed by end users or against adversarial inputs as part of product functionality.
 
 Issues that require a user to execute internal development scripts against malicious inputs outside their intended workflow, or that require modification of local configurations or files outside documented usage, may be classified as out of scope.
 

@@ -5,6 +5,7 @@ import {
   getOpenAIReasoningEfforts,
   modelSupportsImages,
   modelSupportsOpenAIReasoning,
+  modelSupportsToolResultImages,
   normalizeOpenAIReasoningEffort,
 } from "../ai";
 import {
@@ -596,5 +597,32 @@ describe("inputModalities & modelSupportsImages", () => {
     "",
   ])("treats %s as text-only", (id) => {
     expect(modelSupportsImages(id)).toBe(false);
+  });
+
+  it.each([
+    "global.anthropic.claude-opus-4-6-v1",
+    "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    "us.amazon.nova-pro-v1:0",
+    "us.amazon.nova-lite-v1:0",
+    "z-ai/glm-5.4",
+    "claude-opus-4-6",
+    "gpt-5.4",
+  ])("allows tool-result images for %s", (id) => {
+    expect(modelSupportsToolResultImages(id)).toBe(true);
+  });
+
+  it.each([
+    "global.zai.glm-5.4",
+    "us.zai.glm-5.4",
+    "moonshotai.kimi-k2.5",
+    "us.mistral.pixtral-large-2502-v1:0",
+    "meta.llama3-2-90b-instruct-v1:0",
+    "us.meta.llama4-scout-17b-instruct-v1:0",
+    "global.zai.glm-5.3",
+    "us.amazon.nova-micro-v1:0",
+    "custom:local:unknown-model",
+    "",
+  ])("blocks tool-result images for %s", (id) => {
+    expect(modelSupportsToolResultImages(id)).toBe(false);
   });
 });

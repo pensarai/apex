@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import type { ToolContext } from "../src/core/agents/offSecAgent/tools/types";
+import type { ToolContext } from "../src/core/tools/types";
 
 const { values } = parseArgs({
   args: Bun.argv.slice(2),
@@ -49,9 +49,7 @@ for (const name of [
   "executeCommand",
 ] as const) {
   const module = await import(
-    pathToFileURL(
-      join(checkout, "src/core/agents/offSecAgent/tools", `${name}.ts`),
-    ).href
+    pathToFileURL(join(checkout, "src/core/tools", `${name}.ts`)).href
   );
   assert.equal(typeof module[name], "function");
   factories.set(name, module[name] as Factory);
@@ -114,13 +112,8 @@ const cases: { name: string; run: (f: Fixture) => Promise<void> }[] = [
     name: "create, run, inspect, repair, rerun helper lifecycle",
     async run(f) {
       const { PerCommandShell } = (await import(
-        pathToFileURL(
-          join(
-            checkout,
-            "src/core/agents/offSecAgent/tools/perCommandShell.ts",
-          ),
-        ).href
-      )) as typeof import("../src/core/agents/offSecAgent/tools/perCommandShell");
+        pathToFileURL(join(checkout, "src/core/tools/perCommandShell.ts")).href
+      )) as typeof import("../src/core/tools/perCommandShell");
       const shell = new PerCommandShell({ cwd: f.root });
       f.ctx.commandShell = shell;
       try {

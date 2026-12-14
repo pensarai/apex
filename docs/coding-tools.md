@@ -158,7 +158,7 @@ tool execution with mocked HTTP: line, byte, default, omitted-field, and
 conflicting-range calls. Run them with the other reader tests:
 
 ```sh
-bun run test src/core/agents/offSecAgent/tools/readFile.test.ts
+bun run test src/core/tools/readFile.test.ts
 ```
 
 A live GPT-5.6-sol Responses request reproduced the failure before the fix;

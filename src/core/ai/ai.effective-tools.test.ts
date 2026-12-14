@@ -71,7 +71,7 @@ const { getMaxOutputTokens } = await import("./models");
 const { estimateToolsOverheadTokens, fitMessagesToContext } = await import(
   "./contextManagement"
 );
-const { createAllTools } = await import("../agents/offSecAgent/tools");
+const { createAllTools } = await import("../tools");
 
 const MODEL = "claude-sonnet-4-5";
 const CONTEXT_ERROR = new Error(

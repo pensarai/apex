@@ -1,10 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import {
-  type AgentMode,
-  buildBaseSystemPrompt,
-} from "../../../core/agents/offSecAgent";
 import type { Goal } from "../../../core/goals";
+import { type AgentMode, buildBaseSystemPrompt } from "../../../core/harness";
 import type {
   OperatorMode,
   OperatorSessionState,

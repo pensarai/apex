@@ -267,13 +267,10 @@ describe("ungatedLockfiles", () => {
         [
           "bun.lock",
           "images/a/package-lock.json",
-          "src/core/agents/offSecAgent/tools/offsec-sandbox/package-lock.json",
+          "src/core/tools/offsec-sandbox/package-lock.json",
           "src/package-lock.json.ts",
         ],
-        [
-          "bun.lock",
-          "src/core/agents/offSecAgent/tools/offsec-sandbox/package-lock.json",
-        ],
+        ["bun.lock", "src/core/tools/offsec-sandbox/package-lock.json"],
       ),
     ).toEqual(["images/a/package-lock.json"]);
   });

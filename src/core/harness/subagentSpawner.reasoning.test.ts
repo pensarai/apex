@@ -1,0 +1,172 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ReasoningSetting } from "../ai";
+import type { SessionInfo } from "../session";
+import { delegateAuth } from "../tools/delegateAuth";
+import { runAttackSurface } from "../tools/runAttackSurface";
+import { generateThreatModelForEndpoint } from "../tools/threatModelGenerator";
+import type { ToolContext } from "../tools/types";
+import {
+  inProcessSubagentSpawner,
+  type SubagentSpec,
+  type SubagentType,
+} from "./subagentSpawner";
+
+const mocks = vi.hoisted(() => {
+  const received = new Map<string, Record<string, unknown>>();
+  const results: Record<string, unknown> = {
+    pentest: { findings: [] },
+    code: {
+      exposure: 1,
+      dataSensitivity: 1,
+      functionCriticality: 1,
+      securityIndicators: 1,
+      businessLogic: "fixture",
+      threatModel: "fixture",
+      pentestObjectives: [],
+    },
+    "whitebox-attack-surface": { apps: [], summary: {} },
+    "recon-worker": undefined,
+    authentication: { success: false, summary: "fixture" },
+    "blackbox-attack-surface": { targets: [] },
+  };
+  const typeByAgent: Record<string, string> = {
+    "targeted-pentest-worker": "pentest",
+    "code-agent": "code",
+    "authentication-agent": "authentication",
+  };
+  return { received, results, typeByAgent };
+});
+vi.mock("./agentRunner", () => ({
+  createAgentFromConfig: (
+    config: { name: string },
+    _input: unknown,
+    options: Record<string, unknown>,
+  ) => {
+    const type = mocks.typeByAgent[config.name] ?? config.name;
+    mocks.received.set(type, options);
+    return {
+      drained: Promise.resolve(),
+      consume: async () => mocks.results[type],
+    };
+  },
+}));
+vi.mock("../api/authentication", () => ({
+  runAuthenticationAgent: async (input: Record<string, unknown>) => {
+    mocks.received.set("authentication", input);
+    return { success: false, summary: "fixture" };
+  },
+}));
+vi.mock("../findings/judge", () => ({
+  judgeFinding: async (_: unknown, input: Record<string, unknown>) => {
+    mocks.received.set("finding-judge", input);
+    return { verdict: "confirmed" };
+  },
+}));
+
+const specs = {
+  pentest: {
+    type: "pentest",
+    target: "https://example.test",
+    objectives: ["test"],
+  },
+  code: { type: "code", codebasePath: "/fixture", objective: "test" },
+  "recon-worker": {
+    type: "recon-worker",
+    goal: "test",
+    target: "https://example.test",
+  },
+  "whitebox-attack-surface": {
+    type: "whitebox-attack-surface",
+    codebasePath: "/fixture",
+  },
+  "blackbox-attack-surface": {
+    type: "blackbox-attack-surface",
+    target: "https://example.test",
+  },
+  authentication: { type: "authentication", target: "https://example.test" },
+  "finding-judge": { type: "finding-judge", judgeInput: {} as never },
+} satisfies { [T in SubagentType]: Extract<SubagentSpec, { type: T }> };
+
+const selections = [
+  { model: "gpt-6.1-sol", reasoning: "low" },
+  { model: "claude-sonnet-4-5", reasoning: "disabled" },
+  { model: "gpt-5.1", reasoning: "none" },
+] satisfies Array<{ model: string; reasoning: ReasoningSetting }>;
+
+beforeEach(() => mocks.received.clear());
+
+describe.each(Object.values(specs))("$type child reasoning", (spec) => {
+  it.each(selections)("preserves $model / $reasoning", async (selection) => {
+    await inProcessSubagentSpawner.spawn({
+      spec,
+      runtime: { session: { id: "root" } as SessionInfo, ...selection },
+    });
+    expect(mocks.received.get(spec.type)).toMatchObject(selection);
+  });
+  it("converts legacy inputs before constructing the child", async () => {
+    await inProcessSubagentSpawner.spawn({
+      spec,
+      runtime: {
+        session: { id: "root" } as SessionInfo,
+        model: "concentrate:glm-5.3",
+        openAIReasoningEffort: "xhigh",
+      },
+    });
+    expect(mocks.received.get(spec.type)).toMatchObject({
+      model: "concentrate:glm-5.3",
+      reasoning: "max",
+    });
+    expect(mocks.received.get(spec.type)).not.toHaveProperty(
+      "openAIReasoningEffort",
+    );
+  });
+});
+
+describe.each(
+  selections,
+)("delegating tools with $model / $reasoning", (selection) => {
+  const context = () =>
+    ({
+      ...selection,
+      session: { id: "root" } as SessionInfo,
+      agentCwd: "/fixture",
+      subagentSpawner: inProcessSubagentSpawner,
+    }) as ToolContext;
+  const options = { toolCallId: "call-child", messages: [] };
+  it.each([
+    "whitebox",
+    "blackbox",
+  ])("run_attack_surface %s reaches the child", async (mode) => {
+    await runAttackSurface(context()).execute?.(
+      {
+        target: "https://example.test",
+        cwd: mode === "whitebox" ? "/fixture" : undefined,
+        toolCallDescription: "test",
+      },
+      options,
+    );
+    expect(mocks.received.get(`${mode}-attack-surface`)).toMatchObject(
+      selection,
+    );
+  });
+  it("delegate_to_auth_subagent reaches the child", async () => {
+    await delegateAuth(context()).execute?.(
+      {
+        target: "https://example.test",
+        reason: "test",
+        toolCallDescription: "test",
+      },
+      options,
+    );
+    expect(mocks.received.get("authentication")).toMatchObject(selection);
+  });
+  it("endpoint threat modeling reaches its code child", async () => {
+    const result = await generateThreatModelForEndpoint(context(), {
+      appName: "fixture",
+      routePath: "/test",
+      description: "test",
+    });
+    expect(result).not.toBeNull();
+    expect(mocks.received.get("code")).toMatchObject(selection);
+  });
+});

@@ -5,7 +5,7 @@
  * Records appear in Weave with trace data in the inputs field.
  */
 
-import type { TraceRecord } from "../../agents/offSecAgent";
+import type { TraceRecord } from "../../harness";
 import { createLogger } from "../../logger/structured";
 import { scopedLogger } from "../../util/lazyLogger";
 

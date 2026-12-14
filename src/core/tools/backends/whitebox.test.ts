@@ -2,8 +2,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import type { ToolContext } from "../../agents/offSecAgent/tools/types";
 import { profileCodebase } from "../../whitebox/repoProfile";
+import type { ToolContext } from "../types";
 import type { CommandBackend } from "./types";
 import { resolveWhiteboxBackend } from "./whitebox";
 

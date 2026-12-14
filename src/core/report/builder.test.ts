@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Finding } from "../agents/offSecAgent/types";
+import type { Finding } from "../harness/types";
 import { buildPentestReport, type ReportContext } from "./builder";
 import { PentestReportSchema, REPORT_VERSION } from "./schemas";
 
