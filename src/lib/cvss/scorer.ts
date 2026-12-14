@@ -548,10 +548,3 @@ function extractContextSummary(messages: Record<string, unknown>[]): string {
 
   return `${contextParts.join("\n")}\n`;
 }
-
-// =============================================================================
-// Default Model
-// =============================================================================
-
-/** Default model for CVSS scoring (fast and cost-effective) */
-const DEFAULT_CVSS_MODEL: AIModel = "claude-4-5-haiku";
