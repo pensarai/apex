@@ -628,6 +628,9 @@ export interface SpecializedAgentInput extends AgentHooks {
   /** Shared findings registry for cross-agent dedup */
   findingsRegistry?: FindingsRegistry;
 
+  /** Skills registry exposing `read_skill` to specialized agents */
+  skillsRegistry?: SkillsRegistry;
+
   /** Shared attack surface registry for cross-agent asset dedup */
   attackSurfaceRegistry?: AttackSurfaceRegistry;
 

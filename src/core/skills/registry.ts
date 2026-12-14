@@ -16,6 +16,22 @@ export class SkillsRegistry {
 
   // -- Init ------------------------------------------------------------------
 
+  /** Populate code-defined built-in skills synchronously (no filesystem I/O). */
+  loadBuiltins(): this {
+    for (const builtin of BUILTIN_SKILLS) {
+      if (!this.skills.has(builtin.slug)) {
+        this.skills.set(builtin.slug, {
+          slug: builtin.slug,
+          source: "builtin",
+          filePath: "",
+          manifest: builtin.manifest,
+          scripts: [],
+        });
+      }
+    }
+    return this;
+  }
+
   async load(opts?: { projectRoot?: string }): Promise<void> {
     if (opts?.projectRoot !== undefined) {
       this.projectRoot = opts.projectRoot;

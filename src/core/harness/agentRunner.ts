@@ -1,6 +1,7 @@
 import { apexRegistries } from "../registry";
 import type { AnyAgentConfig } from "../registry/agentConfig";
 import type { Registry } from "../registry/registry";
+import { createBuiltinSkillsRegistry } from "../skills";
 import { AgentRuntime } from "./agentRuntime";
 import {
   type NativeDefinitionOptions,
@@ -48,6 +49,9 @@ export function createAgentFromConfig<TResult = unknown>(
     },
     {
       ...runtime,
+      skillsRegistry:
+        runtime.skillsRegistry ??
+        (config.skills.length > 0 ? createBuiltinSkillsRegistry() : undefined),
       subagentSpawner:
         runtime.subagentSpawner ??
         (registry === apexRegistries.agents

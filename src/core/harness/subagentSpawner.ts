@@ -32,6 +32,7 @@ import { createLogger } from "../logger/structured";
 import type { AnyAgentConfig } from "../registry/agentConfig";
 import type { Registry } from "../registry/registry";
 import type { SessionInfo } from "../session";
+import type { SkillsRegistry } from "../skills";
 import type { PlaywrightMcpSession, UnifiedSandbox } from "../tools";
 import type { CallbackBackend, ToolBackends } from "../tools/backends/types";
 import { scopedLogger } from "../util/lazyLogger";
@@ -225,6 +226,8 @@ export interface SpawnRuntime {
   connectorTools?: ConnectorToolProvider;
   /** Passed to a child spawned by name; typed specs carry their own. */
   findingsRegistry?: FindingsRegistry;
+  /** Passed to a child spawned by name so workers inherit `read_skill` access. */
+  skillsRegistry?: SkillsRegistry;
   /** Passed to a child spawned by name. */
   attackSurfaceRegistry?: AttackSurfaceRegistry;
   /** Passed to a child spawned by name: the project-level threat model it works under. */
@@ -747,6 +750,7 @@ async function runNativeChild(
     onStepFinish: ctx.onStepFinish,
     onCacheMetrics: ctx.onCacheMetrics,
     findingsRegistry: ctx.findingsRegistry,
+    skillsRegistry: ctx.skillsRegistry,
     attackSurfaceRegistry: ctx.attackSurfaceRegistry,
     projectThreatModel: ctx.projectThreatModel,
     browserSession: ctx.browserSession,

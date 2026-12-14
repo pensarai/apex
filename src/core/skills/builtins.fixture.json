@@ -86,5 +86,27 @@
     },
     "length": 2344,
     "sha256": "4ea6ed84441c76b5a636377961c32f8217b00d12c752eceed636fbde41890e82"
+  },
+  "attack-surface-traversal": {
+    "manifest": {
+      "name": "Attack Surface Traversal & Deep Testing",
+      "description": "Traverse the structured V2 attack-surface artifact on disk (full topology, flows, controls, threats including indirect threats on domainless internal components) and drive exhaustive, evidence-backed testing",
+      "tags": [
+        "security",
+        "attack-surface",
+        "topology",
+        "pentest",
+        "threat-model"
+      ],
+      "inputs": [
+        {
+          "name": "artifactDir",
+          "description": "Path to the session attack-surface directory (defaults to <sessionRoot>/attack-surface)",
+          "required": false
+        }
+      ]
+    },
+    "length": 5994,
+    "sha256": "3adb4620dba935436ff25005a57de317a661337f33461dd90fcb7c9b93752416"
   }
 }

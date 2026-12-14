@@ -1,8 +1,10 @@
+import { attackSurfaceTraversalSkill } from "./attack-surface-traversal/skill";
 import { pentestSkill } from "./pentest/skill";
 import { promptInjectionSkill } from "./prompt-injection/skill";
 import { threatModelSkill } from "./threat-model/skill";
 import type { BuiltInSkill } from "./types";
 
+export { attackSurfaceTraversalSkill } from "./attack-surface-traversal/skill";
 export { buildPentestPrompt } from "./pentest/skill";
 export { promptInjectionSkill } from "./prompt-injection/skill";
 export { buildThreatModelPrompt } from "./threat-model/skill";
@@ -20,4 +22,5 @@ export const BUILTIN_SKILLS: BuiltInSkill[] = [
   pentestSkill,
   threatModelSkill,
   promptInjectionSkill,
+  attackSurfaceTraversalSkill,
 ];
