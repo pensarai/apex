@@ -21,6 +21,7 @@ import { resolveEffectiveHeaders, targetFetch } from "../../http/targetHeaders";
 import type { HeaderRecord } from "../../http/types";
 import { applyPatchImpl } from "../applyPatchImpl";
 import { resolveBrowserHeaderPolicy } from "../browserHeaderRouting";
+import { canObserveRequests } from "../browserObservedHosts";
 import {
   deleteWorkspaceFile,
   readWorkspaceFile,
@@ -57,6 +58,7 @@ import {
 } from "./policy";
 import type {
   ApplyPatchResult,
+  BrowserBackend,
   CommandEvent,
   DeleteOpts,
   GitArgs,
@@ -71,6 +73,7 @@ import type {
   HttpResponse,
   ListFilesResult,
   ListOpts,
+  ObservingBrowserBackend,
   RawReadResult,
   ReadFileResult,
   ReadOpts,
@@ -314,9 +317,7 @@ export function LocalBackends(
     },
   };
 
-  let localBrowser:
-    | ReturnType<typeof createPlaywrightBrowserBackend>
-    | undefined;
+  let localBrowser: BrowserBackend | undefined;
   function browserTransport() {
     localBrowser ??= ctx.sandbox
       ? SandboxBrowserBackend(ctx, policy)
@@ -340,7 +341,7 @@ export function LocalBackends(
     if (!ctx.sandbox) await checkPolicy("browser", op, input);
     return execute();
   }
-  const browser: ToolBackends["browser"] = {
+  const browser: ObservingBrowserBackend = {
     navigate: (url) =>
       browserExec("navigate", { url }, () => browserTransport().navigate(url)),
     snapshot: () =>
@@ -357,6 +358,12 @@ export function LocalBackends(
       browserExec("getCookies", o ?? {}, () =>
         browserTransport().getCookies(o),
       ),
+    drainObservedRequests: async () => {
+      const transport = browserTransport();
+      return canObserveRequests(transport)
+        ? transport.drainObservedRequests()
+        : [];
+    },
   };
 
   const inbox: ToolBackends["inbox"] = {

@@ -1,4 +1,4 @@
-import type { BrowserBackend } from "./backends/types";
+import type { BrowserBackend, ObservingBrowserBackend } from "./backends/types";
 import { observedHostsEnabled, recordObservedRequests } from "./observedHosts";
 import { resolverSessionFromCtx } from "./scopeGuard";
 import type { ToolContext } from "./types";
@@ -12,9 +12,8 @@ export function withObservedHosts(
   backend: BrowserBackend,
   ctx: ToolContext,
 ): BrowserBackend {
-  if (!backend.drainObservedRequests || !observedHostsEnabled(ctx)) {
+  if (!canObserveRequests(backend) || !observedHostsEnabled(ctx))
     return backend;
-  }
   const drain = backend.drainObservedRequests.bind(backend);
 
   let started: Promise<unknown> | undefined;
@@ -43,6 +42,11 @@ export function withObservedHosts(
     evaluate: (o) => observed(() => backend.evaluate(o), false),
     console: () => observed(() => backend.console()),
     getCookies: (o) => backend.getCookies(o),
-    drainObservedRequests: drain,
   };
+}
+
+export function canObserveRequests(
+  backend: BrowserBackend,
+): backend is ObservingBrowserBackend {
+  return "drainObservedRequests" in backend;
 }

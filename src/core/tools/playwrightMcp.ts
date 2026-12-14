@@ -20,7 +20,10 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import type { BrowserBackend, ObservedRequest } from "./backends/types";
+import type {
+  ObservedRequest,
+  ObservingBrowserBackend,
+} from "./backends/types";
 import {
   type BrowserHeaderPolicy,
   browserHeaderRouteFunction,
@@ -1079,7 +1082,7 @@ export function createPlaywrightBrowserBackend(
   viewportSize?: string | null,
   existingSession?: PlaywrightMcpSession,
   headerPolicy?: BrowserHeaderPolicy,
-): BrowserBackend {
+): ObservingBrowserBackend {
   let session: PlaywrightMcpSession;
 
   if (existingSession) {

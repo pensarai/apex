@@ -4,7 +4,10 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
 import type { SessionInfo } from "../session";
-import type { BrowserBackend, ObservedRequest } from "./backends/types";
+import type {
+  ObservedRequest,
+  ObservingBrowserBackend,
+} from "./backends/types";
 import { withObservedHosts } from "./browserObservedHosts";
 import { buildHttpPocScript } from "./httpPoc";
 import { readObservedHosts, recordObservedRequests } from "./observedHosts";
@@ -218,7 +221,7 @@ describe("withObservedHosts", () => {
       console: vi.fn(ok),
       getCookies: vi.fn(ok),
       drainObservedRequests: vi.fn(async () => queue.shift() ?? []),
-    } satisfies BrowserBackend;
+    } satisfies ObservingBrowserBackend;
   }
 
   it("records what a page requested during a browser action", async () => {
