@@ -385,6 +385,7 @@ describe("documentVulnerability judge handling", () => {
         {
           ...input,
           endpoint: candidate.endpoint,
+          targetId: candidate.targetId,
           pocName: "idor_orders",
           pocType: candidate.pocType,
           pocRequests: candidate.pocRequests?.map((r) => ({
@@ -440,27 +441,46 @@ describe("documentVulnerability judge handling", () => {
     expect(ctx.pendingFindings.list()).toEqual([]);
   });
 
-  it("does not mark an already documented title as pending when a re-submission fails", async () => {
+  it("keeps a candidate pending when the judge fails without a verdict", async () => {
+    mockedJudgeFinding.mockRejectedValue(new Error("provider overloaded"));
+    const ctx = makeToolContext(rootPath);
+    ctx.pendingFindings = new PendingFindings();
+    const input = makeDocumentInput();
+    const result = (await documentVulnerability(ctx).execute?.(input, {
+      toolCallId: "test",
+      messages: [],
+    })) as DocumentToolResult;
+    expect(result.judgeRejected).toBe(true);
+    expect(ctx.pendingFindings.list()).toMatchObject([
+      { title: input.title, pocContent: input.pocContent },
+    ]);
+  });
+
+  it("does not mark a documented finding as pending when a re-submission fails, but keeps the same title on another target", async () => {
     const ctx = makeToolContext(rootPath);
     ctx.pendingFindings = new PendingFindings();
     const { pocContent: _, ...input } = makeDocumentInput();
-    ctx.documentedFindingTitles = new Set([input.title.trim()]);
-    await documentVulnerability(ctx).execute?.(
-      {
-        ...input,
-        pocName: "ssrf_direct",
-        pocType: "http",
-        pocRequests: [
-          {
-            method: "GET",
-            url: "http://169.254.169.254/latest/meta-data/",
-            expectStatus: 200,
-          },
-        ],
-      },
-      { toolCallId: "test", messages: [] },
-    );
+    ctx.pendingFindings.markDocumented(input.title, "orders-api");
+    const outOfScope = {
+      ...input,
+      pocName: "ssrf_direct",
+      pocType: "http" as const,
+      pocRequests: [
+        {
+          method: "GET",
+          url: "http://169.254.169.254/latest/meta-data/",
+          expectStatus: 200,
+        },
+      ],
+    };
+    const tool = documentVulnerability(ctx);
+    const options = { toolCallId: "test", messages: [] };
+    await tool.execute?.({ ...outOfScope, targetId: "orders-api" }, options);
     expect(ctx.pendingFindings.list()).toEqual([]);
+    await tool.execute?.({ ...outOfScope, targetId: "billing-api" }, options);
+    expect(ctx.pendingFindings.list()).toMatchObject([
+      { title: input.title, targetId: "billing-api" },
+    ]);
   });
 
   it("rejects an HTTP PoC that requests a host outside scope before running it", async () => {

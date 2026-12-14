@@ -137,4 +137,114 @@ describe("PendingFindings", () => {
       /^Pending candidate findings: none\./,
     );
   });
+
+  it("redacts a secret that JSON would escape, and never rewrites a key", () => {
+    const pending = new PendingFindings();
+    const secret = 'Pa55"word\\x';
+    pending.record(
+      candidate({
+        pocType: "bash",
+        pocRequests: undefined,
+        pocContent: `curl -u admin:${secret} https://example.com/orders/42`,
+        evidence: "the evidence field",
+      }),
+      [secret, "evidence"],
+    );
+    const [stored] = pending.list();
+    expect(stored.pocContent).toBe(
+      "curl -u admin:[REDACTED] https://example.com/orders/42",
+    );
+    expect(stored.evidence).toBe("the [REDACTED] field");
+  });
+
+  it("bounds a candidate with many large requests and still keeps its requests", () => {
+    const pending = new PendingFindings();
+    pending.record(
+      candidate({
+        pocRequests: Array.from({ length: 40 }, (_, i) => ({
+          method: "POST",
+          url: `https://example.com/orders/${i}?q=${"a".repeat(5_000)}`,
+          headers: { "X-Trace": "h".repeat(5_000) },
+          body: "b".repeat(50_000),
+          expectBodyContains: "e".repeat(5_000),
+        })),
+      }),
+    );
+    const [stored] = pending.list();
+    expect(JSON.stringify(stored).length).toBeLessThanOrEqual(24_000);
+    expect(stored.pocRequests?.length).toBeGreaterThan(0);
+    expect(stored.pocRequests?.length).toBeLessThanOrEqual(10);
+    expect(stored.pocRequests?.[0].url).toContain(
+      "https://example.com/orders/0?q=aaa",
+    );
+    // Within the continuation budget, so the details are not dropped to a title.
+    expect(pending.formatForContinuation()).toContain(
+      "https://example.com/orders/0?q=aaa",
+    );
+  });
+
+  it("keeps the same title on two targets apart", () => {
+    const pending = new PendingFindings();
+    pending.record(candidate({ targetId: "orders-api" }));
+    pending.record(candidate({ targetId: "billing-api" }));
+    expect(pending.list().map((c) => c.targetId)).toEqual([
+      "orders-api",
+      "billing-api",
+    ]);
+    pending.markDocumented(candidate().title, "orders-api");
+    expect(pending.list().map((c) => c.targetId)).toEqual(["billing-api"]);
+    // A failed re-submission of the documented one does not come back.
+    pending.record(candidate({ targetId: "orders-api" }));
+    expect(pending.list().map((c) => c.targetId)).toEqual(["billing-api"]);
+  });
+
+  it("keeps credential headers for replay and strips them from the report", () => {
+    const pending = new PendingFindings();
+    pending.record(
+      candidate({
+        pocRequests: [
+          {
+            method: "GET",
+            url: "https://example.com/orders/42",
+            headers: {
+              Authorization: "Bearer abc.def.ghi",
+              Cookie: "session=s3cr3t",
+              "X-Api-Key": "k-123",
+              Accept: "application/json",
+            },
+          },
+        ],
+      }),
+    );
+    expect(pending.list()[0].pocRequests?.[0].headers?.Authorization).toBe(
+      "Bearer abc.def.ghi",
+    );
+    expect(pending.formatForContinuation()).toContain("Bearer abc.def.ghi");
+    expect(pending.report()[0].pocRequests?.[0].headers).toEqual({
+      Authorization: "[REDACTED]",
+      Cookie: "[REDACTED]",
+      "X-Api-Key": "[REDACTED]",
+      Accept: "application/json",
+    });
+  });
+
+  it("keeps the report within budget, summarizing the oldest candidates", () => {
+    const pending = new PendingFindings();
+    for (let i = 0; i < 20; i++) {
+      pending.record(
+        candidate({
+          title: `Candidate ${i}`,
+          pocType: "bash",
+          pocRequests: undefined,
+          pocContent: "x".repeat(8_000),
+        }),
+      );
+    }
+    const report = pending.report();
+    expect(report).toHaveLength(20);
+    expect(JSON.stringify(report).length).toBeLessThan(80_000);
+    expect(report[0]).not.toHaveProperty("pocContent");
+    expect(report[0].title).toBe("Candidate 0");
+    expect(report[19].pocContent).toContain("xxx");
+  });
 });

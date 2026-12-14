@@ -490,7 +490,8 @@ async function runDocumentVulnerability(
 
 /**
  * Keeps a failed attempt's reproducing details until the finding is
- * documented. A judge rejection or a duplicate settles the candidate instead.
+ * documented. A judge rejection or a duplicate settles the candidate instead;
+ * a judge that failed to reach a verdict does not.
  */
 function trackPendingFinding(
   ctx: ToolContext,
@@ -498,16 +499,18 @@ function trackPendingFinding(
   result: Awaited<ReturnType<typeof validateAndDocument>>,
 ): void {
   if (!ctx.pendingFindings) return;
-  if (
-    result.success ||
-    ("judgeRejected" in result && result.judgeRejected) ||
-    ("duplicate" in result && result.duplicate)
-  ) {
-    ctx.pendingFindings.resolve(input.title);
+  if (result.success) {
+    ctx.pendingFindings.markDocumented(input.title, input.targetId);
     return;
   }
-  // A failed re-submission of an already documented title is not a candidate.
-  if (ctx.documentedFindingTitles?.has(input.title.trim())) return;
+  const judgeFailed = "judgeFailed" in result && result.judgeFailed;
+  if (
+    ("judgeRejected" in result && result.judgeRejected && !judgeFailed) ||
+    ("duplicate" in result && result.duplicate)
+  ) {
+    ctx.pendingFindings.resolve(input.title, input.targetId);
+    return;
+  }
   const output =
     "pocFailed" in result && result.pocFailed
       ? [result.stdout, result.stderr].filter(Boolean).join("\n")
@@ -848,6 +851,7 @@ async function validateAndDocument(
       return {
         success: false,
         judgeRejected: true,
+        ...(judgeResult.error && { judgeFailed: true }),
         judgeReasoning: reason,
         judgeConcerns: judgeResult.concerns,
         judgeConfidence: judgeResult.confidence,
