@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
@@ -129,5 +129,44 @@ describe("tool results cleared to free context", () => {
     );
     for (const { value } of announced[0]?.results ?? [])
       expect(sent[0]).toContain(JSON.stringify(value));
+  });
+});
+
+describe("the run's event log", () => {
+  it("records each tool call, result and delivered message its bus carries, its children's included", async () => {
+    const bus = new AgentEventBus();
+    const agent = makeAgent({ eventBus: bus });
+    bus.emit("tool-call-complete", {
+      toolCallId: "c1",
+      toolName: "http_request",
+      args: { url: "/a" },
+    });
+    bus.emit("tool-result", {
+      toolCallId: "c1",
+      toolName: "http_request",
+      result: { status: 200 },
+    });
+    bus.emit("tool-result", {
+      toolCallId: "c2",
+      toolName: "document_vulnerability",
+      result: { success: true },
+      subagentId: "ses_child",
+    });
+    bus.emit("text-delta", { text: "not recorded" });
+    await (
+      agent as unknown as { writer: { waitForPendingWrites(): Promise<void> } }
+    ).writer.waitForPendingWrites();
+    const logged = readFileSync(
+      join(agent.session.rootPath, "events.jsonl"),
+      "utf8",
+    )
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(logged.map((r) => [r.event, r.payload.toolCallId])).toEqual([
+      ["tool-call-complete", "c1"],
+      ["tool-result", "c1"],
+      ["tool-result", "c2"],
+    ]);
   });
 });

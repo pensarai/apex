@@ -150,6 +150,29 @@ describe("session tools", () => {
     );
   });
 
+  it("tells the model a finished agent is continued, and send_message says when it was", async () => {
+    expect(sendMessageSpec.description).toContain(
+      "A finished agent is continued: your message starts it again with its earlier context, and it reports back as when it first finished.",
+    );
+    expect(sendMessageSpec.description).not.toContain("refused");
+    const send = vi.fn<SessionBackend["send"]>().mockResolvedValue({
+      messageId: "msg_1",
+      continued: true,
+      generation: 1,
+    });
+    await expect(
+      execute(sendMessage(context({ send })), {
+        sessionId: "ses_child",
+        text: "Retest with the new token.",
+      }),
+    ).resolves.toEqual({
+      success: true,
+      messageId: "msg_1",
+      continued: true,
+      generation: 1,
+    });
+  });
+
   it("send_message reports a refusal as a failure the model can read", async () => {
     const send = vi
       .fn<SessionBackend["send"]>()

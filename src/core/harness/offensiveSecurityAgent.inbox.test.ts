@@ -169,6 +169,8 @@ describe("inbox delivery", () => {
     const messages = JSON.parse(
       readFileSync(join(agent.session.rootPath, "messages.json"), "utf8"),
     ) as { role: string; content: unknown }[];
+    // Its task is saved as its first message, so a continuation replays it as is.
+    expect(messages[0]).toEqual({ role: "user", content: "Work the target" });
     const at = messages.findIndex((m) =>
       JSON.stringify(m.content).includes("focus on /admin"),
     );
@@ -641,5 +643,64 @@ describe("inbox delivery", () => {
       wait: true,
       signal: controller.signal,
     });
+  });
+});
+
+describe("a continued run whose saved history has no task", () => {
+  const requests = () => {
+    const sent: unknown[][] = [];
+    state.model = new MockLanguageModelV3({
+      doStream: async ({ prompt }) => {
+        sent.push(prompt.filter((m) => m.role !== "system"));
+        return textResponse("Done.");
+      },
+    });
+    return sent;
+  };
+  const followUp = () => {
+    const inbox = new InProcessInbox(() => false);
+    inbox.push({
+      id: "msg_next",
+      origin: "agent",
+      from: { sessionId: "ses_lead", relation: "parent" },
+      text: "Now check /admin.",
+      createdAt: "2026-12-14T00:00:00Z",
+    });
+    return inbox;
+  };
+
+  it("starts with its task, sent exactly as a fresh run sends it", async () => {
+    const fresh = requests();
+    await makeAgent().consume();
+
+    const continued = requests();
+    await makeAgent({
+      inbox: followUp(),
+      messages: [{ role: "assistant", content: "Finished the first pass." }],
+    }).consume();
+
+    // Only the moving last-message cache breakpoint differs: a fresh run's task is its last message.
+    const { providerOptions: _, ...task } = fresh[0]?.[0] as {
+      providerOptions?: unknown;
+    };
+    expect(JSON.stringify(continued[0]?.[0])).toBe(JSON.stringify(task));
+    expect(continued[0]?.[1]).toMatchObject({ role: "assistant" });
+  });
+
+  it("leaves a history that already starts with its task as it is", async () => {
+    const history = [
+      { role: "user" as const, content: "Work the target" },
+      { role: "assistant" as const, content: "Finished the first pass." },
+    ];
+    const continued = requests();
+    await makeAgent({ inbox: followUp(), messages: history }).consume();
+
+    expect(continued[0]?.slice(0, 2)).toEqual([
+      { role: "user", content: [{ type: "text", text: "Work the target" }] },
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "Finished the first pass." }],
+      },
+    ]);
   });
 });

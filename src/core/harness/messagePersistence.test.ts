@@ -100,6 +100,61 @@ describe("AgentMessageWriter", () => {
     expect(writer.waitForPendingWrites()).resolves.toBeUndefined();
   });
 
+  it("appends each recorded event as a line, and remembers for good that one was lost", async () => {
+    const eventsPath = join(tmpDir, "events.jsonl");
+    const writer = new AgentMessageWriter({ messagesPath: path(), eventsPath });
+    const result = {
+      event: "tool-result" as const,
+      payload: {
+        toolCallId: "c1",
+        toolName: "http_request",
+        result: { status: 200 },
+      },
+    };
+    writer.appendEvent(result);
+    writer.appendEvent({
+      ...result,
+      payload: { ...result.payload, toolCallId: "c2" },
+    });
+    await writer.waitForPendingWrites();
+    expect(
+      readFileSync(eventsPath, "utf-8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line)),
+    ).toEqual([
+      result,
+      { ...result, payload: { ...result.payload, toolCallId: "c2" } },
+    ]);
+    expect(writer.eventsLost).toBe(false);
+
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    writer.appendEvent({
+      ...result,
+      payload: { ...result.payload, result: cyclic },
+    });
+    await writer.enqueueWrite(msgs("later"));
+    expect(writer.eventsLost).toBe(true);
+  });
+
+  it("reports whether the last write that settled failed", async () => {
+    let fail = true;
+    const writer = new AgentMessageWriter({
+      messagesPath: path(),
+      writeImpl: async () => {
+        if (fail) throw new Error("ENOSPC");
+      },
+    });
+    await writer.enqueueWrite(msgs("a")).catch(() => {});
+    await writer.waitForPendingWrites();
+    expect(writer.lastWriteFailed).toBe(true);
+    fail = false;
+    await writer.enqueueWrite(msgs("b"));
+    await writer.waitForPendingWrites();
+    expect(writer.lastWriteFailed).toBe(false);
+  });
+
   it("schedulePersist debounces; cancelTimer prevents the write and retains latest", () => {
     vi.useFakeTimers();
     try {

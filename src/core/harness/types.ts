@@ -310,6 +310,9 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
   /** Existing conversation history (for resumption / multi-turn) */
   messages?: Array<ModelMessage>;
 
+  /** With `messages`: the system prompt the run was first sent, used as is instead of building one. */
+  systemPrompt?: string;
+
   /** Condition(s) under which the agent should stop */
   stopWhen?:
     | StopCondition<NoInfer<ToolSet>>
@@ -614,6 +617,9 @@ export interface SpecializedAgentInput extends AgentHooks {
 
   /** Existing conversation history for resumption */
   messages?: Array<ModelMessage>;
+
+  /** With `messages`: the system prompt the run was first sent, used as is instead of building one. */
+  systemPrompt?: string;
 
   /** Callback fired after each agent step */
   onStepFinish?: StreamResponseOpts["onStepFinish"];

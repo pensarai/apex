@@ -163,6 +163,46 @@ export function loadSubagentMessages(
   }
 }
 
+/** Saves the system prompt a subagent was first sent, beside its messages. */
+export function saveSubagentSystemPrompt(
+  session: SessionInfo,
+  key: string,
+  system: string,
+): void {
+  const dir = join(session.rootPath, SUBAGENTS_DIR, key);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "system.txt"), system);
+}
+
+/** The system prompt a subagent was first sent, or undefined for one saved before it was kept. */
+export function loadSubagentSystemPrompt(
+  session: SessionInfo,
+  key: string,
+): string | undefined {
+  const path = join(session.rootPath, SUBAGENTS_DIR, key, "system.txt");
+  return existsSync(path) ? readFileSync(path, "utf-8") : undefined;
+}
+
+/**
+ * The events a subagent's runs recorded, oldest first: none for one that
+ * recorded none, undefined when the log cannot be read.
+ */
+export function loadSubagentEvents(
+  session: SessionInfo,
+  key: string,
+): RecordedEvent[] | undefined {
+  const path = join(session.rootPath, SUBAGENTS_DIR, key, "events.jsonl");
+  if (!existsSync(path)) return [];
+  try {
+    return readFileSync(path, "utf-8")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as RecordedEvent);
+  } catch {
+    return undefined;
+  }
+}
+
 /** Read external findings from a completed swarm target on resume. */
 export function loadSubagentReportedFindings(
   session: SessionInfo,

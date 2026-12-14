@@ -13,7 +13,7 @@ export function sendMessage(ctx: ToolContext) {
       const sent = await sessions.send({ sessionId }, text, kind);
       return "refused" in sent
         ? { success: false, error: "refused", message: sent.refused }
-        : { success: true, messageId: sent.messageId };
+        : { success: true, ...sent };
     },
   });
 }

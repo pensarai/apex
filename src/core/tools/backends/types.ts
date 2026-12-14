@@ -413,9 +413,9 @@ export interface SessionBackend {
     cursor?: string,
   ): Promise<SearchPage>;
   /**
-   * Persists the message for the target's next step; refuses a target that is
-   * not running. The target is a session the caller started or the caller's
-   * parent; any other session is not found.
+   * Persists the message for the target's next step, and starts a finished
+   * target again with the message as its first input. The target is a session
+   * the caller started or the caller's parent; any other session is not found.
    */
   send(
     target: { sessionId: string },
