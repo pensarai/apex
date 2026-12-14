@@ -66,6 +66,7 @@ function fixture(
   recoverIncompleteResponse = false,
   stopWhen?: Parameters<typeof streamText>[0]["stopWhen"],
   offerReportError = false,
+  onReportError: (error: ReportedError) => void = () => {},
 ) {
   let calls = 0;
   const model = new MockLanguageModelV3({
@@ -141,7 +142,7 @@ function fixture(
     ...(offerReportError
       ? {
           extraTools: {
-            [REPORT_ERROR_TOOL_NAME]: createReportErrorTool(() => {}),
+            [REPORT_ERROR_TOOL_NAME]: createReportErrorTool(onReportError),
           },
         }
       : {}),
@@ -194,24 +195,36 @@ describe("structured response through the SDK loop", () => {
     expect(f.calls()).toBe(1);
   });
 
-  it("offers only the response tool on the last step an explicit step limit allows", async () => {
-    const f = fixture([], undefined, false, stepCountIs(2), true);
-    const forced: boolean[] = [];
+  function recordFinalStepTools(finalCall: "response" | "report_error") {
+    const offered: string[][] = [];
     observed.model = new MockLanguageModelV3({
       doStream: async ({ tools }) => {
-        const isForced = tools?.length === 1 && tools[0]?.name === "response";
-        forced.push(isForced);
+        const names = (tools ?? []).map((tool) => tool.name).sort();
+        offered.push(names);
+        const last = offered.length === 2;
+        const call =
+          last && finalCall === "report_error"
+            ? {
+                toolName: REPORT_ERROR_TOOL_NAME,
+                input: JSON.stringify({
+                  reason: "target_unreachable",
+                  message: "The replacement target refused every connection",
+                }),
+              }
+            : {
+                toolName: "response",
+                input: JSON.stringify({
+                  result: { done: last ? true : "not yet" },
+                }),
+              };
         return {
           stream: simulateReadableStream<LanguageModelV3StreamPart>({
             chunks: [
               { type: "stream-start", warnings: [] },
               {
                 type: "tool-call",
-                toolCallId: `response-${forced.length}`,
-                toolName: "response",
-                input: JSON.stringify({
-                  result: { done: isForced ? true : "not yet" },
-                }),
+                toolCallId: `call-${offered.length}`,
+                ...call,
               },
               {
                 type: "finish",
@@ -231,10 +244,50 @@ describe("structured response through the SDK loop", () => {
         };
       },
     });
+    return offered;
+  }
+
+  it("offers only the response tool on the last step when report_error is not configured", async () => {
+    const f = fixture([], undefined, false, stepCountIs(2));
+    const offered = recordFinalStepTools("response");
     observed.useRecovery = true;
     await expect(f.agent.consume()).resolves.toEqual({ done: true });
     await f.agent.drained;
-    expect(forced).toEqual([false, true]);
+    expect(offered).toHaveLength(2);
+    expect(offered[1]).toEqual(["response"]);
+  });
+
+  it("keeps report_error beside the response tool on the last step an explicit step limit allows", async () => {
+    const f = fixture([], undefined, false, stepCountIs(2), true);
+    const offered = recordFinalStepTools("response");
+    observed.useRecovery = true;
+    await expect(f.agent.consume()).resolves.toEqual({ done: true });
+    await f.agent.drained;
+    expect(offered).toHaveLength(2);
+    expect(offered[1]).toEqual([REPORT_ERROR_TOOL_NAME, "response"].sort());
+  });
+
+  it("lets the last step report a blocker through report_error", async () => {
+    const reported: ReportedError[] = [];
+    const f = fixture(
+      [],
+      undefined,
+      false,
+      [stepCountIs(2), hasToolCall(REPORT_ERROR_TOOL_NAME)],
+      true,
+      (error) => reported.push(error),
+    );
+    const offered = recordFinalStepTools("report_error");
+    observed.useRecovery = true;
+    await expect(f.agent.consume()).resolves.toBeUndefined();
+    await f.agent.drained;
+    expect(offered[1]).toEqual([REPORT_ERROR_TOOL_NAME, "response"].sort());
+    expect(reported).toEqual([
+      {
+        reason: "target_unreachable",
+        message: "The replacement target refused every connection",
+      },
+    ]);
   });
 
   it("recovers an unfinished response after output truncation with retained context", async () => {
