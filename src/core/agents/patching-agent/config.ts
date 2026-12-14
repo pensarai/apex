@@ -98,6 +98,9 @@ export function validatePatchResult(answer: PatchResult): string | undefined {
   if (OUT_OF_REPO_CATEGORIES.includes(category) && filesChanged.length > 0) {
     return `A ${category} remediation is applied outside the repository, so filesChanged must be empty; revert your edits or choose another category.`;
   }
+  if (!OUT_OF_REPO_CATEGORIES.includes(category) && filesChanged.length === 0) {
+    return `A ${category} remediation must change at least one repository file; if the change is made outside the repository, choose the category that fits.`;
+  }
   if (category === "dependency_upgrade") {
     return DependencyUpgradeDetailsSchema.safeParse(details).success
       ? undefined

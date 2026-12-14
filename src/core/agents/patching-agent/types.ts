@@ -69,9 +69,10 @@ export const RemediationInstructionsSchema = z.object({
           .string()
           .optional()
           .describe("Language of the content, e.g. bash, hcl, yaml"),
-        content: z.string(),
+        content: z.string().min(1),
       }),
     )
+    .min(1)
     .describe("Ways to apply the change, one entry per format that applies"),
   requiredPermissions: z
     .array(z.string())

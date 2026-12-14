@@ -162,6 +162,25 @@ describe("patching result with the remediation fields", () => {
       /dependency_upgrade remediation needs details/,
     ],
     [
+      "a dependency upgrade that changes no files",
+      { category: "dependency_upgrade", details: DEPENDENCY, filesChanged: [] },
+      /must change at least one repository file/,
+    ],
+    [
+      "a repo configuration change that changes no files",
+      { category: "configuration", details: INSTRUCTIONS, filesChanged: [] },
+      /must change at least one repository file/,
+    ],
+    [
+      "instructions with no steps",
+      {
+        category: "manual_procedure",
+        details: { ...INSTRUCTIONS, steps: [] },
+        filesChanged: [],
+      },
+      /manual_procedure remediation needs details/,
+    ],
+    [
       "instructions missing",
       { category: "cloud_infrastructure", filesChanged: [] },
       /cloud_infrastructure remediation needs details/,
