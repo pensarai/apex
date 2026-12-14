@@ -155,6 +155,7 @@ export function transformScriptToFunction(script: string): string {
 }
 
 // Starts recording on the first call, then hands over what was recorded since.
+// A redirect hop is skipped: the page did not choose where it leads.
 const OBSERVED_REQUESTS_FUNCTION = `async (page) => {
   const context = page.context();
   if (!context.__apexObservedRequests) {
@@ -162,7 +163,11 @@ const OBSERVED_REQUESTS_FUNCTION = `async (page) => {
     context.on('request', (request) => {
       try {
         const type = request.resourceType();
-        if ((type === 'fetch' || type === 'xhr') && seen.length < 500) {
+        if (
+          (type === 'fetch' || type === 'xhr') &&
+          !request.redirectedFrom() &&
+          seen.length < 500
+        ) {
           seen.push({ url: request.url(), pageUrl: request.frame().url() });
         }
       } catch {}
