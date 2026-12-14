@@ -60,10 +60,11 @@ export const ApexFindingObject = z.object({
         if (upper.includes("HIGH")) return "HIGH";
         if (upper.includes("MEDIUM")) return "MEDIUM";
         if (upper.includes("LOW")) return "LOW";
+        if (upper.includes("INFO")) return "INFORMATIONAL";
       }
       return val;
     },
-    z.enum(["CRITICAL", "HIGH", "MEDIUM", "LOW"]),
+    z.enum(["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFORMATIONAL"]),
   ),
   description: z.string(),
   impact: z.string(),

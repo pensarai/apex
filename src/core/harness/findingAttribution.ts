@@ -10,17 +10,17 @@ export interface DocumentedFindings {
   dispose(): void;
 }
 
-/** The id of the finding a `document_vulnerability` result saved, if it saved one. */
+/** The id of the vulnerability a `document_vulnerability` result saved, if it saved one. */
 export function documentedFindingId(result: unknown): string | undefined {
   if (typeof result !== "object" || result === null) return undefined;
-  const { success, filepath, observation } = result as {
+  const { success, filepath, finding } = result as {
     success?: unknown;
     filepath?: unknown;
-    observation?: unknown;
+    finding?: { severity?: unknown };
   };
   if (success !== true || typeof filepath !== "string") return undefined;
-  // A hardening observation is saved, but it is not a filed finding.
-  if (observation !== undefined) return undefined;
+  // An informational finding is saved, but it is not a vulnerability the agent found.
+  if (finding?.severity === "INFORMATIONAL") return undefined;
   const name = filepath.split(/[\\/]/).pop() ?? "";
   return name.replace(/\.(md|json)$/, "") || undefined;
 }

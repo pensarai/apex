@@ -264,6 +264,7 @@ const SEVERITY_RANK: Record<Finding["severity"], number> = {
   HIGH: 3,
   MEDIUM: 2,
   LOW: 1,
+  INFORMATIONAL: 0,
 };
 
 /** Return the highest-ranked severity among the given severities. */
@@ -272,7 +273,7 @@ function maxSeverity(
 ): Finding["severity"] {
   return severities.reduce<Finding["severity"]>(
     (acc, s) => (SEVERITY_RANK[s] > SEVERITY_RANK[acc] ? s : acc),
-    "LOW",
+    "INFORMATIONAL",
   );
 }
 

@@ -74,11 +74,9 @@ export class BackgroundJobs {
             ? "rejected"
             : result.duplicate
               ? "duplicate"
-              : result.observation
-                ? "observation"
-                : result.success
-                  ? "accepted"
-                  : undefined
+              : result.success
+                ? "accepted"
+                : undefined
           : undefined,
     });
   }

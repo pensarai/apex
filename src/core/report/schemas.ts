@@ -5,7 +5,7 @@ import { EvidenceFileEntrySchema } from "../../lib/evidence/types";
 
 export const PentestReportFindingSchema = z.object({
   title: z.string(),
-  severity: z.enum(["CRITICAL", "HIGH", "MEDIUM", "LOW"]),
+  severity: z.enum(["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFORMATIONAL"]),
   description: z.string(),
   impact: z.string(),
   evidence: z.string(),
@@ -37,6 +37,7 @@ export const PentestReportSchema = z.object({
       HIGH: z.number(),
       MEDIUM: z.number(),
       LOW: z.number(),
+      INFORMATIONAL: z.number().optional(),
     }),
   }),
   findings: z.array(PentestReportFindingSchema),

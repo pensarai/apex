@@ -48,6 +48,7 @@ describe("buildPentestReport", () => {
       HIGH: 1,
       MEDIUM: 0,
       LOW: 1,
+      INFORMATIONAL: 0,
     });
     expect(report.findings).toHaveLength(3);
   });
@@ -63,6 +64,7 @@ describe("buildPentestReport", () => {
       HIGH: 0,
       MEDIUM: 0,
       LOW: 0,
+      INFORMATIONAL: 0,
     });
     expect(report.findings).toHaveLength(0);
   });
@@ -117,6 +119,7 @@ describe("buildPentestReport", () => {
       HIGH: 1,
       MEDIUM: 3,
       LOW: 1,
+      INFORMATIONAL: 0,
     });
   });
 

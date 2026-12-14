@@ -417,7 +417,7 @@ describe("documentVulnerability judge handling", () => {
     limitations: [],
   };
 
-  it("keeps a judge-verified informational result as an observation, not a vulnerability", async () => {
+  it("keeps a judge-verified informational result as a finding with informational severity", async () => {
     mockedJudgeFinding.mockResolvedValue(informationalVerdict);
     mockedScoreFindingWithCVSS.mockClear();
     const register = vi.fn();
@@ -432,9 +432,11 @@ describe("documentVulnerability judge handling", () => {
       { ...makeDocumentInput(), targetId: "component-api" },
       { toolCallId: "test", messages: [] },
     )) as DocumentToolResult & {
-      observation?: {
+      finding?: {
         title: string;
+        severity: string;
         targetId?: string;
+        cvss: { scored: boolean };
         judge: { findingType: string };
       };
       message?: string;
@@ -442,10 +444,11 @@ describe("documentVulnerability judge handling", () => {
 
     expect(result.success).toBe(true);
     expect(result.judgeRejected).toBeUndefined();
-    expect(result.finding).toBeUndefined();
-    expect(result.observation?.title).toBe("Exposed Admin Data");
-    expect(result.observation?.judge.findingType).toBe("informational");
-    expect(result.observation?.targetId).toBe("component-api");
+    expect(result.finding?.title).toBe("Exposed Admin Data");
+    expect(result.finding?.severity).toBe("INFORMATIONAL");
+    expect(result.finding?.cvss.scored).toBe(false);
+    expect(result.finding?.judge.findingType).toBe("informational");
+    expect(result.finding?.targetId).toBe("component-api");
     expect(result.message).toContain("not a vulnerability");
     expect(register).not.toHaveBeenCalled();
     expect(mockedScoreFindingWithCVSS).not.toHaveBeenCalled();
@@ -480,17 +483,17 @@ describe("documentVulnerability judge handling", () => {
     const result = (await documentVulnerability(ctx).execute?.(
       makeDocumentInput(),
       { toolCallId: "test", messages: [] },
-    )) as DocumentToolResult & { observation?: unknown };
+    )) as DocumentToolResult;
 
     expect(result).toMatchObject({ success: false, judgeRejected: true });
-    expect(result.observation).toBeUndefined();
+    expect(result.finding).toBeUndefined();
     expect(existsSync(join(ctx.session.rootPath, "informational"))).toBe(false);
   });
 
   it.each([
     "informational",
     "expected-behavior",
-  ] as const)("still returns a valid %s result as a finding", async (findingType) => {
+  ] as const)("gives a valid %s result informational severity", async (findingType) => {
     mockedJudgeFinding.mockResolvedValue({
       ...informationalVerdict,
       valid: true,
@@ -501,13 +504,12 @@ describe("documentVulnerability judge handling", () => {
       makeDocumentInput(),
       { toolCallId: "test", messages: [] },
     )) as DocumentToolResult & {
-      observation?: unknown;
+      finding?: { severity: string };
       message?: string;
     };
 
     expect(result.success).toBe(true);
-    expect(result.finding).toBeDefined();
-    expect(result.observation).toBeUndefined();
+    expect(result.finding?.severity).toBe("INFORMATIONAL");
     expect(result.message).toContain("Finding documented");
   });
 
@@ -517,10 +519,10 @@ describe("documentVulnerability judge handling", () => {
     const result = (await documentVulnerability(ctx).execute?.(
       makeDocumentInput(),
       { toolCallId: "test", messages: [] },
-    )) as DocumentToolResult & { observation?: unknown };
+    )) as DocumentToolResult;
 
     expect(result).toMatchObject({ success: false, judgeRejected: true });
-    expect(result.observation).toBeUndefined();
+    expect(result.finding).toBeUndefined();
     expect(existsSync(join(ctx.session.rootPath, "informational"))).toBe(false);
   });
 

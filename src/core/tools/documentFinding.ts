@@ -259,8 +259,8 @@ const POC_EXTENSIONS: Record<PocType, string> = {
 };
 
 const EVIDENCE_FILE_THRESHOLD = 20_000;
-/** The judge prompt asks for concerns below this confidence; an observation shown to a customer needs at least it. */
-const OBSERVATION_MIN_CONFIDENCE = 0.7;
+/** The judge prompt asks for concerns below this confidence; an informational finding shown to a customer needs at least it. */
+const INFORMATIONAL_MIN_CONFIDENCE = 0.7;
 
 const POC_PAYLOAD_URL_GUIDANCE =
   ' If that URL is a payload the POC sends to the target (SSRF, open redirect, webhook) rather than a host it requests, use pocType "http" and put the URL in a request body, header or query string in pocRequests. Only each request\'s url is checked as a target.';
@@ -754,16 +754,16 @@ async function runDocumentVulnerability(
         ? impactAssessment
         : undefined;
     // "Informational" alone is also what a judge picks when rejecting a
-    // fabricated claim, so an observation needs the judge's own evidence.
-    const isVerifiedObservation =
+    // fabricated claim, so keeping one needs the judge's own evidence.
+    const isVerifiedInformational =
       !judgeResult.valid &&
       judgeResult.findingType === "informational" &&
       !judgeResult.error &&
       judgeResult.factsVerified === true &&
-      judgeResult.confidence >= OBSERVATION_MIN_CONFIDENCE &&
+      judgeResult.confidence >= INFORMATIONAL_MIN_CONFIDENCE &&
       judgeResult.toolEvidence?.some((evidence) => evidence.trim()) === true;
     if (
-      (!judgeResult.valid && !isVerifiedObservation) ||
+      (!judgeResult.valid && !isVerifiedInformational) ||
       judgeResult.error ||
       (isVulnerability && !demonstratedImpact)
     ) {
@@ -926,8 +926,13 @@ async function runDocumentVulnerability(
 
     ctx.abortSignal?.throwIfAborted();
     onProgress?.("Validation complete. Saving finding…");
-    const severity =
-      cvssResult.severity === "NONE" ? "LOW" : cvssResult.severity;
+    const severity = (
+      !isVulnerability
+        ? "INFORMATIONAL"
+        : cvssResult.severity === "NONE"
+          ? "LOW"
+          : cvssResult.severity
+    ) as Finding["severity"];
     const impact = demonstratedImpact
       ? `${demonstratedImpact.effect}${
           demonstratedImpact.prerequisites.length
@@ -949,7 +954,7 @@ async function runDocumentVulnerability(
       ...(input.vulnerabilityClass && {
         vulnerabilityClass: input.vulnerabilityClass,
       }),
-      severity: severity as Finding["severity"],
+      severity,
       ...(evidenceFiles.length > 0 && { evidenceFiles }),
       ...(input.attackPath &&
         input.attackPath.length > 0 && { attackPath: input.attackPath }),
@@ -1085,8 +1090,8 @@ ${finding.evidenceFiles.map((ef) => `- **[${ef.type}]** \`${ef.path}\` — ${ef.
         ? `**Verified effect:** ${finding.impact}`
         : finding.impact;
 
-      // The submitted impact is the agent's claim; for an observation the judge did not confirm it.
-      const judgeSection = !isVerifiedObservation
+      // The submitted impact is the agent's claim; here the judge did not confirm it.
+      const judgeSection = !isVerifiedInformational
         ? ""
         : `## Judge Assessment
 
@@ -1102,7 +1107,7 @@ ${judgeSection}## Description
 
 ${finding.description}
 
-## ${isVerifiedObservation ? "Claimed Impact (not confirmed by the judge)" : "Impact"}
+## ${isVerifiedInformational ? "Claimed Impact (not confirmed by the judge)" : "Impact"}
 
 ${impactSection}
 
@@ -1174,18 +1179,15 @@ ${finding.references ? `## References\n\n${finding.references}` : ""}
     const typeTag = isVulnerability
       ? finding.severity
       : judgeResult.findingType.toUpperCase();
-    const resultMessage = !isVerifiedObservation
+    const resultMessage = !isVerifiedInformational
       ? cvssWarning
         ? `Finding documented: [${typeTag}] ${finding.title} (${cvssWarning})`
         : `Finding documented: [${typeTag}] ${finding.title}`
-      : `Recorded as a hardening observation, not a vulnerability: [${typeTag}] ${finding.title}. The judge verified the facts but found no exploitable impact: ${judgeResult.reasoning} Do not resubmit unless you can demonstrate exploitation.`;
+      : `Recorded as an informational finding, not a vulnerability: [${typeTag}] ${finding.title}. The judge verified the facts but found no exploitable impact: ${judgeResult.reasoning} Do not resubmit unless you can demonstrate exploitation.`;
 
     return {
       success: true,
-      // Consumers file `finding` as a vulnerability, so an observation never uses that key.
-      ...(isVerifiedObservation
-        ? { observation: findingWithMeta }
-        : { finding: findingWithMeta }),
+      finding: findingWithMeta,
       filepath: mdPath,
       message: resultMessage,
       syntaxCheck: pocResult.syntaxCheck,

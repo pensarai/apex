@@ -8,7 +8,13 @@ export interface ReportContext {
   mode: "blackbox" | "whitebox" | "targeted";
 }
 
-const SEVERITY_ORDER = ["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const;
+const SEVERITY_ORDER = [
+  "CRITICAL",
+  "HIGH",
+  "MEDIUM",
+  "LOW",
+  "INFORMATIONAL",
+] as const;
 
 export function buildPentestReport(
   findings: Finding[],
@@ -19,7 +25,13 @@ export function buildPentestReport(
       SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity),
   );
 
-  const bySeverity = { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0 };
+  const bySeverity = {
+    CRITICAL: 0,
+    HIGH: 0,
+    MEDIUM: 0,
+    LOW: 0,
+    INFORMATIONAL: 0,
+  };
   for (const f of findings) {
     bySeverity[f.severity]++;
   }
