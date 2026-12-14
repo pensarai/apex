@@ -14,6 +14,29 @@ Every agent runs through one harness path:
 
 Console runs the same configs from the same registry, so a capability added here reaches every host. When an agent needs something the config cannot express, the fix is a new harness primitive, then a config change. It is never code written for that one agent.
 
+## Fixing a misbehaving agent
+
+A misbehaving agent is a signal that a primitive it runs on is limited. The fix is a change to that primitive, which every agent then gets, not a patch that teaches one agent, one data type or one incident a special case. Each such patch looks small; together they pile up special cases that restrict the harness for every agent after them.
+
+1. **Read the run first.** Open the trace, the tool calls and results, and any compaction summaries for the failing run before deciding what is wrong. A symptom that looks like bad agent logic often comes from context management: a tool result truncated while fitting the context, or a summary that dropped unfinished work.
+2. **Name the primitive that is limited:**
+   - the agent's prompt: too long, unclear, or missing the instruction
+   - the compaction prompt ([`compactionPrompts.ts`](../../src/core/ai/compactionPrompts.ts)): what a summary keeps, and how it marks unresolved work
+   - context fitting ([`contextManagement.ts`](../../src/core/ai/contextManagement.ts)): what is truncated or dropped, and in what order
+   - a tool: its description, its input schema or the shape of its output
+   - a skill
+   - a general harness capability that does not exist yet ([When the harness is missing something](#when-the-harness-is-missing-something))
+3. **Fix that primitive,** and measure the change with an eval where one exists.
+4. **Say in the PR which primitive changed.** If no general primitive can express the fix, say why and ask before building anything specific.
+
+What this rules out:
+
+- **A harness field or hook that knows one data type or one agent.** A field that carries only findings, only credentials or one tool's output is a special case behind a general-looking name. The test: a second, unrelated agent could use it unchanged.
+- **Code guards that enforce instructions.** A pattern check on tool input or output to stop the model doing something it was told not to do blocks legitimate work and is easy to get around. If it is an instruction, it belongs in the prompt; if the prompt is not followed, fix the prompt. Guards in code are for hard security boundaries the platform owns, such as scope enforcement and sandbox egress, not for steering the model.
+- **Re-injecting or overriding what the model sees.** Special-cased state pushed back into the context after compaction, or rewritten tool results, hide the real limitation. Carry state through a general mechanism: the compaction prompt, a tool the agent can call, or the run context.
+
+For example, an agent lost unverified results after compaction. The tempting fix was a buffer for that one result type, threaded through the agent definition, the run context and the tools, and re-injected after every summary. The cause was elsewhere: context fitting truncated the newest tool result, and the compaction prompt did not keep unresolved work marked as unverified. Fixing those two primitives fixes it for every agent that compacts. In another case, a regex at a tool boundary was added to stop actions the agent was told not to take. It blocked legitimate tests and was easy to bypass; the restriction belongs in a shorter, clearer prompt.
+
 ## Adding an agent
 
 1. Create `src/core/agents/<name>/` with `config.ts` (the config, built with `defineAgentConfig`), `prompts.ts` (the prompt text and builders) and, when the input or task message needs code, `task.ts`. Add `types.ts` for shared types and `index.ts` only when the folder has a public API (see [Barrel files](../../AGENTS.md#barrel-files)). [`finding-judge`](../../src/core/agents/finding-judge/config.ts) is a small example; [`pentest-worker`](../../src/core/agents/pentest-worker/config.ts) uses most of the hooks.
@@ -71,6 +94,10 @@ Each of these ages badly and drifts from the path every other agent takes.
 - A flag or option that switches one agent's behavior. If it is real behavior, it is a config field.
 - A host wiring an agent by hand (its own prompt, tool list or stop rules). The interactive operator and the pentest plan step still build `OffensiveSecurityAgent` directly; do not copy them.
 - Restating a tool list another config or constant already owns. Import it.
+- A fix for one agent, one data type or one incident, when a primitive is what is limited. See [Fixing a misbehaving agent](#fixing-a-misbehaving-agent).
+- A harness field, hook or run-context value that only one data type or one agent could use.
+- A pattern check on tool input or output that enforces an instruction. Put the instruction in the prompt; keep code guards for platform security boundaries.
+- Re-injecting special-cased state into what the model sees, or rewriting tool results to steer it. Carry state through a general mechanism.
 
 ## Package exports
 
