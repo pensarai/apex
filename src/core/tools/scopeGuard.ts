@@ -200,7 +200,7 @@ const STATEMENT_START =
   /(?:^|[\n;]|&&|\|\|)[ \t]*(?:(?:export|declare|local|readonly|const|let|var)[ \t]+)?$/;
 
 // `source file` or `. file` can rebind any variable from outside the script.
-const SOURCES_A_FILE = /(?:^|[\n;&|])[ \t]*(?:source|\.)[ \t]+\S/;
+const SOURCES_A_FILE = /(?:^|[\n;&|])[ \t]*(?:source|\.)[ \t]+[^\s=]/;
 
 /**
  * The literal hosts `name` is assigned in `source`, or `null` when the value is

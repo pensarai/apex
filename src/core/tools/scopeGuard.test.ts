@@ -631,6 +631,7 @@ describe("extractHostsFromCommand", () => {
       'const host = "app.example.com";\nfetch(`https://${host}/api/users`)',
       'host = "app.example.com"\nrequests.get(f"https://{host}/api/host")',
       'cd /tmp && HOST=app.example.com; curl "https://$HOST/"',
+      'host = "app.example.com"\nsource = requests.get(f"https://{host}/").text',
       'def run():\n    host = "app.example.com"\n    requests.get(f"https://{host}/")',
     ]) {
       expect(extractHostsFromCommand(command)).toEqual(["app.example.com"]);
