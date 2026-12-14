@@ -214,7 +214,8 @@ export function createSubagentSessionHelpers(setState: SetState) {
         status: "running",
         spawnedAt: new Date(),
         input: input ?? null,
-        messages: [],
+        // A finished child that is continued keeps its transcript.
+        messages: prev.get(id)?.messages ?? [],
       });
       return next;
     });

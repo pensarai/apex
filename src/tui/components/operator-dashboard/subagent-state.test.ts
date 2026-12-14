@@ -66,6 +66,21 @@ describe("SubagentStore counts", () => {
     helpers.setModelLoading("child", { model: "ollama:twil" });
     expect(store.getSnapshot().get("child")?.modelLoading).toBeNull();
   });
+  it("keeps a continued child's transcript when it starts again", () => {
+    const store = createSubagentStore();
+    const helpers = createSubagentSessionHelpers(store.setState);
+    helpers.spawnSession("child", "IDOR");
+    helpers.appendText("child", "first pass");
+    helpers.completeSession("child", "completed");
+    helpers.spawnSession("child", "IDOR");
+    helpers.appendText("child", " and the follow-up");
+    expect(store.getSnapshot().get("child")).toMatchObject({
+      status: "running",
+      messages: [
+        { role: "assistant", content: "first pass and the follow-up" },
+      ],
+    });
+  });
   it("keeps stable snapshots and skips notifications for identity no-ops", () => {
     const store = createSubagentStore();
     const helpers = createSubagentSessionHelpers(store.setState);

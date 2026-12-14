@@ -127,14 +127,6 @@ export class RunControlConflictError extends Error {
   }
 }
 
-/** A message or stop sent to a run that already ended; an expected refusal, not a fault. */
-export class RunClosedError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "RunClosedError";
-  }
-}
-
 /**
  * Nonretryable control interruption (pause/stop, denied or unapproved
  * gate). Never subclasses storage failure — latched persistence errors and

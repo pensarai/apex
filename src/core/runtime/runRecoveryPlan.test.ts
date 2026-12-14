@@ -488,6 +488,37 @@ describe("zero-effect interrupted requests", () => {
     });
   });
 
+  it("adds no note when a message resumes a finished run, keeping a settled exchange", () => {
+    const interrupted = {
+      attempts: [
+        makeAttemptEntry({
+          lifecycle: "started",
+          context: { epoch: 1, revision: 2 },
+          toolCalls: [{ toolCallId: "tc_a", toolName: "http_request" }],
+        }),
+      ],
+      operations: [makeOperation({ toolCallId: "tc_a" })],
+    };
+    const restartOnly = {
+      attempts: [
+        makeAttemptEntry({
+          lifecycle: "started",
+          context: { epoch: 1, revision: 2 },
+          toolCalls: [],
+        }),
+      ],
+    };
+    const context = makeContext(2);
+    const exchange = plan({ ...interrupted, context, continuation: true });
+    const restarted = plan({ ...restartOnly, context, continuation: true });
+    if (!exchange.ok || !restarted.ok) throw new Error("expected a plan");
+    expect(exchange.messages.slice(context.messages.length)).toMatchObject([
+      { role: "assistant", content: [{ toolCallId: "tc_a" }] },
+      { role: "tool", content: [{ toolCallId: "tc_a" }] },
+    ]);
+    expect(restarted.messages).toEqual(context.messages);
+  });
+
   it("does not restart attempts whose output already reached the context", () => {
     const result = plan({
       attempts: [

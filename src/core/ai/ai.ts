@@ -476,7 +476,9 @@ function applySequentialToolCallPolicy(
   if (
     tools &&
     Object.keys(tools).length > 0 &&
-    prefersSequentialToolCalls(model)
+    prefersSequentialToolCalls(model) &&
+    // A continued run's saved system prompt already ends with it.
+    !system?.endsWith(SEQUENTIAL_TOOL_CALL_INSTRUCTION)
   ) {
     return `${system ? `${system}\n\n` : ""}${SEQUENTIAL_TOOL_CALL_INSTRUCTION}`;
   }

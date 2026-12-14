@@ -4,7 +4,6 @@ import { z } from "zod";
 import type { ContextReference } from "./runContext";
 import {
   type RecordedApproval,
-  RunClosedError,
   RunControlConflictError,
   RunControlInterruption,
   type RunControlRecord,
@@ -141,6 +140,8 @@ export function createSqliteControlStore(input: {
    * transactions atomically honor stop dominance and paused eligibility.
    */
   readControl(runId: string): RunControlRecord | undefined;
+  /** Synchronous: whether an undelivered message waits for the run. */
+  hasWaitingMessage(runId: string): boolean;
   /** Synchronous approvals read for snapshot transactions. */
   readApprovals(runId: string): RecordedApproval[];
   /**
@@ -629,14 +630,9 @@ export function createSqliteControlStore(input: {
         writeMessage(runId, { ...message, deliveredAt });
   };
 
-  const assertRunOpen = (runId: string) => {
-    const run = input.getRun(runId);
-    if (!run) throw new Error("Run does not exist");
-    if (["completed", "failed", "cancelled"].includes(run.status)) {
-      throw new RunClosedError(
-        "Run is terminal; it cannot take messages or stops",
-      );
-    }
+  // A finished run takes messages too: one waiting is what lets resume continue it.
+  const assertRunExists = (runId: string) => {
+    if (!input.getRun(runId)) throw new Error("Run does not exist");
   };
 
   const messageMethods: RunMessageStore = {
@@ -648,7 +644,7 @@ export function createSqliteControlStore(input: {
         createdAt: new Date().toISOString(),
       });
       return transaction(() => {
-        assertRunOpen(runId);
+        assertRunExists(runId);
         db.prepare(
           "INSERT INTO run_messages (run_id, message_id, record_json) VALUES (?, ?, ?)",
         ).run(runId, record.id, JSON.stringify(record));
@@ -678,7 +674,7 @@ export function createSqliteControlStore(input: {
     },
     async promoteMessage(runId, id) {
       return transaction(() => {
-        assertRunOpen(runId);
+        assertRunExists(runId);
         const message = undelivered(runId, id);
         const promoted: RunMessage = {
           ...message,
@@ -709,6 +705,8 @@ export function createSqliteControlStore(input: {
     messageMethods,
     markDelivered,
     readControl,
+    hasWaitingMessage: (runId) =>
+      readMessages(runId).some((m) => !m.deliveredAt),
     readApprovals,
     assertDispatchAllowed,
     assertToolApproved,

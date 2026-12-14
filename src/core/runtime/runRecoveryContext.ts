@@ -20,6 +20,8 @@ export interface RestoredRunContext {
   messages: ModelMessage[];
   /** Saved base prompt; the agent re-appends current runtime facts, assets, and workspace. */
   baseSystem: string;
+  /** The system prompt exactly as it was last sent. */
+  effectiveSystem: string;
 }
 
 // Mirrors the taskDriven derivation in recordedRun admission.
@@ -191,5 +193,5 @@ export function restoreRunContext(
     );
   }
 
-  return { messages: structuredClone(messages), baseSystem };
+  return { messages: structuredClone(messages), baseSystem, effectiveSystem };
 }
