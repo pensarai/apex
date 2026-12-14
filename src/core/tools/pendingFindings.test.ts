@@ -234,6 +234,11 @@ describe("PendingFindings", () => {
       pending.record(
         candidate({
           title: `Candidate ${i}`,
+          endpoint: `https://example.com/${"p".repeat(1_900)}`,
+          targetId: "t".repeat(300),
+          vulnerabilityClass: "v".repeat(300),
+          evidence: "e".repeat(2_000),
+          failureReason: "f".repeat(2_000),
           pocType: "bash",
           pocRequests: undefined,
           pocContent: "x".repeat(8_000),
@@ -242,7 +247,7 @@ describe("PendingFindings", () => {
     }
     const report = pending.report();
     expect(report).toHaveLength(20);
-    expect(JSON.stringify(report).length).toBeLessThan(80_000);
+    expect(JSON.stringify(report).length).toBeLessThanOrEqual(60_000);
     expect(report[0]).not.toHaveProperty("pocContent");
     expect(report[0].title).toBe("Candidate 0");
     expect(report[19].pocContent).toContain("xxx");

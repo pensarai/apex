@@ -169,6 +169,19 @@ function withoutCredentialHeaders(
   };
 }
 
+/** A candidate cut down to what identifies it, small enough that 20 fit the report budget. */
+function withoutDetails(
+  candidate: PendingFindingCandidate,
+): PendingFindingCandidate {
+  const { pocRequests: _, pocContent: __, ...rest } = candidate;
+  return {
+    ...rest,
+    endpoint: cap(rest.endpoint, MAX_TITLE_CHARS),
+    evidence: cap(rest.evidence, MAX_TITLE_CHARS),
+    failureReason: cap(rest.failureReason, MAX_TITLE_CHARS),
+  };
+}
+
 /** A candidate without its PoC, for a tool result. */
 export function summarizePendingFinding(
   candidate: PendingFindingCandidate,
@@ -231,24 +244,20 @@ export class PendingFindings {
 
   /**
    * The candidates as they leave the agent: without credential header values,
-   * and within one budget, past which the oldest keep only their summary.
+   * and within one budget. Every candidate is named; the newest keep their
+   * full details while those fit.
    */
   report(): PendingFindingCandidate[] {
-    let used = 0;
-    return this.list()
-      .reverse()
-      .map((candidate) => {
-        const exported = withoutCredentialHeaders(candidate);
-        used += size(exported);
-        if (used <= MAX_REPORT_CHARS) return exported;
-        const { pocRequests: _, pocContent: __, ...summary } = exported;
-        return {
-          ...summary,
-          evidence: cap(summary.evidence, MAX_TITLE_CHARS),
-          failureReason: cap(summary.failureReason, MAX_TITLE_CHARS),
-        };
-      })
-      .reverse();
+    const exported = this.list().map(withoutCredentialHeaders);
+    const report = exported.map(withoutDetails);
+    let used = size(report);
+    for (let i = exported.length - 1; i >= 0; i--) {
+      const extra = size(exported[i]) - size(report[i]);
+      if (used + extra > MAX_REPORT_CHARS) continue;
+      used += extra;
+      report[i] = exported[i];
+    }
+    return report;
   }
 
   /**
