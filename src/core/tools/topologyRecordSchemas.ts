@@ -226,7 +226,7 @@ export const threatFields = {
   title: z
     .string()
     .describe(
-      "Short, specific title, unique within the component, e.g. 'Read any account through legacy v1 IDs'.",
+      "Short, specific title, unique within the component, that starts with the business user flow it belongs to, e.g. 'Account settings: read any account through legacy v1 IDs'.",
     ),
   category: z.enum(THREAT_CATEGORIES),
   entryPoint: z
@@ -237,7 +237,7 @@ export const threatFields = {
   scenario: z
     .string()
     .describe(
-      "Who does what, through which entry point and flow, exploiting which trust assumption or control gap, with what result — concrete to this system.",
+      "Who does what, through which entry point and flow, exploiting which trust assumption or control gap, with what result — concrete to this system. Name the trust boundaries the flow crosses.",
     ),
   attackSteps: z
     .array(z.string())

@@ -48,6 +48,8 @@ export const RECON_WORKER_TOOLS: ToolName[] = [
   "email_get_message",
   "send_email",
   "sms_list_messages",
+  // Offered only when the host supplies skills.
+  "read_skill",
 ];
 
 /**
