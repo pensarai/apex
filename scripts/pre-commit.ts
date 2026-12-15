@@ -96,7 +96,9 @@ export function stagedFiles(
   );
   if (names.length === 0) return { fix: [], check: [] };
   const symlinks = new Set(
-    splitNul(git(["ls-files", "-s", "-z", "--", ...names], cwd))
+    splitNul(
+      git(["--literal-pathspecs", "ls-files", "-s", "-z", "--", ...names], cwd),
+    )
       .map((entry) => entry.split("\t"))
       .filter(([meta]) => meta.startsWith(SYMLINK_MODE))
       .map(([, path]) => path),
@@ -146,8 +148,12 @@ export interface StagedEntry {
   content: Buffer;
 }
 
+// File names are literal paths here, never patterns: `[A]b.md` must not match `Ab.md`.
 const indexEntry = (file: string, cwd: string) => {
-  const [meta] = git(["ls-files", "-s", "-z", "--", file], cwd).split("\t");
+  const [meta] = git(
+    ["--literal-pathspecs", "ls-files", "-s", "-z", "--", file],
+    cwd,
+  ).split("\t");
   const [mode, sha] = meta.split(" ");
   return { mode, sha };
 };

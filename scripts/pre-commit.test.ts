@@ -81,6 +81,17 @@ describe("stagedFiles", () => {
     expect(stagedFiles(repo, true)).toEqual({ fix: [], check: ["added.ts"] });
   });
 
+  it("reads a file whose name is a pattern as that file, not the ones it matches", async () => {
+    write("Ab.md", "# A\n");
+    write("[A]b.md", "# Bracket\n\n\n\ntext\n");
+    git("add", "Ab.md", "[A]b.md");
+
+    expect(stagedFiles(repo).fix).toEqual(["Ab.md", "[A]b.md"]);
+    expect(await new Hook(repo).fix(["[A]b.md"])).toBe(true);
+    expect(git("cat-file", "blob", ":[A]b.md")).toBe("# Bracket\n\ntext");
+    expect(git("cat-file", "blob", ":Ab.md")).toBe("# A");
+  });
+
   it("fixes a symlink replaced by a regular file", () => {
     symlinkSync("kept.ts", join(repo, "link.ts"));
     git("add", "link.ts");
