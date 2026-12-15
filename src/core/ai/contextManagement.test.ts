@@ -298,6 +298,35 @@ describe("image results", () => {
   });
 });
 
+describe("image token estimate", () => {
+  it("counts a screenshot at its image cost, not its base64 length", () => {
+    const screenshot = [
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "shot",
+            toolName: "computer_use",
+            output: {
+              type: "content",
+              value: [
+                { type: "text", text: "Screenshot taken." },
+                {
+                  type: "image-data",
+                  data: "A".repeat(2_000_000),
+                  mediaType: "image/png",
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ] as unknown as ModelMessage[];
+    expect(estimateMessageTokens(screenshot)).toBeLessThan(2_000);
+  });
+});
+
 describe("unread step after compaction", () => {
   it("replays the unread results even when a notice follows them", () => {
     const old = makeAssistantWithToolResult(

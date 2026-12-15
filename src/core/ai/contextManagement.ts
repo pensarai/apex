@@ -227,8 +227,7 @@ function selectClearBatch(
         continue;
       batch.push(part.toolCallId as string);
       // ~60 tokens stay behind as the pointer.
-      saved +=
-        estimateTokens(stringifyToolOutput(part.output ?? part.result)) - 60;
+      saved += Math.ceil(toolOutputChars(part.output ?? part.result) / 4) - 60;
       if (saved >= needTokens) return batch;
     }
   }
@@ -277,6 +276,39 @@ export function extractTaskSummaryFromMessages(
 }
 
 // Token estimation + budget-driven fitting
+
+// Providers bill an image by its pixels, not its base64 size: about 1.6K
+// tokens for a screenshot. ponytail: files are counted the same; size them if PDFs show up in results.
+const MEDIA_PART_CHARS = 1_600 * 4;
+const MEDIA_PART_TYPES = new Set([
+  "image",
+  "file",
+  "media",
+  "image-data",
+  "image-url",
+  "file-data",
+  "file-url",
+]);
+
+function partChars(part: unknown): number {
+  return MEDIA_PART_TYPES.has((part as { type?: string })?.type as string)
+    ? MEDIA_PART_CHARS
+    : JSON.stringify(part).length;
+}
+
+function toolOutputChars(output: unknown): number {
+  const o = output as { type?: string; value?: unknown };
+  if (o?.type !== "content" || !Array.isArray(o.value))
+    return stringifyToolOutput(output).length;
+  return o.value.reduce(
+    (chars: number, item: { type?: string; text?: unknown }) =>
+      chars +
+      (item?.type === "text" && typeof item.text === "string"
+        ? item.text.length
+        : partChars(item)),
+    0,
+  );
+}
 
 /** Conservative ~4 chars/token; `safetyMarginTokens` absorbs drift. */
 export function estimateTokens(text: string): number {
@@ -340,10 +372,10 @@ export function estimateMessageTokens(messages: ModelMessage[]): number {
             : JSON.stringify(input ?? "").length;
         if (typeof part.toolName === "string") chars += part.toolName.length;
       } else if (t === "tool-result") {
-        chars += stringifyToolOutput(part.output ?? part.result).length;
+        chars += toolOutputChars(part.output ?? part.result);
         if (typeof part.toolName === "string") chars += part.toolName.length;
       } else {
-        chars += JSON.stringify(part).length;
+        chars += partChars(part);
       }
     }
   }

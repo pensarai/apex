@@ -365,3 +365,83 @@ it("shows the model the status at the end of a large browser_evaluate result it 
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it("keeps working after a screenshot instead of compacting on every step", async () => {
+  const root = mkdtempSync(join(tmpdir(), "apex-screenshot-"));
+  try {
+    const screenshot = tool({
+      description: "Take a screenshot",
+      inputSchema: z.object({}),
+      execute: async () => "ok",
+      toModelOutput: () => ({
+        type: "content",
+        value: [
+          {
+            type: "image-data",
+            data: "A".repeat(2_000_000),
+            mediaType: "image/png",
+          },
+        ],
+      }),
+    });
+    const prompts: string[] = [];
+    state.model = new MockLanguageModelV3({
+      doStream: async (options) => {
+        prompts.push(JSON.stringify(options.prompt));
+        const chunks: LanguageModelV3StreamPart[] =
+          prompts.length < 3
+            ? [
+                {
+                  type: "tool-call",
+                  toolCallId: `shot-${prompts.length}`,
+                  toolName: "screenshot",
+                  input: "{}",
+                },
+                {
+                  type: "finish",
+                  finishReason: { unified: "tool-calls", raw: "tool-calls" },
+                  usage,
+                },
+              ]
+            : [
+                { type: "text-start", id: "t" },
+                { type: "text-delta", id: "t", delta: "done" },
+                { type: "text-end", id: "t" },
+                {
+                  type: "finish",
+                  finishReason: { unified: "stop", raw: "stop" },
+                  usage,
+                },
+              ];
+        return { stream: simulateReadableStream({ chunks }) };
+      },
+    });
+    const response = streamResponse({
+      model: "custom:fixture:opus",
+      prompt: "Look at the page.",
+      tools: { screenshot },
+      authConfig: {
+        customProviders: {
+          fixture: {
+            baseUrl: "https://example.invalid/v1",
+            models: [
+              { id: "opus", contextLength: 200_000, maxOutputTokens: 128_000 },
+            ],
+          },
+        },
+      },
+      sessionPath: root,
+      silent: true,
+      stopWhen: stepCountIs(5),
+    });
+    for await (const _part of response.fullStream) {
+      /* Drain the provider stream. */
+    }
+    expect(prompts).toHaveLength(3);
+    expect(prompts.some((p) => p.includes("Compact this conversation"))).toBe(
+      false,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
