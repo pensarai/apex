@@ -2,7 +2,7 @@
   "unchanged-revision": {
     "kind": "launched",
     "summary": {
-      "snapshotId": "scope:v1:67a6f0641a4a3a1aec961c5e4c3fd5c274cef152244405c71f7408d45031bee8",
+      "snapshotId": "scope:v1:c7587f0271fc0df649b71426904a8e97971fe75afbd8513cdc8d992fb61dd0fe",
       "revision": "r1",
       "source": "change",
       "baseline": "applied",
@@ -17,7 +17,7 @@
     },
     "snapshot": {
       "version": 1,
-      "snapshotId": "scope:v1:67a6f0641a4a3a1aec961c5e4c3fd5c274cef152244405c71f7408d45031bee8",
+      "snapshotId": "scope:v1:c7587f0271fc0df649b71426904a8e97971fe75afbd8513cdc8d992fb61dd0fe",
       "handoff": {
         "source": "change",
         "revision": "r1",
@@ -26,7 +26,7 @@
           "state": "applied",
           "snapshotId": "scope:v1:098fe3dd6e10080621b6d578436a5bb4692a1a9bc1bdbe0fa308230a27c59913",
           "revision": "r1",
-          "unchanged": []
+          "unchanged": ["orders", "export"]
         },
         "operations": [
           {
@@ -231,7 +231,7 @@
   "manual-selection": {
     "kind": "launched",
     "summary": {
-      "snapshotId": "scope:v1:35aedfcd077cf265f50efdc5c3c1a6029a27ac7dba9d99b4b81f0de26a4c8542",
+      "snapshotId": "scope:v1:d424a34aa3f884cfb27ed8cf66281143cbcfa5f3d7674dad5ee536e883842285",
       "revision": "r2",
       "source": "manual",
       "baseline": "none",
@@ -246,7 +246,7 @@
     },
     "snapshot": {
       "version": 1,
-      "snapshotId": "scope:v1:35aedfcd077cf265f50efdc5c3c1a6029a27ac7dba9d99b4b81f0de26a4c8542",
+      "snapshotId": "scope:v1:d424a34aa3f884cfb27ed8cf66281143cbcfa5f3d7674dad5ee536e883842285",
       "handoff": {
         "source": "manual",
         "revision": "r2",
@@ -259,7 +259,7 @@
             "resourceId": "/export",
             "origin": "requested",
             "state": "excluded",
-            "reason": "operator-deselected",
+            "reason": "not-selected-for-launch",
             "inherited": null
           },
           {

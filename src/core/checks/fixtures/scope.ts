@@ -67,6 +67,7 @@ export const scopeCases: ScopeCase[] = [
         { operationId: "export", reason: "unchanged-since-baseline" },
       ],
       baseline: "previous",
+      unchanged: ["orders", "export"],
     },
     catalog: [orders, exportRoute],
   },
@@ -122,7 +123,9 @@ export const scopeCases: ScopeCase[] = [
       revision: "r2",
       requested: [orders, exportRoute],
       accepted: ["orders"],
-      exclusions: [{ operationId: "export", reason: "operator-deselected" }],
+      exclusions: [
+        { operationId: "export", reason: "not-selected-for-launch" },
+      ],
       baseline: null,
     },
     catalog: [orders, exportRoute],
