@@ -209,6 +209,42 @@
       }
     },
     {
+      "name": "a completed sibling does not resolve the requested check",
+      "change": { "resourceId": "resource-A" },
+      "order": ["start", "observeVerified", "finish", "verify"],
+      "expect": {
+        "complete": false,
+        "verdict": "unresolved",
+        "attempts": [],
+        "decision": null,
+        "observations": [],
+        "issues": [
+          { "eventId": "start", "code": "assignment-mismatch" },
+          { "eventId": "evidence-1", "code": "assignment-mismatch" },
+          { "eventId": "finish", "code": "assignment-mismatch" },
+          { "eventId": "decision-1", "code": "assignment-mismatch" }
+        ]
+      }
+    },
+    {
+      "name": "a completed earlier revision does not resolve the requested check",
+      "change": { "revision": "rev-2" },
+      "order": ["start", "observeVerified", "finish", "verify"],
+      "expect": {
+        "complete": false,
+        "verdict": "unresolved",
+        "attempts": [],
+        "decision": null,
+        "observations": [],
+        "issues": [
+          { "eventId": "start", "code": "assignment-mismatch" },
+          { "eventId": "evidence-1", "code": "assignment-mismatch" },
+          { "eventId": "finish", "code": "assignment-mismatch" },
+          { "eventId": "decision-1", "code": "assignment-mismatch" }
+        ]
+      }
+    },
+    {
       "name": "conflicting evidence retains prior proof and prevents completion",
       "order": [
         "start",

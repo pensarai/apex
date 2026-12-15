@@ -18,11 +18,15 @@ describe("check lifecycle v1", () => {
     expect(deriveCheckId({ ...check.assignment, ...change })).toBe(expected);
   });
 
-  it.each(scenarios)("$name", ({ order, replay, expect: expected }) => {
-    const result = reduceCheck(check, order.map(event));
+  it.each(scenarios)("$name", ({ change, order, replay, expect: expected }) => {
+    const assignment = { ...check.assignment, ...change };
+    const current = change
+      ? { ...check, assignment, checkId: deriveCheckId(assignment) }
+      : check;
+    const result = reduceCheck(current, order.map(event));
     expect(result).toMatchObject({ state: "known", ...expected });
     if (replay) {
-      expect(reduceCheck(check, [...order, ...replay].map(event))).toEqual(
+      expect(reduceCheck(current, [...order, ...replay].map(event))).toEqual(
         result,
       );
     }
