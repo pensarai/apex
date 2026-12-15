@@ -138,6 +138,8 @@ The bar is: future agents shouldn't hit the same wall. Trust compounds when guar
 
 See `package.json` `scripts` for the full list.
 
+A pre-commit hook (`.githooks/pre-commit`, which `bun install` points git at) runs Biome's fixer (`biome check --write`) and Prettier on the staged files and re-stages them, so a commit never carries what `bun run format` would fix. It blocks only on errors no fixer resolves; fix them rather than committing with `--no-verify`. It is a head start, not a substitute for the validation commands. It never displaces hooks you already run: when `core.hooksPath` is set or `.git/hooks` holds active hooks, `bun install` leaves them alone and says to call `.githooks/pre-commit` from your own hook.
+
 ### Testing notes
 
 - Unit tests (`src/core/installation/`, `src/core/findings/`, `src/core/credentials/`) and AI stream tests (`src/core/ai/ai.test.ts`) run without API keys.

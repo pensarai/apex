@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Installed by scripts/install-git-hooks.sh (run on `bun install`). See scripts/pre-commit.ts.
+set -euo pipefail
+if ! command -v bun >/dev/null 2>&1; then
+  echo "pre-commit: bun is not on PATH; skipping lint and format (CI still runs them)." >&2
+  exit 0
+fi
+exec bun --bun "$(git rev-parse --show-toplevel)/scripts/pre-commit.ts"
