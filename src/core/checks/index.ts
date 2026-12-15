@@ -25,6 +25,33 @@ export {
   type IdentityProbeResult,
   type TrustedIdentityProbe,
 } from "./actorHandoff";
+export {
+  type AssignmentBudget,
+  AssignmentBudgetSchema,
+  type AssignmentPlan,
+  type AssignmentPolicy,
+  AssignmentPolicySchema,
+  type CheckEvidence,
+  type ObjectiveAssignment,
+  ObjectiveAssignmentSchema,
+  objectiveCheckId,
+  planCheckAssignment,
+  type UnresolvedCheck,
+  UnresolvedCheckSchema,
+} from "./assignment";
+export {
+  type ArmMetrics,
+  type ArmRun,
+  type AssignmentComparison,
+  type CheckGrade,
+  type CheckOutcome,
+  compareAssignmentArms,
+  gradeCheckEvents,
+  type JudgeDecision,
+  type LedgerEntry,
+  type PairedDisagreement,
+  scoreAssignmentArm,
+} from "./assignmentComparison";
 export { type CoverageRequest, summarizeCheckCoverage } from "./coverage";
 export { type CheckResult, reduceCheck } from "./reduce";
 export {
