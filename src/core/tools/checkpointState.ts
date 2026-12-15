@@ -44,9 +44,9 @@ export function checkpointState(ctx: ToolContext) {
     description:
       "Record a structured snapshot of your current understanding of the target, " +
       "what you've tried, what worked, what's blocked, and what you plan to do next. " +
-      "Call this after completing a phase of work (e.g., after recon, after finding " +
-      "a vulnerability, when changing strategy). This does not affect your workflow — " +
-      "it's purely for observability.",
+      "Call this after recon, after confirming a vulnerability, when changing " +
+      "strategy, and before wrapping up. If you are stopped for time, your last " +
+      "checkpoint is what your parent agent receives, so keep it current.",
     inputSchema: checkpointInputSchema,
     execute: async ({
       discoveredSurface,

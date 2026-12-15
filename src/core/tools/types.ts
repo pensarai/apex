@@ -233,15 +233,12 @@ export type ToolContext = {
    * When set, `createBrowserToolset` wires its browser tools through this
    * pre-constructed session instead of spinning up its own MCP
    * child-process / Chromium. This is how `spawn_pentest_agent` hands a
-   * worker a session that was cloned from the orchestrator's session and
-   * pre-seeded with the orchestrator's cookies + localStorage — the
-   * worker is authenticated for the same origins as the orchestrator but
-   * operates against an isolated Chromium so its actions do not leak back
-   * to the orchestrator or to sibling workers.
+   * worker the orchestrator's own live session: the worker is signed in
+   * wherever the orchestrator is, and its navigations, cookies and storage
+   * writes stay in that browser for the orchestrator and later workers.
    *
    * Lifecycle: when this field is set externally, the supplier owns
-   * disconnect (e.g. `spawn_pentest_agent` tears down the worker's
-   * session on completion). When unset, `createBrowserToolset` constructs
+   * disconnect. When unset, `createBrowserToolset` constructs
    * its own session and wires `abortSignal` to disconnect.
    */
   browserSession?: PlaywrightMcpSession;

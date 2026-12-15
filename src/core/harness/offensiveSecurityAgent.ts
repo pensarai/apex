@@ -386,18 +386,9 @@ export class OffensiveSecurityAgent<TResult = void> {
   /**
    * This agent's Playwright MCP browser session. Either constructed fresh
    * by this agent (when no `browserSession` was passed in) or supplied by
-   * the caller (e.g. `spawn_pentest_agent` constructs a fresh, isolated
-   * session for each worker, seeds it with a snapshot of the orchestrator's
-   * cookies + localStorage, and hands the seeded session in here so this
-   * agent's browser tools operate against an authenticated-but-isolated
-   * Chromium).
-   *
-   * Exposed publicly so spawn tools can read this agent's session (e.g.
-   * the pentest orchestrator's `browserSession` is what `spawn_pentest_agent`
-   * snapshots when it builds the worker's seeded clone). The session
-   * object is NOT shared between agents at runtime — each agent gets its
-   * own isolated Chromium so a sub-agent can't clobber its parent's DOM,
-   * cookies, or navigation state.
+   * the caller (`spawn_pentest_agent` passes the orchestrator's own live
+   * session, so a worker's navigations, cookies and storage writes stay in
+   * the orchestrator's browser).
    *
    * Only populated for non-sandbox (local MCP) mode. In sandbox mode,
    * browser state is already shared via the sandbox's per-sandbox

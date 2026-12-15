@@ -27,6 +27,7 @@ import type { ToolBackends } from "./backends/types";
 import { BackgroundJobs } from "./backgroundJobs";
 import {
   documentVulnerability,
+  pocPortabilityErrors,
   validatePocPortability,
 } from "./documentFinding";
 import { executeCommand } from "./executeCommand";
@@ -891,6 +892,40 @@ describe("documentVulnerability finding-judge subagent lifecycle", () => {
     expect(completes).toHaveLength(1);
     expect(completes[0].status).toBe("failed");
     expect(completes[0].parentSubagentId).toBe("pentest-agent-worker-3");
+  });
+});
+
+describe("pocPortabilityErrors", () => {
+  it.each([
+    ["grep -oP", `id=$(echo "$r" | grep -oP '(?<=id":)[0-9]+')`],
+    ["bc", `total=$(echo "1 + 2" | bc)`],
+    ["stat -c", "size=$(stat -c %s out.bin)"],
+    ["date --rfc-3339", "now=$(date --rfc-3339=seconds)"],
+  ])("rejects %s used as a command", (_name, line) => {
+    expect(pocPortabilityErrors(`#!/bin/bash\n${line}`, "bash")).toHaveLength(
+      1,
+    );
+  });
+
+  it.each([
+    [
+      "a quoted header name",
+      `curl -sI "$T" | grep -i "Content-Security-Policy"`,
+    ],
+    [
+      "an unquoted -P lookalike",
+      "curl -sI $T | grep -i Content-Security-Policy",
+    ],
+    ["bc inside a string", `echo "abc | bc is not installed"`],
+    ["a comment", "# grep -P and stat -c are avoided here"],
+    ["another tool's -P flag", "grep -c ok out.txt | xargs -P 4 echo"],
+    ["seq", "for i in $(seq 1 5); do echo $i; done"],
+  ])("accepts %s", (_name, line) => {
+    expect(pocPortabilityErrors(`#!/bin/bash\n${line}`, "bash")).toEqual([]);
+  });
+
+  it("ignores python and javascript", () => {
+    expect(pocPortabilityErrors("grep -P x | bc", "python")).toEqual([]);
   });
 });
 
