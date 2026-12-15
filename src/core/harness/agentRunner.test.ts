@@ -17,6 +17,7 @@ import {
   extendRegistries,
 } from "../registry";
 import type { SessionInfo } from "../session";
+import { createBuiltinSkillsRegistry } from "../skills";
 import { createAgentFromConfig } from "./agentRunner";
 import { AgentRuntime } from "./agentRuntime";
 import { nativeAgentDefinition } from "./agentSpawn";
@@ -131,6 +132,7 @@ describe("createAgentFromConfig: native configs", () => {
           ),
           {
             ...opts,
+            skillsRegistry: createBuiltinSkillsRegistry(),
             spawnableAgents: (config.agents ?? []).map((name) =>
               agents.get(name),
             ),
@@ -171,6 +173,7 @@ describe("createAgentFromConfig: native configs", () => {
           },
           {
             ...opts,
+            skillsRegistry: createBuiltinSkillsRegistry(),
             spawnableAgents: (pentestLeadConfig.agents ?? []).map((name) =>
               apexRegistries.agents.get(name),
             ),
