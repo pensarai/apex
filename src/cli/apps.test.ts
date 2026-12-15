@@ -22,6 +22,7 @@ describe("pensar apps CLI", () => {
     expect(stdout).toContain("pensar apps domains");
     expect(stdout).toContain("--include-archived");
     expect(stdout).toContain("pensar apps domain-create <domain>");
+    expect(stdout).toContain("pensar apps allowlist-add <host> [host ...]");
     expect(stdout).toContain("--transport <transport>");
     expect(stdout).toContain("http, grpc, grpc_web, connect");
   });
@@ -60,6 +61,15 @@ describe("pensar apps CLI", () => {
 
     expect(status).toBe(1);
     expect(stderr).toContain("Usage: pensar apps domain-create <domain>");
+  });
+
+  it("requires at least one host for allowlist-add", () => {
+    const { status, stderr } = runApps(["allowlist-add"]);
+
+    expect(status).toBe(1);
+    expect(stderr).toContain(
+      "Usage: pensar apps allowlist-add <host> [host ...]",
+    );
   });
 
   it("warns that apps endpoints is deprecated", () => {
