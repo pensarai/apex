@@ -63,10 +63,22 @@ const MAX_BLOB_BYTES = 256 * 1024 * 1024;
 
 const splitNul = (out: string) => out.split("\0").filter(Boolean);
 
+// A pathspec mode inherited from the committer's environment would reinterpret the
+// hook's pathspecs, or conflict with `--literal-pathspecs` and fail the commit.
+const PATHSPEC_MODES = [
+  "GIT_LITERAL_PATHSPECS",
+  "GIT_GLOB_PATHSPECS",
+  "GIT_NOGLOB_PATHSPECS",
+  "GIT_ICASE_PATHSPECS",
+];
+
 function git(args: string[], cwd: string, input?: string): string {
+  const env = { ...process.env };
+  for (const mode of PATHSPEC_MODES) delete env[mode];
   return execFileSync("git", args, {
     cwd,
     encoding: "utf8",
+    env,
     input,
     maxBuffer: MAX_BLOB_BYTES,
   });

@@ -92,6 +92,21 @@ describe("stagedFiles", () => {
     expect(git("cat-file", "blob", ":Ab.md")).toBe("# A");
   });
 
+  it("reads staged names under a pathspec mode set in the environment", async () => {
+    write("[A]b.md", "# Bracket\n\n\n\ntext\n");
+    git("add", "[A]b.md");
+    const saved = process.env.GIT_ICASE_PATHSPECS;
+    process.env.GIT_ICASE_PATHSPECS = "1";
+    try {
+      expect(stagedFiles(repo).fix).toEqual(["[A]b.md"]);
+      expect(await new Hook(repo).fix(["[A]b.md"])).toBe(true);
+    } finally {
+      if (saved === undefined) delete process.env.GIT_ICASE_PATHSPECS;
+      else process.env.GIT_ICASE_PATHSPECS = saved;
+    }
+    expect(git("cat-file", "blob", ":[A]b.md")).toBe("# Bracket\n\ntext");
+  });
+
   it("fixes a symlink replaced by a regular file", () => {
     symlinkSync("kept.ts", join(repo, "link.ts"));
     git("add", "link.ts");
