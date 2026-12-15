@@ -499,6 +499,11 @@
       "import": "./build/lib/core/tools/topologyRecords.js",
       "types": "./build/lib/core/tools/topologyRecords.d.ts"
     },
+    "./test-fixtures/shared-service-outage": {
+      "default": "./build/lib/core/runtime/testfixtures/sharedServiceOutage.js",
+      "import": "./build/lib/core/runtime/testfixtures/sharedServiceOutage.js",
+      "types": "./build/lib/core/runtime/testfixtures/sharedServiceOutage.d.ts"
+    },
     "./workflows/pentest": {
       "default": "./build/lib/core/workflows/pentest.js",
       "import": "./build/lib/core/workflows/pentest.js",
