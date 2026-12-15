@@ -254,7 +254,11 @@ describe("convertToBedrockFormat → Anthropic cache breakpoints", () => {
                 toolName: "http_get",
                 input: {},
               },
-              { type: "reasoning", text: "thinking out loud" },
+              {
+                type: "reasoning",
+                text: "thinking out loud",
+                providerOptions: { anthropic: { signature: "sig" } },
+              },
             ],
             ...CACHED,
           },
@@ -267,6 +271,52 @@ describe("convertToBedrockFormat → Anthropic cache breakpoints", () => {
     expect(messages[1].content.at(-1)).toEqual({
       type: "thinking",
       thinking: "thinking out loud",
+      signature: "sig",
     });
+  });
+
+  it("replays signed and redacted thinking, and leaves out thinking with no signature", () => {
+    const body = convertToBedrockFormat(
+      CLAUDE,
+      baseOptions({
+        prompt: [
+          { role: "user", content: [{ type: "text", text: "Scan this." }] },
+          {
+            role: "assistant",
+            content: [{ type: "reasoning", text: "saved before signatures" }],
+          },
+          { role: "user", content: [{ type: "text", text: "Go on." }] },
+          {
+            role: "assistant",
+            content: [
+              { type: "reasoning", text: "unsigned" },
+              {
+                type: "reasoning",
+                text: "",
+                providerOptions: { anthropic: { redactedData: "opaque" } },
+              },
+              {
+                type: "reasoning",
+                text: "signed",
+                providerOptions: { anthropic: { signature: "sig" } },
+              },
+              { type: "text", text: "Done." },
+            ],
+          },
+        ],
+      } as unknown as Partial<LanguageModelV3CallOptions>),
+    );
+    expect(body.messages).toEqual([
+      { role: "user", content: "Scan this." },
+      { role: "user", content: "Go on." },
+      {
+        role: "assistant",
+        content: [
+          { type: "redacted_thinking", data: "opaque" },
+          { type: "thinking", thinking: "signed", signature: "sig" },
+          { type: "text", text: "Done." },
+        ],
+      },
+    ]);
   });
 });

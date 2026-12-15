@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import type { TextStreamPart, ToolSet } from "ai";
+import type { ProviderMetadata, TextStreamPart, ToolSet } from "ai";
 import type { OllamaModelLoadEvent } from "./ollama";
 
 export type PendingModelLoad = Pick<
@@ -57,18 +57,25 @@ export type AgentEventMap = {
     subagentId?: string;
     sessionId?: string;
     messageId?: string;
+    providerMetadata?: ProviderMetadata;
   };
   /** A reasoning block opened. Lets consumers time the thinking window. */
   "reasoning-start": {
     subagentId?: string;
     sessionId?: string;
     messageId?: string;
+    providerMetadata?: ProviderMetadata;
   };
-  /** A reasoning block closed. Paired with `reasoning-start` to derive duration. */
+  /**
+   * A reasoning block closed. Paired with `reasoning-start` to derive duration.
+   * The block's `providerMetadata` (signature, redacted data) is the last one any
+   * of its events carried, as the AI SDK records it for replay.
+   */
   "reasoning-end": {
     subagentId?: string;
     sessionId?: string;
     messageId?: string;
+    providerMetadata?: ProviderMetadata;
   };
   "tool-call-start": {
     toolCallId: string;
@@ -403,7 +410,12 @@ export class AgentEventBus {
         });
         break;
       case "reasoning-start":
-        this.emit("reasoning-start", { subagentId, sessionId, messageId });
+        this.emit("reasoning-start", {
+          subagentId,
+          sessionId,
+          messageId,
+          providerMetadata: chunk.providerMetadata,
+        });
         break;
       case "reasoning-delta":
         this.emit("reasoning-delta", {
@@ -411,10 +423,16 @@ export class AgentEventBus {
           subagentId,
           sessionId,
           messageId,
+          providerMetadata: chunk.providerMetadata,
         });
         break;
       case "reasoning-end":
-        this.emit("reasoning-end", { subagentId, sessionId, messageId });
+        this.emit("reasoning-end", {
+          subagentId,
+          sessionId,
+          messageId,
+          providerMetadata: chunk.providerMetadata,
+        });
         break;
       case "tool-input-start":
         this.emit("tool-call-start", {
