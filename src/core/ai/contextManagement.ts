@@ -84,7 +84,7 @@ const DEFAULT_MAX_RESULT_CHARS = 10_000;
  * true magnitude of data loss from the model.
  */
 const TOOL_RESULT_TRUNCATION_TAIL =
-  /\n\n\[\.\.\. truncated (\d+) chars — full output saved to (.+?)\]$/;
+  /\n\n\[\.\.\. truncated (\d+) chars — (?:HTTP status: ([1-5]\d{2}) — )?full output saved to (.+?)\]$/;
 
 /** Small + critical for agent state — never snip. */
 const TASK_TOOL_NAMES = new Set(["create_task", "update_task", "list_tasks"]);
@@ -123,7 +123,8 @@ export function applyToolResultBudget(
       const toolName = String(p.toolName ?? "tool");
       if (TASK_TOOL_NAMES.has(toolName)) return part;
 
-      const text = stringifyToolOutput(p.output ?? p.result);
+      const output = p.output ?? p.result;
+      const text = stringifyToolOutput(output);
 
       // Detect re-entry on cascading thresholds. If this entry was
       // truncated by an earlier pass (10K → 5K → 2K → 500), `text` is
@@ -163,10 +164,15 @@ export function applyToolResultBudget(
       // reference what the preview ACTUALLY contains, otherwise the
       // metadata understates the data loss by `previewSize -
       // previewBody.length` chars.
-      const notice = `\n\n[... truncated ${originalLength - preview.length} chars — full output saved to `;
-      const referenceLength = tailMatch
-        ? tailMatch[2]!.length
-        : "tool-output:".length + 36;
+      const status =
+        toolName === "http_request"
+          ? readHttpStatus(output, tailMatch)
+          : undefined;
+      const statusNotice =
+        status === undefined ? "" : `HTTP status: ${status} — `;
+      const notice = `\n\n[... truncated ${originalLength - preview.length} chars — ${statusNotice}full output saved to `;
+      let reference = tailMatch?.[3];
+      const referenceLength = reference?.length ?? "tool-output:".length + 36;
 
       // Monotone-reduction guard: near the threshold boundary
       // (e.g. text.length=2050 against maxChars=2000), preview + ~80
@@ -181,7 +187,6 @@ export function applyToolResultBudget(
 
       let preservation: "written" | "write_failed" | "referenced_unverified" =
         "referenced_unverified";
-      let reference = tailMatch?.[2];
       if (!reference) {
         try {
           reference = persistToolOutput(logsPath, toolCallId, text);
@@ -268,16 +273,19 @@ function snipOldSteps(
       const toolName = String(p.toolName ?? "tool");
       if (TASK_TOOL_NAMES.has(toolName)) return part;
 
-      const text = stringifyToolOutput(p.output ?? p.result);
+      const output = p.output ?? p.result;
+      const text = stringifyToolOutput(output);
 
       // Already a 1-line summary from a previous pass.
       if (text.startsWith(`[${toolName}] →`) && !text.includes("\n"))
         return part;
 
       msgModified = true;
-      const summary = generateToolResultSummary(toolName, text);
+      const tail = text.match(TOOL_RESULT_TRUNCATION_TAIL);
+      const status =
+        toolName === "http_request" ? readHttpStatus(output, tail) : undefined;
+      const summary = generateToolResultSummary(toolName, text, status);
       opts?.telemetry?.result(`${idx}:${partIndex}`, () => {
-        const tail = text.match(TOOL_RESULT_TRUNCATION_TAIL);
         return {
           method: "snip",
           toolCallId: String(p.toolCallId ?? "unknown"),
@@ -288,7 +296,7 @@ function snipOldSteps(
             ? (tail.index ?? 0) + Number(tail[1])
             : text.length,
           preservation: tail ? "referenced_unverified" : "not_persisted",
-          ...(tail ? { path: tail[2] } : {}),
+          ...(tail ? { path: tail[3] } : {}),
         };
       });
       return {
@@ -570,27 +578,50 @@ export function fitMessagesToContext(
   }
 }
 
-function stringifyToolOutput(output: unknown): string {
-  if (output == null) return "";
-  if (typeof output === "string") return output;
-  if (
-    typeof output === "object" &&
-    "value" in (output as Record<string, unknown>)
-  ) {
-    const val = (output as { value: unknown }).value;
-    return typeof val === "string" ? val : JSON.stringify(val);
-  }
-  return JSON.stringify(output);
+function unwrapToolOutput(output: unknown): unknown {
+  return output && typeof output === "object" && "value" in output
+    ? output.value
+    : output;
 }
 
-function generateToolResultSummary(toolName: string, text: string): string {
+function stringifyToolOutput(output: unknown): string {
+  if (output == null) return "";
+  const value = unwrapToolOutput(output);
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+function readHttpStatus(output: unknown, tail: RegExpMatchArray | null) {
+  const value = unwrapToolOutput(output);
+  const structured =
+    output && typeof output === "object" && "status" in output ? output : value;
+  if (structured && typeof structured === "object" && "status" in structured) {
+    const { status } = structured;
+    return typeof status === "number" &&
+      Number.isInteger(status) &&
+      status >= 100 &&
+      status <= 599
+      ? status
+      : undefined;
+  }
+  if (typeof value !== "string") return undefined;
+  const status =
+    tail?.[2] ??
+    /^(?:HTTP\/\d+(?:\.\d+)?[ \t]+|Status:[ \t]*)([1-5]\d{2})(?=\s|$)/i.exec(
+      value,
+    )?.[1];
+  return status === undefined ? undefined : Number(status);
+}
+
+function generateToolResultSummary(
+  toolName: string,
+  text: string,
+  httpStatus?: number,
+): string {
   const len = text.length;
   const lines = text.split("\n").length;
 
   if (toolName === "http_request") {
-    const statusMatch = text.match(/(\d{3})\s/);
-    const status = statusMatch ? statusMatch[1] : "???";
-    return `[${toolName}] → ${status} (${len} chars, ${lines} lines)`;
+    return `[${toolName}] → ${httpStatus ?? "???"} (${len} chars, ${lines} lines)`;
   }
 
   if (toolName === "execute_command") {
