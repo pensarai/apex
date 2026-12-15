@@ -131,9 +131,9 @@ describe("createAgentFromConfig: native configs", () => {
           ),
           {
             ...opts,
-            spawnableAgents: (config.agents ?? []).map((name) =>
-              agents.get(name),
-            ),
+            // A worker has no children, so no copy of itself either.
+            spawnableAgents: [],
+            subagentDepth: { depth: 0, maxDepth: 2 },
           },
         ),
     );
@@ -171,9 +171,14 @@ describe("createAgentFromConfig: native configs", () => {
           },
           {
             ...opts,
-            spawnableAgents: (pentestLeadConfig.agents ?? []).map((name) =>
-              apexRegistries.agents.get(name),
-            ),
+            // Its children, then a copy of itself.
+            spawnableAgents: [
+              ...(pentestLeadConfig.agents ?? []).map((name) =>
+                apexRegistries.agents.get(name),
+              ),
+              pentestLeadConfig,
+            ],
+            subagentDepth: { depth: 0, maxDepth: 2 },
           },
         ),
     );
@@ -185,7 +190,7 @@ describe("createAgentFromConfig: native configs", () => {
     expect(ourTools.activeTools).toContain("spawn_agent");
   });
 
-  it("resolves children in the registry the host passes", () => {
+  it("resolves children in the registry the host passes, and offers a copy of the agent itself", () => {
     const host = defineAgentConfig<{
       tool: string;
       skill: string;
@@ -214,7 +219,7 @@ describe("createAgentFromConfig: native configs", () => {
     );
     expect(
       (opts as SpecializedAgentInput).spawnableAgents?.map((a) => a.name),
-    ).toEqual(["pentest-worker"]);
+    ).toEqual(["pentest-worker", "host-lead"]);
   });
 
   it("runs a host-only child from the host's registry when no spawner is passed", async () => {

@@ -54,6 +54,7 @@ import {
 } from "./agentSpawn";
 import { inheritRuntime } from "./inheritRuntime";
 import type { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
+import type { SubagentDepth } from "./subagentDepth";
 import type {
   AgentHooks,
   FindingPolicy,
@@ -233,6 +234,8 @@ export interface SpawnRuntime {
   browserSession?: PlaywrightMcpSession;
   grpc?: GrpcPentestContext;
   systemScope?: SystemPentestScope;
+  /** The depth a child spawned by name starts at. */
+  subagentDepth?: SubagentDepth;
   /**
    * Step-usage + cache-metric callbacks forwarded to spawned workers. The inline
    * spawner path uses these for usage accounting; the durable runtime attributes
@@ -801,6 +804,7 @@ async function runNativeChild(
     browserSession: ctx.browserSession,
     grpc: ctx.grpc,
     systemScope: ctx.systemScope,
+    subagentDepth: ctx.subagentDepth,
     // The child's own spawns resolve in the registry its agent list came from.
     subagentSpawner: spawner,
   });

@@ -19,6 +19,7 @@ import type { AgentEventBus } from "../eventBus";
 import type { AttackSurfaceRegistry } from "../findings/attackSurfaceRegistry";
 import type { FindingsRegistry } from "../findings/registry";
 import type { AgentInbox } from "../harness/inbox";
+import type { SubagentDepth } from "../harness/subagentDepth";
 import type { SubagentSpawner } from "../harness/subagentSpawner";
 import type { StepTraceWriter } from "../harness/trace";
 import type {
@@ -81,6 +82,9 @@ export type ToolContext = {
 
   /** Structured multi-application scope inherited by spawned pentest workers. */
   systemScope?: SystemPentestScope;
+
+  /** How deep this agent is below its root; `spawn_agent` gives children the next level. */
+  subagentDepth?: SubagentDepth;
 
   /** Signal to cancel in-flight operations */
   abortSignal?: AbortSignal;

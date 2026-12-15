@@ -48,6 +48,7 @@ import type { CallbackBackend, ToolBackends } from "../tools/backends/types";
 import type { EmailAdapterResolver } from "../tools/email/adapters";
 import type { SmsInbox } from "../tools/smsInbox";
 import type { AgentInbox } from "./inbox";
+import type { SubagentDepth } from "./subagentDepth";
 import type { SubagentSpawner } from "./subagentSpawner";
 
 // Backward-compatible Finding schema (toolCallDescription is optional for parsing old findings)
@@ -280,6 +281,9 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
 
   /** Structured multi-application scope forwarded to pentest workers. */
   systemScope?: SystemPentestScope;
+
+  /** How deep this agent is below its root; unset for a root. */
+  subagentDepth?: SubagentDepth;
 
   /**
    * Which tools the agent is allowed to use.
@@ -715,6 +719,9 @@ export interface SpecializedAgentInput extends AgentHooks {
 
   /** Structured multi-application scope forwarded to {@link OffensiveSecurityAgentInput}. */
   systemScope?: SystemPentestScope;
+
+  /** How deep this agent is below its root, forwarded to {@link OffensiveSecurityAgentInput}; unset for a root. */
+  subagentDepth?: SubagentDepth;
 
   /** Harness operating mode forwarded to {@link OffensiveSecurityAgentInput}. */
   mode?: AgentMode;

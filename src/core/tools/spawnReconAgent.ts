@@ -5,6 +5,11 @@ import { getModelSettings } from "../ai";
 import { RECON_WORKER_TOOLS } from "../attack-surface/reconToolset";
 import { isChildDeadlineResult } from "../harness/agentSpawn";
 import { inheritRuntime } from "../harness/inheritRuntime";
+import {
+  childDepth,
+  type SubagentDepth,
+  SubagentDepthError,
+} from "../harness/subagentDepth";
 import { type SpawnOptions, spawnBatch } from "../harness/subagentSpawner";
 import { describeMapForWorker } from "./documentTopology";
 import { assertUrlInScope, ScopeViolationError } from "./scopeGuard";
@@ -111,13 +116,30 @@ Returns an array of results with each worker's text output. With wait: false the
         }
       }
 
+      // A recon worker runs one level below this agent. Compute it once and
+      // refuse at the limit here, never throw out of the fan-out below.
+      let childReconDepth: SubagentDepth | undefined;
+      try {
+        childReconDepth =
+          ctx.subagentDepth && childDepth(ctx.subagentDepth, "recon-worker");
+      } catch (error) {
+        if (error instanceof SubagentDepthError) {
+          return {
+            success: false,
+            message: `spawn_recon_agent rejected: ${error.message}`,
+            results: [],
+          };
+        }
+        throw error;
+      }
+
       const total = tasks.length;
       if (wait === false) {
         const started = await Promise.all(
           tasks.map(async (item) => {
             const begun = await startInBackground(
               ctx,
-              reconSpawnOptions(ctx, item, toolCallId),
+              reconSpawnOptions(ctx, item, toolCallId, childReconDepth),
               item.name,
               (value: unknown) =>
                 isChildDeadlineResult(value)
@@ -145,7 +167,9 @@ Returns an array of results with each worker's text output. With wait: false the
       }
       const settled = await spawnBatch(
         ctx.subagentSpawner,
-        tasks.map((item) => reconSpawnOptions(ctx, item, toolCallId)),
+        tasks.map((item) =>
+          reconSpawnOptions(ctx, item, toolCallId, childReconDepth),
+        ),
         { concurrency: DEFAULT_CONCURRENCY },
       );
 
@@ -204,6 +228,7 @@ function reconSpawnOptions(
   ctx: ToolContext,
   item: { name: string; goal: string; target?: string; codebasePath?: string },
   parentToolCallId: string,
+  subagentDepth: SubagentDepth | undefined,
 ): SpawnOptions<string> {
   const map = describeMapForWorker(ctx.session.rootPath);
   const target =
@@ -232,6 +257,9 @@ function reconSpawnOptions(
       credentialManager: ctx.credentialManager,
       environmentVariables: ctx.environmentVariables,
       secretValues: ctx.secretValues,
+      // A recon worker runs at parent depth + 1; computed once in execute() so
+      // the limit refuses rather than throwing out of the fan-out.
+      subagentDepth,
     },
     parentBus: ctx.eventBus,
     subagentName: item.name,

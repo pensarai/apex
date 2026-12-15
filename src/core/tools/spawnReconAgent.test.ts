@@ -213,3 +213,61 @@ describe("recon workers in the background", () => {
     expect(start).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("recon worker depth", () => {
+  it("starts a recon worker at parent depth + 1", async () => {
+    const spawnBatch = vi.fn(async (_batch: SpawnOptions<unknown>[]) => [
+      { status: "fulfilled", value: "ok" },
+    ]);
+    const tool = spawnReconAgent({
+      model: "test-model",
+      toolProtocol: "direct",
+      session: {
+        id: "parent",
+        rootPath: "/unused",
+        targets: ["https://console.example.test"],
+      },
+      subagentSpawner: { spawnBatch },
+      subagentDepth: { depth: 0, maxDepth: 2 },
+    } as unknown as ToolContext);
+    await tool.execute!(
+      {
+        tasks: [{ name: "review", goal: "Review auth controls" }],
+        toolCallDescription: "Review",
+      },
+      { toolCallId: "call", messages: [] },
+    );
+    const batch = spawnBatch.mock.calls[0]![0];
+    expect(batch[0].runtime.subagentDepth).toEqual({
+      depth: 1,
+      maxDepth: 2,
+    });
+  });
+
+  it("refuses at the depth limit without throwing out of the fan-out", async () => {
+    const spawnBatch = vi.fn(async (_batch: SpawnOptions<unknown>[]) => []);
+    const tool = spawnReconAgent({
+      model: "test-model",
+      toolProtocol: "direct",
+      session: {
+        id: "parent",
+        rootPath: "/unused",
+        targets: ["https://console.example.test"],
+      },
+      subagentSpawner: { spawnBatch },
+      subagentDepth: { depth: 2, maxDepth: 2 },
+    } as unknown as ToolContext);
+    const result = await tool.execute!(
+      {
+        tasks: [{ name: "review", goal: "Review auth controls" }],
+        toolCallDescription: "Review",
+      },
+      { toolCallId: "call", messages: [] },
+    );
+    expect(result).toMatchObject({
+      success: false,
+      message: expect.stringContaining("spawn_recon_agent rejected"),
+    });
+    expect(spawnBatch).not.toHaveBeenCalled();
+  });
+});

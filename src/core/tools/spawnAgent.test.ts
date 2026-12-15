@@ -88,6 +88,38 @@ function fixture(
 }
 
 describe("spawn_agent", () => {
+  it("passes the next depth to the child and refuses at the depth limit with the reason", async () => {
+    const below = fixture(undefined, {
+      subagentDepth: { depth: 1, maxDepth: 2 },
+    });
+    await below.run({
+      agent: "worker",
+      task: "Test it.",
+      input: { target: "https://app.example.test" },
+    });
+    expect(below.spawn.mock.calls[0]?.[0].runtime.subagentDepth).toEqual({
+      depth: 2,
+      maxDepth: 2,
+    });
+
+    const atLimit = fixture(undefined, {
+      subagentDepth: { depth: 2, maxDepth: 2 },
+    });
+    expect(
+      await atLimit.run({
+        agent: "worker",
+        task: "Test it.",
+        input: { target: "https://app.example.test" },
+      }),
+    ).toEqual({
+      success: false,
+      agent: "worker",
+      error:
+        "Subagent depth limit 2 reached: this agent is at depth 2 and cannot start worker.",
+    });
+    expect(atLimit.spawn).not.toHaveBeenCalled();
+  });
+
   it("only accepts agents from the caller's list", () => {
     const { tool } = fixture();
     const schema = tool.inputSchema as z.ZodType;
@@ -455,6 +487,44 @@ describe("spawn_agent", () => {
       } as unknown as Partial<ToolContext>);
       return { ...f, start, spawn, push, settle, reject, liveChildren };
     }
+
+    it("carries parent depth + 1 into a background child's runtime", async () => {
+      const start = vi.fn(async (opts: SpawnOptions<unknown>) => {
+        opts.onSpawned?.("ses_child");
+        return { childId: "ses_child", result: Promise.resolve({}) };
+      });
+      const { run } = fixture(undefined, {
+        subagentSpawner: { spawn: vi.fn(), start, liveChildren: () => [] },
+        inbox: { push: vi.fn() },
+        subagentDepth: { depth: 1, maxDepth: 2 },
+      } as unknown as Partial<ToolContext>);
+      await run({
+        agent: "worker",
+        task: "t",
+        wait: false,
+        input: { target: "https://app.example.test" },
+      });
+      expect(start.mock.calls[0]?.[0].runtime.subagentDepth).toEqual({
+        depth: 2,
+        maxDepth: 2,
+      });
+    });
+
+    it("refuses a background spawn at the depth limit with the same reason", async () => {
+      const start = vi.fn();
+      const { run } = fixture(undefined, {
+        subagentSpawner: { spawn: vi.fn(), start, liveChildren: () => [] },
+        inbox: { push: vi.fn() },
+        subagentDepth: { depth: 2, maxDepth: 2 },
+      } as unknown as Partial<ToolContext>);
+      expect(await run({ agent: "worker", task: "t", wait: false })).toEqual({
+        success: false,
+        agent: "worker",
+        error:
+          "Subagent depth limit 2 reached: this agent is at depth 2 and cannot start worker.",
+      });
+      expect(start).not.toHaveBeenCalled();
+    });
 
     it("refuses a background spawn on a host whose spawner cannot start one", async () => {
       const spawn = vi.fn();

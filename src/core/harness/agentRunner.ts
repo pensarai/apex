@@ -7,6 +7,7 @@ import {
   nativeAgentDefinition,
 } from "./agentSpawn";
 import type { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
+import { canSpawn, subagentDepthFor } from "./subagentDepth";
 import {
   createInProcessSubagentSpawner,
   inProcessSubagentSpawner,
@@ -48,6 +49,17 @@ export function createAgentFromConfig<TResult = unknown>(
     extendRun,
     spawner: subagentSpawner ?? inProcessSubagentSpawner,
   });
+  const depth = subagentDepthFor(config, runtime.subagentDepth);
+  // An agent that has children may also start a copy of itself.
+  const spawnable =
+    config.agents?.length && canSpawn(depth)
+      ? [
+          ...config.agents
+            .filter((name) => name !== config.name)
+            .map((name) => registry.get(name)),
+          config,
+        ]
+      : [];
   const agent = new AgentRuntime(
     {
       ...definition,
@@ -60,8 +72,9 @@ export function createAgentFromConfig<TResult = unknown>(
     {
       ...runtime,
       subagentSpawner,
-      spawnableAgents: (config.agents ?? []).map((name) => registry.get(name)),
+      spawnableAgents: spawnable,
       subagentConcurrency: config.limits.subagentConcurrency,
+      subagentDepth: depth,
     },
   );
   return agent as unknown as OffensiveSecurityAgent<TResult>;

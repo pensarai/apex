@@ -188,6 +188,45 @@ describe("spawning by name", () => {
     expect(agent?.opts.subagentId).toBe("ses_child");
   });
 
+  it("lets an agent with children start a copy of itself, one level deeper, until the depth limit", async () => {
+    const lead = config({ name: "lead", agents: ["worker"] });
+    const spawner = spawnerFor(lead, config());
+    const names = (agent: FakeAgent | undefined) =>
+      (agent?.opts.spawnableAgents as { name: string }[]).map((a) => a.name);
+
+    await spawn(spawner, {
+      agent: "lead",
+      runtime: { subagentDepth: { depth: 1, maxDepth: 2 } },
+    });
+    expect(agents[0]?.definition).toMatchObject({ name: "lead" });
+    expect(names(agents[0])).toEqual(["worker", "lead"]);
+    expect(agents[0]?.opts.subagentDepth).toEqual({ depth: 1, maxDepth: 2 });
+
+    // The deepest level gets no children, its own copy included.
+    await spawn(spawner, {
+      agent: "lead",
+      runtime: { subagentDepth: { depth: 2, maxDepth: 2 } },
+    });
+    expect(names(agents[1])).toEqual([]);
+
+    // A config's maxSubagentDepth lowers the limit it inherits, never raises it.
+    const shallow = config({
+      name: "lead",
+      agents: ["worker"],
+      limits: { steps: 5, maxSubagentDepth: 1 },
+    });
+    await spawn(spawnerFor(shallow, config()), {
+      agent: "lead",
+      runtime: { subagentDepth: { depth: 1, maxDepth: 2 } },
+    });
+    expect(names(agents[2])).toEqual([]);
+    expect(agents[2]?.opts.subagentDepth).toEqual({ depth: 1, maxDepth: 1 });
+
+    // An agent with no children does not get a copy of itself either.
+    await spawn(spawner);
+    expect(names(agents[3])).toEqual([]);
+  });
+
   it("gives a native child the spawner that resolved it, so its own spawns use the same registry", async () => {
     const spawner = spawnerFor(config({ agents: ["worker"] }));
     await spawn(spawner);
