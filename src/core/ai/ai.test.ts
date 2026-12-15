@@ -2,10 +2,12 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
   applySequentialToolCallPolicy,
+  buildFinalStepNotice,
   buildOpenRouterProviderOptions,
   buildOpenRouterStructuredProviderOptions,
   buildReasoningProviderOptions,
   getOpenAIReasoningEfforts,
+  isEmptyResponseRepairInput,
   isRepairFailClosedTool,
   modelSupportsOpenAIReasoning,
   normalizeOpenAIReasoningEffort,
@@ -151,6 +153,57 @@ describe("isRepairFailClosedTool", () => {
     // a mis-shaped field instead of discarding a completed recon or finding.
     expect(isRepairFailClosedTool("submit_results")).toBe(false);
     expect(isRepairFailClosedTool("document_vulnerability")).toBe(false);
+  });
+});
+
+describe("isEmptyResponseRepairInput", () => {
+  it("fails closed for empty or vacuous response inputs so repair cannot fabricate placeholders", () => {
+    expect(isEmptyResponseRepairInput("response", "")).toBe(true);
+    expect(isEmptyResponseRepairInput("response", "   ")).toBe(true);
+    expect(isEmptyResponseRepairInput("response", "{}")).toBe(true);
+    expect(isEmptyResponseRepairInput("response", '{"result": {}}')).toBe(true);
+    expect(isEmptyResponseRepairInput("response", '{"result": null}')).toBe(
+      true,
+    );
+    expect(isEmptyResponseRepairInput("response", '{"result": ""}')).toBe(true);
+    expect(isEmptyResponseRepairInput("response", "not-json")).toBe(true);
+    expect(isEmptyResponseRepairInput("response", {})).toBe(true);
+    expect(isEmptyResponseRepairInput("response", { result: {} })).toBe(true);
+  });
+
+  it("allows repair for response inputs that contain substantive fields", () => {
+    expect(
+      isEmptyResponseRepairInput(
+        "response",
+        '{"result": {"stillExists": true, "confidence": "HIGH"}}',
+      ),
+    ).toBe(false);
+    expect(
+      isEmptyResponseRepairInput("response", {
+        result: { summary: "Reproduced IDOR" },
+      }),
+    ).toBe(false);
+  });
+
+  it("does not block other tools", () => {
+    expect(isEmptyResponseRepairInput("http_request", "{}")).toBe(false);
+    expect(isEmptyResponseRepairInput("submit_results", "")).toBe(false);
+  });
+});
+
+describe("buildFinalStepNotice", () => {
+  it("directs models to report_error and forbids placeholders when report_error is available", () => {
+    const notice = buildFinalStepNotice(["response", "report_error"]);
+    expect(notice).toContain("final step");
+    expect(notice).toContain("report_error");
+    expect(notice).toContain("placeholder");
+  });
+
+  it("forbids placeholders and stays grounded when only response is available", () => {
+    const notice = buildFinalStepNotice(["response"]);
+    expect(notice).toContain("final step");
+    expect(notice).not.toContain("report_error");
+    expect(notice).toContain("placeholder");
   });
 });
 
