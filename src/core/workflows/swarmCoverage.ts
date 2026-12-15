@@ -1,8 +1,7 @@
 import {
-  type Check,
   type CheckEvent,
   type CheckResult,
-  deriveCheckId,
+  readCheck,
   reduceCheck,
 } from "../checks";
 import type { AgentManifestEntry } from "../session/persistence";
@@ -21,47 +20,37 @@ export interface SwarmCoverage {
   checks: SwarmCheck[];
 }
 
-// Native swarm workers have no actor or application revision identity yet.
-const UNSCOPED = "unscoped";
-
 /**
- * Derive one shared-lifecycle check per swarm worker. A worker that failed or
- * never finished leaves its check untested, so the run is incomplete even when
- * no finding was recorded.
+ * Reduce each swarm worker's stored check through the shared lifecycle. A
+ * worker that failed or never finished leaves its check untested, so the run is
+ * incomplete even when no finding was recorded. A worker without a valid stored
+ * check is untested too.
  */
 export function swarmCoverage(
-  scope: string,
   entries: readonly AgentManifestEntry[],
 ): SwarmCoverage {
   const checks = entries.map((entry): SwarmCheck => {
-    const objective = entry.objective || entry.vulnerabilityClass;
-    const assignment = {
-      targetId: scope,
-      resourceId: entry.target,
-      operationId: "pentest",
-      actorId: UNSCOPED,
-      revision: UNSCOPED,
-      preconditions: [],
-      objectiveId: objective,
+    const stored = readCheck(entry.check);
+    const base = {
+      workerId: entry.id,
+      target: entry.target,
+      objective: entry.objective || entry.vulnerabilityClass,
     };
-    const checkId = deriveCheckId(assignment);
-    const check: Check = { version: 1, checkId, assignment };
-    const result = reduceCheck(check, workerEvents(checkId, entry));
-    if (result.state === "unknown") {
+    const result =
+      stored.state === "known"
+        ? reduceCheck(stored.check, workerEvents(stored.check.checkId, entry))
+        : stored;
+    if (stored.state === "unknown" || result.state === "unknown") {
       return {
-        checkId,
-        workerId: entry.id,
-        target: entry.target,
-        objective,
+        ...base,
+        checkId: entry.checkId ?? "",
         verdict: "unresolved",
         tested: false,
       };
     }
     return {
-      checkId,
-      workerId: entry.id,
-      target: entry.target,
-      objective,
+      ...base,
+      checkId: stored.check.checkId,
       verdict: result.verdict,
       tested:
         result.verdict !== "blocked" &&

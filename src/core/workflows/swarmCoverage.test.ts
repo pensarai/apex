@@ -1,15 +1,22 @@
 import { describe, expect, it } from "vitest";
-import type { AgentManifestEntry } from "../session/persistence";
+import {
+  type AgentManifestEntry,
+  deriveSwarmCheck,
+} from "../session/persistence";
 import { swarmCoverage } from "./swarmCoverage";
 
 function entry(
   id: string,
   status: AgentManifestEntry["status"],
 ): AgentManifestEntry {
+  const target = `https://example.com/${id}`;
+  const check = deriveSwarmCheck({ target, objectives: [`Test ${id}`] });
   return {
     id,
+    checkId: check.checkId,
+    check,
     name: id,
-    target: `https://example.com/${id}`,
+    target,
     vulnerabilityClass: "general",
     objective: `Test ${id}`,
     status,
@@ -20,10 +27,8 @@ function entry(
 describe("swarmCoverage", () => {
   it("is complete only when every worker finished its check", () => {
     expect(
-      swarmCoverage("https://example.com", [
-        entry("a", "completed"),
-        entry("b", "completed"),
-      ]).complete,
+      swarmCoverage([entry("a", "completed"), entry("b", "completed")])
+        .complete,
     ).toBe(true);
   });
 
@@ -31,7 +36,7 @@ describe("swarmCoverage", () => {
     ["failed", "blocked"],
     ["running", "unresolved"],
   ] as const)("leaves a %s worker's check untested", (status, verdict) => {
-    const coverage = swarmCoverage("https://example.com", [
+    const coverage = swarmCoverage([
       entry("a", "completed"),
       entry("b", status),
     ]);
@@ -39,11 +44,19 @@ describe("swarmCoverage", () => {
     expect(coverage.checks[1]).toMatchObject({ verdict, tested: false });
   });
 
+  it("leaves a worker without a valid stored check untested", () => {
+    const { check: _check, ...legacy } = entry("a", "completed");
+    const coverage = swarmCoverage([legacy]);
+    expect(coverage.complete).toBe(false);
+    expect(coverage.checks[0]).toMatchObject({
+      verdict: "unresolved",
+      tested: false,
+    });
+  });
+
   it("keys a check by its assignment, not by the worker that ran it", () => {
-    const [first] = swarmCoverage("https://example.com", [
-      entry("a", "failed"),
-    ]).checks;
-    const [retry] = swarmCoverage("https://example.com", [
+    const [first] = swarmCoverage([entry("a", "failed")]).checks;
+    const [retry] = swarmCoverage([
       { ...entry("a", "completed"), id: "retry" },
     ]).checks;
     expect(retry?.checkId).toBe(first?.checkId);
