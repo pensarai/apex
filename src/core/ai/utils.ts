@@ -664,10 +664,11 @@ async function summarizeConversation(
   const reportSummaryUsage = async (
     attempt: Awaited<ReturnType<typeof generateSummary>>,
   ): Promise<void> => {
-    if (!opts.onStepFinish || !attempt.usage) return;
+    const onStepFinish = opts._summaryStepFinish ?? opts.onStepFinish;
+    if (!onStepFinish) return;
     const { usage, providerMetadata } = attempt;
     // An auxiliary usage event has no transcript; keep the large source history out of callbacks.
-    await opts.onStepFinish({
+    await onStepFinish({
       text: "",
       reasoning: undefined,
       reasoningDetails: [],
@@ -677,10 +678,10 @@ async function summarizeConversation(
       toolResults: [],
       finishReason: attempt.finishReason,
       usage: {
-        inputTokens: usage.inputTokens ?? 0,
-        outputTokens: usage.outputTokens ?? 0,
-        totalTokens: usage.totalTokens ?? 0,
-        ...(usage.inputTokenDetails
+        inputTokens: usage?.inputTokens,
+        outputTokens: usage?.outputTokens,
+        totalTokens: usage?.totalTokens,
+        ...(usage?.inputTokenDetails
           ? { inputTokenDetails: usage.inputTokenDetails }
           : {}),
       },
@@ -695,7 +696,7 @@ async function summarizeConversation(
       providerMetadata,
       stepType: "initial",
       isContinued: false,
-    } as unknown as Parameters<NonNullable<typeof opts.onStepFinish>>[0]);
+    } as unknown as Parameters<typeof onStepFinish>[0]);
   };
 
   let usedHistory = summarizedMessages;

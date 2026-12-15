@@ -684,13 +684,28 @@ export function splitPendingApprovals(messages: ModelMessage[]): {
   };
 }
 
-/** What a compacted resume replays verbatim: the pending approvals and the latest user message. */
+const HARNESS_ORIGIN = { apex: { origin: "harness" } };
+
+/** A user-role message the harness wrote (a notification or a nudge), which never stands in for the operator's latest instruction. */
+export function harnessUserMessage(content: string): ModelMessage {
+  return { role: "user", content, providerOptions: HARNESS_ORIGIN };
+}
+
+export function isOperatorMessage(message: ModelMessage): boolean {
+  return (
+    message.role === "user" &&
+    (message.providerOptions?.apex as { origin?: unknown } | undefined)
+      ?.origin !== "harness"
+  );
+}
+
+/** What a compacted resume replays verbatim: the pending approvals and the operator's latest message. */
 export function splitResumeTail(
   messages: ModelMessage[],
 ): ReturnType<typeof splitPendingApprovals> & { latestUser?: ModelMessage } {
   const split = splitPendingApprovals(messages);
-  if (split.pinned.some((message) => message.role === "user")) return split;
-  const latestUser = split.head.findLast((message) => message.role === "user");
+  if (split.pinned.some(isOperatorMessage)) return split;
+  const latestUser = split.head.findLast(isOperatorMessage);
   return latestUser ? { ...split, latestUser } : split;
 }
 

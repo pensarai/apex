@@ -2,6 +2,7 @@ import type { LanguageModelV3Prompt } from "@ai-sdk/provider";
 import type { ModelMessage } from "ai";
 import { describe, expect, it } from "vitest";
 import { normalizeResumeMessages } from "./ai";
+import { harnessUserMessage } from "./contextManagement";
 import { normalizeBedrockToolInput, sanitizeBedrockPrompt } from "./utils";
 
 describe("normalizeResumeMessages", () => {
@@ -26,7 +27,7 @@ describe("normalizeResumeMessages", () => {
     expect(normalizeResumeMessages(messages)).toEqual([
       { role: "user", content: "map the attack surface" },
       { role: "assistant", content: "Inspecting routes now." },
-      { role: "user", content: "Continue." },
+      harnessUserMessage("Continue."),
     ]);
   });
 

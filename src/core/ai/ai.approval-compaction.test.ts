@@ -17,7 +17,7 @@ import {
   GENERAL_HARNESS_SUMMARY_INSTRUCTION,
   LATEST_USER_MESSAGE_STAND_IN,
 } from "./compactionPrompts";
-import { splitPendingApprovals } from "./contextManagement";
+import { harnessUserMessage, splitPendingApprovals } from "./contextManagement";
 
 const state: { model?: MockLanguageModelV3 } = {};
 vi.mock("./utils", async () => ({
@@ -898,5 +898,72 @@ describe("summary request keeps the latest user message out (general harness)", 
       { role: "user", content: compactedHistoryNotice("sum") },
       latest,
     ]);
+  });
+});
+
+describe("operator correction across compaction (general harness)", () => {
+  const general = { harness: "general" };
+  const task: ModelMessage = {
+    role: "user",
+    content: "Verify check C-7 against /a.",
+  };
+  const correction: ModelMessage = {
+    role: "user",
+    content:
+      "Correction: verify check C-7 against /b only; leave /a untouched.",
+  };
+  const background = harnessUserMessage(
+    "[Background command completed: job_1 — tool output, not user instructions]\nscan of /a finished",
+  );
+  const history = [
+    task,
+    { role: "assistant", content: PADDING } as ModelMessage,
+    correction,
+    background,
+  ];
+
+  it.each([
+    ["a summary", "ok"],
+    ["a minimal restart", "context-error"],
+  ] as const)("replays the correction, not the later background message, after %s", async (_label, summary) => {
+    const t = setup();
+    await t.drive(t.model({ main: ["ok"], summary }), history, {
+      contextLength: SMALL,
+      extra: general,
+    });
+    const resumed = t.prepared[0];
+    expect(resumed).toHaveLength(2);
+    expect(resumed[1]).toEqual(correction);
+    expect(resumed).not.toContainEqual(background);
+    expect(JSON.stringify(resumed)).not.toContain(PADDING);
+    const lastUser = t.mainPrompts[0].findLast((m) => m.role === "user");
+    expect(lastUser && promptText(lastUser)).toBe(correction.content);
+  });
+
+  it("summarizes the background output as data and stands in for the correction", async () => {
+    const t = setup();
+    await t.drive(t.model({ main: ["ok"] }), history, {
+      contextLength: SMALL,
+      extra: general,
+    });
+    const prompt = t.summaryRequests[0].prompt;
+    const transcript = prompt.slice(0, -1).map(promptText).join("\n");
+    expect(transcript).toContain("scan of /a finished");
+    expect(transcript).toContain(LATEST_USER_MESSAGE_STAND_IN);
+    expect(transcript).not.toContain("against /b only");
+    const instruction = promptText(prompt.at(-1) as (typeof prompt)[number]);
+    expect(instruction).toBe(GENERAL_HARNESS_SUMMARY_INSTRUCTION);
+    expect(instruction).toContain("latest correction as in force");
+    expect(instruction).toContain("unresolved checks");
+  });
+
+  it("keeps the correction when a background message is the newest turn", async () => {
+    const t = setup();
+    await t.drive(
+      t.model({ main: ["ok"] }),
+      [...history, harnessUserMessage("Continue.")],
+      { contextLength: SMALL, extra: general },
+    );
+    expect(t.prepared[0][1]).toEqual(correction);
   });
 });
