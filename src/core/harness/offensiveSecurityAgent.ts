@@ -1061,7 +1061,6 @@ export class OffensiveSecurityAgent<TResult = void> {
         sections.push(
           buildRuntimeContextSection(facts, {
             platform: commandPlatform,
-            codeModeEnabled: runtimeProfile.protocol !== "direct",
           }),
         );
       }

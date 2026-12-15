@@ -546,7 +546,7 @@ describe("remote file workspace fallback through the real tool registry", () => 
           const stream = observed.streams[0];
           const system = stream.system as string;
           expect(system).toContain(
-            `Native file tools are confined to ${remoteRoot}`,
+            `see only ${remoteRoot} and resolve relative paths there`,
           );
           expect(system).not.toContain(join(root, "scratchpad"));
           const tools = stream.tools as Record<
