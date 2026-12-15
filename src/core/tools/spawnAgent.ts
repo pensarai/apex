@@ -9,6 +9,11 @@ import {
 } from "../harness/agentSpawn";
 import { inheritRuntime } from "../harness/inheritRuntime";
 import {
+  childDepth,
+  type SubagentDepth,
+  SubagentDepthError,
+} from "../harness/subagentDepth";
+import {
   type SpawnOptions,
   StoppedByParentError,
 } from "../harness/subagentSpawner";
@@ -217,12 +222,16 @@ ${agents.map(describeAgent).join("\n")}`,
         };
       }
       let target: string | undefined;
+      let subagentDepth: SubagentDepth | undefined;
       try {
+        subagentDepth =
+          ctx.subagentDepth && childDepth(ctx.subagentDepth, agent);
         target = resolveAgentSpawn(config, { task, input }).target;
         if (target !== undefined) assertUrlInScope(target, ctx);
       } catch (error) {
         if (
           error instanceof AgentSpawnError ||
+          error instanceof SubagentDepthError ||
           error instanceof ScopeViolationError
         ) {
           return { success: false, agent, error: error.message };
@@ -284,6 +293,8 @@ ${agents.map(describeAgent).join("\n")}`,
               ? ctx.grpc
               : undefined,
           systemScope: ctx.systemScope,
+          // The child's depth, computed once; both the blocking spawn and startInBackground carry it.
+          subagentDepth,
         },
         parentBus: ctx.eventBus,
         subagentName: name,

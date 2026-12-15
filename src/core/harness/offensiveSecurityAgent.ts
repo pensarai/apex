@@ -674,6 +674,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       target: input.target,
       grpc: input.grpc,
       systemScope: input.systemScope,
+      subagentDepth: input.subagentDepth,
       abortSignal: input.abortSignal,
       model: input.model,
       authConfig: input.authConfig,
