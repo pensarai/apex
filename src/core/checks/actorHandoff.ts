@@ -121,9 +121,49 @@ export interface ActorCheckProposal {
 export interface ActorGuardInput {
   checkKey: Check;
   expectedActorRef: string;
-  probe: TrustedIdentityProbe;
+  probe?: TrustedIdentityProbe;
   execute: () => Promise<ActorCheckProposal>;
   now?: () => number;
+}
+
+export type ActorHandoffOutcome = Awaited<
+  ReturnType<ActorHandoffCoordinator["runCheckWithActorGuard"]>
+>;
+
+export class ActorHandoffBlockedError extends Error {
+  constructor(readonly handoff: ActorHandoffOutcome) {
+    super(`Actor handoff blocked: ${handoff.failureKind}`);
+    this.name = "ActorHandoffBlockedError";
+  }
+}
+
+export type ActorHandoffBinding<TBrowser> = Pick<
+  ActorGuardInput,
+  "checkKey" | "expectedActorRef"
+> & {
+  probe?: (browser: TBrowser) => ReturnType<TrustedIdentityProbe>;
+  propose?: (value: unknown) => ActorCheckProposal;
+};
+
+export async function guardActorHandoff<TResult>(
+  binding: Pick<ActorHandoffBinding<never>, "propose">,
+  runCheck: (
+    execute: ActorGuardInput["execute"],
+  ) => Promise<ActorHandoffOutcome>,
+  run: () => Promise<TResult>,
+): Promise<TResult> {
+  let value: TResult | undefined;
+  const outcome = await runCheck(async () => {
+    value = await run();
+    return (
+      binding.propose?.(value) ?? {
+        observations: [],
+        decision: { verdict: "not-tested" },
+      }
+    );
+  });
+  if (outcome.failureKind) throw new ActorHandoffBlockedError(outcome);
+  return value as TResult;
 }
 
 type SharedActor = {
@@ -227,6 +267,8 @@ export class ActorHandoffCoordinator {
       });
       return finish(reason);
     };
+
+    if (!probe) return block("probe_unavailable");
 
     let release: (() => void) | undefined;
     if (this.capability.stateMode === "shared") {

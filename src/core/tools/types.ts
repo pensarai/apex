@@ -238,6 +238,7 @@ export type ToolContext = {
    * its own session and wires `abortSignal` to disconnect.
    */
   browserSession?: PlaywrightMcpSession;
+  actorHandoff?: AgentHooks["actorHandoff"];
 
   /**
    * X display (e.g. `":11"`) the owning agent's browser runs on. Spawn tools

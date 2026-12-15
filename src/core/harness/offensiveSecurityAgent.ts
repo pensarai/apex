@@ -408,6 +408,7 @@ export class OffensiveSecurityAgent<TResult = void> {
 
   /** Guards against double force-kill across the drain-finally and result-capture paths. */
   private browserDisconnected = false;
+  private retainBrowserThroughSettlement = false;
   private shellDisposed = false;
 
   private readonly backgroundJobs?: BackgroundJobs;
@@ -676,6 +677,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       planSubagentId: input.planSubagentId,
       subagentId: input.subagentId,
       browserSession: this.browserSession,
+      actorHandoff: input.actorHandoff,
       // Propagate this agent's display so spawned workers run on the SAME
       // virtual desktop (their browsers belong to the same endpoint's stream),
       // rather than falling back to the process-wide DISPLAY (:0).
@@ -1830,7 +1832,8 @@ export class OffensiveSecurityAgent<TResult = void> {
       // long single-process scan (many endpoints) the leaked Chromium
       // processes exhaust memory and OOM the run. disconnect() force-kills
       // and never hangs, so awaiting here is safe.
-      await this.disconnectOwnedBrowser();
+      if (!this.retainBrowserThroughSettlement)
+        await this.disconnectOwnedBrowser();
     }
     return hasFinalizationError ? finalizationError : null;
   }
@@ -1864,6 +1867,16 @@ export class OffensiveSecurityAgent<TResult = void> {
     if (!this.ownsBrowserSession || !this.browserSession) return;
     this.browserDisconnected = true;
     await this.browserSession.disconnect().catch(() => {});
+  }
+
+  async retainBrowserUntil<T>(run: () => Promise<T>): Promise<T> {
+    this.retainBrowserThroughSettlement = true;
+    try {
+      return await run();
+    } finally {
+      this.retainBrowserThroughSettlement = false;
+      await this.disconnectOwnedBrowser();
+    }
   }
 
   /**

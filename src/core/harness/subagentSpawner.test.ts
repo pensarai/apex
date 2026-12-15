@@ -32,8 +32,10 @@ import {
   createNativeRolloutEvidenceCapture,
   withNativeRolloutEvidenceModel,
 } from "../ai/native-rollout-evidence";
+import { createOpaqueActorRef } from "../checks";
 import { AgentEventBus } from "../eventBus";
 import type { SessionInfo } from "../session";
+import { deriveSwarmCheck } from "../session/persistence";
 import type { PlaywrightMcpSession } from "../tools";
 import { inProcessSeams } from "../workflows/seams";
 import {
@@ -295,6 +297,53 @@ describe("createInProcessSubagentSpawner", () => {
       subagentName: undefined,
     });
     expect(lastConstructorProps?.browserSession).toBe(fakeSession);
+  });
+
+  it("checks the provider's child browser before publishing a worker result", async () => {
+    drain = createDrain();
+    const browser = {} as PlaywrightMcpSession;
+    const spawner = createInProcessSubagentSpawner({
+      browser: { forChild: () => browser },
+    });
+    const expectedActorRef = createOpaqueActorRef("A");
+    const target = "https://example.com";
+    const objectives = ["Test"];
+    const onConsumed = vi.fn();
+    const probe = vi.fn(async () => ({
+      status: "authenticated" as const,
+      actorRef: expectedActorRef,
+    }));
+    probe.mockResolvedValueOnce({
+      status: "authenticated",
+      actorRef: expectedActorRef,
+    });
+    probe.mockResolvedValueOnce({
+      status: "authenticated",
+      actorRef: createOpaqueActorRef("B"),
+    });
+    await expect(
+      spawner.spawn({
+        spec: { type: "pentest", target, objectives },
+        runtime: { session: {} as SessionInfo, model: "test-model" as AIModel },
+        actorHandoff: {
+          expectedActorRef,
+          checkKey: deriveSwarmCheck({
+            target,
+            objectives,
+            checkAssignment: { actorId: expectedActorRef },
+          }),
+          probe,
+        },
+        onConsumed,
+      }),
+    ).rejects.toMatchObject({
+      handoff: {
+        failureKind: "identity_mismatch",
+        result: { verdict: "blocked" },
+      },
+    });
+    expect(probe.mock.calls).toEqual([[browser], [browser]]);
+    expect(onConsumed).not.toHaveBeenCalled();
   });
 
   it("leaves an explicit browserSession on the spec untouched", async () => {

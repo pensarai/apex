@@ -1,8 +1,11 @@
 export {
   type ActorCheckProposal,
   type ActorGuardInput,
+  type ActorHandoffBinding,
+  ActorHandoffBlockedError,
   ActorHandoffCoordinator,
   type ActorHandoffFailureKind,
+  type ActorHandoffOutcome,
   assertResultFreeOfSecrets,
   BROWSER_HOST_CAPABILITIES,
   type BrowserHostCapability,
@@ -10,6 +13,7 @@ export {
   type BrowserStateMode,
   createOpaqueActorRef,
   getBrowserHostCapability,
+  guardActorHandoff,
   type IdentityProbeResult,
   type TrustedIdentityProbe,
 } from "./actorHandoff";

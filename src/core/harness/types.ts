@@ -25,6 +25,7 @@ import type {
   UsageRecorder,
 } from "../ai";
 import type { GrpcPentestContext } from "../attack-surface/grpcSchema";
+import type { ActorHandoffBinding } from "../checks";
 import type { CodeCellResult } from "../code-mode";
 import type { ConnectorToolProvider } from "../connectors";
 import type { CredentialManager } from "../credentials";
@@ -47,7 +48,7 @@ import type {
 import type { CallbackBackend, ToolBackends } from "../tools/backends/types";
 import type { EmailAdapterResolver } from "../tools/email/adapters";
 import type { SmsInbox } from "../tools/smsInbox";
-import type { SubagentSpawner } from "./subagentSpawner";
+import type { SubagentSpawner, WorkerBrowser } from "./subagentSpawner";
 
 // Backward-compatible Finding schema (toolCallDescription is optional for parsing old findings)
 export const ApexFindingObject = z.object({
@@ -157,6 +158,7 @@ export interface ToolExecutionContext {
 }
 
 export interface AgentHooks {
+  actorHandoff?: ActorHandoffBinding<WorkerBrowser>;
   /** External grading omits Apex's finding tool and leaves acceptance to the caller. */
   findingPolicy?: FindingPolicy;
 
