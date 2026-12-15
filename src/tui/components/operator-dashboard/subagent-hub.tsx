@@ -121,6 +121,10 @@ const SubagentHubCard = memo(function SubagentHubCard({
       statusIcon = <text fg={colors.error} content={"\u2717 "} />;
       timeLabel = `failed after ${formatElapsed(elapsed)}`;
       break;
+    case "stopped":
+      statusIcon = <text fg={colors.textMuted} content={"\u25a0 "} />;
+      timeLabel = `stopped after ${formatElapsed(elapsed)}`;
+      break;
     case "cancelled":
       statusIcon = <text fg={colors.textMuted} content={"\u25cb "} />;
       timeLabel = `cancelled after ${formatElapsed(elapsed)}`;

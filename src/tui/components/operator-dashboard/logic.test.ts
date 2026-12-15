@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { InProcessInbox } from "../../../core/harness/inProcessInbox";
 import type { OperatorSessionState } from "../../../core/operator";
 import { sessions } from "../../../core/session";
 import * as storage from "../../../core/storage";
@@ -17,7 +18,10 @@ import {
   resolveOperatorAgentMode,
   resolveSubmit,
   routeCommand,
+  sendNow,
   shouldHandleQueuedMessageKey,
+  stopSubagent,
+  unreadSendNow,
 } from "./logic";
 
 // ---------------------------------------------------------------------------
@@ -807,5 +811,71 @@ describe("resolveInputFocused", () => {
 
   it("returns true when waiting (input is active for redirects)", () => {
     expect(resolveInputFocused("waiting", 0, false, -1)).toBe(true);
+  });
+});
+
+describe("sendNow", () => {
+  it("pushes the text as a steer into the run's inbox, then interrupts", () => {
+    const push = vi.fn();
+    const interrupt = vi.fn(() => true);
+    const id = sendNow({ inbox: { push }, interrupt }, "check the admin panel");
+    expect(push).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id,
+        origin: "user",
+        delivery: "steer",
+        text: "check the admin panel",
+      }),
+    );
+    expect(push.mock.invocationCallOrder[0]).toBeLessThan(
+      interrupt.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("reports false without touching anything when no run can be steered", () => {
+    const interrupt = vi.fn();
+    expect(sendNow(undefined, "x")).toBeUndefined();
+    expect(sendNow({ interrupt }, "x")).toBeUndefined();
+    expect(interrupt).not.toHaveBeenCalled();
+  });
+});
+
+describe("unreadSendNow", () => {
+  it("returns the sent messages a run ended without reading, and not the ones it read", async () => {
+    const inbox = new InProcessInbox(() => false);
+    const interrupt = () => true;
+    const read = sendNow({ inbox, interrupt }, "read this");
+    await inbox.drain({ wait: false });
+    const unread = sendNow({ inbox, interrupt }, "never read");
+    const sent = [
+      { id: read ?? "", inbox, text: "read this" },
+      { id: unread ?? "", inbox, text: "never read" },
+    ];
+    expect((await unreadSendNow(sent)).map((s) => s.text)).toEqual([
+      "never read",
+    ]);
+  });
+});
+
+describe("stopSubagent", () => {
+  const liveChildren = () => [
+    { childId: "c1", parentId: "root" },
+    { childId: "g1", parentId: "c1" },
+  ];
+
+  it("stops the named child under its own parent as the user, nested ones included", async () => {
+    const stop = vi.fn(async () => ({ status: "stopped" as const }));
+    await expect(stopSubagent({ liveChildren, stop }, "g1")).resolves.toEqual({
+      status: "stopped",
+    });
+    expect(stop).toHaveBeenCalledWith("c1", "g1", "user");
+  });
+
+  it("is not found once the child is no longer live", async () => {
+    const stop = vi.fn();
+    await expect(stopSubagent({ liveChildren, stop }, "gone")).resolves.toEqual(
+      { status: "not_found" },
+    );
+    expect(stop).not.toHaveBeenCalled();
   });
 });

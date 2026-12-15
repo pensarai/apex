@@ -18,12 +18,14 @@ export {
   type SubagentOutcome,
   toModelMessage,
 } from "./inbox";
+export { inboxFor } from "./inProcessInbox";
 export { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
 export {
   createStepInterrupt,
   type StepInterrupt,
   type StepInterruptOptions,
 } from "./stepInterrupt";
+export { inProcessSubagentSpawner, type StopOutcome } from "./subagentSpawner";
 /** Runtime marker for hosts that require Apex's externally graded finding policy. */
 export const EXTERNAL_FINDING_POLICY_CAPABILITY = "v1" as const;
 export type {
