@@ -981,14 +981,12 @@ export const TOOL_REGISTRY = [
     factory: readSession,
     effect: "read",
     toolset: "sessions",
-    sensitive: true,
   },
   {
     name: "search_sessions",
     factory: searchSessions,
     effect: "read",
     toolset: "sessions",
-    sensitive: true,
   },
 ] as const satisfies readonly ToolFactoryEntry[];
 
