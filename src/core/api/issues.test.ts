@@ -9,8 +9,10 @@ import {
   dispatchPentest,
   getIssue,
   getIssueEvidence,
+  getPentestReportDownload,
   listIssueRetests,
   listIssues,
+  listPentestReports,
   retestIssue,
 } from "./issues";
 
@@ -103,6 +105,27 @@ describe("issue label and url", () => {
     expect(result.location).toBeNull();
     expect(result.application).toEqual({ id: "app-id", name: "Acme API" });
     expect(result.url).toBe(ISSUE_SUMMARY.url);
+  });
+});
+
+describe("hosted pentest report API", () => {
+  beforeEach(() => apiRequest.mockReset());
+
+  it("lists reports under their pentest", async () => {
+    await listPentestReports(ISSUE_ID);
+    expect(apiRequest).toHaveBeenCalledExactlyOnceWith(
+      "GET",
+      `/pentests/${ISSUE_ID}/reports`,
+    );
+  });
+
+  it("requests the download under both resource IDs", async () => {
+    const reportId = "22222222-2222-4222-8222-222222222222";
+    await getPentestReportDownload(ISSUE_ID, reportId);
+    expect(apiRequest).toHaveBeenCalledExactlyOnceWith(
+      "GET",
+      `/pentests/${ISSUE_ID}/reports/${reportId}/download`,
+    );
   });
 });
 
