@@ -260,23 +260,7 @@ export async function postPensarWebSearch(
 
 export function webSearch(ctx: ToolContext) {
   return tool({
-    description: `Search the web for real-time information about any topic. Returns summarized information from search results.
-
-USAGE GUIDANCE:
-- Use this tool to look up CVEs, security advisories, and vulnerability details
-- Search for exploit techniques, payloads, and bypass methods
-- Research target technologies, frameworks, and their known vulnerabilities
-- Find documentation for tools, APIs, and security testing techniques
-- Look up default credentials, common misconfigurations, and hardening guides
-
-IMPORTANT: This tool requires a Pensar account, Brave API key, or Exa API key. Every successful result carries a short-lived fetch capability for safe follow-up reads.
-
-COMMON SEARCH PATTERNS:
-- "CVE-2024-XXXX exploit" — Find details about specific CVEs
-- "Apache Struts RCE vulnerability" — Research known vulnerabilities in specific software
-- "SSRF bypass techniques" — Find security testing techniques
-- "Spring Boot actuator default credentials" — Look up default credentials
-- "JWT token security vulnerabilities" — Research vulnerability classes`,
+    description: `Search the web and get summarized results, for example for CVE details, known vulnerabilities in the target's stack, or default credentials. Each result carries a short-lived fetchToken; pass it to get_page to read that page.`,
     inputSchema: webSearchInputSchema,
     execute: async ({ query }, { abortSignal }): Promise<WebSearchResponse> => {
       try {

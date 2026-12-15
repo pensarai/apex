@@ -152,13 +152,13 @@ export const documentVulnerabilityInputSchema = z.object({
   credentialIds: z
     .array(z.string().min(1))
     .describe(
-      "IDs of the session credentials used by the successful POC. Empty means the proof was unauthenticated. Non-empty IDs must exist in Available Credentials.",
+      "IDs from Available Credentials for every identity the successful POC authenticated as; [] when the proof was unauthenticated. Do not guess IDs and do not list credentials the POC did not use.",
     ),
   useBrowserSession: z
     .boolean()
     .optional()
     .describe(
-      `Set true when the proof needs the session you signed in to with the browser tools (SSO, MFA, rotating cookies). The POC then runs with ${BROWSER_COOKIE_ENV} set to the browser's current Cookie header for the target, read at run time. Send it yourself: curl -H "Cookie: $${BROWSER_COOKIE_ENV}", or a pocRequests header {"Cookie": "$${BROWSER_COOKIE_ENV}"}. Never paste cookie values into the POC`,
+      `Run the POC with ${BROWSER_COOKIE_ENV} set to the browser session's current Cookie header for the target; never paste cookie values into the POC.`,
     ),
 });
 
@@ -366,34 +366,18 @@ function slugify(str: string, maxLen: number): string {
 
 export function documentVulnerability(ctx: ToolContext) {
   return tool({
-    description: `Document a CONFIRMED security vulnerability by providing your proof-of-concept script and finding details.
+    description: `File a vulnerability you have exploited. Not for observations, informational notes, test limitations or issues you could not exploit; put those in your final response.
 
-In local unrecorded sessions, validation runs in the background by default. The initial jobId is only a receipt, not a confirmed finding. Continue independent work; the final acceptance, rejection, or failure is delivered automatically to you. Do not poll or finalize your response before receiving the verdict. Set background=false to wait synchronously. Other sessions remain synchronous unless background=true is explicitly requested (unsupported there).
+Pass the POC inline (pocContent, or pocRequests for pocType "http"); do not write the POC file yourself first. The tool runs it, has an independent judge check that it proves the claim, scores severity with CVSS 4.0, de-duplicates and saves. If the POC fails or the judge rejects it, you get the reason: fix it and call again.
 
-This tool handles the full vulnerability documentation lifecycle:
-1. Creates and executes your POC script (bash, python, or javascript), or the HTTP requests you give in pocRequests
-2. If the POC is syntactically invalid or fails (exit != 0), returns the failure output so you can revise pocContent and retry
-3. Validates the finding with an automated judge to ensure the POC genuinely demonstrates the claimed vulnerability
-4. If the judge rejects, returns rejection reasoning so you can address concerns and retry
-5. Scores the finding with CVSS 4.0 (severity is determined automatically)
-6. Deduplicates and persists the finding
+- The POC exits 0 only when the exploit worked, non-zero otherwise, and prints the evidence to stdout.
+- Bash POCs must also run on macOS and BusyBox: stay POSIX (no grep -P, bc or GNU-only flags).
+- If the POC sends a URL as data (SSRF, open redirect, webhook), use pocType "http": every URL in a script counts as a host it contacts.
+- If you confirmed the issue in a signed-in browser (SSO, MFA), set useBrowserSession and send "Cookie: $${BROWSER_COOKIE_ENV}" rather than scripting the login or pasting a cookie that may have rotated.
+- If the POC writes and runs other executables, list them in generatedExecutableArtifacts.
+- Set attackPath for findings that span several System members, and targetId when the assessment lists targets.
 
-CRITICAL RULES — READ BEFORE CALLING:
-- ONLY call this for actual security vulnerabilities you have verified and can exploit
-- Provide your POC script inline via pocContent — do NOT create it separately
-- When the POC sends a URL as data (SSRF, open redirect, webhook), use pocType "http" with pocRequests. Script POCs are scanned for URLs, and every URL found in a script counts as a host it requests
-- POC must exit 0 on success (vulnerability confirmed), non-zero on failure
-- POC must print clear evidence of exploitation to stdout
-- Bash POCs run on macOS and BusyBox as well as Linux: stay POSIX (no grep -P, bc, or GNU-only flags)
-- Fill the materiality checklist with the concrete exploit path, material security impact, affected non-public asset or abuse path, and why common false-positive traps do not apply
-- When a finding spans multiple System members, populate attackPath with every hop in order; do not leave the chain only in the description or evidence
-- When the assessment lists selected targets, set targetId to the one that owns the affected component, copied exactly
-- credentialIds must list the exact session credential IDs used by the successful POC. Use an empty array when the proof was unauthenticated. Do not guess IDs.
-- If you confirmed the issue in a browser session (SSO, MFA, an interactive login), set useBrowserSession and send "Cookie: $${BROWSER_COOKIE_ENV}" instead of re-implementing the login in the POC or pasting a cookie that may have rotated
-- If the tool returns a POC failure or judge rejection, revise your approach and call again
-- The pre-run syntax check covers only the submitted POC script itself. If your POC generates and runs other executables, declare them via generatedExecutableArtifacts so their emitted bytes are checked too; data files are never checked
-- Do NOT use this for: positive observations, informational notes, testing limitations, or anything that is not an exploitable security vulnerability
-- If you could not exploit a vulnerability, do NOT call this tool — mention it in your final response summary instead`,
+In local unrecorded sessions this runs in the background: the jobId is a receipt, not a confirmed finding. Do not poll; the verdict arrives by itself, and you must have it before your final response. Set background=false to wait.`,
     inputSchema: documentVulnerabilityInputSchema,
     execute: async (input, { toolCallId }) => {
       if (

@@ -41,14 +41,7 @@ remote sandbox. When searching a
 directory, -r (recursive) is included automatically unless you explicitly
 provide flags that already contain it.
 
-USEFUL FLAG COMBINATIONS:
-  -rn           recursive + line numbers (default for dirs)
-  -rni          recursive + line numbers + case-insensitive
-  -rl           recursive, file names only
-  -E            extended regex
-  -P            Perl-compatible regex
-  -C 3          show 3 lines of context around matches
-  --include="*.js"  restrict to certain file types
+--include="*.js" restricts the search to a file type.
 
 Flags are limited to a safe subset: alternate-pattern flags (-e, --regexp),
 file-reading flags (-f, --file, --exclude-from), a bare "--", and stray

@@ -316,6 +316,10 @@ const shellInjectorRegistry: ReadonlyMap<string, ShellInjector> = new Map<
   ["nikto", injectNikto],
 ]);
 
+export const SHELL_HEADER_TOOLS: readonly string[] = [
+  ...shellInjectorRegistry.keys(),
+];
+
 // ---------------------------------------------------------------------------
 // Shell command header injection
 // ---------------------------------------------------------------------------
