@@ -122,6 +122,9 @@ export type ToolContext = {
    * `vulnerable` objective cites a real finding.
    */
   documentedFindingTitles?: Set<string>;
+  documentedFindingCheckIds?: Set<string>;
+  /** Trusted host assignment used to attribute a saved finding. */
+  checkId?: string;
 
   /**
    * Shared attack surface registry for cross-agent asset dedup.

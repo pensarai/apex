@@ -1123,6 +1123,7 @@ async function runDocumentVulnerability(
       ...(input.attackPath &&
         input.attackPath.length > 0 && { attackPath: input.attackPath }),
       ...(input.targetId && { targetId: input.targetId }),
+      ...(ctx.checkId && { checkId: ctx.checkId }),
       credentialIds,
     };
 
@@ -1335,7 +1336,10 @@ ${finding.references ? `## References\n\n${finding.references}` : ""}
     if (candidate) {
       await writeCandidate(ctx, settledCandidate("confirmed", findingId));
     }
-    if (isVulnerability) ctx.documentedFindingTitles?.add(finding.title.trim());
+    if (isVulnerability) {
+      ctx.documentedFindingTitles?.add(finding.title.trim());
+      if (finding.checkId) ctx.documentedFindingCheckIds?.add(finding.checkId);
+    }
     const typeTag = isVulnerability
       ? finding.severity
       : judgeResult.findingType.toUpperCase();

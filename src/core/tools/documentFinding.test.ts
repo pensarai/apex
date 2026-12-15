@@ -14,9 +14,11 @@ import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { scoreFindingWithCVSS } from "../../lib/cvss/scorer";
+import { targetedPentestWorkerConfig } from "../agents/targeted-pentest-worker/config";
 import { CredentialManager } from "../credentials";
 import { AgentEventBus, type AgentEventMap } from "../eventBus";
 import { type FindingJudgeResult, judgeFinding } from "../findings/judge";
+import { nativeAgentDefinition } from "../harness/agentSpawn";
 import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
 import type { Finding } from "../harness/types";
 import { setLogSink } from "../logger/structured";
@@ -2658,6 +2660,67 @@ describe("background vulnerability validation", () => {
       expect(jobs.status(receipt.jobId)).toMatchObject({ success: true });
       expect([...documentedFindingTitles]).toEqual(expected);
     }
+  });
+
+  it("attributes a saved finding to the host's check and validates the worker's citation", async () => {
+    mockedJudgeFinding.mockResolvedValue(acceptedVerdict);
+    const ctx = context();
+    const assignment = {
+      target: "https://example.test",
+      objectives: ["Synthetic access check"],
+      checkId: "trusted-check",
+    };
+    const definition = nativeAgentDefinition(
+      targetedPentestWorkerConfig as never,
+      assignment,
+      "",
+    );
+    const opts = { model: "test-model", session: ctx.session } as const;
+    const state = definition.createState?.(opts);
+    if (!state) throw new Error("Worker run state is missing");
+    const validate = definition.validateResponse?.(opts, state);
+    if (!validate) throw new Error("Worker response validator is missing");
+    const answer = (checkId: string) => ({
+      objectiveResults: [
+        {
+          objective: "Synthetic access check",
+          verdict: "vulnerable",
+          checkId,
+          findings: ["Exposed Admin Data"],
+        },
+      ],
+    });
+    expect(validate(answer(assignment.checkId))).toContain("has no finding");
+
+    const modelInput = { ...makeDocumentInput(), checkId: "model-check" };
+    const receipt = await launch(
+      {
+        ...ctx,
+        checkId: definition.findingCheckId?.(opts, state),
+        documentedFindingTitles: definition.documentedFindingTitles?.(
+          opts,
+          state,
+        ),
+        documentedFindingCheckIds: definition.documentedFindingCheckIds?.(
+          opts,
+          state,
+        ),
+      },
+      modelInput,
+    );
+    await jobs.notifications(true, ctx);
+    expect(jobs.status(receipt.jobId)).toMatchObject({
+      success: true,
+      finding: { checkId: assignment.checkId },
+    });
+    const [file] = readdirSync(ctx.session.findingsPath).filter((name) =>
+      name.endsWith(".json"),
+    );
+    expect(
+      JSON.parse(readFileSync(join(ctx.session.findingsPath, file), "utf8")),
+    ).toMatchObject({ checkId: assignment.checkId });
+    expect(validate(answer(assignment.checkId))).toBeUndefined();
+    expect(validate(answer(modelInput.checkId))).toContain("has no finding");
   });
 
   it("does not turn cancelled scoring into an accepted fallback finding", async () => {

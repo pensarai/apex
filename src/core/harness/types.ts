@@ -83,6 +83,7 @@ export const ApexFindingObject = z.object({
   attackPath: AttackPathSchema.optional(),
   /** Selected assessment target the agent attributes the finding to. */
   targetId: z.string().optional(),
+  checkId: z.string().optional(),
   /**
    * Session credential IDs used to prove the finding. Empty means the POC
    * was unauthenticated. Defaults to [] so findings documented before
@@ -383,6 +384,8 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
 
   /** Collects titles of findings documented by this agent and its spawned workers. */
   documentedFindingTitles?: Set<string>;
+  documentedFindingCheckIds?: Set<string>;
+  findingCheckId?: string;
 
   /**
    * Shared attack surface registry for cross-agent asset dedup.

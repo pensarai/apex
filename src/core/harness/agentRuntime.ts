@@ -145,6 +145,11 @@ export class AgentRuntime<
           opts,
           state,
         ),
+        documentedFindingCheckIds: definition.documentedFindingCheckIds?.(
+          opts,
+          state,
+        ),
+        findingCheckId: definition.findingCheckId?.(opts, state),
         subagentId: definition.subagentId?.(opts, state) ?? opts.subagentId,
         subagentName:
           definition.subagentName?.(opts, state) ?? opts.subagentName,
