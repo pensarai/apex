@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import path, { join, posix, win32 } from "node:path";
 import { tool } from "ai";
 import { z } from "zod";
@@ -9,7 +10,6 @@ import {
 } from "../../lib/cvss/scorer";
 import { hasCanonicalName } from "../../lib/cwe/types";
 import type { EvidenceFileEntry } from "../../lib/evidence/types";
-import type { FindingJudgeAgentOutput } from "../agents/finding-judge/types";
 import { getModelSettings } from "../ai";
 import {
   createJudgeFailureResult,
@@ -17,6 +17,10 @@ import {
   type FindingJudgeResult,
   normalizeJudgeResult,
 } from "../findings/judge";
+import type {
+  VerificationDecision,
+  VerificationUnavailableReason,
+} from "../findings/verification";
 import { inheritRuntime } from "../harness/inheritRuntime";
 import type { Finding } from "../harness/types";
 import { createLogger } from "../logger/structured";
@@ -55,6 +59,8 @@ import {
 import type { ToolContext } from "./types";
 
 const log = scopedLogger(() => createLogger("document-finding"));
+
+const CANDIDATE_ID_PATTERN = /^[a-f0-9]{16}$/;
 
 export const documentVulnerabilityInputSchema = z.object({
   background: z
@@ -153,6 +159,13 @@ export const documentVulnerabilityInputSchema = z.object({
     .array(z.string().min(1))
     .describe(
       "IDs of the session credentials used by the successful POC. Empty means the proof was unauthenticated. Non-empty IDs must exist in Available Credentials.",
+    ),
+  candidateId: z
+    .string()
+    .regex(CANDIDATE_ID_PATTERN)
+    .optional()
+    .describe(
+      "The candidateId an earlier call returned when verification was inconclusive. Set it to settle that same claim instead of filing a new one",
     ),
   useBrowserSession: z
     .boolean()
@@ -311,6 +324,94 @@ async function deleteArtifact(ctx: ToolContext, path: string): Promise<void> {
   }
 }
 
+interface CandidateAttempt {
+  at: string;
+  decision: VerificationDecision;
+  unavailableReason?: VerificationUnavailableReason;
+  observation?: string;
+  reasoning: string;
+}
+
+/** A claim the judge has not settled for publication, kept so a later verification settles the same claim. */
+export interface FindingCandidate {
+  candidateId: string;
+  status: VerificationDecision;
+  target: string;
+  title: string;
+  endpoint: string;
+  vulnerabilityClass?: string;
+  pocPath?: string;
+  findingId?: string;
+  attempts: CandidateAttempt[];
+}
+
+function candidateIdFor(
+  target: string,
+  input: Pick<
+    DocumentVulnerabilityInput,
+    "endpoint" | "vulnerabilityClass" | "title"
+  >,
+): string {
+  return createHash("sha256")
+    .update(
+      [
+        target,
+        input.endpoint.trim(),
+        input.vulnerabilityClass?.trim().toLowerCase() ?? "",
+        input.title.trim().toLowerCase(),
+      ].join("\n"),
+    )
+    .digest("hex")
+    .slice(0, 16);
+}
+
+function candidatePath(ctx: ToolContext, candidateId: string): string {
+  return artifactPath(
+    ctx,
+    artifactsRoot(ctx),
+    "candidates",
+    `${candidateId}.json`,
+  );
+}
+
+async function readCandidate(
+  ctx: ToolContext,
+  candidateId: string,
+): Promise<FindingCandidate | undefined> {
+  const read = await resolveArtifactFs(ctx).readRaw(
+    candidatePath(ctx, candidateId),
+  );
+  return read.success
+    ? (JSON.parse(read.content) as FindingCandidate)
+    : undefined;
+}
+
+async function writeCandidate(
+  ctx: ToolContext,
+  candidate: FindingCandidate,
+): Promise<void> {
+  const path = candidatePath(ctx, candidate.candidateId);
+  const write = await writeArtifact(
+    ctx,
+    path,
+    JSON.stringify(candidate, null, 2),
+    { mode: "overwrite" },
+  );
+  if (!write.success) throw new Error(write.error || `Failed to write ${path}`);
+}
+
+function candidateAttempt(judge: FindingJudgeResult): CandidateAttempt {
+  return {
+    at: new Date().toISOString(),
+    decision: judge.decision,
+    ...(judge.unavailableReason
+      ? { unavailableReason: judge.unavailableReason }
+      : {}),
+    ...(judge.observation ? { observation: judge.observation } : {}),
+    reasoning: judge.reasoning,
+  };
+}
+
 const summaryUpdates = new Map<string, Promise<void>>();
 
 async function updateSummary(
@@ -374,7 +475,7 @@ This tool handles the full vulnerability documentation lifecycle:
 1. Creates and executes your POC script (bash, python, or javascript), or the HTTP requests you give in pocRequests
 2. If the POC is syntactically invalid or fails (exit != 0), returns the failure output so you can revise pocContent and retry
 3. Validates the finding with an automated judge to ensure the POC genuinely demonstrates the claimed vulnerability
-4. If the judge rejects, returns rejection reasoning so you can address concerns and retry
+4. If the judge rejects, returns rejection reasoning so you can address concerns and retry. If the judge could not settle the claim (verificationInconclusive), the claim is kept as an unverified candidate, not a finding: fix the stated cause and call again with its candidateId
 5. Scores the finding with CVSS 4.0 (severity is determined automatically)
 6. Deduplicates and persists the finding
 
@@ -505,6 +606,12 @@ async function runDocumentVulnerability(
     };
   }
   const credentialIds = credentialIdsCheck.credentialIds;
+  const candidateId =
+    input.candidateId ??
+    candidateIdFor(
+      input.targetId ?? ctx.target ?? session.targets[0] ?? "",
+      input,
+    );
 
   let pocEnv: Record<string, string> | undefined;
   let pocSecrets: string[] | undefined;
@@ -570,7 +677,28 @@ async function runDocumentVulnerability(
   const reportPaths: string[] = [];
   let rawEvidencePath: string | undefined;
   let findingPersisted = false;
+  let candidateKept = false;
   try {
+    const candidate = input.candidateId
+      ? await readCandidate(ctx, input.candidateId)
+      : undefined;
+    if (input.candidateId && !candidate) {
+      return {
+        success: false,
+        error: `Unknown candidateId ${input.candidateId}`,
+        message: `No unverified candidate ${input.candidateId} exists. Use the candidateId a previous inconclusive verification returned, or omit it.`,
+      };
+    }
+    if (candidate?.findingId) {
+      return {
+        success: false,
+        duplicate: true,
+        candidateId,
+        matchedFinding: candidate.findingId,
+        message: `Candidate ${candidateId} is already confirmed as finding ${candidate.findingId}. Skipping.`,
+      };
+    }
+
     // Early dedup check — avoid POC execution + LLM calls for known vulns
     const materializedEvidence = formatMateriality(input);
 
@@ -699,7 +827,7 @@ async function runDocumentVulnerability(
     let judgeResult: FindingJudgeResult;
     try {
       judgeResult = normalizeJudgeResult(
-        await spawner.spawn<FindingJudgeAgentOutput>({
+        await spawner.spawn<FindingJudgeResult>({
           spec: {
             type: "agent",
             agent: "finding-judge",
@@ -743,6 +871,50 @@ async function runDocumentVulnerability(
       });
     }
 
+    const settledCandidate = (
+      status: VerificationDecision,
+      findingId?: string,
+    ): FindingCandidate => ({
+      candidateId,
+      status,
+      target: input.targetId ?? ctx.target ?? session.targets[0] ?? "",
+      title: input.title,
+      endpoint: input.endpoint,
+      ...(input.vulnerabilityClass
+        ? { vulnerabilityClass: input.vulnerabilityClass }
+        : {}),
+      ...(status === "inconclusive" ? { pocPath } : {}),
+      ...(findingId ? { findingId } : {}),
+      attempts: [...(candidate?.attempts ?? []), candidateAttempt(judgeResult)],
+    });
+
+    if (judgeResult.decision === "inconclusive") {
+      // Keep the PoC and its output so a later verification can settle this claim.
+      candidateKept = true;
+      await writePocOutputSidecar(
+        ctx,
+        filename,
+        stdout || "",
+        stderr || "",
+        exitCode ?? 0,
+        input.pocDescription,
+      );
+      await writeCandidate(ctx, settledCandidate("inconclusive"));
+      const unavailableReason = judgeResult.unavailableReason;
+      return {
+        success: false,
+        verificationInconclusive: true,
+        decision: judgeResult.decision,
+        unavailableReason,
+        candidateId,
+        pocPath,
+        judgeReasoning: judgeResult.reasoning,
+        judgeConcerns: judgeResult.concerns,
+        judgeConfidence: judgeResult.confidence,
+        message: `Verification could not settle this claim (${unavailableReason}): ${judgeResult.reasoning}\nIt is kept as unverified candidate ${candidateId}, not a finding. Resolve the cause and call document_vulnerability again with candidateId "${candidateId}".`,
+      };
+    }
+
     const isVulnerability = judgeResult.findingType === "vulnerability";
     const impactAssessment = judgeResult.impactAssessment;
     const demonstratedImpact =
@@ -757,6 +929,9 @@ async function runDocumentVulnerability(
       (isVulnerability && !demonstratedImpact)
     ) {
       await cleanupPocFiles(ctx, filename);
+      if (candidate) {
+        await writeCandidate(ctx, settledCandidate(judgeResult.decision));
+      }
       const reasons = [
         judgeResult.valid && !judgeResult.error
           ? `The evidence does not establish the claimed security impact. ${judgeResult.reasoning}`
@@ -781,6 +956,11 @@ async function runDocumentVulnerability(
       return {
         success: false,
         judgeRejected: true,
+        decision: judgeResult.decision,
+        ...(judgeResult.observation
+          ? { judgeObservation: judgeResult.observation }
+          : {}),
+        ...(candidate ? { candidateId } : {}),
         judgeReasoning: reason,
         judgeConcerns: judgeResult.concerns,
         judgeConfidence: judgeResult.confidence,
@@ -984,6 +1164,8 @@ async function runDocumentVulnerability(
         reasoning: cvssResult.reasoning,
       },
       judge: {
+        decision: judgeResult.decision,
+        observation: judgeResult.observation,
         valid: judgeResult.valid,
         findingType: judgeResult.findingType,
         confidence: judgeResult.confidence,
@@ -1150,6 +1332,9 @@ ${finding.references ? `## References\n\n${finding.references}` : ""}
     }
 
     findingPersisted = true;
+    if (candidate) {
+      await writeCandidate(ctx, settledCandidate("confirmed", findingId));
+    }
     if (isVulnerability) ctx.documentedFindingTitles?.add(finding.title.trim());
     const typeTag = isVulnerability
       ? finding.severity
@@ -1160,6 +1345,8 @@ ${finding.references ? `## References\n\n${finding.references}` : ""}
 
     return {
       success: true,
+      decision: judgeResult.decision,
+      ...(candidate ? { candidateId } : {}),
       finding: findingWithMeta,
       filepath: mdPath,
       message: resultMessage,
@@ -1176,7 +1363,7 @@ ${finding.references ? `## References\n\n${finding.references}` : ""}
       message: `Failed to document finding: ${errorMsg}`,
     };
   } finally {
-    if (jobId && !findingPersisted) {
+    if (jobId && !findingPersisted && !candidateKept) {
       // Cancellation stops validation, but must not abort removal of its owned artifacts.
       const cleanupCtx = { ...ctx, abortSignal: undefined };
       for (const reportPath of reportPaths)

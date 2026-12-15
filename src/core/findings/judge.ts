@@ -7,8 +7,8 @@
  */
 
 import { findingJudgeConfig } from "../agents/finding-judge/config";
+import { normalizeJudgeResult } from "../agents/finding-judge/decision";
 import type {
-  FindingJudgeAgentOutput,
   FindingJudgeInput,
   FindingJudgeResult,
 } from "../agents/finding-judge/types";
@@ -23,6 +23,11 @@ import { scopedLogger } from "../util/lazyLogger";
 
 const log = scopedLogger(() => createLogger("FindingJudge"));
 
+export {
+  groundJudgeDecision,
+  type JudgeAnswer,
+  normalizeJudgeResult,
+} from "../agents/finding-judge/decision";
 export type {
   FindingJudgeAgentOutput,
   FindingJudgeInput,
@@ -63,8 +68,8 @@ export type FindingJudgeRuntimeContext = Pick<
 /**
  * Validate a vulnerability finding by running a bounded verifier agent.
  *
- * Infrastructure failures reject the finding as unverified rather than
- * preserving it as a vulnerability.
+ * An infrastructure failure is an inconclusive decision: the claim is neither
+ * published nor contradicted.
  */
 export async function judgeFinding(
   input: FindingJudgeInput,
@@ -94,7 +99,7 @@ export async function judgeFinding(
       environmentVariables: ctx.environmentVariables,
       secretValues: ctx.secretValues,
     };
-    const agent = createAgentFromConfig<FindingJudgeAgentOutput>(
+    const agent = createAgentFromConfig<FindingJudgeResult>(
       findingJudgeConfig,
       agentInput,
       agentInput,
@@ -117,24 +122,6 @@ export async function judgeFinding(
   }
 }
 
-export function normalizeJudgeResult(
-  result: FindingJudgeAgentOutput,
-): FindingJudgeResult {
-  return {
-    valid: result.valid,
-    findingType: result.findingType,
-    confidence: result.confidence,
-    reasoning: result.reasoning,
-    concerns: result.concerns,
-    verificationSteps: result.verificationSteps,
-    toolEvidence: result.toolEvidence,
-    reproducedPoc: result.reproducedPoc,
-    impactAssessment: result.impactAssessment,
-    webResearchUsed: result.webResearchUsed,
-    limitations: result.limitations,
-  };
-}
-
 export function createJudgeFailureResult(
   err: unknown,
   model: AIModel | undefined,
@@ -150,15 +137,20 @@ export function createJudgeFailureResult(
   const statusStr = statusCode != null ? ` [status=${statusCode}]` : "";
   const isAbort =
     err instanceof Error &&
-    (err.name === "AbortError" || err.constructor.name === "DOMException");
+    (err.name === "AbortError" ||
+      err.name === "TimeoutError" ||
+      err.constructor.name === "DOMException");
+  const timedOut = isAbort || /timed? ?out/i.test(message);
   const confidence = isAbort ? 0.3 : 0.4;
   const diagnostic = `${type}${statusStr}: ${message.substring(0, 200)}`;
 
   return {
+    decision: "inconclusive",
+    unavailableReason: timedOut ? "judge-timeout" : "judge-unavailable",
     valid: false,
     findingType: "informational",
     confidence,
-    reasoning: `Agentic finding judge could not complete (${diagnostic}). Rejecting the finding as unverified so unavailable judge infrastructure does not preserve false positives as vulnerabilities.`,
+    reasoning: `Agentic finding judge could not complete (${diagnostic}). The claim stays unverified: it is not published, and nothing contradicted it.`,
     concerns: [
       "Agentic judge infrastructure failed before producing a completed verification judgment.",
       "The submitted PoC may have executed successfully, but the judge did not independently verify that it proves a material vulnerability.",

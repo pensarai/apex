@@ -438,6 +438,16 @@ function getResultSummaryRaw(
                 : undefined,
             };
           }
+          if (obj.verificationInconclusive) {
+            return {
+              text: `Unverified candidate kept (${String(obj.unavailableReason)})`,
+              isError: true,
+              fullText:
+                typeof obj.judgeReasoning === "string"
+                  ? obj.judgeReasoning
+                  : undefined,
+            };
+          }
           if (obj.success === false) {
             const msg = String(obj.message || obj.error || "Failed").slice(
               0,
