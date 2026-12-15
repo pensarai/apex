@@ -3,7 +3,7 @@ import {
   type AgentManifestEntry,
   deriveSwarmCheck,
 } from "../session/persistence";
-import { swarmCoverage } from "./swarmCoverage";
+import { buildSwarmAssessmentResult, swarmCoverage } from "./swarmCoverage";
 
 function entry(
   id: string,
@@ -61,5 +61,37 @@ describe("swarmCoverage", () => {
     ]).checks;
     expect(retry?.checkId).toBe(first?.checkId);
     expect(retry?.checkId).toMatch(/^check:v1:[a-f0-9]{64}$/);
+  });
+
+  it("records verified and denied verdict events in buildSwarmAssessmentResult", () => {
+    const a = entry("a", "completed");
+    const b = entry("b", "completed");
+    const c = entry("c", "completed");
+    const result = buildSwarmAssessmentResult([a, b, c], {
+      snapshotId: "snap-1",
+      revision: "swarm:default",
+      findings: [{ checkId: a.checkId, id: "finding-1", causeId: "cause-a" }],
+      verdicts: [{ checkId: b.checkId!, verdict: "denied" }],
+    });
+    expect(result.status).toBe("partially-tested");
+    expect(result.isClean).toBe(false);
+    expect(result.revisionScope.attempted).toHaveLength(3);
+    expect(result.revisionScope.settled).toEqual(
+      [a.checkId!, b.checkId!].sort(),
+    );
+    expect(result.findings).toEqual([
+      {
+        causeId: "cause-a",
+        checkIds: [a.checkId!],
+        retestStatus: "not-retested",
+        fixVerified: false,
+      },
+    ]);
+    const deniedCheck = result.checks.find((ch) => ch.checkId === b.checkId);
+    expect(deniedCheck?.verdict).toBe("denied");
+    expect(deniedCheck?.settled).toBe(true);
+    expect(deniedCheck?.observations).toContain("denied");
+    const openCheck = result.checks.find((ch) => ch.checkId === c.checkId);
+    expect(openCheck?.settled).toBe(false);
   });
 });
