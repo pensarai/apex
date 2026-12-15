@@ -262,6 +262,7 @@ import {
   emailSearchMessages,
   sendEmail,
 } from "./email";
+import { readEvidence } from "./evidenceRefs";
 import { executeCommand } from "./executeCommand";
 import { getMemory } from "./getMemory";
 import { getPage } from "./getPage";
@@ -932,6 +933,12 @@ export const TOOL_REGISTRY = [
     effect: "read",
     toolset: "planning",
   },
+  {
+    name: "read_evidence",
+    factory: readEvidence,
+    effect: "read",
+    toolset: "planning",
+  },
 
   // Task decomposition tools (conditional — only when tasksDir is configured)
   {
@@ -1192,6 +1199,7 @@ export const ALL_TOOL_NAMES: ToolName[] = [
   // Shared observations
   "share_observation",
   "read_observations",
+  "read_evidence",
   // Task decomposition
   "create_task",
   "update_task",
