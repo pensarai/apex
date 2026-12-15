@@ -225,6 +225,31 @@ describe("local session backend", () => {
     );
   });
 
+  it("expands a result that context fitting bounded to its saved body", async () => {
+    write(join(rootPath, "subagents/ses_child/messages.json"), [
+      { role: "assistant", content: [call("b1", "http_request", {})] },
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "b1",
+            toolName: "http_request",
+            output: {
+              type: "text",
+              value: `head\n\n[... output truncated: 90000 bytes in full. Full output saved as tool-output:${SPILL}. Read the omitted part with read_file ...]\n\ntail`,
+            },
+          },
+        ],
+      },
+    ]);
+    const page = await backend().read(
+      { sessionId: "ses_child" },
+      { limit: 5, types: ["tool"], full: true },
+    );
+    expect(page.entries[0].text).toContain("NEEDLE-in-spill");
+  });
+
   it("expands only the result that saved a spill, not a later read of its reference", async () => {
     write(join(rootPath, "subagents/ses_child/messages.json"), [
       {

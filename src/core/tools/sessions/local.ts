@@ -27,9 +27,17 @@ const PAGE_CHARS = 12_000;
 const LINE_CHARS = 200;
 const SNIPPET_CHARS = 200;
 const SPILL_MAX_BYTES = 4 * 1024 * 1024;
-/** The reference a spilling producer puts at the head (tool output) or tail (context compaction) of its own text result. */
-const SPILL_REF =
-  /^tool-output:([0-9a-f-]{36})\n|saved to tool-output:([0-9a-f-]{36})\]$/;
+/** The reference a spilling producer leaves in its own text result: the tool-output notice at the head, the marker context fitting leaves where it bounded a result, or the head and tail forms older runs wrote. */
+const SPILL_REF = new RegExp(
+  [
+    /^Output truncated\. Full output saved as tool-output:([0-9a-f-]{36})\./,
+    /\[\.\.\. output truncated: \d+ bytes in full\. Full output saved as tool-output:([0-9a-f-]{36})\./,
+    /^tool-output:([0-9a-f-]{36})\n/,
+    /saved to tool-output:([0-9a-f-]{36})\]$/,
+  ]
+    .map((form) => form.source)
+    .join("|"),
+);
 
 interface Node {
   id: string;
@@ -231,7 +239,7 @@ export function createLocalSessionBackend(ctx: Ctx): SessionBackend {
             text: `${callText}${result ? ` → ${resultText}` : ""}`,
             call: callText,
             childSessionId,
-            spill: spillRef?.[1] ?? spillRef?.[2],
+            spill: spillRef?.slice(1).find(Boolean),
           });
         }
       });
