@@ -1,4 +1,12 @@
 export {
+  reconcileToolOperation,
+  TOOL_READ_RETRY_BUDGET,
+  type ToolEffectReceipt,
+  type ToolReconciliation,
+  toolInputDigest,
+  UnsettledToolOperationError,
+} from "../runtime/runToolReconcile";
+export {
   type ActorCheckProposal,
   type ActorGuardInput,
   type ActorHandoffBinding,
@@ -38,10 +46,11 @@ export {
   readCheck,
 } from "./schema";
 export {
-  reconcileToolOperation,
-  TOOL_READ_RETRY_BUDGET,
-  type ToolEffectReceipt,
-  type ToolReconciliation,
-  toolInputDigest,
-  UnsettledToolOperationError,
-} from "../runtime/runToolReconcile";
+  type BindingField,
+  type EvidenceBinding,
+  type MissingProof,
+  type ObjectiveClaim,
+  settleObjectiveVerdict,
+  type VerdictEvidence,
+  type VerdictSettlement,
+} from "./verdictEvidence";

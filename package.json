@@ -464,6 +464,16 @@
       "import": "./build/lib/core/harness/subagentSpawner.js",
       "types": "./build/lib/core/harness/subagentSpawner.d.ts"
     },
+    "./test-fixtures/shared-service-outage": {
+      "default": "./build/lib/core/runtime/testfixtures/sharedServiceOutage.js",
+      "import": "./build/lib/core/runtime/testfixtures/sharedServiceOutage.js",
+      "types": "./build/lib/core/runtime/testfixtures/sharedServiceOutage.d.ts"
+    },
+    "./test-fixtures/verdict-evidence": {
+      "default": "./build/lib/core/checks/fixtures/verdictEvidence.js",
+      "import": "./build/lib/core/checks/fixtures/verdictEvidence.js",
+      "types": "./build/lib/core/checks/fixtures/verdictEvidence.d.ts"
+    },
     "./tools": {
       "default": "./build/lib/core/tools/index.js",
       "import": "./build/lib/core/tools/index.js",
@@ -498,11 +508,6 @@
       "default": "./build/lib/core/tools/topologyRecords.js",
       "import": "./build/lib/core/tools/topologyRecords.js",
       "types": "./build/lib/core/tools/topologyRecords.d.ts"
-    },
-    "./test-fixtures/shared-service-outage": {
-      "default": "./build/lib/core/runtime/testfixtures/sharedServiceOutage.js",
-      "import": "./build/lib/core/runtime/testfixtures/sharedServiceOutage.js",
-      "types": "./build/lib/core/runtime/testfixtures/sharedServiceOutage.d.ts"
     },
     "./workflows/pentest": {
       "default": "./build/lib/core/workflows/pentest.js",
