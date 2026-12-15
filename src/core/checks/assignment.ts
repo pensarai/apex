@@ -3,11 +3,16 @@ import { z } from "zod";
 export const AssignmentPolicySchema = z.enum(["fixed", "adaptive"]);
 export type AssignmentPolicy = z.infer<typeof AssignmentPolicySchema>;
 
-/** `lead`: a prior signal worth confirming; `settled`: already decided, nothing to gain. */
+/**
+ * `lead`: a prior signal worth confirming; `tested-clean`: an earlier run found
+ * nothing, so a retest is worth less than a first test; `settled`: already
+ * decided, nothing to gain.
+ */
 export const CheckEvidenceSchema = z.enum([
   "none",
   "lead",
   "conflicting",
+  "tested-clean",
   "settled",
 ]);
 export type CheckEvidence = z.infer<typeof CheckEvidenceSchema>;
@@ -46,6 +51,7 @@ const EVIDENCE_WEIGHT: Record<CheckEvidence, number> = {
   none: 1,
   lead: 2,
   conflicting: 1.5,
+  "tested-clean": 0.5,
   settled: 0,
 };
 

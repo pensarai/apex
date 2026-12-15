@@ -71,6 +71,19 @@ describe("planCheckAssignment", () => {
     ).toBeLessThan(plan.order.indexOf(idOf("read-invoice-export") ?? ""));
   });
 
+  it("ranks a first test above a retest of the same weight that came back clean", () => {
+    const base = { estimateMinutes: 10, estimateCostUsd: 1, impact: 4 };
+    const plan = planCheckAssignment(
+      "adaptive",
+      [
+        { ...base, checkId: "retest", evidence: "tested-clean" },
+        { ...base, checkId: "first", evidence: "none" },
+      ],
+      assignmentFixture.budget,
+    );
+    expect(plan.order).toEqual(["first", "retest"]);
+  });
+
   it("is deterministic for the same input", () => {
     const args = [
       "adaptive",
