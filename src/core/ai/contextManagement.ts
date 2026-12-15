@@ -709,12 +709,17 @@ export function splitResumeTail(
   return latestUser ? { ...split, latestUser } : split;
 }
 
-/** What a compaction replays after the summary: pending approvals, and under the general harness the latest user message too. */
+/**
+ * What a compaction replays after the summary: pending approvals and the operator's latest message.
+ * The stock harness resumes under its original prompt, so it replays only a later operator message (a correction).
+ */
 export function splitResumeHistory(
   messages: ModelMessage[],
   harness?: AgentHarness,
 ): ReturnType<typeof splitResumeTail> {
-  return harness === "general"
-    ? splitResumeTail(messages)
-    : splitPendingApprovals(messages);
+  const split = splitResumeTail(messages);
+  if (harness === "general" || !split.latestUser) return split;
+  if (split.latestUser !== messages.find(isOperatorMessage)) return split;
+  const { latestUser: _task, ...rest } = split;
+  return rest;
 }
