@@ -331,6 +331,12 @@ const SessionConfigObject = z.object({
   disableSubagents: z.boolean().optional(),
   /** Local filesystem path for prompt-injection payload library */
   promptInjectionLibrarySource: z.string().optional(),
+  /**
+   * Pentest agents share the operations they observe (keyed by resource, actor
+   * and trust boundary) and the lead may run follow-up checks on them, within
+   * the same host scope. Off by default.
+   */
+  observationSharing: z.boolean().optional(),
 });
 
 export type SessionConfig = z.infer<typeof SessionConfigObject>;

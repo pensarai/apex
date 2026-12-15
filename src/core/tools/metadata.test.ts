@@ -122,6 +122,7 @@ describe("lists derived from metadata match the hand-kept lists they replaced", 
         "create_task",
         "update_task",
         "list_tasks",
+        "read_observations",
       ].sort(),
     );
     expect(new Set(PLAN_MODE_TOOL_NAMES).size).toBe(

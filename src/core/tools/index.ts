@@ -75,6 +75,10 @@ export { listFiles } from "./listFiles";
 export { listMemories } from "./listMemories";
 export { listPromptInjections } from "./listPromptInjections";
 export { listTasksTool } from "./listTasks";
+export {
+  type ObservationRecord,
+  readObservationBoard,
+} from "./observations";
 // Pure patch primitives — reused by the durable runtime's sandbox backend to
 // run apex-faithful apply_patch orchestration worker-side (no format drift).
 export {
@@ -271,6 +275,7 @@ import { listMemories } from "./listMemories";
 import { listPromptInjections } from "./listPromptInjections";
 import { listTasksTool } from "./listTasks";
 import type { ApexToolset, ToolMetadata } from "./metadata";
+import { readObservations, shareObservation } from "./observations";
 import { profileCodebase } from "./profileCodebase";
 // import { generateReport } from "./generateReport";
 import { queryWhiteboxCatalog } from "./queryWhiteboxCatalog";
@@ -914,6 +919,20 @@ export const TOOL_REGISTRY = [
     toolset: "observability",
   },
 
+  // Observations shared across one assessment's agents
+  {
+    name: "share_observation",
+    factory: shareObservation,
+    effect: "write",
+    toolset: "planning",
+  },
+  {
+    name: "read_observations",
+    factory: readObservations,
+    effect: "read",
+    toolset: "planning",
+  },
+
   // Task decomposition tools (conditional — only when tasksDir is configured)
   {
     name: "create_task",
@@ -1170,6 +1189,9 @@ export const ALL_TOOL_NAMES: ToolName[] = [
   "get_page",
   // Observability
   "checkpoint_state",
+  // Shared observations
+  "share_observation",
+  "read_observations",
   // Task decomposition
   "create_task",
   "update_task",

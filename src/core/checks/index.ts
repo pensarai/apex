@@ -53,6 +53,14 @@ export {
   scoreAssignmentArm,
 } from "./assignmentComparison";
 export { type CoverageRequest, summarizeCheckCoverage } from "./coverage";
+export {
+  type DiscoveryGrade,
+  type DiscoveryRun,
+  gradeDiscovery,
+  type HiddenOperation,
+  type HiddenOperationState,
+  type MissStage,
+} from "./discovery";
 export { type CheckResult, reduceCheck } from "./reduce";
 export {
   type AssessmentFinding,
