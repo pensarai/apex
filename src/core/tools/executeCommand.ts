@@ -135,7 +135,7 @@ const executeCommandInputSchema = z.object({
     .nullable()
     .optional()
     .describe(
-      "Run as a managed background job and return a jobId immediately. Continue other work; completion is delivered automatically. Use for slow scans such as nmap. Do not add shell & or nohup. Supported in local, unrecorded sessions. The timeout still applies.",
+      "Run as a managed background job and return a jobId immediately. Continue other work; completion is delivered automatically. Use for slow scans such as nmap. Do not add shell & or nohup. The timeout still applies.",
     ),
   promptInjection: promptInjectionPointerSchema
     .optional()
@@ -579,6 +579,7 @@ IMPORTANT: Always analyze results and adjust your approach based on findings.`,
               timeoutSeconds: effectiveTimeout,
               envVars: promptInjectionEnvVars,
               abortSignal: signal,
+              allowBackground: !detached,
             }),
             (chunk) => {
               if (detached) {
@@ -611,7 +612,28 @@ IMPORTANT: Always analyze results and adjust your approach based on findings.`,
           timedOut,
           stdoutTruncated,
           stderrTruncated,
+          backgroundJobId,
         } = captured;
+        const stdoutNote = stdoutTruncated
+          ? "\n\n(INCOMPLETE — stdout capture truncated at the byte limit)"
+          : "";
+        const stderrText =
+          redact(stderr) +
+          (stderrTruncated
+            ? "\n\n(INCOMPLETE — stderr capture truncated at the byte limit)"
+            : "");
+        if (backgroundJobId)
+          return {
+            success: true,
+            error: "",
+            stdout: `${redact(stdout)}${stdoutNote}\n\n(Still running: moved to the background as job ${backgroundJobId}. Continue other work; its completion will be delivered automatically.)`,
+            stderr: stderrText,
+            command: redact(command),
+            jobId: backgroundJobId,
+            status: "running",
+            stdoutTruncated,
+            stderrTruncated,
+          };
         return {
           success: exitCode === 0,
           error:
@@ -622,22 +644,43 @@ IMPORTANT: Always analyze results and adjust your approach based on findings.`,
                 : exitCode !== 0
                   ? `Exit code: ${exitCode}`
                   : "",
-          stdout:
-            (redact(stdout) || "(no output)") +
-            (stdoutTruncated
-              ? "\n\n(INCOMPLETE — stdout capture truncated at the byte limit)"
-              : ""),
-          stderr:
-            redact(stderr) +
-            (stderrTruncated
-              ? "\n\n(INCOMPLETE — stderr capture truncated at the byte limit)"
-              : ""),
+          stdout: (redact(stdout) || "(no output)") + stdoutNote,
+          stderr: stderrText,
           command: redact(command),
           exitCode,
           stdoutTruncated,
           stderrTruncated,
         };
       };
+      if (background && backends.backgroundCommand) {
+        try {
+          const { jobId } = await backends.backgroundCommand.start(
+            commandWithHeaders,
+            {
+              timeoutSeconds: effectiveTimeout,
+              envVars: promptInjectionEnvVars,
+            },
+          );
+          return {
+            success: true,
+            error: "",
+            command: redact(command),
+            stderr: "",
+            stdout:
+              "Command running in background. Continue other work; completion will be delivered automatically.",
+            jobId,
+            status: "running",
+          };
+        } catch (error) {
+          return {
+            success: false,
+            error: redact(String(error)),
+            stdout: "",
+            stderr: "",
+            command: redact(command),
+          };
+        }
+      }
       if (background) {
         if (!ctx.backgroundJobs || ctx.backends || ctx.sandbox) {
           return {

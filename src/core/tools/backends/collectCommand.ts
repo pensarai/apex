@@ -24,5 +24,6 @@ export async function collectCommand(
     timedOut: end.timedOut,
     stdoutTruncated: stdout.truncated || end.stdoutTruncated,
     stderrTruncated: stderr.truncated || end.stderrTruncated,
+    backgroundJobId: end.backgroundJobId,
   };
 }

@@ -25,6 +25,8 @@ export {
 export { resolveBackends } from "./resolve";
 export type {
   ApplyPatchResult,
+  BackgroundCommandBackend,
+  BackgroundCommandStatus,
   BrowserBackend,
   BrowserClickResult,
   BrowserConsoleResult,

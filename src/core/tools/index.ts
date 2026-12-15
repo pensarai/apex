@@ -383,7 +383,8 @@ export const TOOL_REGISTRY = [
   {
     name: "command_job",
     factory: commandJob,
-    available: (ctx: ToolContext) => !!ctx.backgroundJobs,
+    available: (ctx: ToolContext) =>
+      !!ctx.backgroundJobs || !!ctx.backends?.backgroundCommand,
     effect: "sandbox",
     toolset: "shell",
     needs: ["sandbox"],
