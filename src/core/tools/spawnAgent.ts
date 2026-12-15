@@ -156,6 +156,7 @@ ${agents.map(describeAgent).join("\n")}`,
             onStepFinish: ctx.onStepFinish,
             onCacheMetrics: ctx.onCacheMetrics,
             findingsRegistry,
+            skillsRegistry: ctx.skillsRegistry,
             browserSession: ctx.sandbox ? undefined : ctx.browserSession,
             grpc:
               target !== undefined &&

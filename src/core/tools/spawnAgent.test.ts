@@ -368,13 +368,15 @@ describe("spawn_agent", () => {
     );
   });
 
-  it("passes the run's findings registry, browser, gRPC context and system scope to the child", async () => {
+  it("passes the run's findings registry, skills registry, browser, gRPC context and system scope to the child", async () => {
     const findingsRegistry = { size: 0 } as unknown as FindingsRegistry;
+    const skillsRegistry = { list: () => [] } as never;
     const browserSession = { id: "browser" } as unknown as PlaywrightMcpSession;
     const grpc = { serviceFqn: "shop.Orders", method: "Get" } as never;
     const systemScope = { memberHosts: [] } as never;
     const shared = {
       findingsRegistry,
+      skillsRegistry,
       browserSession,
       grpc,
       systemScope,
@@ -393,7 +395,13 @@ describe("spawn_agent", () => {
 
     expect(
       await runtimeOf(shared, "https://app.example.test/shop.Orders/Get"),
-    ).toMatchObject({ findingsRegistry, browserSession, grpc, systemScope });
+    ).toMatchObject({
+      findingsRegistry,
+      skillsRegistry,
+      browserSession,
+      grpc,
+      systemScope,
+    });
 
     const sibling = await runtimeOf(shared, "https://app.example.test/health");
     expect(sibling.grpc).toBeUndefined();
