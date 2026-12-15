@@ -18,6 +18,8 @@ export interface RunCheckpointStore extends RunStore, ContextStore {
     expectedRevision: number,
     change: ContextChange,
     evidence?: SessionEvidence,
+    /** Operator messages this commit puts into the context; they are marked delivered with it. */
+    deliveredMessageIds?: readonly string[],
   ): Promise<ContextReference>;
   getEvidence(runId: string): Promise<SessionEvidence | undefined>;
 }

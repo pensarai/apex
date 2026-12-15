@@ -20,9 +20,11 @@ import {
   LocalWorkerTransportError,
   workerRequest,
 } from "../core/runtime/localWorkerTransport";
+import { RunClosedError } from "../core/runtime/runControlStore";
 import { RecordedRunSpecSchema } from "../core/runtime/runStore";
 import { resolveRunDatabasePath } from "../core/runtime/runStorePath";
 import { openSqliteRunStore } from "../core/runtime/sqliteRunStore";
+import { markCommandFailed } from "./command-exit";
 
 const HELP = `pensar agent-runs — Record and inspect local agent runs
 
@@ -34,6 +36,11 @@ Usage:
   pensar agent-runs show <runId> [--context] [--evidence] [--models] [--tools] [--control] [--recovery] [--store <database>]
   pensar agent-runs pause <runId> [--store <database>]
   pensar agent-runs stop <runId> [--store <database>]
+  pensar agent-runs message <runId> <text> [--queue | --steer] [--store <database>]
+  pensar agent-runs queue <runId> [--store <database>]
+  pensar agent-runs send-now <runId> <messageId> [--store <database>]
+  pensar agent-runs edit <runId> <messageId> <text> [--store <database>]
+  pensar agent-runs remove <runId> <messageId> [--store <database>]
   pensar agent-runs approve <runId> --approval <approvalId> [--store <database>]
   pensar agent-runs reject <runId> --approval <approvalId> [--store <database>]
 
@@ -41,7 +48,11 @@ The JSON spec supplies a stable runId and explicit model, tools and scope.
 Repeating a runId never starts another execution. Changed inputs are rejected.
 Statuses describe the last saved state, not whether a worker is still alive.
 Pause and stop persist a cooperative request: the run applies it at its next
-dispatch boundary, and accepted work may still finish. Approvals survive a
+dispatch boundary, and accepted work may still finish. A message is queued by default: the run reads it when its turn is about to
+finish. --steer has it read at the next step, and send-now promotes a queued
+message to a steer and asks the run to cut its current model step short.
+edit and remove change a queued message that has not been delivered yet.
+Approvals survive a
 lost client until decided. Resume continues an enrolled run in the same
 environment only; every failed prerequisite is reported as a blocker.
 --detach hosts the run in a local worker that outlives this process; the
@@ -60,6 +71,11 @@ const COMMANDS = [
   "show",
   "pause",
   "stop",
+  "message",
+  "queue",
+  "send-now",
+  "edit",
+  "remove",
   "approve",
   "reject",
 ] as const;
@@ -79,6 +95,8 @@ export async function runAgentRunsCommand(args: string[]): Promise<void> {
       control: { type: "boolean" },
       recovery: { type: "boolean" },
       approval: { type: "string" },
+      queue: { type: "boolean" },
+      steer: { type: "boolean" },
       detach: { type: "boolean" },
       run: { type: "string" },
       once: { type: "boolean" },
@@ -127,12 +145,23 @@ export async function runAgentRunsCommand(args: string[]): Promise<void> {
     command === "show" ||
     command === "pause" ||
     command === "stop" ||
+    command === "message" ||
+    command === "queue" ||
+    command === "send-now" ||
+    command === "edit" ||
+    command === "remove" ||
     command === "approve" ||
     command === "reject" ||
     command === "resume" ||
     command === "attach";
+  const operands =
+    command === "edit"
+      ? 2
+      : command === "message" || command === "send-now" || command === "remove"
+        ? 1
+        : 0;
   if (
-    extra.length ||
+    extra.length !== operands ||
     !COMMANDS.includes(command as (typeof COMMANDS)[number]) ||
     takesRunId !== (runId !== undefined) ||
     (command === "start" && !values.spec) ||
@@ -144,6 +173,8 @@ export async function runAgentRunsCommand(args: string[]): Promise<void> {
     ((command === "approve" || command === "reject") && !values.approval) ||
     (values.detach && command !== "start" && command !== "resume") ||
     (values.once && command !== "attach") ||
+    ((values.queue || values.steer) && command !== "message") ||
+    (values.queue && values.steer) ||
     (values.run !== undefined && command !== "worker")
   ) {
     throw new Error(`Invalid agent-runs arguments.\n${HELP}`);
@@ -276,6 +307,48 @@ export async function runAgentRunsCommand(args: string[]): Promise<void> {
       return;
     }
 
+    if (command === "message") {
+      console.log(
+        JSON.stringify(
+          await store.sendMessage(runId, {
+            text: extra[0],
+            delivery: values.steer ? "steer" : "queue",
+          }),
+          null,
+          2,
+        ),
+      );
+      return;
+    }
+    if (command === "queue") {
+      const pending = (await store.listMessages(runId)).filter(
+        (message) => !message.deliveredAt,
+      );
+      console.log(JSON.stringify(pending, null, 2));
+      return;
+    }
+    if (command === "send-now") {
+      console.log(
+        JSON.stringify(await store.promoteMessage(runId, extra[0]), null, 2),
+      );
+      return;
+    }
+    if (command === "edit") {
+      console.log(
+        JSON.stringify(
+          await store.editMessage(runId, extra[0], extra[1]),
+          null,
+          2,
+        ),
+      );
+      return;
+    }
+    if (command === "remove") {
+      await store.cancelMessage(runId, extra[0]);
+      console.log(JSON.stringify({ runId, removed: extra[0] }, null, 2));
+      return;
+    }
+
     if (command === "pause" || command === "stop") {
       const run = await store.get(runId);
       if (!run) throw new Error(`Run not found: ${runId}`);
@@ -340,6 +413,10 @@ export async function runAgentRunsCommand(args: string[]): Promise<void> {
     await runExecution(async (execution) =>
       runRecordedAgent({ spec, store, ...execution }),
     );
+  } catch (error) {
+    if (!(error instanceof RunClosedError)) throw error;
+    console.error(`Error: ${error.message}`);
+    markCommandFailed();
   } finally {
     store.close();
   }

@@ -93,6 +93,7 @@ function makeAgent(extra: Partial<OffensiveSecurityAgentInput<void>> = {}) {
 
 class FakeInbox implements AgentInbox {
   queue: InboundMessage[] = [];
+  delivered = vi.fn();
   say(text: string) {
     this.queue.push({
       id: `msg_${text}`,
@@ -575,6 +576,7 @@ describe("inbox delivery", () => {
         sessionId: "ses_inbox",
       },
     ]);
+    expect(inbox.delivered).toHaveBeenCalledWith(["msg_hello"]);
   });
 
   it("cancels background children still live when the run stops on its step cap", async () => {

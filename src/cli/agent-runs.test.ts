@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { RunClosedError } from "../core/runtime/runControlStore";
 
 const runRecordedAgent = vi.hoisted(() => vi.fn());
 const serveLocalRunWorker = vi.hoisted(() => vi.fn());
@@ -69,6 +70,11 @@ function makeStore() {
     listToolOperations: vi.fn(async () => []),
     getControl: vi.fn(),
     requestControl: vi.fn(),
+    sendMessage: vi.fn(),
+    listMessages: vi.fn(async (): Promise<unknown[]> => []),
+    promoteMessage: vi.fn(),
+    editMessage: vi.fn(),
+    cancelMessage: vi.fn(),
     resolveApproval: vi.fn(),
     listApprovals: vi.fn(async () => []),
     getRecoveryEnrollment: vi.fn(),
@@ -171,6 +177,14 @@ describe("help and invalid arguments open no store", () => {
     [["list", "--approval", "ap-1"]],
     [["pause", "run-1", "--spec", "spec.json"]],
     [["stop", "run-1", "--control"]],
+    [["message", "run-1"]],
+    [["message", "run-1", "hi", "--queue", "--steer"]],
+    [["message", "run-1", "hi", "extra"]],
+    [["queue", "run-1", "--steer"]],
+    [["send-now", "run-1"]],
+    [["edit", "run-1", "m1"]],
+    [["remove", "run-1"]],
+    [["remove", "run-1", "m1", "extra"]],
     [["start", "--spec", "spec.json", "--approval", "ap-1"]],
     [["resume"]],
     [["resume", "run-1", "extra"]],
@@ -540,6 +554,85 @@ describe("show --control", () => {
       runAgentRunsCommand(["show", "run-404", "--control"]),
     ).rejects.toThrow("Run not found: run-404");
     expect(store.close).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("message, queue, send-now, edit and remove", () => {
+  it("queues a message by default and steers on request", async () => {
+    store.sendMessage.mockResolvedValue({ id: "m1", delivery: "queue" });
+    await runAgentRunsCommand(["message", "run-1", "check the login form"]);
+    expect(store.sendMessage).toHaveBeenLastCalledWith("run-1", {
+      text: "check the login form",
+      delivery: "queue",
+    });
+    await runAgentRunsCommand(["message", "run-1", "stop now", "--steer"]);
+    expect(store.sendMessage).toHaveBeenLastCalledWith("run-1", {
+      text: "stop now",
+      delivery: "steer",
+    });
+    expect(store.close).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses a message to an ended run with one line and a failing exit code, not a crash", async () => {
+    store.sendMessage.mockRejectedValue(
+      new RunClosedError("Run is terminal; it cannot take messages or stops"),
+    );
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await runAgentRunsCommand(["message", "run-1", "too late"]);
+      expect(errorSpy).toHaveBeenCalledExactlyOnceWith(
+        "Error: Run is terminal; it cannot take messages or stops",
+      );
+      expect(process.exitCode).toBe(1);
+      expect(store.close).toHaveBeenCalledTimes(1);
+    } finally {
+      errorSpy.mockRestore();
+      process.exitCode = undefined;
+    }
+  });
+
+  it("still throws an unexpected store failure", async () => {
+    store.sendMessage.mockRejectedValue(new Error("disk I/O error"));
+    await expect(
+      runAgentRunsCommand(["message", "run-1", "hi"]),
+    ).rejects.toThrow("disk I/O error");
+  });
+
+  it("lists only undelivered messages", async () => {
+    store.listMessages.mockResolvedValue([
+      { id: "m1", deliveredAt: "2026-01-01T00:00:00.000Z" },
+      { id: "m2" },
+    ]);
+    await runAgentRunsCommand(["queue", "run-1"]);
+    expect(JSON.parse(output()).map((m: { id: string }) => m.id)).toEqual([
+      "m2",
+    ]);
+  });
+
+  it("send-now promotes the named message", async () => {
+    store.promoteMessage.mockResolvedValue({ id: "m2", delivery: "steer" });
+    await runAgentRunsCommand(["send-now", "run-1", "m2"]);
+    expect(store.promoteMessage).toHaveBeenCalledWith("run-1", "m2");
+    expect(JSON.parse(output()).delivery).toBe("steer");
+  });
+
+  it("edit rewrites and remove deletes a queued message", async () => {
+    store.editMessage.mockResolvedValue({ id: "m1", text: "new" });
+    await runAgentRunsCommand(["edit", "run-1", "m1", "new"]);
+    expect(store.editMessage).toHaveBeenCalledWith("run-1", "m1", "new");
+    expect(JSON.parse(output()).text).toBe("new");
+    await runAgentRunsCommand(["remove", "run-1", "m1"]);
+    expect(store.cancelMessage).toHaveBeenCalledWith("run-1", "m1");
+  });
+
+  it("refuses stop --subagent, since a recorded run has no subagents, without stopping the run", async () => {
+    store.get.mockResolvedValue({ status: "running" });
+    store.getControl.mockResolvedValue({ intent: "run", revision: 3 });
+    for (const child of ["child-1", ""])
+      await expect(
+        runAgentRunsCommand(["stop", "run-1", "--subagent", child]),
+      ).rejects.toThrow("--subagent");
+    expect(store.requestControl).not.toHaveBeenCalled();
   });
 });
 

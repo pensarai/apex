@@ -81,6 +81,40 @@ export interface RunControlStore {
   ): Promise<RecordedApproval>;
 }
 
+export interface RunMessage {
+  id: string;
+  text: string;
+  /** `queue` is held until the turn is about to finish; `steer` is read at the next step. */
+  delivery: "queue" | "steer";
+  createdAt: string;
+  /** Stamped by send-now; a host may use it to cut the in-flight model step short. */
+  interruptRequestedAt?: string;
+  /** The execution attempt it was handed to; it is delivered once that attempt commits it to the run's context. */
+  claimedBy?: string;
+  deliveredAt?: string;
+}
+
+/** Operator messages and subagent stops for a recorded run: clients write, the executor's inbox delivers. */
+export interface RunMessageStore {
+  sendMessage(
+    runId: string,
+    message: { text: string; delivery: "queue" | "steer" },
+  ): Promise<RunMessage>;
+  /** Every message, oldest first, delivered ones included. */
+  listMessages(runId: string): Promise<RunMessage[]>;
+  /** Edit, cancel and promote reject a message that is already claimed or delivered. */
+  editMessage(runId: string, id: string, text: string): Promise<RunMessage>;
+  cancelMessage(runId: string, id: string): Promise<void>;
+  /** Send now: the message becomes a steer and an interrupt is stamped. */
+  promoteMessage(runId: string, id: string): Promise<RunMessage>;
+  /** Executor side: claims for this attempt the undelivered messages `deliverable` accepts that it has not claimed yet. */
+  claimMessages(
+    runId: string,
+    attemptId: string,
+    deliverable: (message: RunMessage) => boolean,
+  ): Promise<RunMessage[]>;
+}
+
 /**
  * CAS conflict on a control command's expected revision. Retryable by
  * re-reading the control record and re-issuing — never conflate with
@@ -90,6 +124,14 @@ export class RunControlConflictError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "RunControlConflictError";
+  }
+}
+
+/** A message or stop sent to a run that already ended; an expected refusal, not a fault. */
+export class RunClosedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RunClosedError";
   }
 }
 

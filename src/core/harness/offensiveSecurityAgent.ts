@@ -2007,6 +2007,7 @@ export class OffensiveSecurityAgent<TResult = void> {
   }
 
   private deliver(inbound: readonly InboundMessage[]): ModelMessage[] {
+    if (inbound.length) this.inbox?.delivered?.(inbound.map((m) => m.id));
     return inbound.map((message) => {
       this.eventBus.emit("message-delivered", {
         message,

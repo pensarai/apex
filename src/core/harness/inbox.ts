@@ -64,6 +64,8 @@ export interface AgentInbox {
   }): Promise<InboundMessage[]>;
   /** Set on a local inbox, where a background child's completion is handed over in-process; a host's children write their own. */
   push?(message: InboundMessage): void;
+  /** Called with the ids just handed to the model; a host that persists messages acknowledges them with its next context commit. */
+  delivered?(ids: readonly string[]): void;
 }
 
 export function drainMode(opts: {
