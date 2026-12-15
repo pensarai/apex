@@ -124,6 +124,8 @@ function recordingSpawner() {
     },
     spawnMany: (items, worker) =>
       Promise.all(items.map((item, index) => worker(item, index))),
+    start: vi.fn(),
+    liveChildren: () => [],
   };
   return { spawner, runtimes };
 }

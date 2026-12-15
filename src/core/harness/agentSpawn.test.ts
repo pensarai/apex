@@ -229,7 +229,8 @@ describe("spawning by name", () => {
   it("applies no deadline when the config sets no time budget", async () => {
     await spawn(spawnerFor(config()));
     expect(agents[0]?.opts.languageModelMiddleware).toBeUndefined();
-    expect(agents[0]?.opts.abortSignal).toBeUndefined();
+    // Only the stop signal every running child carries.
+    expect((agents[0]?.opts.abortSignal as AbortSignal).aborted).toBe(false);
   });
 });
 
