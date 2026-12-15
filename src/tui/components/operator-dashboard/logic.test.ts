@@ -673,7 +673,7 @@ describe("buildOperatorSystemPrompt", () => {
 
   it("includes the base system prompt", () => {
     const prompt = buildOperatorSystemPrompt(target, state);
-    expect(prompt).toContain("# Command Execution");
+    expect(prompt).toContain("# How to work");
     expect(prompt).toContain("# Tool Reference");
   });
 
