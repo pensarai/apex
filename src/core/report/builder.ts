@@ -1,3 +1,4 @@
+import type { AssessmentResultView } from "../checks";
 import type { Finding } from "../harness";
 import {
   type PentestReport,
@@ -11,6 +12,7 @@ export interface ReportContext {
   sessionId: string;
   mode: "blackbox" | "whitebox" | "targeted";
   coverage?: ReportCoverage;
+  assessmentResult?: AssessmentResultView;
 }
 
 const SEVERITY_ORDER = ["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const;
@@ -42,7 +44,11 @@ export function buildPentestReport(
       totalFindings: findings.length,
       bySeverity,
     },
-    ...(context.coverage ? { coverage: context.coverage } : {}),
+    ...(context.assessmentResult
+      ? { assessmentResult: context.assessmentResult }
+      : context.coverage
+        ? { coverage: context.coverage }
+        : {}),
     findings: sorted.map((f) => ({
       title: f.title,
       severity: f.severity,

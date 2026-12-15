@@ -28,6 +28,23 @@ export {
 export { type CoverageRequest, summarizeCheckCoverage } from "./coverage";
 export { type CheckResult, reduceCheck } from "./reduce";
 export {
+  type AssessmentFinding,
+  AssessmentFindingSchema,
+  type AssessmentResultView,
+  AssessmentResultViewSchema,
+  type AssessmentStatus,
+  AssessmentStatusSchema,
+  applyRetestTransition,
+  applyTargetedRetry,
+  buildAssessmentResultView,
+  type HistoricalCoverage,
+  HistoricalCoverageSchema,
+  type ReportDeliveryState,
+  ReportDeliveryStateSchema,
+  type RetestStatus,
+  RetestStatusSchema,
+} from "./resultView";
+export {
   type Attempt,
   AttemptSchema,
   type Check,

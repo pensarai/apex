@@ -2,6 +2,7 @@ import { z } from "zod";
 import { AttackPathSchema } from "../../lib/attack-path/types";
 import { CweEntrySchema, ValidatedCweEntrySchema } from "../../lib/cwe/types";
 import { EvidenceFileEntrySchema } from "../../lib/evidence/types";
+import { AssessmentResultViewSchema } from "../checks";
 
 export const PentestReportFindingSchema = z.object({
   title: z.string(),
@@ -53,6 +54,7 @@ export const PentestReportSchema = z.object({
     }),
   }),
   coverage: ReportCoverageSchema.optional(),
+  assessmentResult: AssessmentResultViewSchema.optional(),
   findings: z.array(PentestReportFindingSchema),
 });
 
