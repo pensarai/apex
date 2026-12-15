@@ -61,8 +61,11 @@
       },
       "correctness": {
         "noUnusedImports": "error",
-        // Carryover from previous ESLint config (no-unused-vars: off).
-        "noUnusedVariables": "off",
+        // Unused bindings opt out with a `_` prefix.
+        "noUnusedVariables": {
+          "level": "error",
+          "options": { "ignoreRestSiblings": true }
+        },
         "useExhaustiveDependencies": "error",
         // False positives in src/tui/keybindings/registry.ts where hooks compose
         // outside the body of a hook/component named with the use* convention.

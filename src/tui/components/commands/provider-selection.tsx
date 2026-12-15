@@ -8,7 +8,6 @@ import {
 } from "../../../core/providers";
 import { useConfig } from "../../context/config";
 import { Dialog } from "../../context/dialog";
-import { useRoute } from "../../context/route";
 import { useTheme } from "../../theme";
 import DialogLayout from "../dialog-layout";
 
@@ -24,7 +23,6 @@ export default function ProviderSelection({
   onClose,
 }: ProviderSelectionProps) {
   const { colors } = useTheme();
-  const route = useRoute();
   const _config = useConfig();
   const [highlightedIndex, setHighlightedIndex] = useState(0);
 

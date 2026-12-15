@@ -205,24 +205,6 @@ export function getToolDisplayLabel(
 }
 
 /**
- * Register a custom tool summary function.
- * Allows extensions to add their own tool displays.
- *
- * @param name - Tool name
- * @param fn - Summary function
- */
-function registerToolSummary(name: string, fn: ToolSummaryFn): void {
-  TOOL_SUMMARY_MAP[name] = fn;
-}
-
-/**
- * Check if a tool has a registered summary function.
- */
-function hasToolSummary(name: string): boolean {
-  return name in TOOL_SUMMARY_MAP;
-}
-
-/**
  * Get a compact args preview for display alongside tool calls.
  * Shows key parameter values in a truncated format.
  *

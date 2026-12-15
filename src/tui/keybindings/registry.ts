@@ -47,7 +47,7 @@ export function createKeybindings(
   const route = useRoute();
   const renderer = useRenderer();
   const { promptRef } = useFocus();
-  const { inputValue, setInputValue, clearInput } = useInput();
+  const { clearInput } = useInput();
   const { stack, externalDialogOpen } = useDialog();
 
   return [

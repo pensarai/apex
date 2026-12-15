@@ -29,66 +29,6 @@ export interface AuthenticationInfo {
 }
 
 /**
- * Session information passed to VulnerabilityTestAgent
- */
-interface SessionInfo {
-  id: string;
-  rootPath: string;
-  findingsPath: string;
-  logsPath: string;
-  pocsPath: string;
-}
-
-/**
- * Input for VulnerabilityTestAgent
- */
-interface VulnerabilityTestInput {
-  /** Target endpoint URL */
-  target: string;
-
-  /** Testing objective from AttackSurfaceAgent */
-  objective: string;
-
-  /** Vulnerability class to test for */
-  vulnerabilityClass: VulnerabilityClass;
-
-  /** Authentication information */
-  authenticationInfo?: AuthenticationInfo;
-
-  /** Human-readable authentication instructions */
-  authenticationInstructions?: string;
-
-  /** Outcome guidance controlling exploit behavior */
-  outcomeGuidance: string;
-
-  /** Session information */
-  session: SessionInfo;
-}
-
-/**
- * Result from VulnerabilityTestAgent
- */
-interface VulnerabilityTestResult {
-  /** Whether any vulnerabilities were found */
-  vulnerabilitiesFound: boolean;
-
-  /** Number of findings documented */
-  findingsCount: number;
-
-  /** Paths to POC scripts created */
-  pocPaths: string[];
-
-  /** Paths to finding JSON files */
-  findingPaths: string[];
-
-  /** Summary of testing performed */
-  summary: string;
-
-  /** Error if agent encountered issues */
-  error?: string;
-}
-
-/**
  * Zod schema for document_vulnerability tool input
  */
 export const DocumentFindingSchema = z.object({
@@ -125,15 +65,3 @@ export const DocumentFindingSchema = z.object({
     "Ordered multi-application hop chain when the finding spans System members",
   ),
 });
-
-type DocumentFindingInput = z.infer<typeof DocumentFindingSchema>;
-
-/**
- * Result from document_vulnerability tool
- */
-interface DocumentFindingResult {
-  success: boolean;
-  findingPath?: string;
-  error?: string;
-  message: string;
-}

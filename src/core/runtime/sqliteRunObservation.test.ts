@@ -8,8 +8,6 @@ import { openSqliteRunStore } from "./sqliteRunStore";
 
 // Observation tests: atomic lock-free snapshots through the public store.
 
-type Store = Awaited<ReturnType<typeof openSqliteRunStore>>;
-
 let tempDirs: string[] = [];
 const holdChildren: Array<ReturnType<typeof spawn>> = [];
 

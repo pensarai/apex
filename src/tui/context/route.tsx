@@ -118,8 +118,3 @@ export const useRoute = () => {
   }
   return route;
 };
-
-const useRouteData = <T extends Route["type"]>(type: T) => {
-  const route = useRoute();
-  return route.data as Extract<Route, { type: typeof type }>;
-};
