@@ -330,6 +330,13 @@ export function createNativeRolloutEvidenceCapture(
   };
 }
 
+/** The kind of model call in progress, when one was opened with {@link runWithNativeRolloutOperation}. */
+export function currentNativeRolloutOperationKind():
+  | OperationContext["operationKind"]
+  | undefined {
+  return operationStore.getStore()?.operationKind;
+}
+
 export function runWithNativeRolloutOperation<T>(
   context: Pick<OperationContext, "operationKind" | "sessionId">,
   fn: () => T,
