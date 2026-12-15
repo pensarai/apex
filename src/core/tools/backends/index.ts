@@ -67,6 +67,7 @@ export type {
   RunOpts,
   SearchPage,
   SearchScope,
+  SendResult,
   SessionBackend,
   SessionEntry,
   SessionPage,

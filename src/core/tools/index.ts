@@ -280,6 +280,7 @@ import { runAttackSurface } from "./runAttackSurface";
 import { runCodeQuery } from "./runCodeQuery";
 import { runPentestWorkflow } from "./runPentestWorkflow";
 import { runWhiteboxScan } from "./runWhiteboxScan";
+import { sendMessage } from "./sendMessage";
 import { listSessions } from "./sessions/listSessions";
 import { readSession } from "./sessions/readSession";
 import { searchSessions } from "./sessions/searchSessions";
@@ -686,6 +687,12 @@ export const TOOL_REGISTRY = [
     effect: "write",
     toolset: "orchestration",
     available: (ctx: ToolContext) => Boolean(ctx.spawnableAgents?.length),
+  },
+  {
+    name: "send_message",
+    factory: sendMessage,
+    effect: "write",
+    toolset: "orchestration",
   },
   {
     name: "stop_agent",
@@ -1168,6 +1175,7 @@ export const ALL_TOOL_NAMES: ToolName[] = [
   "spawn_pentest_agent",
   "spawn_coding_agent",
   "spawn_recon_agent",
+  "send_message",
   "stop_agent",
   "run_pentest_workflow",
   "run_whitebox_scan",

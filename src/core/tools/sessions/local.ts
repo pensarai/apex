@@ -1,6 +1,7 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { inboxFor } from "../../harness/inProcessInbox";
 import { readAgentManifest } from "../../session/persistence";
 import type {
   Coverage,
@@ -490,6 +491,59 @@ export function createLocalSessionBackend(ctx: Ctx): SessionBackend {
       cov.complete = cov.stoppedEarly === null && !cov.unreadable.count;
       if (cov.stoppedEarly) cov.next = searchCursor(candidates[i]);
       return { sessions: Object.fromEntries(seen), coverage: cov, hits };
+    },
+
+    async send({ sessionId: target }, text, kind) {
+      const live = ctx.subagentSpawner?.liveChildren?.() ?? [];
+      let sessionId = target;
+      if (target === "parent") {
+        const up = live.find((c) => c.childId === ids.caller)?.parentId;
+        if (!up)
+          return {
+            refused:
+              "You have no parent: you were not started by another agent.",
+          };
+        sessionId = up;
+      }
+      const isChild = live.some(
+        (c) => c.childId === sessionId && c.parentId === ids.caller,
+      );
+      const self = live.find(
+        (c) => c.childId === ids.caller && c.parentId === sessionId,
+      );
+      const isParent = self !== undefined;
+      if (self?.blocking && kind === "question")
+        return {
+          refused:
+            "Your parent is waiting for your result and cannot answer until you finish; put the question in your final answer.",
+        };
+      const inbox = isChild || isParent ? inboxFor(sessionId) : undefined;
+      if (!inbox) {
+        if (load().get(sessionId)?.parentId === ids.caller)
+          return { refused: `Session ${sessionId} is not running.` };
+        throw new Error(
+          `Session ${sessionId} not found; message "parent" or a session id you started`,
+        );
+      }
+      if (!isParent && kind === "question")
+        return {
+          refused:
+            "Only your parent answers a question. To ask an agent you started, send it as a message; its answer comes with its result.",
+        };
+      const messageId = `msg_${randomUUID()}`;
+      inbox.push({
+        id: messageId,
+        text,
+        createdAt: new Date().toISOString(),
+        origin: "agent",
+        from: {
+          sessionId: ids.caller,
+          relation: isParent ? "child" : "parent",
+        },
+        ...(kind === "question" && { kind }),
+      });
+      if (isParent && kind === "question") inboxFor(ids.caller)?.expectAnswer();
+      return { messageId };
     },
   };
 }

@@ -16,6 +16,7 @@ import type {
   EntryType,
   SearchPageSchema,
   SearchScopeSchema,
+  SendResultSchema,
   SessionEntrySchema,
   SessionPageSchema,
   SessionRefSchema,
@@ -375,6 +376,7 @@ export type SessionEntry = z.infer<typeof SessionEntrySchema>;
 export type SessionPage = z.infer<typeof SessionPageSchema>;
 export type SearchPage = z.infer<typeof SearchPageSchema>;
 export type SearchScope = z.infer<typeof SearchScopeSchema>;
+export type SendResult = z.infer<typeof SendResultSchema>;
 
 export interface Page<T> {
   items: T[];
@@ -406,6 +408,16 @@ export interface SessionBackend {
     query: string,
     cursor?: string,
   ): Promise<SearchPage>;
+  /**
+   * Persists the message for the target's next step; refuses a target that is
+   * not running. The target is a session the caller started or the caller's
+   * parent; any other session is not found.
+   */
+  send(
+    target: { sessionId: string },
+    text: string,
+    kind?: "message" | "question",
+  ): Promise<SendResult>;
 }
 
 export interface ToolBackends {
