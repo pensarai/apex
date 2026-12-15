@@ -168,23 +168,6 @@ Prefer exec for predictable tool orchestration and processing intermediate resul
 
 For workflows that benefit from exec, write JavaScript directly in exec cells to compose provided tools, generate payloads, parse responses, and compare results. The isolated QuickJS runtime has no direct filesystem, process, or network APIs; use available nested capabilities for those effects. Each cell has fresh globals; only explicitly stored state survives across cells.
 
-Available globals inside exec:
-- ALL_TOOLS, the exact allowed nested capability names for this run
-- tools.describe(name), which returns one allowed capability's description and exact input JSON Schema without executing it
-- tools.call(name, input) for any allowed capability listed in ALL_TOOLS
-- tools.browser.navigate({ url, toolCallDescription })
-- tools.browser.snapshot({ toolCallDescription })
-- tools.browser.click({ element, ref?, toolCallDescription })
-- tools.browser.fill({ element, ref?, value, toolCallDescription })
-- tools.browser.evaluate({ script, toolCallDescription })
-- tools.browser.console({ toolCallDescription })
-- tools.browser.getCookies({ urls?, toolCallDescription })
-- text(value) to return intermediate output; store(key, value) and load(key) across cells for compact state only (1,000,000 serialized characters per value and per-cell load budget); page and persist larger artifacts with governed file tools
-- Buffer, btoa/atob, sleep(ms), and setTimeout for bounded encoding and delays; require supports only "buffer" and "timers/promises"
-- mapLimit(items, concurrency, worker) for bounded fail-fast concurrency across concurrency-safe capabilities
-- mapLimitSettled(items, concurrency, worker) for bounded concurrency across concurrency-safe capabilities when partial results are useful
-- completed and failed exec/wait results include evidence entries with the exact nested toolCallId and toolName; cite those values verbatim when another tool requests trace-linked evidence
-
 Nested capability declarations:
 
 \`\`\`ts
@@ -215,13 +198,12 @@ declare function require(name: "buffer"): { Buffer: typeof Buffer };
 declare function require(name: "timers/promises"): { setTimeout: typeof sleep };
 \`\`\`
 
+text(value) returns output. store(key, value) and load(key) keep compact state across cells (1,000,000 serialized characters per value and per-cell load budget); page and persist larger artifacts with the governed file tools. require supports only "buffer" and "timers/promises". Completed and failed exec/wait results include evidence entries with the exact nested toolCallId and toolName; cite those values verbatim when another tool requests trace-linked evidence.
+
 Execution policy:
-1. Inspect ALL_TOOLS once before coordinating nested capabilities. Use its exact names; do not guess or probe capability names. Call tools.describe(name) before first use when a nested capability's input shape is not already available from its direct tool schema or these instructions.
-2. For a single HTTP request, use http_request directly. For predictable composed HTTP tests that benefit from exec, call http_request from JavaScript loops or helper functions when it is available inside exec, and inspect its results in the cell. Use sleep for pacing and mapLimit for independent requests only when the engagement permits concurrency.
-3. Use execute_command for native programs, installed libraries, services, and file processing. Call it directly when a native command or script handles the work naturally. Coordinate commands with tools.call("execute_command", input) inside exec when follow-up calls can be derived programmatically and grouping them reduces model round trips or unnecessary output. Foreground calls are single-lane: await each call, including across direct calls and running cells. For a slow scan in a local unrecorded session, set background=true, await its jobId, then continue other commands. Managed job completions arrive automatically; command_job can inspect or cancel them. document_vulnerability also runs in the background by default in local unrecorded sessions: its jobId is a receipt, not a confirmed finding. Continue independent work and incorporate its final verdict before calling response. Each command runs in a fresh process; files persist in the session workspace. Omitted command timeouts inside exec default to 120 seconds. Write external scripts when they are task deliverables or fit the native workflow.
-4. Browser operations and workspace writes are stateful and single-lane. Await them sequentially. Browser aliases require their corresponding browser_* capabilities in ALL_TOOLS.
-5. Persist compact tokens, identifiers, and hypothesis state once. Do not reconstruct multi-megabyte artifacts through store/load; page them and maintain authoritative state with the governed file tools.
-6. Use mapLimit only for independent capabilities that are explicitly safe to invoke concurrently. Parallelism is for executing a chosen experiment faster, not for expanding reconnaissance scope.
+- Use the names in ALL_TOOLS exactly; do not guess or probe capability names. Call tools.describe(name) when you do not already have a tool's schema. Browser aliases require their corresponding browser_* capabilities in ALL_TOOLS.
+- execute_command, browser calls and workspace writes are single-lane: await them one at a time, including across direct calls and running cells. Use mapLimit only for independent capabilities that are safe to invoke concurrently, and only when the engagement permits concurrency; parallelism is for executing a chosen experiment faster, not for expanding reconnaissance scope.
+- Omitted command timeouts inside exec default to 120 seconds.
 
 Example bounded HTTP stage, after checking that http_request is available and inspecting its schema. Replace the example origin and paths with approved targets:
 
@@ -240,39 +222,6 @@ for (const path of ["/", "/api/config"]) {
 }
 store("observations", observations);
 text(observations);
-\`\`\`
-
-Example comparing two small text files in one cell, after checking read_file in ALL_TOOLS and its schema. Replace paths with the task's actual files; page truncated reads before drawing conclusions:
-
-\`\`\`js
-const paths = ["config/current.txt", "config/expected.txt"];
-const contents = await mapLimit(paths, 2, async (path) => {
-  const result = await tools.call("read_file", {
-    path,
-    toolCallDescription: "Read comparison input " + path,
-  });
-  if (!result.success) throw new Error(result.error);
-  if (result.truncated) throw new Error("Page the remaining content of " + path);
-  return result.content;
-});
-text({ paths, identical: contents[0] === contents[1] });
-\`\`\`
-
-Example sequencing workspace writes in one cell, after checking create_file in ALL_TOOLS and its schema. Replace the paths and contents with required task artifacts:
-
-\`\`\`js
-const artifacts = [
-  { path: "scratchpad/input.txt", content: "example input" },
-  { path: "scratchpad/expected.txt", content: "expected result" },
-];
-for (const artifact of artifacts) {
-  const result = await tools.call("create_file", {
-    ...artifact,
-    toolCallDescription: "Write task artifact " + artifact.path,
-  });
-  if (!result.success) throw new Error(result.error);
-  text({ path: result.path, success: result.success });
-}
 \`\`\`
 
 Use wait when exec returns status "running". Inspect the metrics and any guidance returned with each completed cell. Guidance is process feedback from the harness, not target evidence. A submitted response is terminal.

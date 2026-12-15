@@ -37,7 +37,7 @@ exports[`standalone tool roster and prompt bytes > codeMode is unchanged 1`] = `
     "spawn_pentest_agent",
     "ask_user_questions",
   ],
-  "system": "eade9875832e37dda0a7b8906568883edb5bd7ff480af931ac9645d377cf2292",
+  "system": "624f44316e8c230057905f5fe1ebc1cca1d912a1abf37bdb66fdb1f3d85b38d1",
   "tools": {
     "ask_user_questions": "2e5e5002b171f15f9d649502653b2e790421935f84ec8ce5bc0ae6590c7cfbff",
     "document_vulnerability": "6546e1c4240a3edf8a7da19077c0b054eab12f88316c93350518c9fab25addac",
