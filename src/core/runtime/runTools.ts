@@ -1,6 +1,7 @@
 import type { ToolResultPart } from "ai";
 import { RunPersistenceError } from "./persistenceError";
 import { RunControlInterruption } from "./runControlStore";
+import { UnsettledToolOperationError } from "./runToolReconcile";
 import type {
   RecordedToolInput,
   RecordedToolPolicy,
@@ -165,11 +166,7 @@ export function createRunToolRecorder(
               output: structuredClone(prior.output),
             };
           }
-          // started or outcome_unknown: the prior dispatch's effect is not
-          // provably repeatable — block, even for read_only tools.
-          throw new Error(
-            `Tool operation ${prior.toolCallId} is ${prior.state}; refusing re-execution`,
-          );
+          throw new UnsettledToolOperationError(prior);
         }),
     );
   };

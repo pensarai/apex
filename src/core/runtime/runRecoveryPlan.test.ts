@@ -528,7 +528,7 @@ describe("blockers", () => {
           }),
         ],
       },
-      "outcome_unknown",
+      "(http_request) is outcome_unknown; the journal cannot establish whether an external effect occurred",
     );
   });
 

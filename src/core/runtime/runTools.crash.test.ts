@@ -11,6 +11,7 @@ import { join } from "node:path";
 import type { ToolSet } from "ai";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { wrapRecordedTools } from "../harness/recordedTools";
+import { UnsettledToolOperationError } from "./runToolReconcile";
 import { createRunToolRecorder } from "./runTools";
 import { openSqliteRunStore } from "./sqliteRunStore";
 
@@ -118,7 +119,9 @@ function invoke(
  * then stalls INSIDE execute — the wrapper never reaches settle.
  * Settled: the tool returns, the wrapper settles, then the child idles.
  */
-function childSource(mode: "crash-mid-flight" | "settle-then-crash"): {
+function childSource(
+  mode: "before-dispatch" | "crash-mid-flight" | "settle-then-crash",
+): {
   source: string;
   sessionRoot: string;
 } {
@@ -181,6 +184,10 @@ const tools = wrapRecordedTools({
   http_request: {
     inputSchema: {},
     execute: async (input) => {
+      if (mode === "before-dispatch") {
+        console.log("BEFORE_DISPATCH");
+        await new Promise(() => {});
+      }
       const res = await fetch(\`http://127.0.0.1:\${port}/child\`, {
         method: "POST",
         body: JSON.stringify(input),
@@ -299,23 +306,28 @@ afterAll(async () => {
 });
 
 describe("tool journal under subprocess SIGKILL", () => {
-  it("mid-flight crash: started with no output, duplicate refused, target untouched", async () => {
+  it.each([
+    { mode: "before-dispatch", marker: /^BEFORE_DISPATCH$/m, writes: 0 },
+    { mode: "crash-mid-flight", marker: /^IN_FLIGHT$/m, writes: 1 },
+  ] as const)("$mode: the unresolved write is not dispatched again", async ({
+    mode,
+    marker,
+    writes,
+  }) => {
     const dbPath = tempDb();
-    const { source } = childSource("crash-mid-flight");
+    const hitsBeforeChild = targetHits;
+    const { source } = childSource(mode);
     const fixtureDir = tempDir("runtools-fixture-");
     const script = join(fixtureDir, "child.ts");
     writeFileSync(script, source);
-    const child = spawn(
-      "bun",
-      [script, dbPath, "crash-mid-flight", String(targetPort)],
-      {
-        stdio: ["ignore", "pipe", "pipe"],
-      },
-    );
+    const child = spawn("bun", [script, dbPath, mode, String(targetPort)], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
     children.push(child);
 
-    expect(await waitForMarker(child, /^IN_FLIGHT$/m)).toBe("IN_FLIGHT");
+    expect(await waitForMarker(child, marker)).toMatch(marker);
     const hitsAfterChild = targetHits;
+    expect(hitsAfterChild - hitsBeforeChild).toBe(writes);
 
     await killAndAwait(child);
     expect(child.signalCode).toBe("SIGKILL");
@@ -345,7 +357,14 @@ describe("tool journal under subprocess SIGKILL", () => {
           },
           TOOL_CALL_ID,
         ),
-      ).rejects.toThrow();
+      ).rejects.toMatchObject({
+        cause: expect.objectContaining({
+          name: UnsettledToolOperationError.name,
+          message: expect.stringContaining(
+            "the journal cannot establish whether an external effect occurred",
+          ),
+        }),
+      });
       // Refusal happened before the wrapped execute body ran: no probe
       // reached the server.
       expect(targetHits).toBe(hitsAfterChild);
@@ -354,6 +373,7 @@ describe("tool journal under subprocess SIGKILL", () => {
 
   it("settled-then-crash: exact output and evidence survive; duplicate reuses without HTTP", async () => {
     const dbPath = tempDb();
+    const hitsBeforeChild = targetHits;
     const { source, sessionRoot } = childSource("settle-then-crash");
     const fixtureDir = tempDir("runtools-fixture-");
     const script = join(fixtureDir, "child.ts");
@@ -370,6 +390,7 @@ describe("tool journal under subprocess SIGKILL", () => {
     const settledLine = await waitForMarker(child, /^SETTLED:.*$/m);
     const childResult = JSON.parse(settledLine.slice("SETTLED:".length));
     const hitsAfterChild = targetHits;
+    expect(hitsAfterChild - hitsBeforeChild).toBe(1);
 
     await killAndAwait(child);
     expect(child.signalCode).toBe("SIGKILL");

@@ -9,6 +9,7 @@ import type {
   RecoveryRecord,
 } from "./runRecoveryStore";
 import type { RunRecord } from "./runStore";
+import { unsettledToolOperationReason } from "./runToolReconcile";
 import type { RecordedToolOperation } from "./runToolStore";
 
 /** Canonical head as returned by the checkpoint store's getContext. */
@@ -211,9 +212,7 @@ export function planRunRecovery(input: RecoveryPlanInput): RecoveryPlan {
 
   for (const op of operations) {
     if (op.state !== "settled") {
-      blockers.push(
-        `tool operation ${op.toolCallId} (${op.toolName}) is ${op.state}; its outcome is not provably settled`,
-      );
+      blockers.push(unsettledToolOperationReason(op));
     }
     if (op.toolName === "execute_command") {
       blockers.push(
