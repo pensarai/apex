@@ -47,8 +47,15 @@ export async function resolveToolOutput(
 ): Promise<string | undefined> {
   if (!reference.startsWith(REFERENCE_PREFIX)) return undefined;
   const id = reference.slice(REFERENCE_PREFIX.length);
+  return ownedToolOutputFile(outputDirectory(ctx), id);
+}
+
+/** The retained output `id` in `directory`, refused unless both are ordinary and the file has no other link. */
+export async function ownedToolOutputFile(
+  directory: string,
+  id: string,
+): Promise<string> {
   if (!UUID.test(id)) throw new Error("Invalid tool-output reference");
-  const directory = outputDirectory(ctx);
   const dirInfo = await rethrowUnavailable(() => lstat(directory));
   if (!dirInfo.isDirectory() || dirInfo.isSymbolicLink()) {
     throw new Error("Tool-output directory is not an ordinary directory");
