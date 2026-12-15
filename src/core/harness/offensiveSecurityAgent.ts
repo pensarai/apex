@@ -692,6 +692,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       // Resolve the default once here so every tool sees a guaranteed spawner.
       subagentSpawner: input.subagentSpawner ?? inProcessSubagentSpawner,
       spawnableAgents: input.spawnableAgents,
+      applicationContext: input.applicationContext,
       // Owned-listener cleanup seam: drained by finalizeRun/abortAndDrain.
       callbackListeners: this.callbackListeners,
       smsInbox: input.smsInbox,

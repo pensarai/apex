@@ -44,6 +44,26 @@ function spawnInputSchema(
     : z.unknown().meta(shown);
 }
 
+/** The run's application context joins the parent-written `context` of any child whose input takes one. */
+function withApplicationContext(
+  config: AnyAgentConfig,
+  input: unknown,
+  applicationContext: string | undefined,
+): unknown {
+  if (
+    !applicationContext ||
+    !(config.input instanceof z.ZodObject) ||
+    !("context" in config.input.shape)
+  )
+    return input;
+  const fields = (input ?? {}) as Record<string, unknown>;
+  const own = typeof fields.context === "string" ? fields.context : undefined;
+  return {
+    ...fields,
+    context: [applicationContext, own].filter(Boolean).join("\n\n"),
+  };
+}
+
 function describeAgent(config: AnyAgentConfig): string {
   const input = config.input
     ? ` Input: ${JSON.stringify(z.toJSONSchema(config.input, JSON_SCHEMA_OPTIONS))}`
@@ -92,7 +112,7 @@ ${agents.map(describeAgent).join("\n")}`,
         agent,
         name,
         task,
-        input,
+        input: requested,
       }: { agent: string; name: string; task: string; input?: unknown },
       { toolCallId, abortSignal: callSignal },
     ) => {
@@ -108,6 +128,11 @@ ${agents.map(describeAgent).join("\n")}`,
           error: `Agent "${agent}" is not one this agent may spawn.`,
         };
       }
+      const input = withApplicationContext(
+        config,
+        requested,
+        ctx.applicationContext,
+      );
       let target: string | undefined;
       try {
         target = resolveAgentSpawn(config, { task, input }).target;

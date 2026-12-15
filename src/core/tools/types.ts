@@ -262,6 +262,8 @@ export type ToolContext = {
 
   /** Agents `spawn_agent` may run, from the owning agent's config `agents` list. */
   spawnableAgents?: readonly AnyAgentConfig[];
+  /** The user's application context for the owning run; `spawn_agent` passes it to each child that takes `context`. */
+  applicationContext?: string;
 
   /**
    * Callback listeners started by this agent's callback helper tools.

@@ -361,6 +361,9 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
   /** Agents this one may spawn by name with `spawn_agent`; empty or unset → no `spawn_agent`. */
   spawnableAgents?: readonly AnyAgentConfig[];
 
+  /** The user's application context for this run; forwarded into the {@link ToolContext} so `spawn_agent` passes it to every child that takes `context`. */
+  applicationContext?: string;
+
   /**
    * Transport for inbound SMS reads. Forwarded into the {@link ToolContext};
    * unset → the Console agent API over HTTP, which needs sandbox dispatch.
@@ -717,6 +720,9 @@ export interface SpecializedAgentInput extends AgentHooks {
 
   /** Children spawnable by name, forwarded to {@link OffensiveSecurityAgentInput}. */
   spawnableAgents?: readonly AnyAgentConfig[];
+
+  /** Application context forwarded to {@link OffensiveSecurityAgentInput}. */
+  applicationContext?: string;
 }
 
 /**
