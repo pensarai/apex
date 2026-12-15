@@ -1,6 +1,5 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { hasToolCall } from "ai";
 import { z } from "zod";
 import type {
   AttackSurfaceAnalysisResults,
@@ -134,6 +133,7 @@ export const blackboxAttackSurfaceConfig = defineAgentConfig<
   skills: [],
   connectors: "inherit",
   limits: { steps: 10_000 },
+  runEndingTools: ["create_attack_surface_report"],
   hooks: {
     setup: (_input, run) => {
       const subagentFolder = join(
@@ -147,7 +147,6 @@ export const blackboxAttackSurfaceConfig = defineAgentConfig<
       return { ...run, subagentFolder };
     },
     target: (input) => resolveTarget(input),
-    stopWhen: () => hasToolCall("create_attack_surface_report"),
     onStepFinish: (_input, run, next) => async (e) => {
       await next?.(e);
       const messages = e.response.messages;

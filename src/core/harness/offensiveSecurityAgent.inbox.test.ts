@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
-import { simulateReadableStream, stepCountIs } from "ai";
+import { hasToolCall, simulateReadableStream, stepCountIs, tool } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -368,6 +368,196 @@ describe("inbox delivery", () => {
     ).toEqual(["msg_during"]);
   });
 
+  describe("a structured response with background children", () => {
+    const respond = (id: string) =>
+      response(
+        [
+          {
+            type: "tool-call",
+            toolCallId: id,
+            toolName: "response",
+            input: JSON.stringify({ result: { summary: id } }),
+          },
+        ],
+        true,
+      );
+    const worker = {
+      childId: "ses_bg",
+      name: "worker-1",
+      parentId: "ses_inbox",
+      startedAt: "",
+    };
+    const spawnerWith = (live: { current: object[] }) => ({
+      spawn: vi.fn(),
+      start: vi.fn(),
+      spawnMany: vi.fn(),
+      liveChildren: () => live.current,
+      stop: vi.fn(async () => {
+        live.current = [];
+        return { status: "stopped" as const };
+      }),
+    });
+
+    it("is refused while one runs and accepted once it completes", async () => {
+      const live = { current: [worker] as object[] };
+      let calls = 0;
+      state.model = new MockLanguageModelV3({
+        doStream: async ({ prompt }) => {
+          calls++;
+          if (calls === 1) return respond("early");
+          expect(JSON.stringify(prompt)).toContain(
+            "Background agents you started are still running: worker-1 (ses_bg).",
+          );
+          live.current = [{ ...worker, childId: "ses_fg", blocking: true }];
+          return respond("final");
+        },
+      });
+      const spawner = spawnerWith(live);
+      const agent = makeAgent({
+        inbox: new InProcessInbox(() => false),
+        subagentSpawner: spawner,
+        activeTools: ["execute_command", "response"],
+        responseSchema: z.object({ summary: z.string() }),
+      } as Partial<OffensiveSecurityAgentInput<void>>);
+      expect(await agent.consume()).toEqual({ summary: "final" });
+      expect(calls).toBe(2);
+      expect(spawner.stop).not.toHaveBeenCalled();
+    });
+
+    it("stops them and is accepted on the last allowed step", async () => {
+      const live = { current: [worker] as object[] };
+      let calls = 0;
+      state.model = new MockLanguageModelV3({
+        doStream: async () =>
+          ++calls === 1 ? command("first", "printf one") : respond("done"),
+      });
+      const spawner = spawnerWith(live);
+      const agent = makeAgent({
+        inbox: new InProcessInbox(() => false),
+        subagentSpawner: spawner,
+        stopWhen: stepCountIs(2),
+        activeTools: ["execute_command", "response"],
+        responseSchema: z.object({ summary: z.string() }),
+      } as Partial<OffensiveSecurityAgentInput<void>>);
+      expect(await agent.consume()).toEqual({ summary: "done" });
+      expect(spawner.stop).toHaveBeenCalledWith(
+        "ses_inbox",
+        "ses_bg",
+        "parent",
+      );
+    });
+  });
+
+  describe("a run-ending tool other than response, with background children", () => {
+    const call = (id: string, toolName: string) =>
+      response(
+        [
+          {
+            type: "tool-call",
+            toolCallId: id,
+            toolName,
+            input: JSON.stringify({ summary: id }),
+          },
+        ],
+        true,
+      );
+    const worker = {
+      childId: "ses_bg",
+      name: "worker-1",
+      parentId: "ses_inbox",
+      startedAt: "",
+    };
+    const setup = (extra: Partial<OffensiveSecurityAgentInput<void>> = {}) => {
+      const live = { current: [worker] as object[] };
+      const executed = vi.fn(async (_args: { summary: string }) => ({
+        success: true,
+      }));
+      const spawner = {
+        spawn: vi.fn(),
+        start: vi.fn(),
+        spawnMany: vi.fn(),
+        liveChildren: () => live.current,
+        stop: vi.fn(async () => {
+          live.current = [];
+          return { status: "stopped" as const };
+        }),
+      };
+      const finishTool = tool({
+        inputSchema: z.object({ summary: z.string() }),
+        execute: executed,
+      });
+      const agent = makeAgent({
+        inbox: new InProcessInbox(() => false),
+        subagentSpawner: spawner,
+        activeTools: ["execute_command", "write_report", "report_error"],
+        extraTools: { write_report: finishTool, report_error: finishTool },
+        runEndingTools: ["write_report"],
+        ...extra,
+      } as Partial<OffensiveSecurityAgentInput<void>>);
+      return { agent, live, executed, spawner };
+    };
+
+    it("is refused while one runs and ends the run once it completes", async () => {
+      let calls = 0;
+      const { agent, live, executed, spawner } = setup();
+      state.model = new MockLanguageModelV3({
+        doStream: async ({ prompt }) => {
+          calls++;
+          if (calls === 1) return call("early", "write_report");
+          expect(JSON.stringify(prompt)).toContain(
+            "Background agents you started are still running: worker-1 (ses_bg). Wait for their completions",
+          );
+          expect(JSON.stringify(prompt)).toContain("Then call write_report.");
+          live.current = [];
+          return call("final", "write_report");
+        },
+      });
+      await agent.consume();
+      expect(calls).toBe(2);
+      expect(executed).toHaveBeenCalledTimes(1);
+      expect(executed).toHaveBeenCalledWith(
+        { summary: "final" },
+        expect.anything(),
+      );
+      expect(spawner.stop).not.toHaveBeenCalled();
+    });
+
+    it("stops them and is accepted on the last allowed step", async () => {
+      let calls = 0;
+      const { agent, executed, spawner } = setup({ stopWhen: stepCountIs(2) });
+      state.model = new MockLanguageModelV3({
+        doStream: async () =>
+          ++calls === 1
+            ? command("first", "printf one")
+            : call("done", "write_report"),
+      });
+      await agent.consume();
+      expect(spawner.stop).toHaveBeenCalledWith(
+        "ses_inbox",
+        "ses_bg",
+        "parent",
+      );
+      expect(executed).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not hold back a tool the run did not declare as ending it", async () => {
+      let calls = 0;
+      const { agent, executed, spawner } = setup({
+        stopWhen: [stepCountIs(10), hasToolCall("report_error")],
+      });
+      state.model = new MockLanguageModelV3({
+        doStream: async () => {
+          calls++;
+          return call("failed", "report_error");
+        },
+      });
+      await agent.consume();
+      expect(calls).toBe(1);
+      expect(executed).toHaveBeenCalledTimes(1);
+      expect(spawner.stop).not.toHaveBeenCalled();
+    });
+  });
+
   it("reports each delivered message on the bus", async () => {
     const inbox = new FakeInbox();
     inbox.say("hello");
@@ -385,6 +575,26 @@ describe("inbox delivery", () => {
         sessionId: "ses_inbox",
       },
     ]);
+  });
+
+  it("cancels background children still live when the run stops on its step cap", async () => {
+    state.model = new MockLanguageModelV3({
+      doStream: async () => command("first", "printf one"),
+    });
+    const cancelLive = vi.fn(() => [
+      { childId: "ses_bg", parentId: "ses_inbox", startedAt: "" },
+    ]);
+    await makeAgent({
+      stopWhen: stepCountIs(1),
+      subagentSpawner: {
+        spawn: vi.fn(),
+        start: vi.fn(),
+        liveChildren: () => [],
+        spawnMany: vi.fn(),
+        cancelLive,
+      },
+    }).consume();
+    expect(cancelLive).toHaveBeenCalledWith("ses_inbox");
   });
 
   it("hands the run's abort signal to the idle wait", async () => {

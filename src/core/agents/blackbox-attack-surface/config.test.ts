@@ -151,9 +151,12 @@ describe("blackbox attack surface config", () => {
     expect(def.prompt(opts, state)).toContain("TARGET: /work/repo");
   });
 
-  it("stops on the report tool or after 10,000 steps", async () => {
+  it("ends the run with the report tool, or stops after 10,000 steps", async () => {
     const { def, opts, state } = definition();
-    assert(def.stopWhen && state);
+    assert(def.stopWhen && def.runEndingTools && state);
+    expect(def.runEndingTools(opts, state)).toEqual([
+      "create_attack_surface_report",
+    ]);
     const stops = [def.stopWhen(opts, state)].flat();
     const stopped = async (steps: unknown[]) =>
       (await Promise.all(stops.map((stop) => stop?.({ steps } as never)))).some(
@@ -161,7 +164,6 @@ describe("blackbox attack surface config", () => {
       );
     const step = (toolName: string) => ({ toolCalls: [{ toolName }] });
     expect(await stopped([step("execute_command")])).toBe(false);
-    expect(await stopped([step("create_attack_surface_report")])).toBe(true);
     expect(await stopped(Array(10_000).fill(step("execute_command")))).toBe(
       true,
     );

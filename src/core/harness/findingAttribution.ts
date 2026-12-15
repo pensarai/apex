@@ -103,21 +103,40 @@ export function trackSpawnedAgents(
       documented.set(event.subagentId, ids);
       return;
     }
-    if (event.toolName !== SPAWN_TOOL || !own || !isRecord(event.result)) {
-      return;
-    }
-    const { subagentId: childId, agent } = event.result;
+    if (event.toolName !== SPAWN_TOOL || !own) return;
+    record(event.result, inputs.get(event.toolCallId));
+  };
+  const record = (result: unknown, input: unknown) => {
+    if (!isRecord(result)) return;
+    const { subagentId: childId, agent } = result;
     if (typeof childId !== "string" || !childId || typeof agent !== "string") {
       return;
     }
-    spawned.set(childId, {
-      agent,
-      result: event.result,
-      input: inputs.get(event.toolCallId),
-    });
+    spawned.set(childId, { agent, result, input });
+  };
+  // A background child's completion carries the payload a blocking spawn_agent returns.
+  const onDelivered = (event: AgentEventMap["message-delivered"]) => {
+    const own = !event.subagentId || event.subagentId === subagentId;
+    const { message } = event;
+    if (!own || message.origin !== "subagent-completed") return;
+    let payload: unknown;
+    try {
+      payload = JSON.parse(message.text);
+    } catch {
+      return;
+    }
+    const started = spawned.get(message.from.sessionId);
+    if (
+      started &&
+      isRecord(payload) &&
+      payload.subagentId === message.from.sessionId
+    ) {
+      record(payload, started.input);
+    }
   };
   bus.on("tool-call-complete", onCall);
   bus.on("tool-result", onResult);
+  bus.on("message-delivered", onDelivered);
   return {
     list: () =>
       [...spawned].map(([childId, { agent, result, input }]) => ({
@@ -130,6 +149,7 @@ export function trackSpawnedAgents(
     dispose: () => {
       bus.off("tool-call-complete", onCall);
       bus.off("tool-result", onResult);
+      bus.off("message-delivered", onDelivered);
     },
   };
 }

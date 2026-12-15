@@ -89,19 +89,11 @@ describe("authentication-agent — golden prompt/toolset", () => {
     expect(build(makeOpts()).prompt).not.toContain("ENVIRONMENT VARIABLES:");
   });
 
-  it("has no step cap and stops once complete_authentication is called", () => {
-    const stops = build(makeOpts()).stopWhen as Array<
-      (event: { steps: unknown[] }) => boolean
-    >;
-    const step = (toolName: string) => ({ toolCalls: [{ toolName }] });
+  it("has no step cap and ends the run with complete_authentication", () => {
+    const built = build(makeOpts());
 
-    expect(stops).toHaveLength(1);
-    expect(stops[0]!({ steps: [step("complete_authentication")] })).toBe(true);
-    expect(
-      stops[0]!({
-        steps: Array.from({ length: 500 }, () => step("web_search")),
-      }),
-    ).toBe(false);
+    expect(built.stopWhen).toBeUndefined();
+    expect(built.runEndingTools).toEqual(["complete_authentication"]);
   });
 });
 

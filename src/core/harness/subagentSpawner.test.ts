@@ -406,6 +406,35 @@ describe("background start", () => {
     await expect(blocking).rejects.toBeInstanceOf(StoppedByParentError);
   });
 
+  it("marks the completion of a stopped child as stopped, and of a failed one as not", async () => {
+    drain = createDrain();
+    drain.resolve();
+    const spawner = createInProcessSubagentSpawner();
+    const bus = new AgentEventBus();
+    const completions: unknown[] = [];
+    bus.on("subagent-complete", ({ status, stopped }) =>
+      completions.push({ status, stopped }),
+    );
+    consumeHook = () => {
+      const own = lastConstructorProps?.abortSignal as AbortSignal;
+      return new Promise((_, reject) =>
+        own.addEventListener("abort", () => reject(own.reason)),
+      );
+    };
+    const stopped = spawner.spawn(startOpts(bus));
+    await vi.waitFor(() => expect(spawner.liveChildren()).toHaveLength(1));
+    await spawner.stop?.("parent-session", "bg-child", "user");
+    await expect(stopped).rejects.toBeInstanceOf(StoppedByParentError);
+    consumeHook = async () => {
+      throw new Error("boom");
+    };
+    await expect(spawner.spawn(startOpts(bus))).rejects.toThrow("boom");
+    expect(completions).toEqual([
+      { status: "failed", stopped: true },
+      { status: "failed", stopped: undefined },
+    ]);
+  });
+
   describe("stop", () => {
     afterEach(() => {
       vi.useRealTimers();

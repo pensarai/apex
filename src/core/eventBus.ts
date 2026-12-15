@@ -142,6 +142,8 @@ export type AgentEventMap = {
     /** The completed child's own session id (`ses_…`). */
     sessionId?: string;
     status: "completed" | "failed";
+    /** Set when its parent or a user stopped the child; `status` is then `failed`. */
+    stopped?: true;
     /** Omitted means top-level. Auto-populated by {@link AgentEventBus.attachChild}. */
     parentSubagentId?: string;
     /** Parent agent's session id (`ses_…`). Auto-populated by {@link AgentEventBus.attachChild}. */

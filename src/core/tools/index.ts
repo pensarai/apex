@@ -286,6 +286,7 @@ import { spawnCodingAgent } from "./spawnCodingAgent";
 import { spawnPentestAgent } from "./spawnPentestAgent";
 import { spawnPentestSwarm } from "./spawnPentestSwarm";
 import { spawnReconAgent } from "./spawnReconAgent";
+import { stopAgent } from "./stopAgent";
 import { submitPlan } from "./submitPlan";
 import type { ToolContext } from "./types";
 import { updateFile } from "./updateFile";
@@ -682,6 +683,12 @@ export const TOOL_REGISTRY = [
     effect: "write",
     toolset: "orchestration",
     available: (ctx: ToolContext) => Boolean(ctx.spawnableAgents?.length),
+  },
+  {
+    name: "stop_agent",
+    factory: stopAgent,
+    effect: "write",
+    toolset: "orchestration",
   },
   {
     name: "run_pentest_workflow",
@@ -1136,6 +1143,7 @@ export const ALL_TOOL_NAMES: ToolName[] = [
   "spawn_pentest_agent",
   "spawn_coding_agent",
   "spawn_recon_agent",
+  "stop_agent",
   "run_pentest_workflow",
   "run_whitebox_scan",
   "create_whitebox_candidate",
