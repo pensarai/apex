@@ -629,3 +629,109 @@ describe("rehydrateFromConsoleTree compaction boundary", () => {
     ]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Reasoning replay
+// ---------------------------------------------------------------------------
+
+describe("rehydrateFromConsoleTree reasoning", () => {
+  function reasoningPart(
+    messageId: string,
+    sessionId: string,
+    index: number,
+    data: Record<string, unknown>,
+    s3Key: string | null = null,
+  ): ConsolePartRow {
+    return {
+      id: `prt_reasoning_${messageId}_${index}`,
+      messageId,
+      sessionId,
+      index,
+      type: "reasoning",
+      toolCallId: null,
+      s3Key,
+      data: { state: "done", time: { start: 1, end: 2 }, ...data },
+      createdAt: new Date().toISOString(),
+    };
+  }
+
+  function rehydrate(parts: (id: string) => ConsolePartRow[]) {
+    const id = newSessionId();
+    const tree = {
+      ...emptyNode(id, null),
+      messages: [
+        {
+          id: "msg_u0",
+          sessionId: id,
+          role: "user",
+          sequence: 0,
+          stepSeq: null,
+          data: null,
+          createdAt: new Date().toISOString(),
+        },
+        {
+          id: "msg_a1",
+          sessionId: id,
+          role: "assistant",
+          sequence: 1,
+          stepSeq: 0,
+          data: null,
+          createdAt: new Date().toISOString(),
+        },
+      ],
+      parts: [textPart("msg_u0", id, 0, "go"), ...parts(id)],
+      descendants: [],
+    } as ConsoleSessionTree;
+    return rehydrateFromConsoleTree(id as SessionID, tree).messages[1];
+  }
+
+  it("replays each reasoning block in place with the provider metadata it was returned with", () => {
+    const signed = { anthropic: { signature: "sig-1" } };
+    const redacted = { anthropic: { redactedData: "opaque" } };
+    const assistant = rehydrate((id) => [
+      reasoningPart("msg_a1", id, 0, {
+        text: "  think first\n",
+        providerMetadata: signed,
+      }),
+      reasoningPart("msg_a1", id, 1, {
+        text: "",
+        providerMetadata: redacted,
+      }),
+      textPart("msg_a1", id, 2, "answer"),
+    ]);
+
+    expect(assistant).toEqual({
+      role: "assistant",
+      content: [
+        { type: "reasoning", text: "  think first\n", providerOptions: signed },
+        { type: "reasoning", text: "", providerOptions: redacted },
+        { type: "text", text: "answer" },
+      ],
+    });
+  });
+
+  it("replays unsigned reasoning as text alone, and leaves out a block whose text was moved to storage", () => {
+    const assistant = rehydrate((id) => [
+      reasoningPart("msg_a1", id, 0, { text: "plain thoughts" }),
+      reasoningPart(
+        "msg_a1",
+        id,
+        1,
+        {
+          text: "preview…",
+          providerMetadata: { anthropic: { signature: "s" } },
+        },
+        "execution/ws/ses/prt",
+      ),
+      textPart("msg_a1", id, 2, "answer"),
+    ]);
+
+    expect(assistant).toEqual({
+      role: "assistant",
+      content: [
+        { type: "reasoning", text: "plain thoughts" },
+        { type: "text", text: "answer" },
+      ],
+    });
+  });
+});
