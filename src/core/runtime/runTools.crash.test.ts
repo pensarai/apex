@@ -11,7 +11,11 @@ import { join } from "node:path";
 import type { ToolSet } from "ai";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { wrapRecordedTools } from "../harness/recordedTools";
-import { UnsettledToolOperationError } from "./runToolReconcile";
+import {
+  type ToolEffectReceipts,
+  toolInputDigest,
+  UnsettledToolOperationError,
+} from "./runToolReconcile";
 import { createRunToolRecorder } from "./runTools";
 import { openSqliteRunStore } from "./sqliteRunStore";
 
@@ -26,6 +30,9 @@ let target: Server | undefined;
 // The server is the only counter — every POST increments it exactly once.
 let targetHits = 0;
 let targetPort = 0;
+// Receipts the synthetic service issues for writes it committed, keyed by
+// the caller's idempotency key (the tool call id).
+const serviceReceipts = new Map<string, { body: unknown }>();
 
 function tempDir(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -98,6 +105,39 @@ function wrappedProbe(store: Store, attemptId: string): ToolSet {
   return wrapRecordedTools(probeHttpTool(), rec);
 }
 
+/** Host adapter: resolves a journal operation to the service's receipt. */
+function serviceReceiptLookup(store: Store): ToolEffectReceipts {
+  return {
+    lookup: async (runId, operationId) => {
+      const op = (await store.listToolOperations(runId)).find(
+        (candidate) => candidate.operationId === operationId,
+      );
+      const receipt = op && serviceReceipts.get(op.toolCallId);
+      if (!op || !receipt) return null;
+      return {
+        operationId,
+        toolCallId: op.toolCallId,
+        inputDigest: toolInputDigest(op.toolName, receipt.body),
+        output: { type: "json", value: { status: 200, from: "receipt" } },
+      };
+    },
+  };
+}
+
+function wrappedProbeWithReceipts(store: Store, attemptId: string): ToolSet {
+  const rec = createRunToolRecorder({
+    runId: RUN_ID,
+    executionAttemptId: attemptId,
+    store,
+    receipts: serviceReceiptLookup(store),
+    collectEvidence: async () => ({
+      rootPath: tempDir("runtools-session-"),
+      files: [],
+    }),
+  });
+  return wrapRecordedTools(probeHttpTool(), rec);
+}
+
 /** Invoke a wrapped tool's execute without fighting optional-typing. */
 function invoke(
   tools: ToolSet,
@@ -120,7 +160,11 @@ function invoke(
  * Settled: the tool returns, the wrapper settles, then the child idles.
  */
 function childSource(
-  mode: "before-dispatch" | "crash-mid-flight" | "settle-then-crash",
+  mode:
+    | "before-dispatch"
+    | "crash-mid-flight"
+    | "receipt-then-crash"
+    | "settle-then-crash",
 ): {
   source: string;
   sessionRoot: string;
@@ -191,8 +235,12 @@ const tools = wrapRecordedTools({
       const res = await fetch(\`http://127.0.0.1:\${port}/child\`, {
         method: "POST",
         body: JSON.stringify(input),
+        headers:
+          mode === "receipt-then-crash"
+            ? { "x-idempotency-key": ${JSON.stringify(TOOL_CALL_ID)} }
+            : {},
       });
-      if (mode === "crash-mid-flight") {
+      if (mode === "crash-mid-flight" || mode === "receipt-then-crash") {
         // Target already mutated; stall before the wrapper can settle.
         console.log("IN_FLIGHT");
         await new Promise(() => {});
@@ -280,8 +328,16 @@ beforeAll(async () => {
   target = createServer((req, res) => {
     if (req.method === "POST") {
       targetHits++;
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ ok: true }));
+      const key = req.headers["x-idempotency-key"];
+      let body = "";
+      req.on("data", (chunk) => (body += chunk));
+      req.on("end", () => {
+        if (typeof key === "string") {
+          serviceReceipts.set(key, { body: JSON.parse(body) });
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true }));
+      });
       return;
     }
     res.writeHead(204);
@@ -344,9 +400,10 @@ describe("tool journal under subprocess SIGKILL", () => {
       });
       expect(ops[0].output).toBeUndefined();
 
-      // A fresh recorder over the surviving journal refuses the duplicate.
+      // A fresh recorder over the surviving journal refuses the duplicate,
+      // even when it consults host receipts: the service issued none.
       const attemptId = (await store.get(RUN_ID))!.attemptId;
-      const tools = wrappedProbe(store, attemptId);
+      const tools = wrappedProbeWithReceipts(store, attemptId);
       await expect(
         invoke(
           tools,
@@ -367,6 +424,60 @@ describe("tool journal under subprocess SIGKILL", () => {
       });
       // Refusal happened before the wrapped execute body ran: no probe
       // reached the server.
+      expect(targetHits).toBe(hitsAfterChild);
+    });
+  });
+
+  it("receipt-then-crash: the host receipt settles the write without repeating it", async () => {
+    const dbPath = tempDb();
+    const hitsBeforeChild = targetHits;
+    const { source } = childSource("receipt-then-crash");
+    const script = join(tempDir("runtools-fixture-"), "child.ts");
+    writeFileSync(script, source);
+    const child = spawn(
+      "bun",
+      [script, dbPath, "receipt-then-crash", String(targetPort)],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
+    children.push(child);
+
+    await waitForMarker(child, /^IN_FLIGHT$/m);
+    const hitsAfterChild = targetHits;
+    expect(hitsAfterChild - hitsBeforeChild).toBe(1);
+    await killAndAwait(child);
+
+    await withStore(dbPath, async (store) => {
+      const ops = await store.listToolOperations(RUN_ID);
+      expect(ops).toHaveLength(1);
+      expect(ops[0].state).toBe("started");
+      const attemptId = (await store.get(RUN_ID))!.attemptId;
+      const input = {
+        url: `http://127.0.0.1:${targetPort}/child`,
+        method: "POST",
+      };
+
+      // Without the host's receipts the effect stays uncertain and pauses.
+      await expect(
+        invoke(
+          wrappedProbe(store, attemptId),
+          "http_request",
+          input,
+          TOOL_CALL_ID,
+        ),
+      ).rejects.toMatchObject({
+        cause: expect.objectContaining({
+          name: UnsettledToolOperationError.name,
+        }),
+      });
+      // With them, the committed write is adopted instead of repeated.
+      expect(
+        await invoke(
+          wrappedProbeWithReceipts(store, attemptId),
+          "http_request",
+          input,
+          TOOL_CALL_ID,
+        ),
+      ).toEqual({ status: 200, from: "receipt" });
       expect(targetHits).toBe(hitsAfterChild);
     });
   });

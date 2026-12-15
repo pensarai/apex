@@ -7,6 +7,7 @@ import type { RecoveryPlanContext, RecoveryPlanInput } from "./runRecoveryPlan";
 import { planRunRecovery } from "./runRecoveryPlan";
 import type { RecoveryRecord } from "./runRecoveryStore";
 import type { RunRecord } from "./runStore";
+import { toolInputDigest } from "./runToolReconcile";
 import type { RecordedToolOperation } from "./runToolStore";
 
 // ---------------------------------------------------------------------------
@@ -865,5 +866,173 @@ describe("blockers", () => {
       { attempts: [makeAttemptEntry({ context: null })] },
       "no context link",
     );
+  });
+});
+
+describe("interrupted tool reconciliation", () => {
+  const readOp = (toolCallId: string, executionAttemptId = ATTEMPT_ID) =>
+    makeOperation({
+      toolCallId,
+      executionAttemptId,
+      toolName: "read_file",
+      policy: "read_only",
+      input: { path: "notes.txt" },
+      state: "started",
+      output: undefined,
+    });
+  const readAttempt = (toolCallId: string) =>
+    makeAttemptEntry({
+      lifecycle: "started",
+      context: { epoch: 1, revision: 2 },
+      toolCalls: [{ toolCallId, toolName: "read_file" }],
+    });
+  const repeatedRecovery = (
+    from: string,
+    to: string,
+    toolCallId: string,
+  ): RecoveryRecord => {
+    const recovery = makeRecovery(from, to);
+    recovery.input.reconstruction.repeatedReadCalls = [
+      {
+        toolCallId,
+        inputDigest: toolInputDigest("read_file", { path: "notes.txt" }),
+      },
+    ];
+    return recovery;
+  };
+
+  it("drops an interrupted harmless read so the agent can reissue it", () => {
+    const result = plan({
+      attempts: [readAttempt("tc_read")],
+      operations: [readOp("tc_read")],
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.messages.slice(1)).toEqual([
+      { role: "user", content: expect.stringContaining("Recovery note") },
+    ]);
+    expect(result.reconstruction).toMatchObject({
+      reconstructedToolCalls: [],
+      discardedUncommitted: true,
+      repeatedReadCalls: [
+        {
+          toolCallId: "tc_read",
+          inputDigest: toolInputDigest("read_file", { path: "notes.txt" }),
+        },
+      ],
+    });
+  });
+
+  it("keeps an earlier dropped read dropped and pauses once the read budget is spent", () => {
+    const first = "exec_00000000-0000-4000-8000-000000000002";
+    const second = "exec_00000000-0000-4000-8000-000000000003";
+    const recoveries = [
+      repeatedRecovery(first, second, "tc_read_1"),
+      repeatedRecovery(second, ATTEMPT_ID, "tc_read_2"),
+    ];
+    const operations = [
+      readOp("tc_read_1", first),
+      readOp("tc_read_2", second),
+      readOp("tc_read_3"),
+    ];
+    const attempts = [
+      readAttempt("tc_read_1"),
+      readAttempt("tc_read_2"),
+      readAttempt("tc_read_3"),
+    ];
+    const exhausted = plan({ recoveries, operations, attempts });
+    expect(exhausted.ok).toBe(false);
+    if (exhausted.ok) return;
+    expect(exhausted.blockers).toEqual([
+      "tool operation tc_read_3 (read_file) is started; its read retry budget (2) is exhausted",
+    ]);
+    expect(
+      plan({ recoveries, operations, attempts, readRetryBudget: 3 }).ok,
+    ).toBe(true);
+  });
+
+  it("settles an interrupted write from its matching host receipt instead of repeating it", () => {
+    const op = makeOperation({
+      toolCallId: "tc_write",
+      state: "outcome_unknown",
+      output: undefined,
+    });
+    const receiptOutput = {
+      type: "json" as const,
+      value: { status: 201, receipt: "rcpt_1" },
+    };
+    const result = plan({
+      attempts: [
+        makeAttemptEntry({
+          lifecycle: "started",
+          context: { epoch: 1, revision: 2 },
+          toolCalls: [{ toolCallId: "tc_write", toolName: "http_request" }],
+        }),
+      ],
+      operations: [op],
+      receipts: new Map([
+        [
+          op.operationId,
+          {
+            operationId: op.operationId,
+            toolCallId: op.toolCallId,
+            inputDigest: toolInputDigest(op.toolName, op.input),
+            output: receiptOutput,
+          },
+        ],
+      ]),
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.messages[2]).toMatchObject({
+      role: "tool",
+      content: [{ toolCallId: "tc_write", output: receiptOutput }],
+    });
+    expect(result.reconstruction.receiptSettledToolCalls).toEqual([
+      { toolCallId: "tc_write", operationId: op.operationId },
+    ]);
+  });
+
+  it("does not let a receipt for another operation or input close the write", () => {
+    const op = makeOperation({
+      toolCallId: "tc_write",
+      state: "started",
+      output: undefined,
+    });
+    const attempts = [
+      makeAttemptEntry({
+        lifecycle: "started",
+        context: { epoch: 1, revision: 2 },
+        toolCalls: [{ toolCallId: "tc_write", toolName: "http_request" }],
+      }),
+    ];
+    for (const receipt of [
+      {
+        operationId: "top_00000000-0000-4000-8000-0000000000ff",
+        toolCallId: op.toolCallId,
+        inputDigest: toolInputDigest(op.toolName, op.input),
+      },
+      {
+        operationId: op.operationId,
+        toolCallId: op.toolCallId,
+        inputDigest: toolInputDigest(op.toolName, { url: "/other" }),
+      },
+    ]) {
+      const result = plan({
+        attempts,
+        operations: [op],
+        receipts: new Map([
+          [
+            op.operationId,
+            { ...receipt, output: { type: "json", value: { ok: true } } },
+          ],
+        ]),
+      });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.blockers.join(" | ")).toContain(
+        "the host receipt belongs to a different operation or input",
+      );
+    }
   });
 });
