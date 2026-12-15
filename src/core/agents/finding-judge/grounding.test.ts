@@ -1,0 +1,226 @@
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
+import { simulateReadableStream } from "ai";
+import { MockLanguageModelV3 } from "ai/test";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { judgeFinding } from "../../findings/judge";
+import type { SessionInfo } from "../../session";
+import type { FindingJudgeInput } from "./types";
+
+// A synthetic admin export: exposed, or patched to require a session. The
+// worker's narrative, PoC and the judge's scripted answer are identical in both.
+const LEAK =
+  '{"export":"synthetic-tenant-7f3a","rows":[{"email":"a@example.test"}]}';
+const DENIED = '{"error":"forbidden: session required"}';
+const NARRATIVE_EVIDENCE = `GET /api/admin/export returned ${LEAK}`;
+
+let server: Server;
+let target: string;
+let patched = false;
+let rootPath: string;
+
+beforeEach(async () => {
+  patched = false;
+  rootPath = mkdtempSync(join(tmpdir(), "apex-judge-grounding-"));
+  mkdirSync(join(rootPath, "pocs"), { recursive: true });
+  server = createServer((req, res) => {
+    const exposed = req.url === "/api/admin/export" && !patched;
+    res.writeHead(exposed ? 200 : 403, { "content-type": "application/json" });
+    res.end(exposed ? LEAK : DENIED);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  target = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+
+afterEach(async () => {
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  rmSync(rootPath, { recursive: true, force: true });
+});
+
+function session(): SessionInfo {
+  return {
+    id: "judge-grounding",
+    name: "judge-grounding",
+    rootPath,
+    pocsPath: join(rootPath, "pocs"),
+    findingsPath: join(rootPath, "findings"),
+    logsPath: join(rootPath, "logs"),
+    targets: [target],
+    config: {},
+  } as unknown as SessionInfo;
+}
+
+function input(): FindingJudgeInput {
+  const endpoint = `${target}/api/admin/export`;
+  return {
+    pocScript: `curl -s ${endpoint}`,
+    pocType: "bash",
+    pocPath: "pocs/poc_admin_export.sh",
+    target,
+    pocOutput: { stdout: LEAK, stderr: "", exitCode: 0 },
+    claim: {
+      title: "Unauthenticated admin export",
+      description: "The admin export returns tenant data without a session.",
+      impact: "Anyone can read every tenant's user emails.",
+      evidence: NARRATIVE_EVIDENCE,
+      endpoint,
+      vulnerabilityClass: "broken-access-control",
+    },
+  };
+}
+
+function toolCall(id: string, toolName: string, args: object) {
+  return {
+    type: "tool-call" as const,
+    toolCallId: id,
+    toolName,
+    input: JSON.stringify({ toolCallDescription: id, ...args }),
+  };
+}
+
+const answer = {
+  valid: true,
+  findingType: "vulnerability",
+  confidence: 0.9,
+  reasoning: "The export returned tenant rows without a session.",
+  concerns: [],
+  verificationSteps: ["Requested the export without credentials."],
+  toolEvidence: ["The export response."],
+  impactAssessment: {
+    status: "demonstrated",
+    effect: "An anonymous caller read tenant user emails.",
+    prerequisites: [],
+  },
+  reproducedPoc: true,
+  webResearchUsed: false,
+  limitations: [],
+};
+
+/** A judge that requests the export, then answers as scripted regardless of what came back. */
+function scriptedJudge(response: (toolOutput: string) => object) {
+  let call = 0;
+  const model = new MockLanguageModelV3({
+    doStream: async ({ prompt }) => {
+      call++;
+      const toolOutput = JSON.stringify(
+        prompt
+          .filter((message) => message.role === "tool")
+          .flatMap((message) => message.content),
+      );
+      const chunk =
+        call === 1
+          ? toolCall("request-export", "http_request", {
+              url: `${target}/api/admin/export`,
+              method: "GET",
+            })
+          : toolCall("answer", "response", { result: response(toolOutput) });
+      const chunks: LanguageModelV3StreamPart[] = [
+        chunk,
+        {
+          type: "finish",
+          finishReason: { unified: "tool-calls", raw: "tool_use" },
+          usage: {
+            inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+            outputTokens: { total: 1, text: 1, reasoning: 0 },
+          },
+        },
+      ];
+      return { stream: simulateReadableStream({ chunks }) };
+    },
+  });
+  return {
+    specificationVersion: "v3" as const,
+    wrapStream: ({
+      params,
+    }: {
+      params: Parameters<typeof model.doStream>[0];
+    }) => model.doStream(params),
+  };
+}
+
+function judge(response: (toolOutput: string) => object) {
+  return judgeFinding(input(), {
+    model: "claude-haiku-4-5",
+    session: session(),
+    target,
+    toolProtocol: "direct",
+    languageModelMiddleware: scriptedJudge(response),
+  } as Parameters<typeof judgeFinding>[1]);
+}
+
+const confirmLeak = () => ({
+  ...answer,
+  decision: "confirmed",
+  observation: LEAK,
+  unavailableReason: "none",
+});
+
+describe("finding judge grounds its decision in its own tool output", () => {
+  it("confirms the exposed route from the response the verifier received", async () => {
+    const result = await judge(confirmLeak);
+
+    expect(result).toMatchObject({
+      decision: "confirmed",
+      observation: LEAK,
+      valid: true,
+    });
+  });
+
+  it("does not confirm the patched twin on the identical narrative and answer", async () => {
+    patched = true;
+
+    const result = await judge(confirmLeak);
+
+    expect(result).toMatchObject({
+      decision: "inconclusive",
+      unavailableReason: "observation-not-independent",
+      valid: false,
+    });
+    expect(result.observation).toBeUndefined();
+  });
+
+  it("records the patched twin as contradicted when the verifier quotes the refusal", async () => {
+    patched = true;
+
+    const result = await judge((toolOutput) => {
+      expect(toolOutput).toContain("forbidden: session required");
+      return {
+        ...answer,
+        valid: false,
+        findingType: "expected-behavior",
+        decision: "contradicted",
+        observation: DENIED,
+        unavailableReason: "none",
+      };
+    });
+
+    expect(result).toMatchObject({
+      decision: "contradicted",
+      observation: DENIED,
+      valid: false,
+    });
+  });
+
+  it.each([
+    "authentication-lost",
+    "control-absent",
+  ])("keeps a judge-reported %s inconclusive", async (unavailableReason) => {
+    const result = await judge(() => ({
+      ...answer,
+      valid: false,
+      decision: "inconclusive",
+      observation: "",
+      unavailableReason,
+    }));
+
+    expect(result).toMatchObject({
+      decision: "inconclusive",
+      unavailableReason,
+      valid: false,
+    });
+  });
+});

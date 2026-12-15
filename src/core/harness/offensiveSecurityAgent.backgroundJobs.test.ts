@@ -312,6 +312,7 @@ describe("background verdict agent lifecycle", () => {
           setTimeout(
             () =>
               release!({
+                decision: "contradicted",
                 valid: false,
                 findingType: "vulnerability",
                 confidence: 0.9,
