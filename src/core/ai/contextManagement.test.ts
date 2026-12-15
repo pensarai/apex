@@ -387,6 +387,10 @@ describe("image byte budget", () => {
     ]);
     const kept = JSON.stringify(fitted.messages).match(/"image-data"/g) ?? [];
     expect(kept).toHaveLength(2);
+    // A cleared screenshot is not offered back as a text reference.
+    const notice = JSON.stringify(fitted.messages);
+    expect(notice).toContain("can no longer be viewed; take a new screenshot");
+    expect(notice).not.toContain("tool-output:");
   });
 
   it("keeps screenshots within the budget as images", () => {

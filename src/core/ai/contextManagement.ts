@@ -162,7 +162,8 @@ export function prepareToolResults(
       if (isCleared && text.startsWith(`[Earlier ${toolName} result cleared`))
         return part;
       let reference = text.match(SAVED_OUTPUT_NOTICE)?.[1];
-      if (logsPath && !reference) {
+      // A saved image is only base64 text to read_file, so it is not offered back.
+      if (logsPath && !reference && !isMedia) {
         try {
           reference = persistToolOutput(
             logsPath,
@@ -176,7 +177,9 @@ export function prepareToolResults(
         }
       }
       const value = isCleared
-        ? `[Earlier ${toolName} result cleared to free context.${reference ? ` Full output saved as ${reference}; read it with read_file or grep if you need it again.` : ""}]`
+        ? isMedia
+          ? `[Earlier ${toolName} result cleared to free context. It held an image that can no longer be viewed; take a new screenshot if you need to see the screen again.]`
+          : `[Earlier ${toolName} result cleared to free context.${reference ? ` Full output saved as ${reference}; read it with read_file or grep if you need it again.` : ""}]`
         : boundedOutputPreview(
             text,
             `[... output truncated: ${Buffer.byteLength(text)} bytes in full. ${readReferenceHint(reference as string)} ...]`,
