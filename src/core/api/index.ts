@@ -178,6 +178,7 @@ export {
   listPentestTargets,
   listScans,
   listTargetLogs,
+  pentestSchedules,
   retestIssue,
   searchAgentLogs,
   searchTargetLogs,
