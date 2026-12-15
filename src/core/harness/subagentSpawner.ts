@@ -32,6 +32,7 @@ import { createLogger } from "../logger/structured";
 import type { AnyAgentConfig } from "../registry/agentConfig";
 import type { Registry } from "../registry/registry";
 import type { SessionInfo } from "../session";
+import type { SkillsRegistry } from "../skills/registry";
 import type { PlaywrightMcpSession, UnifiedSandbox } from "../tools";
 import type { CallbackBackend, ToolBackends } from "../tools/backends/types";
 import { scopedLogger } from "../util/lazyLogger";
@@ -224,6 +225,8 @@ export interface SpawnRuntime {
   streamIdFactory?: StreamIdFactory;
   /** The parent's connector tools; each spawn narrows them with {@link SpawnOptions.connectorTools}. */
   connectorTools?: ConnectorToolProvider;
+  /** The host's skills, readable with `read_skill` by a child that offers it. */
+  skillsRegistry?: SkillsRegistry;
   /** Passed to a child spawned by name; typed specs carry their own. */
   findingsRegistry?: FindingsRegistry;
   /** Passed to a child spawned by name. */

@@ -176,6 +176,7 @@ function agentRunContext(
       (
         opts.credentialManager ?? opts.session.credentialManager
       )?.formatForPrompt() || undefined,
+    extraToolNames: Object.keys(opts.extraTools ?? {}),
     environmentVariableNames: opts.environmentVariables
       ? Object.keys(opts.environmentVariables)
       : undefined,
@@ -268,11 +269,17 @@ export function nativeAgentDefinition(
                 task: config.prompt.task?.(input, run),
               };
         assertPromptText(config, prompt.system);
+        // Like a coding agent's skill list: the model can only load a skill it knows exists.
+        const skillCatalog = (config.tools as readonly string[]).includes(
+          "read_skill",
+        )
+          ? opts.skillsRegistry?.buildCatalog()
+          : undefined;
         return {
           run,
           output,
           prompt: {
-            system: prompt.system,
+            system: [prompt.system, skillCatalog].filter(Boolean).join("\n\n"),
             task: [prompt.task, task].filter(Boolean).join("\n\n"),
           },
           extra: hooks?.extraTools?.(input, run),

@@ -17,6 +17,7 @@ import {
   extendRegistries,
 } from "../registry";
 import type { SessionInfo } from "../session";
+import { SkillsRegistry } from "../skills/registry";
 import { createAgentFromConfig } from "./agentRunner";
 import { AgentRuntime } from "./agentRuntime";
 import { nativeAgentDefinition } from "./agentSpawn";
@@ -178,7 +179,7 @@ describe("createAgentFromConfig: native configs", () => {
               ),
               pentestLeadConfig,
             ],
-            subagentDepth: { depth: 0, maxDepth: 2 },
+            subagentDepth: { depth: 0, maxDepth: 1 },
           },
         ),
     );
@@ -220,6 +221,45 @@ describe("createAgentFromConfig: native configs", () => {
     expect(
       (opts as SpecializedAgentInput).spawnableAgents?.map((a) => a.name),
     ).toEqual(["pentest-worker", "host-lead"]);
+  });
+
+  it("passes the host's skill reader to the agent, which then offers read_skill", () => {
+    const skillsRegistry = new SkillsRegistry();
+    const { opts } = record(() =>
+      createAgentFromConfig(
+        pentestLeadConfig,
+        { target, objectives: [] },
+        runtime({ skillsRegistry }),
+      ),
+    );
+    expect((opts as SpecializedAgentInput).skillsRegistry).toBe(skillsRegistry);
+    expect(pentestLeadConfig.tools).toContain("read_skill");
+  });
+
+  it("lists the available skills in the system prompt of an agent that can read them", () => {
+    const skillsRegistry = {
+      buildCatalog: () =>
+        "<available_skills>pensar-attack-surface</available_skills>",
+    } as unknown as SkillsRegistry;
+    const opts = {
+      ...runtime({ skillsRegistry }),
+      target,
+    } as SpecializedAgentInput;
+    const systemFor = (config: typeof pentestLeadConfig, input: unknown) => {
+      const definition = nativeAgentDefinition(config, input, "");
+      return definition.system?.(opts, definition.createState?.(opts) as never);
+    };
+    expect(systemFor(pentestLeadConfig, { target, objectives: [] })).toContain(
+      "<available_skills>pensar-attack-surface</available_skills>",
+    );
+    const noSkills = defineAgentConfig({
+      ...pentestLeadConfig,
+      name: "no-skills",
+      tools: ["http_request"],
+    } as never);
+    expect(
+      systemFor(noSkills as never, { target, objectives: [] }),
+    ).not.toContain("<available_skills>");
   });
 
   it("runs a host-only child from the host's registry when no spawner is passed", async () => {

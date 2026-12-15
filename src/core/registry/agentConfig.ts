@@ -77,6 +77,8 @@ export interface AgentRunContext {
   credentialsText?: string;
   /** Names, never values, of the environment variables the run exposes. */
   environmentVariableNames?: readonly string[];
+  /** Names of the extra (host-injected) tools the run was given, such as the attack surface map tools. Always set by `agentRunContext`. */
+  extraToolNames?: readonly string[];
   findingPolicy?: FindingPolicy;
   /** Findings already documented in this run, for the prompt. */
   knownFindings: readonly Finding[];
