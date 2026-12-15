@@ -198,7 +198,8 @@ function applyCacheControl(message: {
   }
   const last = message.content[message.content.length - 1];
   // cache_control is not accepted on thinking blocks.
-  if (!last || last.type === "thinking") return;
+  if (!last || last.type === "thinking" || last.type === "redacted_thinking")
+    return;
   last.cache_control = EPHEMERAL_CACHE_CONTROL;
 }
 
@@ -243,17 +244,23 @@ function convertToAnthropicFormat(
           const content: Array<Record<string, unknown>> = [];
           for (const c of assistantContent) {
             if (c.type === "reasoning") {
-              const sig = (
+              const anthropic = (
                 c.providerOptions as
                   | Record<string, Record<string, unknown>>
                   | undefined
-              )?.anthropic?.signature as string | undefined;
-              const thinkingBlock: Record<string, unknown> = {
-                type: "thinking",
-                thinking: c.text as string,
-              };
-              if (sig) thinkingBlock.signature = sig;
-              content.push(thinkingBlock);
+              )?.anthropic;
+              // Claude rejects thinking without its signature, so a block with neither is left out, as the Anthropic provider does.
+              if (typeof anthropic?.signature === "string")
+                content.push({
+                  type: "thinking",
+                  thinking: c.text as string,
+                  signature: anthropic.signature,
+                });
+              else if (typeof anthropic?.redactedData === "string")
+                content.push({
+                  type: "redacted_thinking",
+                  data: anthropic.redactedData,
+                });
             } else if (c.type === "text" && c.text) {
               content.push({ type: "text", text: c.text as string });
             } else if (c.type === "tool-call") {
@@ -269,7 +276,7 @@ function convertToAnthropicFormat(
               });
             }
           }
-          messages.push({ role: "assistant", content });
+          if (content.length > 0) messages.push({ role: "assistant", content });
         } else {
           // Text-only assistant messages can use a plain string
           const text = assistantContent
