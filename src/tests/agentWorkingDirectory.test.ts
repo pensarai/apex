@@ -168,7 +168,7 @@ describe("buildBaseSystemPrompt", () => {
   it("always includes core identity regardless of mode", () => {
     const cwdPrompt = buildBaseSystemPrompt({ sandboxMode: false });
     const sandboxPrompt = buildBaseSystemPrompt({ sandboxMode: true });
-    const corePhrase = "expert offensive security engineer";
+    const corePhrase = "an offensive security engineer";
     expect(cwdPrompt).toContain(corePhrase);
     expect(sandboxPrompt).toContain(corePhrase);
   });
