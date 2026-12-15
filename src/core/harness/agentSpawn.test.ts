@@ -778,6 +778,51 @@ describe("native config capabilities", () => {
     expect(bare.findingPolicy).toBeUndefined();
   });
 
+  it("records the run's own tool calls with their success and status, not its children's, and stops at dispose", () => {
+    const bus = new AgentEventBus();
+    const { definition, state } = definitionOf(
+      {},
+      {},
+      { eventBus: bus, subagentId: "ses_self" },
+    );
+    bus.emit("tool-result", {
+      toolCallId: "call_upload",
+      toolName: "http_request",
+      result: { success: false, status: 400 },
+      subagentId: "ses_self",
+    });
+    bus.emit("tool-result", {
+      toolCallId: "call_shell",
+      toolName: "execute_command",
+      result: "ok",
+      subagentId: "ses_self",
+    });
+    bus.emit("tool-result", {
+      toolCallId: "call_child",
+      toolName: "http_request",
+      result: { success: true, status: 200 },
+      subagentId: "ses_child",
+    });
+    expect(state.run.toolCalls()).toEqual([
+      {
+        toolCallId: "call_upload",
+        toolName: "http_request",
+        success: false,
+        status: 400,
+      },
+      { toolCallId: "call_shell", toolName: "execute_command" },
+    ]);
+    definition.dispose?.(state);
+    bus.emit("tool-result", {
+      toolCallId: "call_late",
+      toolName: "http_request",
+      result: { success: true, status: 200 },
+      subagentId: "ses_self",
+    });
+    expect(state.run.toolCalls()).toHaveLength(2);
+    expect(definitionOf({}).state.run.toolCalls()).toEqual([]);
+  });
+
   it("builds credentialsText from the caller's credential manager before the session's", () => {
     const manager = (text: string) => ({ formatForPrompt: () => text });
     const both = definitionOf(

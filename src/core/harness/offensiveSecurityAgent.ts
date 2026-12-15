@@ -113,6 +113,8 @@ function agentAbortReason(signal: AbortSignal): unknown {
 const log = scopedLogger(() => createLogger("approval-gate"));
 
 // Opt-in `response` tool lifecycle tracer (RESPONSE_DEBUG=1) for the empty-`{}` / "Tool call did not complete" loop on threat-model sub-agents.
+/** Response attempts a structured run gets: the first plus two corrections, whether the run ended without one or it was rejected. */
+const RESPONSE_REPAIR_BUDGET = 3;
 const RESPONSE_DEBUG =
   process.env.RESPONSE_DEBUG === "1" || process.env.RESPONSE_DEBUG === "true";
 const rlog = scopedLogger(() => createLogger("response-debug"));
@@ -333,6 +335,7 @@ export class OffensiveSecurityAgent<TResult = void> {
   /** Set synchronously when `response` fires, ahead of any async `resolveResult`, to distinguish a clean finish from an abort. */
   private _responseToolFired = false;
   private responseValidationError: Error | undefined;
+  private responseRejections = 0;
 
   /** Raw structured result submitted to the response tool, retained for root-span output. */
   private _responseToolResult: unknown;
@@ -812,6 +815,7 @@ export class OffensiveSecurityAgent<TResult = void> {
           input.validateResponse
             ? (result) => {
                 const feedback = input.validateResponse!(result);
+                if (feedback) this.responseRejections++;
                 this.responseValidationError = feedback
                   ? new Error(feedback)
                   : undefined;
@@ -838,7 +842,8 @@ export class OffensiveSecurityAgent<TResult = void> {
     let stopWhen = input.stopWhen;
     if (input.responseSchema) {
       const responseStop: StopCondition<ToolSet> = () =>
-        this._responseToolFired;
+        this._responseToolFired ||
+        this.responseRejections >= RESPONSE_REPAIR_BUDGET;
       if (!stopWhen) {
         stopWhen = responseStop;
       } else if (Array.isArray(stopWhen)) {
@@ -1103,7 +1108,11 @@ export class OffensiveSecurityAgent<TResult = void> {
         getFinalResponseMessages:
           input.recoverIncompleteResponse && input.responseSchema
             ? (finishReason) => {
-                if (this._responseToolFired || responseCorrections >= 2)
+                if (
+                  this._responseToolFired ||
+                  responseCorrections >= RESPONSE_REPAIR_BUDGET - 1 ||
+                  this.responseRejections >= RESPONSE_REPAIR_BUDGET
+                )
                   return [];
                 responseCorrections++;
                 rlog.warn("Retrying incomplete structured response", {
