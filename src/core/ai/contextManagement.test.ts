@@ -1,9 +1,10 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { asSchema, jsonSchema, type ModelMessage, type ToolSet } from "ai";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { deriveCheckId, ObservationSchema, reduceCheck } from "../checks";
 import {
   applyToolResultBudget,
   estimateMessageTokens,
@@ -281,6 +282,121 @@ describe("applyToolResultBudget", () => {
 });
 
 describe("fitMessagesToContext", () => {
+  function httpHistory(output: unknown): ModelMessage[] {
+    const messages = makeAssistantWithToolResult("http_request", "", "http");
+    const result = messages[1];
+    if (result.role !== "tool") throw new Error("expected tool message");
+    const part = result.content[0];
+    if (part.type !== "tool-result") throw new Error("expected HTTP result");
+    part.output = output as typeof part.output;
+    return [...messages, { role: "assistant", content: "done" }];
+  }
+
+  function httpSummary(
+    messages: ModelMessage[],
+    contextWindow = 35,
+    sessionPath?: string,
+  ): string {
+    const result = fitMessagesToContext(messages, {
+      contextWindow,
+      maxOutputTokens: 0,
+      overheadTokens: 0,
+      safetyMarginTokens: 0,
+      sessionPath,
+    });
+    expect(result.fitsBudget).toBe(true);
+    expect(result.modified).toBe(true);
+    const message = result.messages[1];
+    if (message.role !== "tool") throw new Error("expected tool message");
+    const part = message.content[0];
+    if (part.type !== "tool-result" || part.output.type !== "text") {
+      throw new Error("expected shortened HTTP text");
+    }
+    return part.output.value;
+  }
+
+  it.each([
+    "200 OK",
+    "302 Found",
+    "Forbidden",
+  ])("retains typed HTTP 403 with %j in the body", (body) => {
+    const response = { body: body.padEnd(12_000, "x"), status: 403 };
+    expect(httpSummary(httpHistory(response))).toMatch(
+      /^\[http_request\] → 403 \(/,
+    );
+    const wrapped = httpHistory({ type: "json", value: response });
+    expect(httpSummary(wrapped)).toMatch(/^\[http_request\] → 403 \(/);
+
+    const sessionPath = mkdtempSync(join(tmpdir(), "fit-http-"));
+    try {
+      expect(httpSummary(wrapped, 200, sessionPath)).toMatch(
+        /truncated \d+ chars — HTTP status: 403 — full output saved to tool-output:/,
+      );
+      expect(httpSummary(wrapped, 35, sessionPath)).toMatch(
+        /^\[http_request\] → 403 \(/,
+      );
+    } finally {
+      rmSync(sessionPath, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ["HTTP/1.1 403 Forbidden\r\n\r\n200 OK", "403"],
+    ["Status: 403 Forbidden\n302 Found", "403"],
+    ["Request failed while reading 302 items", "???"],
+    [{ status: 0, error: "Failed after reading 200 bytes" }, "???"],
+    [{ body: "200 OK" }, "???"],
+    ["", "???"],
+  ])("only reads a formatted status line when no typed status exists (%j)", (value, status) => {
+    const [call, result, recent] = httpHistory({ value });
+    const messages = [
+      call,
+      result,
+      ...makeAssistantWithToolResult("example", "x".repeat(400)),
+      recent,
+    ];
+    expect(httpSummary(messages, 55)).toContain(`[http_request] → ${status} (`);
+  });
+
+  it("keeps a denied observation eligible to resolve its check after snipping", () => {
+    const output = httpSummary(
+      httpHistory({
+        value: { status: 403, body: "200 examples ".repeat(100) },
+      }),
+    );
+    const assignment = {
+      targetId: "test-target",
+      resourceId: "restricted-record",
+      operationId: "read",
+      actorId: "test-reader",
+      revision: "test-revision",
+      preconditions: ["reader-is-signed-in"],
+      objectiveId: "record-is-restricted",
+    };
+    const checkId = deriveCheckId(assignment);
+    const event = { version: 1, checkId, attemptId: "attempt" } as const;
+    const status = /^\[http_request\] → (\d{3}) /.exec(output)?.[1];
+    const observation = ObservationSchema.parse({
+      ...event,
+      eventId: "response",
+      kind: "observation",
+      verdict: status === "403" ? "denied" : undefined,
+    });
+    expect(
+      reduceCheck({ version: 1, checkId, assignment }, [
+        { ...event, eventId: "start", kind: "attempt", state: "started" },
+        observation,
+        {
+          ...event,
+          eventId: "decision",
+          kind: "decision",
+          verdict: "denied",
+          evidenceIds: [observation.eventId],
+        },
+      ]),
+    ).toMatchObject({ complete: true, verdict: "denied", issues: [] });
+  });
+
   it("returns input array when messages already fit", () => {
     const msgs: ModelMessage[] = [
       { role: "user", content: "hello" },
