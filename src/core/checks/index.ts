@@ -63,6 +63,26 @@ export {
   readCheck,
 } from "./schema";
 export {
+  discoverOperation,
+  type LaunchOutcome,
+  LaunchOutcomeSchema,
+  noChangeOutcome,
+  readScopeSnapshot,
+  reconcileScope,
+  type ScopeBaseline,
+  type ScopeEntry,
+  type ScopeOperation,
+  ScopeOperationSchema,
+  type ScopeSelection,
+  ScopeSelectionSchema,
+  type ScopeSettlement,
+  type ScopeSnapshot,
+  ScopeSnapshotSchema,
+  settleScopeOperation,
+  summarizeScope,
+  UNCHANGED_SINCE_BASELINE,
+} from "./scope";
+export {
   type BindingField,
   type EvidenceBinding,
   type MissingProof,

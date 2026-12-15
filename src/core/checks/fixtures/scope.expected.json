@@ -1,0 +1,435 @@
+{
+  "unchanged-revision": {
+    "kind": "launched",
+    "summary": {
+      "snapshotId": "scope:v1:67a6f0641a4a3a1aec961c5e4c3fd5c274cef152244405c71f7408d45031bee8",
+      "revision": "r1",
+      "source": "change",
+      "baseline": "applied",
+      "requested": ["export", "orders"],
+      "selected": [],
+      "inherited": ["export", "orders"],
+      "excluded": [],
+      "removed": [],
+      "discovered": [],
+      "settled": [],
+      "outstanding": []
+    },
+    "snapshot": {
+      "version": 1,
+      "snapshotId": "scope:v1:67a6f0641a4a3a1aec961c5e4c3fd5c274cef152244405c71f7408d45031bee8",
+      "handoff": {
+        "source": "change",
+        "revision": "r1",
+        "previousSnapshotId": "scope:v1:098fe3dd6e10080621b6d578436a5bb4692a1a9bc1bdbe0fa308230a27c59913",
+        "baseline": {
+          "state": "applied",
+          "snapshotId": "scope:v1:098fe3dd6e10080621b6d578436a5bb4692a1a9bc1bdbe0fa308230a27c59913",
+          "revision": "r1",
+          "unchanged": []
+        },
+        "operations": [
+          {
+            "operationId": "export",
+            "applicationId": "synthetic-app",
+            "resourceId": "/export",
+            "origin": "requested",
+            "state": "inherited",
+            "reason": "unchanged-since-baseline",
+            "inherited": {
+              "snapshotId": "scope:v1:098fe3dd6e10080621b6d578436a5bb4692a1a9bc1bdbe0fa308230a27c59913",
+              "revision": "r1",
+              "checkId": "check-r1-export",
+              "verdict": "verified"
+            }
+          },
+          {
+            "operationId": "orders",
+            "applicationId": "synthetic-app",
+            "resourceId": "/orders",
+            "origin": "requested",
+            "state": "inherited",
+            "reason": "unchanged-since-baseline",
+            "inherited": {
+              "snapshotId": "scope:v1:098fe3dd6e10080621b6d578436a5bb4692a1a9bc1bdbe0fa308230a27c59913",
+              "revision": "r1",
+              "checkId": "check-r1-orders",
+              "verdict": "denied"
+            }
+          }
+        ]
+      },
+      "discovered": [],
+      "settled": []
+    }
+  },
+  "deleted-route": {
+    "kind": "launched",
+    "summary": {
+      "snapshotId": "scope:v1:fb72086e208766a533cafcd85c81258cc0cd0b8a2a45fae9fabb37291d7a4413",
+      "revision": "r2",
+      "source": "change",
+      "baseline": "applied",
+      "requested": ["orders"],
+      "selected": [],
+      "inherited": ["orders"],
+      "excluded": [],
+      "removed": ["export"],
+      "discovered": [],
+      "settled": [],
+      "outstanding": []
+    },
+    "snapshot": {
+      "version": 1,
+      "snapshotId": "scope:v1:fb72086e208766a533cafcd85c81258cc0cd0b8a2a45fae9fabb37291d7a4413",
+      "handoff": {
+        "source": "change",
+        "revision": "r2",
+        "previousSnapshotId": "scope:v1:098fe3dd6e10080621b6d578436a5bb4692a1a9bc1bdbe0fa308230a27c59913",
+        "baseline": {
+          "state": "applied",
+          "snapshotId": "scope:v1:098fe3dd6e10080621b6d578436a5bb4692a1a9bc1bdbe0fa308230a27c59913",
+          "revision": "r1",
+          "unchanged": ["orders"]
+        },
+        "operations": [
+          {
+            "operationId": "export",
+            "applicationId": "synthetic-app",
+            "resourceId": "/export",
+            "origin": "baseline",
+            "state": "removed",
+            "reason": "not-in-catalog-at-revision",
+            "inherited": null
+          },
+          {
+            "operationId": "orders",
+            "applicationId": "synthetic-app",
+            "resourceId": "/orders",
+            "origin": "requested",
+            "state": "inherited",
+            "reason": "unchanged-since-baseline",
+            "inherited": {
+              "snapshotId": "scope:v1:098fe3dd6e10080621b6d578436a5bb4692a1a9bc1bdbe0fa308230a27c59913",
+              "revision": "r1",
+              "checkId": "check-r1-orders",
+              "verdict": "denied"
+            }
+          }
+        ]
+      },
+      "discovered": [],
+      "settled": []
+    }
+  },
+  "changed-revision": {
+    "kind": "launched",
+    "summary": {
+      "snapshotId": "scope:v1:16fd6514decd1a736b9bf3c789fc16750825fb7fae2cf0b97caf4976a03aee5b",
+      "revision": "r2",
+      "source": "change",
+      "baseline": "applied",
+      "requested": ["export", "orders"],
+      "selected": ["orders"],
+      "inherited": [],
+      "excluded": ["export"],
+      "removed": [],
+      "discovered": [],
+      "settled": [],
+      "outstanding": ["orders"]
+    },
+    "snapshot": {
+      "version": 1,
+      "snapshotId": "scope:v1:16fd6514decd1a736b9bf3c789fc16750825fb7fae2cf0b97caf4976a03aee5b",
+      "handoff": {
+        "source": "change",
+        "revision": "r2",
+        "previousSnapshotId": "scope:v1:098fe3dd6e10080621b6d578436a5bb4692a1a9bc1bdbe0fa308230a27c59913",
+        "baseline": {
+          "state": "applied",
+          "snapshotId": "scope:v1:098fe3dd6e10080621b6d578436a5bb4692a1a9bc1bdbe0fa308230a27c59913",
+          "revision": "r1",
+          "unchanged": []
+        },
+        "operations": [
+          {
+            "operationId": "export",
+            "applicationId": "synthetic-app",
+            "resourceId": "/export",
+            "origin": "requested",
+            "state": "excluded",
+            "reason": "unchanged-without-verified-baseline",
+            "inherited": null
+          },
+          {
+            "operationId": "orders",
+            "applicationId": "synthetic-app",
+            "resourceId": "/orders",
+            "origin": "requested",
+            "state": "selected",
+            "reason": null,
+            "inherited": null
+          }
+        ]
+      },
+      "discovered": [],
+      "settled": []
+    }
+  },
+  "forged-baseline": {
+    "kind": "launched",
+    "summary": {
+      "snapshotId": "scope:v1:c663bb17bea39db572e7e136a6decc06841fced2374bc9e6d3382bd8edf2d830",
+      "revision": "r2",
+      "source": "change",
+      "baseline": "unavailable",
+      "requested": ["export", "orders"],
+      "selected": ["orders"],
+      "inherited": [],
+      "excluded": ["export"],
+      "removed": [],
+      "discovered": [],
+      "settled": [],
+      "outstanding": ["orders"]
+    },
+    "snapshot": {
+      "version": 1,
+      "snapshotId": "scope:v1:c663bb17bea39db572e7e136a6decc06841fced2374bc9e6d3382bd8edf2d830",
+      "handoff": {
+        "source": "change",
+        "revision": "r2",
+        "previousSnapshotId": null,
+        "baseline": {
+          "state": "unavailable",
+          "reason": "baseline-provenance-rejected"
+        },
+        "operations": [
+          {
+            "operationId": "export",
+            "applicationId": "synthetic-app",
+            "resourceId": "/export",
+            "origin": "requested",
+            "state": "excluded",
+            "reason": "unchanged-without-verified-baseline",
+            "inherited": null
+          },
+          {
+            "operationId": "orders",
+            "applicationId": "synthetic-app",
+            "resourceId": "/orders",
+            "origin": "requested",
+            "state": "selected",
+            "reason": null,
+            "inherited": null
+          }
+        ]
+      },
+      "discovered": [],
+      "settled": []
+    }
+  },
+  "manual-selection": {
+    "kind": "launched",
+    "summary": {
+      "snapshotId": "scope:v1:35aedfcd077cf265f50efdc5c3c1a6029a27ac7dba9d99b4b81f0de26a4c8542",
+      "revision": "r2",
+      "source": "manual",
+      "baseline": "none",
+      "requested": ["export", "orders"],
+      "selected": ["orders"],
+      "inherited": [],
+      "excluded": ["export"],
+      "removed": [],
+      "discovered": [],
+      "settled": [],
+      "outstanding": ["orders"]
+    },
+    "snapshot": {
+      "version": 1,
+      "snapshotId": "scope:v1:35aedfcd077cf265f50efdc5c3c1a6029a27ac7dba9d99b4b81f0de26a4c8542",
+      "handoff": {
+        "source": "manual",
+        "revision": "r2",
+        "previousSnapshotId": null,
+        "baseline": null,
+        "operations": [
+          {
+            "operationId": "export",
+            "applicationId": "synthetic-app",
+            "resourceId": "/export",
+            "origin": "requested",
+            "state": "excluded",
+            "reason": "operator-deselected",
+            "inherited": null
+          },
+          {
+            "operationId": "orders",
+            "applicationId": "synthetic-app",
+            "resourceId": "/orders",
+            "origin": "requested",
+            "state": "selected",
+            "reason": null,
+            "inherited": null
+          }
+        ]
+      },
+      "discovered": [],
+      "settled": []
+    }
+  },
+  "discovered-operation": {
+    "kind": "launched",
+    "summary": {
+      "snapshotId": "scope:v1:f15997c02f2e70ba06207449787f0685ed816e24a9f6757a33771ea4fb74e299",
+      "revision": "r2",
+      "source": "manual",
+      "baseline": "none",
+      "requested": ["orders"],
+      "selected": ["orders"],
+      "inherited": [],
+      "excluded": [],
+      "removed": [],
+      "discovered": ["export"],
+      "settled": [],
+      "outstanding": ["export", "orders"]
+    },
+    "snapshot": {
+      "version": 1,
+      "snapshotId": "scope:v1:f15997c02f2e70ba06207449787f0685ed816e24a9f6757a33771ea4fb74e299",
+      "handoff": {
+        "source": "manual",
+        "revision": "r2",
+        "previousSnapshotId": null,
+        "baseline": null,
+        "operations": [
+          {
+            "operationId": "orders",
+            "applicationId": "synthetic-app",
+            "resourceId": "/orders",
+            "origin": "requested",
+            "state": "selected",
+            "reason": null,
+            "inherited": null
+          }
+        ]
+      },
+      "discovered": [
+        {
+          "operationId": "export",
+          "applicationId": "synthetic-app",
+          "resourceId": "/export",
+          "source": "attack-surface"
+        }
+      ],
+      "settled": []
+    }
+  },
+  "discovery-disabled": {
+    "kind": "launched",
+    "summary": {
+      "snapshotId": "scope:v1:f15997c02f2e70ba06207449787f0685ed816e24a9f6757a33771ea4fb74e299",
+      "revision": "r2",
+      "source": "manual",
+      "baseline": "none",
+      "requested": ["orders"],
+      "selected": ["orders"],
+      "inherited": [],
+      "excluded": [],
+      "removed": [],
+      "discovered": [],
+      "settled": [],
+      "outstanding": ["orders"]
+    },
+    "snapshot": {
+      "version": 1,
+      "snapshotId": "scope:v1:f15997c02f2e70ba06207449787f0685ed816e24a9f6757a33771ea4fb74e299",
+      "handoff": {
+        "source": "manual",
+        "revision": "r2",
+        "previousSnapshotId": null,
+        "baseline": null,
+        "operations": [
+          {
+            "operationId": "orders",
+            "applicationId": "synthetic-app",
+            "resourceId": "/orders",
+            "origin": "requested",
+            "state": "selected",
+            "reason": null,
+            "inherited": null
+          }
+        ]
+      },
+      "discovered": [],
+      "settled": []
+    }
+  },
+  "baseline-unavailable": {
+    "kind": "launched",
+    "summary": {
+      "snapshotId": "scope:v1:8e122c2d9cdfe8d305218a457aa9818cb3e2a70fe47c7f8fe078711dc41631f6",
+      "revision": "r2",
+      "source": "change",
+      "baseline": "unavailable",
+      "requested": ["export", "orders"],
+      "selected": ["export", "orders"],
+      "inherited": [],
+      "excluded": [],
+      "removed": [],
+      "discovered": [],
+      "settled": [],
+      "outstanding": ["export", "orders"]
+    },
+    "snapshot": {
+      "version": 1,
+      "snapshotId": "scope:v1:8e122c2d9cdfe8d305218a457aa9818cb3e2a70fe47c7f8fe078711dc41631f6",
+      "handoff": {
+        "source": "change",
+        "revision": "r2",
+        "previousSnapshotId": null,
+        "baseline": {
+          "state": "unavailable",
+          "reason": "no-previous-successful-scan"
+        },
+        "operations": [
+          {
+            "operationId": "export",
+            "applicationId": "synthetic-app",
+            "resourceId": "/export",
+            "origin": "requested",
+            "state": "selected",
+            "reason": null,
+            "inherited": null
+          },
+          {
+            "operationId": "orders",
+            "applicationId": "synthetic-app",
+            "resourceId": "/orders",
+            "origin": "requested",
+            "state": "selected",
+            "reason": null,
+            "inherited": null
+          }
+        ]
+      },
+      "discovered": [],
+      "settled": []
+    }
+  },
+  "no-change": {
+    "kind": "no-change",
+    "revision": "r1",
+    "baselineRevision": "r1",
+    "previousSnapshotId": "scope:v1:098fe3dd6e10080621b6d578436a5bb4692a1a9bc1bdbe0fa308230a27c59913",
+    "reason": "current-commit-matches-baseline"
+  },
+  "no-change-without-baseline": {
+    "kind": "snapshot-unavailable",
+    "reason": "no-change-without-baseline"
+  },
+  "application-unready": {
+    "kind": "application-unready",
+    "applicationIds": ["synthetic-app"],
+    "reason": "application-has-no-live-domain"
+  }
+}

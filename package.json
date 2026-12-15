@@ -464,6 +464,11 @@
       "import": "./build/lib/core/harness/subagentSpawner.js",
       "types": "./build/lib/core/harness/subagentSpawner.d.ts"
     },
+    "./test-fixtures/scope": {
+      "default": "./build/lib/core/checks/fixtures/scope.js",
+      "import": "./build/lib/core/checks/fixtures/scope.js",
+      "types": "./build/lib/core/checks/fixtures/scope.d.ts"
+    },
     "./test-fixtures/shared-service-outage": {
       "default": "./build/lib/core/runtime/testfixtures/sharedServiceOutage.js",
       "import": "./build/lib/core/runtime/testfixtures/sharedServiceOutage.js",
