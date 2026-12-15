@@ -234,6 +234,57 @@ function selectClearBatch(
   return batch;
 }
 
+// Request-size ceilings (Bedrock: 20 MB) are separate from the token window,
+// so images kept in history have their own byte budget.
+const MEDIA_BYTES_BUDGET = 8 * 1024 * 1024;
+
+function mediaBytes(part: unknown): number {
+  const output = (part as { output?: { type?: string; value?: unknown } })
+    .output;
+  if (output?.type !== "content" || !Array.isArray(output.value)) return 0;
+  return output.value.reduce(
+    (bytes: number, item: { type?: string; data?: unknown }) =>
+      bytes +
+      (MEDIA_PART_TYPES.has(item?.type as string) &&
+      typeof item.data === "string"
+        ? item.data.length
+        : 0),
+    0,
+  );
+}
+
+/**
+ * Over the image byte budget, pick the oldest read results that carry images
+ * until what is left is under half the budget, so clears come in batches.
+ */
+function selectMediaBatch(
+  messages: ModelMessage[],
+  cleared: ReadonlySet<string>,
+): string[] {
+  const unseenFrom = messages.findLastIndex((m) => m.role === "assistant");
+  const parts = messages.flatMap((message, index) =>
+    Array.isArray(message.content)
+      ? (message.content as unknown[])
+          .filter(
+            (part) =>
+              isClearable(part) && !cleared.has(part.toolCallId as string),
+          )
+          .map((part) => ({ part, read: index < unseenFrom }))
+      : [],
+  );
+  let total = parts.reduce((bytes, { part }) => bytes + mediaBytes(part), 0);
+  if (total <= MEDIA_BYTES_BUDGET) return [];
+  const batch: string[] = [];
+  for (const { part, read } of parts) {
+    const bytes = mediaBytes(part);
+    if (!read || bytes === 0) continue;
+    batch.push((part as ToolResultPart).toolCallId as string);
+    total -= bytes;
+    if (total <= MEDIA_BYTES_BUDGET / 2) break;
+  }
+  return batch;
+}
+
 /**
  * Pull the latest task summary from a `list_tasks` tool result so it can
  * survive summarization.
@@ -440,6 +491,15 @@ export function fitMessagesToContext(
     sessionPath: opts.sessionPath,
     cleared,
   });
+  const mediaBatch = selectMediaBatch(current, cleared);
+  if (mediaBatch.length > 0) {
+    for (const id of mediaBatch) cleared.add(id);
+    current = prepareToolResults(messages, {
+      maxBytes,
+      sessionPath: opts.sessionPath,
+      cleared,
+    });
+  }
   let estimate = estimateMessageTokens(current);
   if (messagesBudget > 0 && estimate <= messagesBudget) {
     return {

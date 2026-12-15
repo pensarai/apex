@@ -327,6 +327,77 @@ describe("image token estimate", () => {
   });
 });
 
+describe("image byte budget", () => {
+  function screenshots(count: number): ModelMessage[] {
+    return Array.from({ length: count }, (_, i) => [
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "tool-call",
+            toolCallId: `shot${i}`,
+            toolName: "computer_use",
+            input: {},
+          },
+        ],
+      },
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: `shot${i}`,
+            toolName: "computer_use",
+            output: {
+              type: "content",
+              value: [
+                {
+                  type: "image-data",
+                  data: "A".repeat(2_000_000),
+                  mediaType: "image/png",
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ]).flat() as unknown as ModelMessage[];
+  }
+  const opts = { contextWindow: 200_000, maxOutputTokens: 32_000 };
+
+  it("clears the oldest screenshots in one batch once images pass the request size budget", () => {
+    const cleared = new Set<string>();
+    const fitted = fitMessagesToContext(
+      [{ role: "user", content: "start" }, ...screenshots(12)],
+      { ...opts, clearedToolResults: cleared },
+    );
+    expect(fitted.fitsBudget).toBe(true);
+    // 24 MB of images down to under half of the 8 MiB budget; the unread one stays.
+    expect([...cleared]).toEqual([
+      "shot0",
+      "shot1",
+      "shot2",
+      "shot3",
+      "shot4",
+      "shot5",
+      "shot6",
+      "shot7",
+      "shot8",
+      "shot9",
+    ]);
+    const kept = JSON.stringify(fitted.messages).match(/"image-data"/g) ?? [];
+    expect(kept).toHaveLength(2);
+  });
+
+  it("keeps screenshots within the budget as images", () => {
+    const messages = [
+      { role: "user", content: "start" } as ModelMessage,
+      ...screenshots(3),
+    ];
+    expect(fitMessagesToContext(messages, opts).messages).toBe(messages);
+  });
+});
+
 describe("unread step after compaction", () => {
   it("replays the unread results even when a notice follows them", () => {
     const old = makeAssistantWithToolResult(

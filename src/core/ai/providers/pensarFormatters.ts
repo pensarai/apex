@@ -8,6 +8,23 @@ import type {
 import { isMantleResponsesModelId } from "../mantle";
 import { getMaxOutputTokens } from "../models";
 
+type ContentItem = Extract<
+  LanguageModelV3ToolResultPart["output"],
+  { type: "content" }
+>["value"][number];
+
+function anthropicResultBlock(item: ContentItem): Record<string, unknown> {
+  if (item.type === "text") return { type: "text", text: item.text };
+  if (item.type === "image-data")
+    return {
+      type: "image",
+      source: { type: "base64", media_type: item.mediaType, data: item.data },
+    };
+  if (item.type === "image-url")
+    return { type: "image", source: { type: "url", url: item.url } };
+  return { type: "text", text: JSON.stringify(item) };
+}
+
 export function convertToBedrockFormat(
   modelId: string,
   options: LanguageModelV3CallOptions,
@@ -89,7 +106,14 @@ function convertToResponsesFormat(
       } else if (part.role === "tool") {
         for (const c of part.content as Array<LanguageModelV3ToolResultPart>) {
           let outputText: string;
-          if (c.output.type === "text") {
+          if (c.output.type === "content") {
+            // function_call_output carries text only; images would arrive as base64 text.
+            outputText = c.output.value
+              .map((item) =>
+                item.type === "text" ? item.text : `[${item.type} omitted]`,
+              )
+              .join("\n");
+          } else if (c.output.type === "text") {
             outputText = c.output.value;
           } else if (c.output.type === "json") {
             outputText = JSON.stringify(c.output.value);
@@ -282,8 +306,10 @@ function convertToAnthropicFormat(
         const toolResults = (
           part.content as Array<LanguageModelV3ToolResultPart>
         ).map((c: LanguageModelV3ToolResultPart) => {
-          let resultContent: string;
-          if (c.output.type === "text") {
+          let resultContent: string | Array<Record<string, unknown>>;
+          if (c.output.type === "content") {
+            resultContent = c.output.value.map(anthropicResultBlock);
+          } else if (c.output.type === "text") {
             resultContent = c.output.value;
           } else if (c.output.type === "json") {
             resultContent = JSON.stringify(c.output.value);
