@@ -23,6 +23,7 @@ export const RECON_WORKER_TOOLS: ToolName[] = [
   "browser_get_cookies",
   // Shell + HTTP probing.
   "execute_command",
+  "command_job",
   "http_request",
   // Code navigation over cloned repositories.
   "read_file",
@@ -59,5 +60,10 @@ export const GENERALIZED_ATTACK_SURFACE_TOOLS: ToolName[] = [
   "retire_record",
   "merge_records",
   "spawn_recon_agent",
+  "send_message",
+  "stop_agent",
+  "list_sessions",
+  "read_session",
+  "search_sessions",
   "create_attack_surface_report",
 ];
