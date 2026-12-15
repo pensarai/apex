@@ -21,6 +21,19 @@ export const PentestReportFindingSchema = z.object({
   attackPath: AttackPathSchema.optional(),
 });
 
+export const ReportCoverageSchema = z.object({
+  status: z.enum(["complete", "incomplete"]),
+  checks: z.array(
+    z.object({
+      checkId: z.string(),
+      target: z.string(),
+      objective: z.string(),
+      verdict: z.string(),
+      tested: z.boolean(),
+    }),
+  ),
+});
+
 export const PentestReportSchema = z.object({
   version: z.string().regex(/^1\.\d+$/),
   metadata: z.object({
@@ -39,10 +52,12 @@ export const PentestReportSchema = z.object({
       LOW: z.number(),
     }),
   }),
+  coverage: ReportCoverageSchema.optional(),
   findings: z.array(PentestReportFindingSchema),
 });
 
 export const REPORT_VERSION = "1.0";
 
 export type PentestReport = z.infer<typeof PentestReportSchema>;
+export type ReportCoverage = z.infer<typeof ReportCoverageSchema>;
 export type PentestReportFinding = z.infer<typeof PentestReportFindingSchema>;

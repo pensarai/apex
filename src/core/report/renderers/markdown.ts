@@ -3,7 +3,8 @@ import { hasCanonicalName } from "../../../lib/cwe/types";
 import type { PentestReport, PentestReportFinding } from "../schemas";
 
 export function renderMarkdown(report: PentestReport): string {
-  const { metadata, findings, summary } = report;
+  const { metadata, findings, summary, coverage } = report;
+  const untested = coverage?.checks.filter((check) => !check.tested) ?? [];
 
   const header = [
     `# Pentest Report — ${metadata.target}`,
@@ -15,12 +16,25 @@ export function renderMarkdown(report: PentestReport): string {
     "",
     `**Findings:** ${summary.totalFindings}`,
     "",
+    ...(coverage?.status === "incomplete"
+      ? [
+          `**Status:** Incomplete. ${untested.length} of ${coverage.checks.length} assigned checks were not tested, so a missing finding there is not a negative result.`,
+          "",
+          ...untested.map(
+            (check) =>
+              `- ${check.target}: ${check.objective} (${check.verdict})`,
+          ),
+          "",
+        ]
+      : []),
   ];
 
   if (findings.length === 0) {
     return [
       ...header,
-      "No findings were identified during this assessment.",
+      coverage?.status === "incomplete"
+        ? "No findings were recorded before the assessment stopped."
+        : "No findings were identified during this assessment.",
       "",
     ].join("\n");
   }
