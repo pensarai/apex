@@ -17,6 +17,7 @@ export {
   type IdentityProbeResult,
   type TrustedIdentityProbe,
 } from "./actorHandoff";
+export { type CoverageRequest, summarizeCheckCoverage } from "./coverage";
 export { type CheckResult, reduceCheck } from "./reduce";
 export {
   type Attempt,

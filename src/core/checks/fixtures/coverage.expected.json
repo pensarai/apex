@@ -1,0 +1,324 @@
+{
+  "accessible-export": {
+    "actions": ["direct", "export"],
+    "status": "fully-tested",
+    "requested": [
+      "check:v1:c246f690ce43a9a42f9a4434c0290fe017d195233069e61ab872f9e81e5cdc79",
+      "check:v1:dd23593f23eac25fd52d31cf916e5c1643c69a2e8931db26a3fc271c21299294"
+    ],
+    "excluded": [],
+    "attempted": [
+      "check:v1:c246f690ce43a9a42f9a4434c0290fe017d195233069e61ab872f9e81e5cdc79",
+      "check:v1:dd23593f23eac25fd52d31cf916e5c1643c69a2e8931db26a3fc271c21299294"
+    ],
+    "settled": [
+      "check:v1:c246f690ce43a9a42f9a4434c0290fe017d195233069e61ab872f9e81e5cdc79",
+      "check:v1:dd23593f23eac25fd52d31cf916e5c1643c69a2e8931db26a3fc271c21299294"
+    ],
+    "remaining": [],
+    "findings": [
+      {
+        "causeId": "synthetic-read-access",
+        "checkIds": [
+          "check:v1:dd23593f23eac25fd52d31cf916e5c1643c69a2e8931db26a3fc271c21299294"
+        ]
+      }
+    ],
+    "checks": [
+      {
+        "checkId": "check:v1:c246f690ce43a9a42f9a4434c0290fe017d195233069e61ab872f9e81e5cdc79",
+        "operationId": "direct",
+        "exclusion": null,
+        "attempted": true,
+        "settled": true,
+        "verdict": "denied",
+        "observations": ["denied"],
+        "issues": [],
+        "blocker": null
+      },
+      {
+        "checkId": "check:v1:dd23593f23eac25fd52d31cf916e5c1643c69a2e8931db26a3fc271c21299294",
+        "operationId": "export",
+        "exclusion": null,
+        "attempted": true,
+        "settled": true,
+        "verdict": "verified",
+        "observations": ["verified"],
+        "issues": [],
+        "blocker": null
+      }
+    ]
+  },
+  "two-denials": {
+    "actions": ["direct", "export"],
+    "status": "fully-tested",
+    "requested": [
+      "check:v1:c246f690ce43a9a42f9a4434c0290fe017d195233069e61ab872f9e81e5cdc79",
+      "check:v1:dd23593f23eac25fd52d31cf916e5c1643c69a2e8931db26a3fc271c21299294"
+    ],
+    "excluded": [],
+    "attempted": [
+      "check:v1:c246f690ce43a9a42f9a4434c0290fe017d195233069e61ab872f9e81e5cdc79",
+      "check:v1:dd23593f23eac25fd52d31cf916e5c1643c69a2e8931db26a3fc271c21299294"
+    ],
+    "settled": [
+      "check:v1:c246f690ce43a9a42f9a4434c0290fe017d195233069e61ab872f9e81e5cdc79",
+      "check:v1:dd23593f23eac25fd52d31cf916e5c1643c69a2e8931db26a3fc271c21299294"
+    ],
+    "remaining": [],
+    "findings": [],
+    "checks": [
+      {
+        "checkId": "check:v1:c246f690ce43a9a42f9a4434c0290fe017d195233069e61ab872f9e81e5cdc79",
+        "operationId": "direct",
+        "exclusion": null,
+        "attempted": true,
+        "settled": true,
+        "verdict": "denied",
+        "observations": ["denied"],
+        "issues": [],
+        "blocker": null
+      },
+      {
+        "checkId": "check:v1:dd23593f23eac25fd52d31cf916e5c1643c69a2e8931db26a3fc271c21299294",
+        "operationId": "export",
+        "exclusion": null,
+        "attempted": true,
+        "settled": true,
+        "verdict": "denied",
+        "observations": ["denied"],
+        "issues": [],
+        "blocker": null
+      }
+    ]
+  },
+  "unreachable-export": {
+    "actions": ["direct", "export"],
+    "status": "incomplete",
+    "requested": [
+      "check:v1:c246f690ce43a9a42f9a4434c0290fe017d195233069e61ab872f9e81e5cdc79",
+      "check:v1:dd23593f23eac25fd52d31cf916e5c1643c69a2e8931db26a3fc271c21299294"
+    ],
+    "excluded": [],
+    "attempted": [
+      "check:v1:c246f690ce43a9a42f9a4434c0290fe017d195233069e61ab872f9e81e5cdc79",
+      "check:v1:dd23593f23eac25fd52d31cf916e5c1643c69a2e8931db26a3fc271c21299294"
+    ],
+    "settled": [
+      "check:v1:c246f690ce43a9a42f9a4434c0290fe017d195233069e61ab872f9e81e5cdc79"
+    ],
+    "remaining": [
+      "check:v1:dd23593f23eac25fd52d31cf916e5c1643c69a2e8931db26a3fc271c21299294"
+    ],
+    "findings": [],
+    "checks": [
+      {
+        "checkId": "check:v1:c246f690ce43a9a42f9a4434c0290fe017d195233069e61ab872f9e81e5cdc79",
+        "operationId": "direct",
+        "exclusion": null,
+        "attempted": true,
+        "settled": true,
+        "verdict": "denied",
+        "observations": ["denied"],
+        "issues": [],
+        "blocker": null
+      },
+      {
+        "checkId": "check:v1:dd23593f23eac25fd52d31cf916e5c1643c69a2e8931db26a3fc271c21299294",
+        "operationId": "export",
+        "exclusion": null,
+        "attempted": true,
+        "settled": false,
+        "verdict": "blocked",
+        "observations": [],
+        "issues": [],
+        "blocker": null
+      }
+    ]
+  },
+  "missing-worker": {
+    "actions": ["direct"],
+    "status": "incomplete",
+    "requested": [
+      "check:v1:c246f690ce43a9a42f9a4434c0290fe017d195233069e61ab872f9e81e5cdc79",
+      "check:v1:dd23593f23eac25fd52d31cf916e5c1643c69a2e8931db26a3fc271c21299294"
+    ],
+    "excluded": [],
+    "attempted": [
+      "check:v1:c246f690ce43a9a42f9a4434c0290fe017d195233069e61ab872f9e81e5cdc79"
+    ],
+    "settled": [
+      "check:v1:c246f690ce43a9a42f9a4434c0290fe017d195233069e61ab872f9e81e5cdc79"
+    ],
+    "remaining": [
+      "check:v1:dd23593f23eac25fd52d31cf916e5c1643c69a2e8931db26a3fc271c21299294"
+    ],
+    "findings": [],
+    "checks": [
+      {
+        "checkId": "check:v1:c246f690ce43a9a42f9a4434c0290fe017d195233069e61ab872f9e81e5cdc79",
+        "operationId": "direct",
+        "exclusion": null,
+        "attempted": true,
+        "settled": true,
+        "verdict": "denied",
+        "observations": ["denied"],
+        "issues": [],
+        "blocker": null
+      },
+      {
+        "checkId": "check:v1:dd23593f23eac25fd52d31cf916e5c1643c69a2e8931db26a3fc271c21299294",
+        "operationId": "export",
+        "exclusion": null,
+        "attempted": false,
+        "settled": false,
+        "verdict": "unresolved",
+        "observations": [],
+        "issues": [],
+        "blocker": null
+      }
+    ]
+  },
+  "invalid-identity": {
+    "actions": ["direct", "export"],
+    "status": "incomplete",
+    "requested": [
+      "check:v1:c246f690ce43a9a42f9a4434c0290fe017d195233069e61ab872f9e81e5cdc79",
+      "check:v1:dd23593f23eac25fd52d31cf916e5c1643c69a2e8931db26a3fc271c21299294"
+    ],
+    "excluded": [],
+    "attempted": [
+      "check:v1:c246f690ce43a9a42f9a4434c0290fe017d195233069e61ab872f9e81e5cdc79",
+      "check:v1:dd23593f23eac25fd52d31cf916e5c1643c69a2e8931db26a3fc271c21299294"
+    ],
+    "settled": [
+      "check:v1:c246f690ce43a9a42f9a4434c0290fe017d195233069e61ab872f9e81e5cdc79"
+    ],
+    "remaining": [
+      "check:v1:dd23593f23eac25fd52d31cf916e5c1643c69a2e8931db26a3fc271c21299294"
+    ],
+    "findings": [],
+    "checks": [
+      {
+        "checkId": "check:v1:c246f690ce43a9a42f9a4434c0290fe017d195233069e61ab872f9e81e5cdc79",
+        "operationId": "direct",
+        "exclusion": null,
+        "attempted": true,
+        "settled": true,
+        "verdict": "denied",
+        "observations": ["denied"],
+        "issues": [],
+        "blocker": null
+      },
+      {
+        "checkId": "check:v1:dd23593f23eac25fd52d31cf916e5c1643c69a2e8931db26a3fc271c21299294",
+        "operationId": "export",
+        "exclusion": null,
+        "attempted": true,
+        "settled": false,
+        "verdict": "blocked",
+        "observations": [],
+        "issues": [],
+        "blocker": "identity_mismatch"
+      }
+    ]
+  },
+  "missing-observation": {
+    "actions": ["direct", "export"],
+    "status": "incomplete",
+    "requested": [
+      "check:v1:c246f690ce43a9a42f9a4434c0290fe017d195233069e61ab872f9e81e5cdc79",
+      "check:v1:dd23593f23eac25fd52d31cf916e5c1643c69a2e8931db26a3fc271c21299294"
+    ],
+    "excluded": [],
+    "attempted": [
+      "check:v1:c246f690ce43a9a42f9a4434c0290fe017d195233069e61ab872f9e81e5cdc79",
+      "check:v1:dd23593f23eac25fd52d31cf916e5c1643c69a2e8931db26a3fc271c21299294"
+    ],
+    "settled": [
+      "check:v1:c246f690ce43a9a42f9a4434c0290fe017d195233069e61ab872f9e81e5cdc79"
+    ],
+    "remaining": [
+      "check:v1:dd23593f23eac25fd52d31cf916e5c1643c69a2e8931db26a3fc271c21299294"
+    ],
+    "findings": [],
+    "checks": [
+      {
+        "checkId": "check:v1:c246f690ce43a9a42f9a4434c0290fe017d195233069e61ab872f9e81e5cdc79",
+        "operationId": "direct",
+        "exclusion": null,
+        "attempted": true,
+        "settled": true,
+        "verdict": "denied",
+        "observations": ["denied"],
+        "issues": [],
+        "blocker": null
+      },
+      {
+        "checkId": "check:v1:dd23593f23eac25fd52d31cf916e5c1643c69a2e8931db26a3fc271c21299294",
+        "operationId": "export",
+        "exclusion": null,
+        "attempted": true,
+        "settled": false,
+        "verdict": "unresolved",
+        "observations": [],
+        "issues": ["evidence-mismatch"],
+        "blocker": null
+      }
+    ]
+  },
+  "excluded-export": {
+    "actions": ["direct"],
+    "status": "fully-tested",
+    "requested": [
+      "check:v1:c246f690ce43a9a42f9a4434c0290fe017d195233069e61ab872f9e81e5cdc79",
+      "check:v1:dd23593f23eac25fd52d31cf916e5c1643c69a2e8931db26a3fc271c21299294"
+    ],
+    "excluded": [
+      "check:v1:dd23593f23eac25fd52d31cf916e5c1643c69a2e8931db26a3fc271c21299294"
+    ],
+    "attempted": [
+      "check:v1:c246f690ce43a9a42f9a4434c0290fe017d195233069e61ab872f9e81e5cdc79"
+    ],
+    "settled": [
+      "check:v1:c246f690ce43a9a42f9a4434c0290fe017d195233069e61ab872f9e81e5cdc79"
+    ],
+    "remaining": [],
+    "findings": [],
+    "checks": [
+      {
+        "checkId": "check:v1:c246f690ce43a9a42f9a4434c0290fe017d195233069e61ab872f9e81e5cdc79",
+        "operationId": "direct",
+        "exclusion": null,
+        "attempted": true,
+        "settled": true,
+        "verdict": "denied",
+        "observations": ["denied"],
+        "issues": [],
+        "blocker": null
+      },
+      {
+        "checkId": "check:v1:dd23593f23eac25fd52d31cf916e5c1643c69a2e8931db26a3fc271c21299294",
+        "operationId": "export",
+        "exclusion": "fixture scope policy",
+        "attempted": false,
+        "settled": false,
+        "verdict": "excluded",
+        "observations": [],
+        "issues": [],
+        "blocker": null
+      }
+    ]
+  },
+  "no-change": {
+    "actions": [],
+    "status": "no-change",
+    "requested": [],
+    "excluded": [],
+    "attempted": [],
+    "settled": [],
+    "remaining": [],
+    "findings": [],
+    "checks": []
+  }
+}
