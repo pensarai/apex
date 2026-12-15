@@ -1,0 +1,276 @@
+{
+  "check": {
+    "version": 1,
+    "checkId": "check:v1:1ee3b22f895eaa6c71eb39418ccfa0d7f3e00def1cbfb00d4fd1118bb8029b12",
+    "assignment": {
+      "targetId": "target-1",
+      "resourceId": "resource-B",
+      "operationId": "operation-read",
+      "actorId": "actor-A",
+      "revision": "rev-1",
+      "preconditions": ["available", "authorized"],
+      "objectiveId": "objective-1"
+    }
+  },
+  "keys": [
+    {
+      "name": "unchanged assignment with reordered preconditions",
+      "change": { "preconditions": ["authorized", "available", "authorized"] },
+      "expected": "check:v1:1ee3b22f895eaa6c71eb39418ccfa0d7f3e00def1cbfb00d4fd1118bb8029b12"
+    },
+    {
+      "name": "changed actor",
+      "change": { "actorId": "actor-B" },
+      "expected": "check:v1:f79c8e3f12c41b6b23c6c4760a5ecdf2b550592ab3a5d327c5864d175381f0ba"
+    },
+    {
+      "name": "changed resource",
+      "change": { "resourceId": "resource-A" },
+      "expected": "check:v1:727dabb37f42450e4cc2fe3d03d202aa1e6b6527c4b694e0cc4618c8260c21ee"
+    },
+    {
+      "name": "changed operation",
+      "change": { "operationId": "operation-list" },
+      "expected": "check:v1:c5d9852c81f3b22bdcc21009377db8a96f01852f0fdc1c2093d0451149026cdc"
+    },
+    {
+      "name": "changed revision",
+      "change": { "revision": "rev-2" },
+      "expected": "check:v1:6861bc6c5350b8e2e89e22285db6a4f922fab6e4ee6e3f011a9e06ec46c9f005"
+    },
+    {
+      "name": "changed scoped target",
+      "change": { "targetId": "target-2" },
+      "expected": "check:v1:7e46c8eaf8515e902f64e7720776b75eb84cb1f2cf9411fd97df97188b23b00e"
+    },
+    {
+      "name": "changed preconditions",
+      "change": { "preconditions": ["authorized"] },
+      "expected": "check:v1:b5b82bd09f39de491b4b5f34905ed472e463a151c30e8b680ba15cdd86273949"
+    },
+    {
+      "name": "changed objective",
+      "change": { "objectiveId": "objective-2" },
+      "expected": "check:v1:5b12b8aef4cc49943ae89de5def70dec3e3a7da332ea1a00058f8b77e4cbf7e0"
+    }
+  ],
+  "events": {
+    "start": {
+      "version": 1,
+      "kind": "attempt",
+      "eventId": "start",
+      "checkId": "check:v1:1ee3b22f895eaa6c71eb39418ccfa0d7f3e00def1cbfb00d4fd1118bb8029b12",
+      "attemptId": "attempt-1",
+      "state": "started"
+    },
+    "finish": {
+      "version": 1,
+      "kind": "attempt",
+      "eventId": "finish",
+      "checkId": "check:v1:1ee3b22f895eaa6c71eb39418ccfa0d7f3e00def1cbfb00d4fd1118bb8029b12",
+      "attemptId": "attempt-1",
+      "state": "finished"
+    },
+    "retry": {
+      "version": 1,
+      "kind": "attempt",
+      "eventId": "retry",
+      "checkId": "check:v1:1ee3b22f895eaa6c71eb39418ccfa0d7f3e00def1cbfb00d4fd1118bb8029b12",
+      "attemptId": "attempt-2",
+      "state": "started"
+    },
+    "exclude": {
+      "version": 1,
+      "kind": "decision",
+      "eventId": "exclude",
+      "checkId": "check:v1:1ee3b22f895eaa6c71eb39418ccfa0d7f3e00def1cbfb00d4fd1118bb8029b12",
+      "attemptId": "attempt-1",
+      "verdict": "excluded",
+      "policyReason": "policy-scope-exclusion"
+    },
+    "observeVerified": {
+      "version": 1,
+      "kind": "observation",
+      "eventId": "evidence-1",
+      "checkId": "check:v1:1ee3b22f895eaa6c71eb39418ccfa0d7f3e00def1cbfb00d4fd1118bb8029b12",
+      "attemptId": "attempt-1",
+      "verdict": "verified"
+    },
+    "verify": {
+      "version": 1,
+      "kind": "decision",
+      "eventId": "decision-1",
+      "checkId": "check:v1:1ee3b22f895eaa6c71eb39418ccfa0d7f3e00def1cbfb00d4fd1118bb8029b12",
+      "attemptId": "attempt-1",
+      "verdict": "verified",
+      "evidenceIds": ["evidence-1"]
+    },
+    "observeDenied": {
+      "version": 1,
+      "kind": "observation",
+      "eventId": "evidence-2",
+      "checkId": "check:v1:1ee3b22f895eaa6c71eb39418ccfa0d7f3e00def1cbfb00d4fd1118bb8029b12",
+      "attemptId": "attempt-2",
+      "verdict": "denied"
+    },
+    "deny": {
+      "version": 1,
+      "kind": "decision",
+      "eventId": "decision-2",
+      "checkId": "check:v1:1ee3b22f895eaa6c71eb39418ccfa0d7f3e00def1cbfb00d4fd1118bb8029b12",
+      "attemptId": "attempt-2",
+      "verdict": "denied",
+      "evidenceIds": ["evidence-2"]
+    },
+    "changedAssignment": {
+      "version": 1,
+      "kind": "observation",
+      "eventId": "evidence-1",
+      "checkId": "check:v1:f79c8e3f12c41b6b23c6c4760a5ecdf2b550592ab3a5d327c5864d175381f0ba",
+      "attemptId": "attempt-1",
+      "verdict": "verified"
+    },
+    "differentCheck": {
+      "version": 1,
+      "kind": "observation",
+      "eventId": "evidence-3",
+      "checkId": "check:v1:727dabb37f42450e4cc2fe3d03d202aa1e6b6527c4b694e0cc4618c8260c21ee",
+      "attemptId": "attempt-1",
+      "verdict": "verified"
+    },
+    "wrongCitation": {
+      "version": 1,
+      "kind": "decision",
+      "eventId": "decision-3",
+      "checkId": "check:v1:1ee3b22f895eaa6c71eb39418ccfa0d7f3e00def1cbfb00d4fd1118bb8029b12",
+      "attemptId": "attempt-1",
+      "verdict": "verified",
+      "evidenceIds": ["evidence-3"]
+    },
+    "reportFailed": {
+      "version": 1,
+      "kind": "report",
+      "eventId": "report-failed",
+      "checkId": "check:v1:1ee3b22f895eaa6c71eb39418ccfa0d7f3e00def1cbfb00d4fd1118bb8029b12",
+      "reportId": "report-1",
+      "state": "failed"
+    }
+  },
+  "scenarios": [
+    {
+      "name": "a finished attempt alone does not resolve a check",
+      "order": ["start", "finish"],
+      "expect": {
+        "complete": false,
+        "verdict": "unresolved",
+        "attempts": [{ "attemptId": "attempt-1", "state": "finished" }],
+        "issues": []
+      }
+    },
+    {
+      "name": "a retry creates a new attempt on the same check",
+      "order": ["start", "finish", "retry"],
+      "expect": {
+        "checkId": "check:v1:1ee3b22f895eaa6c71eb39418ccfa0d7f3e00def1cbfb00d4fd1118bb8029b12",
+        "complete": false,
+        "attempts": [
+          { "attemptId": "attempt-1", "state": "finished" },
+          { "attemptId": "attempt-2", "state": "started" }
+        ],
+        "issues": []
+      }
+    },
+    {
+      "name": "a policy exclusion keeps its reason",
+      "order": ["start", "exclude", "finish"],
+      "expect": {
+        "complete": true,
+        "verdict": "excluded",
+        "decision": { "policyReason": "policy-scope-exclusion" },
+        "issues": []
+      }
+    },
+    {
+      "name": "a failed report does not change the check and event replays are idempotent",
+      "order": ["start", "observeVerified", "finish", "verify", "reportFailed"],
+      "replay": [
+        "start",
+        "observeVerified",
+        "finish",
+        "verify",
+        "reportFailed"
+      ],
+      "expect": {
+        "complete": true,
+        "verdict": "verified",
+        "decision": { "evidenceIds": ["evidence-1"] },
+        "reports": [{ "reportId": "report-1", "state": "failed" }],
+        "issues": []
+      }
+    },
+    {
+      "name": "conflicting evidence retains prior proof and prevents completion",
+      "order": [
+        "start",
+        "observeVerified",
+        "verify",
+        "finish",
+        "retry",
+        "observeDenied",
+        "deny"
+      ],
+      "expect": {
+        "complete": false,
+        "verdict": "verified",
+        "decision": { "evidenceIds": ["evidence-1"] },
+        "observations": [
+          { "eventId": "evidence-1" },
+          { "eventId": "evidence-2" }
+        ],
+        "issues": [
+          { "eventId": "evidence-2", "code": "conflicting-evidence" },
+          { "eventId": "decision-2", "code": "conflicting-decision" }
+        ]
+      }
+    },
+    {
+      "name": "changed assignment does not complete the original check",
+      "order": ["start", "changedAssignment", "verify", "finish"],
+      "expect": {
+        "complete": false,
+        "verdict": "unresolved",
+        "decision": null,
+        "observations": [],
+        "issues": [
+          { "eventId": "evidence-1", "code": "assignment-mismatch" },
+          { "eventId": "decision-1", "code": "evidence-mismatch" }
+        ]
+      }
+    },
+    {
+      "name": "wrong citation cannot resolve a check even with a valid observation present",
+      "order": [
+        "start",
+        "observeVerified",
+        "differentCheck",
+        "wrongCitation",
+        "finish"
+      ],
+      "expect": {
+        "complete": false,
+        "verdict": "unresolved",
+        "decision": null,
+        "observations": [{ "eventId": "evidence-1" }],
+        "issues": [
+          { "eventId": "evidence-3", "code": "assignment-mismatch" },
+          { "eventId": "decision-3", "code": "evidence-mismatch" }
+        ]
+      }
+    }
+  ],
+  "legacy": {
+    "actorId": "actor-A",
+    "operationId": "operation-read",
+    "outcome": "verified"
+  }
+}
