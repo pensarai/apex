@@ -1387,8 +1387,8 @@ export function validatePocPortability(
 }
 
 /**
- * Non-portable commands that reject a bash PoC before it runs. Quoted strings
- * and comments are dropped first so only command words and their flags match;
+ * Non-portable commands that reject a bash PoC before it runs. Heredocs,
+ * quoted strings and comments are dropped first so only command words and their flags match;
  * a command hidden inside quotes is missed rather than wrongly rejected.
  */
 export function pocPortabilityErrors(
@@ -1397,12 +1397,13 @@ export function pocPortabilityErrors(
 ): string[] {
   if (pocType !== "bash") return [];
   const code = content
-    .replace(/'[^'\n]*'|"[^"\n]*"/g, '""')
+    .replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2\b/g, "")
+    .replace(/'[^']*'|"[^"]*"/g, '""')
     .replace(/(^|\s)#.*$/gm, "$1");
   const errors: string[] = [];
 
   if (
-    /\bgrep\b[^|;&\n]*?\s(-[a-zA-Z]*P[a-zA-Z]*|--perl-regexp)(?=\s|$)/m.test(
+    /\bgrep\b(?:(?!\s--\s)[^|;&\n])*?\s(-[a-zA-Z]*P[a-zA-Z]*|--perl-regexp)(?=\s|$)/m.test(
       code,
     )
   ) {

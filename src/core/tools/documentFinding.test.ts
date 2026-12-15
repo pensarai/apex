@@ -920,6 +920,9 @@ describe("pocPortabilityErrors", () => {
     ["a comment", "# grep -P and stat -c are avoided here"],
     ["another tool's -P flag", "grep -c ok out.txt | xargs -P 4 echo"],
     ["seq", "for i in $(seq 1 5); do echo $i; done"],
+    ["a multiline quoted body", `curl -d '{"cmd":\n"stat -c %s f | bc"}' $T`],
+    ["a heredoc body", "cat <<EOF > body.txt\nstat -c %s f\ngrep -P x\nEOF"],
+    ["a literal -P pattern after --", "grep -c -- -P flags.txt"],
   ])("accepts %s", (_name, line) => {
     expect(pocPortabilityErrors(`#!/bin/bash\n${line}`, "bash")).toEqual([]);
   });
