@@ -89,6 +89,10 @@ const TASK_TOOL_NAMES = new Set(["create_task", "update_task", "list_tasks"]);
 
 type ToolResultPart = Record<string, unknown> & { type: "tool-result" };
 
+// The notice toolOutputForModel puts first; its reference already holds the full output.
+const SAVED_OUTPUT_NOTICE =
+  /^Output truncated\. Full output saved as (tool-output:[0-9a-f-]{36})\./;
+
 function isClearable(part: unknown): part is ToolResultPart {
   const p = part as Record<string, unknown>;
   return (
@@ -147,13 +151,18 @@ export function prepareToolResults(
       if (!isClearable(part)) return part;
       const text = stringifyToolOutput(part.output ?? part.result);
       const isCleared = opts.cleared?.has(part.toolCallId as string) ?? false;
-      if (!isCleared && (!logsPath || fitsToolOutputLimits(text, maxBytes)))
+      // Images stay images; only clearing replaces them.
+      const isMedia = (part.output as { type?: string })?.type === "content";
+      if (
+        !isCleared &&
+        (!logsPath || isMedia || fitsToolOutputLimits(text, maxBytes))
+      )
         return part;
       const toolName = String(part.toolName);
       if (isCleared && text.startsWith(`[Earlier ${toolName} result cleared`))
         return part;
-      let reference: string | undefined;
-      if (logsPath) {
+      let reference = text.match(SAVED_OUTPUT_NOTICE)?.[1];
+      if (logsPath && !reference) {
         try {
           reference = persistToolOutput(
             logsPath,
@@ -181,7 +190,11 @@ export function prepareToolResults(
           inputChars: text.length,
           outputChars: value.length,
           originalChars: text.length,
-          preservation: reference ? "written" : "not_persisted",
+          preservation: !reference
+            ? "not_persisted"
+            : SAVED_OUTPUT_NOTICE.test(text)
+              ? "referenced_unverified"
+              : "written",
           ...(reference ? { path: reference } : {}),
         }));
       msgModified = true;
@@ -488,11 +501,15 @@ function stringifyToolOutput(output: unknown): string {
 function splitUnreadStep(
   messages: ModelMessage[],
 ): ReturnType<typeof splitPendingApprovals> {
-  const start =
-    messages.at(-1)?.role === "tool"
-      ? messages.findLastIndex((message) => message.role === "assistant")
-      : -1;
-  const pinned = start < 0 ? [] : messages.slice(start);
+  const start = messages.findLastIndex(
+    (message) => message.role === "assistant",
+  );
+  // Notices (user messages) may follow the results; they are replayed with them.
+  const pinned = messages
+    .slice(start + 1)
+    .some((message) => message.role === "tool")
+    ? messages.slice(start)
+    : [];
   if (
     pinned.length === 0 ||
     estimateMessageTokens(pinned) > estimateMessageTokens(messages) / 2
@@ -522,8 +539,7 @@ export function splitPendingApprovals(messages: ModelMessage[]): {
   pinnedToolCallIds: string[];
 } {
   const last = messages.at(-1);
-  if (last?.role !== "tool")
-    return { head: messages, pinned: [], pinnedToolCallIds: [] };
+  if (last?.role !== "tool") return splitUnreadStep(messages);
   const resolved = new Set<string>();
   const callIdByApprovalId = new Map<string, string>();
   for (const message of messages) {

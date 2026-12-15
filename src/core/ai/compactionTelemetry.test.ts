@@ -434,9 +434,6 @@ describe("compaction observability", () => {
     const summary = summarySpan(spans);
     if (!summary) throw new Error("no summarizer model span");
     expect(summary.attributes["ai.prompt.messages"]).toContain(
-      "continue researching",
-    );
-    expect(summary.attributes["ai.prompt.messages"]).toContain(
       "evidence evidence",
     );
     expect(summary.attributes["ai.response.text"]).toBe("A compact summary");
@@ -447,8 +444,11 @@ describe("compaction observability", () => {
       String(compact.attributes["apex.compaction.evidence.after.json"]),
     );
     expect(after.messages[0].content).toContain("A compact summary");
-    // [0] is the summarization call; the resumed agent turn follows it.
-    expect(summaryModel.doStreamCalls[1]?.prompt).toMatchObject([
+    // [0] is the summarization call; the resumed agent turn follows it and
+    // replays the unread step and the message after it verbatim.
+    const resumed = summaryModel.doStreamCalls[1]?.prompt ?? [];
+    expect(JSON.stringify(resumed.slice(2))).toContain("continue researching");
+    expect(resumed.slice(0, 2)).toMatchObject([
       { role: "system", content: after.system },
       {
         role: "user",

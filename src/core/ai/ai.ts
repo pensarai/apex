@@ -2319,8 +2319,9 @@ function streamResponseWithinOperation(
     estimateTokens(prompt ?? ""),
     systemWithToolPolicy,
   );
-  if (preparedMessages && preparedMessages.length > 0) {
-    const fitted = fitMessagesToContext(preparedMessages, {
+  if (messages && messages.length > 0) {
+    // Fit raw history so cleared results save their original output.
+    const fitted = fitMessagesToContext(messages, {
       contextWindow,
       maxOutputTokens,
       system: systemWithToolPolicy,
@@ -2676,7 +2677,7 @@ function streamResponseWithinOperation(
           }
         }
         if (step.stepNumber > 0) {
-          stepMessages = prepareToolResults(stepMessages, {
+          const preparedStep = prepareToolResults(stepMessages, {
             maxBytes: resultMaxBytes,
             sessionPath,
             cleared: compactionState.clearedToolResults,
@@ -2686,7 +2687,7 @@ function streamResponseWithinOperation(
             (opts._proactiveSummaryFailures ?? 0) <
               MAX_PROACTIVE_SUMMARY_FAILURES &&
             shouldSummarizeBeforeFitting(
-              stepMessages,
+              preparedStep,
               contextWindow,
               maxOutputTokens,
               estimatedOverheadTokens,
@@ -2695,10 +2696,10 @@ function streamResponseWithinOperation(
               toolChoice,
             )
           ) {
-            messagesContainer.current = stepMessages;
+            messagesContainer.current = preparedStep;
             throw new InStreamCompactionRequired({
-              messages: stepMessages,
-              estimatedInputTokens: estimateMessageTokens(stepMessages),
+              messages: preparedStep,
+              estimatedInputTokens: estimateMessageTokens(preparedStep),
               modified: false,
               fitsBudget: true,
             });

@@ -11,6 +11,7 @@ import {
   estimateToolsOverheadTokens,
   fitMessagesToContext,
   prepareToolResults,
+  splitResumeHistory,
   truncateWithMarker,
 } from "./contextManagement";
 
@@ -260,6 +261,76 @@ describe("append-only history", () => {
       expect(fitted.messages.slice(0, sent.length)).toEqual(sent);
       sent = fitted.messages;
     }
+  });
+});
+
+describe("image results", () => {
+  it("leaves an image over the text limit as an image", () => {
+    const sessionPath = mkdtempSync(join(tmpdir(), "tool-bound-image-"));
+    const msgs = [
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "shot",
+            toolName: "computer_screenshot",
+            output: {
+              type: "content",
+              value: [
+                {
+                  type: "media",
+                  data: "A".repeat(200_000),
+                  mediaType: "image/png",
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ] as unknown as ModelMessage[];
+    expect(
+      prepareToolResults(msgs, {
+        maxBytes: TOOL_OUTPUT_MAX_BYTES,
+        sessionPath,
+      }),
+    ).toBe(msgs);
+  });
+});
+
+describe("unread step after compaction", () => {
+  it("replays the unread results even when a notice follows them", () => {
+    const old = makeAssistantWithToolResult(
+      "http_request",
+      "o".repeat(40_000),
+      "old",
+    );
+    const unread = makeAssistantWithToolResult(
+      "http_request",
+      "200 OK",
+      "unread",
+    );
+    const notice: ModelMessage = {
+      role: "user",
+      content: "Background job finished.",
+    };
+    const messages: ModelMessage[] = [
+      { role: "user", content: "start" },
+      ...old,
+      ...unread,
+      notice,
+    ];
+    const split = splitResumeHistory(messages);
+    expect(split.pinned).toEqual([...unread, notice]);
+    expect(split.pinnedToolCallIds).toEqual(["unread"]);
+  });
+
+  it("summarizes the last step when it is most of the history", () => {
+    const messages: ModelMessage[] = [
+      { role: "user", content: "start" },
+      ...makeAssistantWithToolResult("http_request", "n".repeat(40_000), "big"),
+    ];
+    expect(splitResumeHistory(messages).pinned).toEqual([]);
   });
 });
 

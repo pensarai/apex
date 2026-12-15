@@ -206,6 +206,23 @@ describe("bounded model output", () => {
         sessionPath: ctx.session.rootPath,
       }),
     ).toBe(history);
+    // A tighter bound or a clear points at the original capture, not a preview.
+    for (const fitted of [
+      prepareToolResults(history, {
+        maxBytes: 10_000,
+        sessionPath: ctx.session.rootPath,
+      }),
+      prepareToolResults(history, {
+        maxBytes: TOOL_OUTPUT_MAX_BYTES,
+        sessionPath: ctx.session.rootPath,
+        cleared: new Set(["captured"]),
+      }),
+    ]) {
+      const references = JSON.stringify(fitted).match(
+        /tool-output:[0-9a-f-]{36}/g,
+      );
+      expect(new Set(references)).toEqual(new Set([reference(text)]));
+    }
   });
 
   it.each([
