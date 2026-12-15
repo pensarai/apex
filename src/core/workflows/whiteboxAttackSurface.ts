@@ -68,7 +68,7 @@ import {
   type WorkflowSeams,
 } from "./seams";
 
-function codeAgent<TResult>(input: CodeAgentInput) {
+function codeAgent<TResult>(input: CodeAgentInput<TResult>) {
   return createAgentFromConfig<TResult>(codeAgentConfig, input, input);
 }
 
