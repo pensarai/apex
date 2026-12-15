@@ -37,3 +37,11 @@ export {
   ReportStateSchema,
   readCheck,
 } from "./schema";
+export {
+  reconcileToolOperation,
+  TOOL_READ_RETRY_BUDGET,
+  type ToolEffectReceipt,
+  type ToolReconciliation,
+  toolInputDigest,
+  UnsettledToolOperationError,
+} from "../runtime/runToolReconcile";
