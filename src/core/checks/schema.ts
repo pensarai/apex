@@ -53,6 +53,16 @@ export function readCheck(
 const eventFields = { version, eventId: id, checkId };
 const attemptFields = { ...eventFields, attemptId: id };
 const evidenceVerdict = z.enum(["verified", "denied"]);
+export const OpaqueActorRefSchema = z.string().regex(/^actor_[0-9a-f]{16}$/);
+const ActorHandoffFailureSchema = z.enum([
+  "identity_mismatch",
+  "expired_session",
+  "missing_clone",
+  "reconnected",
+  "isolation_unavailable",
+  "probe_unavailable",
+]);
+export type ActorHandoffFailureKind = z.infer<typeof ActorHandoffFailureSchema>;
 
 export const AttemptSchema = z.strictObject({
   ...attemptFields,
@@ -78,7 +88,14 @@ export const DecisionSchema = z.discriminatedUnion("verdict", [
   z.strictObject({
     ...attemptFields,
     kind: z.literal("decision"),
-    verdict: z.enum(["blocked", "not-tested"]),
+    verdict: z.literal("blocked"),
+    reason: ActorHandoffFailureSchema.optional(),
+    actorRef: OpaqueActorRefSchema.optional(),
+  }),
+  z.strictObject({
+    ...attemptFields,
+    kind: z.literal("decision"),
+    verdict: z.literal("not-tested"),
   }),
   z.strictObject({
     ...attemptFields,

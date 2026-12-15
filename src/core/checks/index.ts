@@ -1,3 +1,18 @@
+export {
+  type ActorCheckProposal,
+  type ActorGuardInput,
+  ActorHandoffCoordinator,
+  type ActorHandoffFailureKind,
+  assertResultFreeOfSecrets,
+  BROWSER_HOST_CAPABILITIES,
+  type BrowserHostCapability,
+  type BrowserHostId,
+  type BrowserStateMode,
+  createOpaqueActorRef,
+  getBrowserHostCapability,
+  type IdentityProbeResult,
+  type TrustedIdentityProbe,
+} from "./actorHandoff";
 export { type CheckResult, reduceCheck } from "./reduce";
 export {
   type Attempt,

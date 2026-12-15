@@ -105,6 +105,14 @@ export function reduceCheck(
         break;
       case "decision":
         if (
+          event.verdict === "blocked" &&
+          event.actorRef !== undefined &&
+          event.actorRef !== record.check.assignment.actorId
+        ) {
+          issue("assignment-mismatch");
+          break;
+        }
+        if (
           "evidenceIds" in event &&
           event.evidenceIds.some((id) => {
             const observation = observations.get(id);
