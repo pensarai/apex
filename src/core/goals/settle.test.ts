@@ -49,6 +49,9 @@ describe("decideGoalAfterTurn", () => {
     expect(d.goal?.rounds).toBe(1);
     expect(d.next?.kind).toBe("continue");
     expect(d.next?.message).toMatch(/^Continue working toward the goal\./);
+    expect(d.next?.message).toContain(
+      `Round 2 of at most ${goal().maxRounds}.`,
+    );
   });
 
   it("completes on a claim whose citations check out, storing the matching address", () => {

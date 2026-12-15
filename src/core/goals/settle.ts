@@ -168,7 +168,7 @@ export function decideGoalAfterTurn(
     next: {
       kind: "continue",
       goalId: goal.id,
-      message: continuationMessage(rejections),
+      message: continuationMessage(rejections, progressed),
     },
   };
 }
