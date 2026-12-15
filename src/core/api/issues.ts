@@ -28,6 +28,20 @@ export interface ScanDetail extends ScanSummary {
   reportReady: boolean;
 }
 
+export interface PentestReportSummary {
+  id: string;
+  status: "generating" | "completed" | "failed" | "approved" | "signed";
+  createdAt: string;
+  completedAt: string | null;
+  downloadPath: string | null;
+}
+
+export interface PentestReportDownload {
+  url: string;
+  filename: string;
+  expiresAt: string;
+}
+
 /**
  * Close dispositions the API accepts. Mirrors the server's public vocabulary;
  * `other` is deliberately absent — the server rejects it.
@@ -359,6 +373,25 @@ export async function listPentestTargets(
   return apiRequest<PentestTargetSummary[]>(
     "GET",
     `/pentests/${pentestId}/targets`,
+  );
+}
+
+export async function listPentestReports(
+  pentestId: string,
+): Promise<PentestReportSummary[]> {
+  return apiRequest(
+    "GET",
+    `/pentests/${encodeURIComponent(pentestId)}/reports`,
+  );
+}
+
+export async function getPentestReportDownload(
+  pentestId: string,
+  reportId: string,
+): Promise<PentestReportDownload> {
+  return apiRequest(
+    "GET",
+    `/pentests/${encodeURIComponent(pentestId)}/reports/${encodeURIComponent(reportId)}/download`,
   );
 }
 
