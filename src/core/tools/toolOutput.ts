@@ -173,6 +173,20 @@ function lineCount(text: string): number {
   return count;
 }
 
+export function fitsToolOutputLimits(
+  text: string,
+  maxBytes = TOOL_OUTPUT_MAX_BYTES,
+): boolean {
+  return (
+    Buffer.byteLength(text) <= maxBytes &&
+    lineCount(text) <= TOOL_OUTPUT_MAX_LINES
+  );
+}
+
+export function readReferenceHint(reference: string): string {
+  return `Full output saved as ${reference}. Read the omitted part with read_file (startLine/endLine or byteOffset/byteCount) or search it with grep before drawing conclusions from this result.`;
+}
+
 export function boundedOutputPreview(
   text: string,
   marker: string,
@@ -240,11 +254,10 @@ export async function toolOutputForModel<T extends TextToolResult>(
       toolCallId,
       rendered,
     );
-    notice = `${reference}\nCaptured result saved. Use read_file (line or byte windows) or grep with this reference.`;
+    notice = `Output truncated. ${readReferenceHint(reference)}`;
   } catch {
     notice = "Failed to save captured result. Omitted evidence is unavailable.";
   }
-  // Keep the reference first so cascading context-budget previews retain it.
   const header = `${notice}\n${status}\n`;
   return {
     type: "text",

@@ -1,14 +1,19 @@
 /**
- * Tiered context compaction. Layer 1 truncates large tool results;
- * Layer 2 snips old tool results to 1-line summaries; Layer 3
- * (`summarizeConversation` in utils.ts) is the fallback.
- * {@link fitMessagesToContext} composes Layer 1+2 against an explicit
- * token budget so callers can compact proactively, not only on error.
+ * Context fitting. Tool results are bounded once when they arrive; when
+ * history fills, `summarizeConversation` (utils.ts) compacts it, and
+ * {@link fitMessagesToContext} clears old results in batches only when
+ * summarizing is not possible.
  */
 
 import { join } from "node:path";
 import { asSchema, type ModelMessage, type ToolSet } from "ai";
-import { persistToolOutput } from "../tools/toolOutput";
+import {
+  boundedOutputPreview,
+  fitsToolOutputLimits,
+  persistToolOutput,
+  readReferenceHint,
+  TOOL_OUTPUT_MAX_BYTES,
+} from "../tools/toolOutput";
 import type { AgentHarness } from "./ai";
 import {
   beginCompaction,
@@ -70,248 +75,156 @@ export function truncateWithMarker(
   return `${prefix}…[truncated ${dropped} chars]`;
 }
 
-// Layer 1: Tool Result Truncation
+// Tool results are bounded once, at a fixed size, and never shrink after the
+// model has seen them, so history stays append-only and the prompt cache holds.
+// Over budget, old results are cleared in one batch that frees at least this
+// share of the budget, and the cleared set is sticky across steps.
+const CLEAR_AT_LEAST_FRACTION = 0.25;
 
-// 10K chars (~2.5K tokens). Larger thresholds let many mid-size results
-// collectively exceed the budget without any single one tripping it.
-const DEFAULT_MAX_RESULT_CHARS = 10_000;
+// Small budgets bound each result to this share of the history budget instead.
+const RESULT_BUDGET_SHARE = 0.25;
 
-/**
- * Matches the trailing metadata block emitted by `applyToolResultBudget`.
- * Lets cascading-threshold re-truncation recover the ORIGINAL length and
- * disk path so the new metadata reports the correct dropped-char count
- * instead of the (preview→smaller-preview) delta — which would hide the
- * true magnitude of data loss from the model.
- */
-const TOOL_RESULT_TRUNCATION_TAIL =
-  /\n\n\[\.\.\. truncated (\d+) chars — full output saved to (.+?)\]$/;
-
-/** Small + critical for agent state — never snip. */
+/** Small + critical for agent state — never cleared. */
 const TASK_TOOL_NAMES = new Set(["create_task", "update_task", "list_tasks"]);
 
+type ToolResultPart = Record<string, unknown> & { type: "tool-result" };
+
+function isClearable(part: unknown): part is ToolResultPart {
+  const p = part as Record<string, unknown>;
+  return (
+    p.type === "tool-result" &&
+    typeof p.toolCallId === "string" &&
+    !TASK_TOOL_NAMES.has(String(p.toolName))
+  );
+}
+
 /**
- * Replace large tool results in message history with truncated previews.
- * Full results use the owning agent's opaque retained-output references.
- *
- * Returns a new messages array (does not mutate the input).
- *
- * Cascading passes retain the first reference and never overwrite full output.
- * `persistedIds`, when passed, tracks the tool calls saved during this fit.
+ * Per-result bound: the tool-output limit, or a quarter of a small history
+ * budget. Uses the base safety margin so it never moves within a stream.
  */
-export function applyToolResultBudget(
+export function toolResultMaxBytes(
+  opts: Pick<
+    FitContextOpts,
+    "contextWindow" | "maxOutputTokens" | "overheadTokens" | "tools" | "system"
+  >,
+): number {
+  const budget =
+    opts.contextWindow -
+    opts.maxOutputTokens -
+    (opts.overheadTokens ?? estimateToolsOverheadTokens(opts.tools) + 1_000) -
+    10_000 -
+    (opts.system ? estimateTokens(opts.system) : 0);
+  return Math.min(
+    TOOL_OUTPUT_MAX_BYTES,
+    Math.max(2_000, Math.floor(budget * RESULT_BUDGET_SHARE) * 4),
+  );
+}
+
+/**
+ * Bound every tool result to `maxBytes` (head and tail kept, the full text
+ * saved as a `tool-output:` reference), and replace results in `cleared` with a pointer
+ * to their saved output. Deterministic, so the SDK's per-step rebuild of raw
+ * history yields the same messages every step. Without `sessionPath` there is
+ * nowhere to save output: results are not bounded, and cleared ones are dropped.
+ */
+export function prepareToolResults(
   messages: ModelMessage[],
   opts: {
-    sessionPath: string;
-    maxResultChars?: number;
-    persistedIds?: Set<string>;
+    maxBytes: number;
+    sessionPath?: string;
+    cleared?: ReadonlySet<string>;
     telemetry?: CompactionTelemetry;
   },
 ): ModelMessage[] {
-  const maxChars = opts.maxResultChars ?? DEFAULT_MAX_RESULT_CHARS;
-  const logsPath = join(opts.sessionPath, "logs");
-  const persistedIds = opts.persistedIds;
+  const logsPath = opts.sessionPath && join(opts.sessionPath, "logs");
+  const { maxBytes } = opts;
   let anyModified = false;
-
+  // ponytail: re-bounds raw history each step; persistToolOutput dedups by digest but re-reads oversized files. Memoize by toolCallId if that shows up in profiles.
   const result = messages.map((msg, messageIndex) => {
     if (!Array.isArray(msg.content)) return msg;
-
     let msgModified = false;
-    const newContent = (msg.content as unknown[]).map((part, partIndex) => {
-      const p = part as Record<string, unknown>;
-      if (p.type !== "tool-result") return part;
-
-      const toolName = String(p.toolName ?? "tool");
-      if (TASK_TOOL_NAMES.has(toolName)) return part;
-
-      const text = stringifyToolOutput(p.output ?? p.result);
-
-      // Detect re-entry on cascading thresholds. If this entry was
-      // truncated by an earlier pass (10K → 5K → 2K → 500), `text` is
-      // already a `<preview>\n\n[... truncated N chars — full output
-      // saved to PATH]` composite. Strip the tail so the budget check
-      // and subsequent slice operate on the preview body, and recover
-      // the original length / disk path so the new metadata stays
-      // honest instead of reporting `previewLen - newPreviewLen` (which
-      // hides the real magnitude of data loss).
-      const tailMatch = text.match(TOOL_RESULT_TRUNCATION_TAIL);
-      const previewBody = tailMatch ? text.slice(0, tailMatch.index) : text;
-      const previousDropped = tailMatch ? Number(tailMatch[1]) : 0;
-      const originalLength = previewBody.length + previousDropped;
-
-      // Brand-new entries that already fit need no compaction. Re-entries
-      // (`tailMatch !== null`) skip this guard so the cascading thresholds
-      // {10K, 5K, 2K, 500} can each progressively tighten an already-
-      // truncated preview — the monotone-reduction guard below ensures
-      // we never replace with something larger than what's already there.
-      if (!tailMatch && previewBody.length <= maxChars) return part;
-
-      const toolCallId = String(p.toolCallId ?? "unknown");
-
-      // Preview must scale with `maxChars` so cascading thresholds
-      // {10K, 5K, 2K, 500} achieve progressively tighter compaction on
-      // already-truncated entries (a fixed 2000-char preview would
-      // make the 5K and 2K passes no-ops on entries the 10K pass had
-      // already shrunk to ~2080 chars). 1/5 of the threshold gives:
-      // 10K → 2000-char preview, 5K → 1000, 2K → 400, 500 → 100.
-      // Floor of 100 keeps the smallest preview useful; the
-      // monotone-reduction guard below catches any pathological case.
-      const previewSize = Math.max(100, Math.floor(maxChars / 5));
-      const preview = slicePrefix(previewBody, previewSize);
-      // `preview.length`, not `previewSize`: when re-entering on a
-      // small `previewBody` (already heavily truncated), the slice
-      // is shorter than `previewSize`, so the dropped-char count must
-      // reference what the preview ACTUALLY contains, otherwise the
-      // metadata understates the data loss by `previewSize -
-      // previewBody.length` chars.
-      const notice = `\n\n[... truncated ${originalLength - preview.length} chars — full output saved to `;
-      const referenceLength = tailMatch
-        ? tailMatch[2]!.length
-        : "tool-output:".length + 36;
-
-      // Monotone-reduction guard: near the threshold boundary
-      // (e.g. text.length=2050 against maxChars=2000), preview + ~80
-      // chars of metadata can be LARGER than the original. Returning a
-      // bigger value would inflate `estimatedInputTokens` and break
-      // invariant I2. Bail out BEFORE persistence — we don't want to
-      // write the file for an entry we won't actually compact, and the
-      // next tighter cascading threshold (or Layer 2 / Layer 3) will get
-      // another shot at it.
-      if (preview.length + notice.length + referenceLength + 1 >= text.length)
+    const content = (msg.content as unknown[]).map((part, partIndex) => {
+      if (!isClearable(part)) return part;
+      const text = stringifyToolOutput(part.output ?? part.result);
+      const isCleared = opts.cleared?.has(part.toolCallId as string) ?? false;
+      if (!isCleared && (!logsPath || fitsToolOutputLimits(text, maxBytes)))
         return part;
-
-      let preservation: "written" | "write_failed" | "referenced_unverified" =
-        "referenced_unverified";
-      let reference = tailMatch?.[2];
-      if (!reference) {
+      const toolName = String(part.toolName);
+      if (isCleared && text.startsWith(`[Earlier ${toolName} result cleared`))
+        return part;
+      let reference: string | undefined;
+      if (logsPath) {
         try {
-          reference = persistToolOutput(logsPath, toolCallId, text);
-          preservation = "written";
+          reference = persistToolOutput(
+            logsPath,
+            part.toolCallId as string,
+            text,
+          );
           opts.telemetry?.persisted("written");
-          persistedIds?.add(toolCallId);
         } catch (error) {
           opts.telemetry?.persisted("write_failed");
           throw error;
         }
       }
-      const newValue = `${preview}${notice}${reference}]`;
-
+      const value = isCleared
+        ? `[Earlier ${toolName} result cleared to free context.${reference ? ` Full output saved as ${reference}; read it with read_file or grep if you need it again.` : ""}]`
+        : boundedOutputPreview(
+            text,
+            `[... output truncated: ${Buffer.byteLength(text)} bytes in full. ${readReferenceHint(reference as string)} ...]`,
+            maxBytes,
+          );
+      if (isCleared)
+        opts.telemetry?.result(`${messageIndex}:${partIndex}`, () => ({
+          method: "clear",
+          toolCallId: part.toolCallId as string,
+          toolName,
+          inputChars: text.length,
+          outputChars: value.length,
+          originalChars: text.length,
+          preservation: reference ? "written" : "not_persisted",
+          ...(reference ? { path: reference } : {}),
+        }));
       msgModified = true;
-      opts.telemetry?.result(`${messageIndex}:${partIndex}`, () => ({
-        method: "truncate",
-        toolCallId,
-        toolName,
-        inputChars: text.length,
-        outputChars: newValue.length,
-        originalChars: originalLength,
-        preservation,
-        path: reference,
-      }));
-      return {
-        ...p,
-        output: {
-          type: "text" as const,
-          value: newValue,
-        },
-      };
+      return { ...part, output: { type: "text" as const, value } };
     });
-
-    if (msgModified) anyModified = true;
-    return msgModified
-      ? ({ ...msg, content: newContent } as ModelMessage)
-      : msg;
+    if (!msgModified) return msg;
+    anyModified = true;
+    return { ...msg, content } as ModelMessage;
   });
-
   // Reference equality lets callers detect "no change".
   return anyModified ? result : messages;
 }
 
-// Layer 2: Step Snipping
-
-// Larger windows can blow the budget on the "recent" slice alone; 6 leaves
-// enough recent context to make progress while letting Layer 2 actually compact.
-const DEFAULT_KEEP_RECENT_STEPS = 6;
-
 /**
- * For tool results older than `keepRecentSteps`, replace with 1-line summaries.
- * Returns a new array (does not mutate input).
+ * Pick the oldest results to clear: at least `needTokens`, never the results
+ * after the last assistant message (the model has not read those yet).
  */
-function snipOldSteps(
+function selectClearBatch(
   messages: ModelMessage[],
-  opts?: { keepRecentSteps?: number; telemetry?: CompactionTelemetry },
-): ModelMessage[] {
-  const keepRecent = opts?.keepRecentSteps ?? DEFAULT_KEEP_RECENT_STEPS;
-
-  let stepCount = 0;
-  let cutoffIdx = 0;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i]?.role === "assistant") {
-      stepCount++;
-      if (stepCount === keepRecent) {
-        cutoffIdx = i;
-        break;
-      }
+  cleared: ReadonlySet<string>,
+  needTokens: number,
+): string[] {
+  const unseenFrom = messages.findLastIndex((m) => m.role === "assistant");
+  const batch: string[] = [];
+  let saved = 0;
+  for (const msg of messages.slice(0, Math.max(0, unseenFrom))) {
+    if (!Array.isArray(msg.content)) continue;
+    for (const part of msg.content as unknown[]) {
+      if (!isClearable(part) || cleared.has(part.toolCallId as string))
+        continue;
+      batch.push(part.toolCallId as string);
+      // ~60 tokens stay behind as the pointer.
+      saved +=
+        estimateTokens(stringifyToolOutput(part.output ?? part.result)) - 60;
+      if (saved >= needTokens) return batch;
     }
   }
-
-  if (cutoffIdx === 0) return messages;
-
-  let anyModified = false;
-  const result = messages.map((msg, idx) => {
-    if (idx >= cutoffIdx) return msg;
-    if (!Array.isArray(msg.content)) return msg;
-
-    let msgModified = false;
-    const newContent = (msg.content as unknown[]).map((part, partIndex) => {
-      const p = part as Record<string, unknown>;
-      if (p.type !== "tool-result") return part;
-
-      const toolName = String(p.toolName ?? "tool");
-      if (TASK_TOOL_NAMES.has(toolName)) return part;
-
-      const text = stringifyToolOutput(p.output ?? p.result);
-
-      // Already a 1-line summary from a previous pass.
-      if (text.startsWith(`[${toolName}] →`) && !text.includes("\n"))
-        return part;
-
-      msgModified = true;
-      const summary = generateToolResultSummary(toolName, text);
-      opts?.telemetry?.result(`${idx}:${partIndex}`, () => {
-        const tail = text.match(TOOL_RESULT_TRUNCATION_TAIL);
-        return {
-          method: "snip",
-          toolCallId: String(p.toolCallId ?? "unknown"),
-          toolName,
-          inputChars: text.length,
-          outputChars: summary.length,
-          originalChars: tail
-            ? (tail.index ?? 0) + Number(tail[1])
-            : text.length,
-          preservation: tail ? "referenced_unverified" : "not_persisted",
-          ...(tail ? { path: tail[2] } : {}),
-        };
-      });
-      return {
-        ...p,
-        output: {
-          type: "text" as const,
-          value: summary,
-        },
-      };
-    });
-
-    if (msgModified) anyModified = true;
-    return msgModified
-      ? ({ ...msg, content: newContent } as ModelMessage)
-      : msg;
-  });
-
-  return anyModified ? result : messages;
+  return batch;
 }
 
 /**
  * Pull the latest task summary from a `list_tasks` tool result so it can
- * survive Layer 3 summarization.
+ * survive summarization.
  */
 export function extractTaskSummaryFromMessages(
   messages: ModelMessage[],
@@ -430,7 +343,7 @@ export interface FitContextResult {
   estimatedInputTokens: number;
   /** Reference inequality vs. input. */
   modified: boolean;
-  /** `false` ⇒ caller must escalate to Layer 3 summarization. */
+  /** `false` ⇒ caller must escalate to summarization. */
   fitsBudget: boolean;
   compaction?: CompactionLink;
 }
@@ -447,16 +360,19 @@ export interface FitContextOpts {
   overheadTokens?: number;
   /** Absorbs chars/4 drift; default 10_000. */
   safetyMarginTokens?: number;
-  /** Required to enable Layer 1 (results persisted to disk). */
+  /** Required to bound results; cleared results are saved under it too. */
   sessionPath?: string;
+  /** Tool call ids already cleared; a new batch is added in place. Pass the same set every step. */
+  clearedToolResults?: Set<string>;
+  /** Per-result bound; defaults to {@link toolResultMaxBytes} of these options. */
+  resultMaxBytes?: number;
   telemetry?: CompactionContext;
 }
 
 /**
- * Single entry point for proactive AND reactive compaction. Iteratively
- * tightens thresholds — Layer 1 ∈ {10K, 5K, 2K, 500} chars, then Layer 2
- * ∈ {6, 3, 1} steps — and short-circuits the moment the estimate fits.
- * Returns `fitsBudget: false` when the caller must escalate to Layer 3.
+ * Bound tool results, and when history is still over budget clear one batch
+ * of the oldest results. Returns `fitsBudget: false` when the caller must
+ * summarize.
  */
 export function fitMessagesToContext(
   messages: ModelMessage[],
@@ -472,14 +388,19 @@ export function fitMessagesToContext(
     overhead -
     safety -
     systemTokens;
-
-  let current = messages;
+  const cleared = opts.clearedToolResults ?? new Set<string>();
+  const maxBytes = opts.resultMaxBytes ?? toolResultMaxBytes(opts);
+  let current = prepareToolResults(messages, {
+    maxBytes,
+    sessionPath: opts.sessionPath,
+    cleared,
+  });
   let estimate = estimateMessageTokens(current);
   if (messagesBudget > 0 && estimate <= messagesBudget) {
     return {
-      messages,
+      messages: current,
       estimatedInputTokens: estimate,
-      modified: false,
+      modified: current !== messages,
       fitsBudget: true,
     };
   }
@@ -518,52 +439,29 @@ export function fitMessagesToContext(
 
   if (messagesBudget <= 0) return finish(false);
 
-  // Shared across cascading Layer 1 thresholds so the same full tool result
-  // is persisted to disk at most once, not 4× at progressively smaller
-  // preview sizes.
-  const persistedIds = opts.sessionPath ? new Set<string>() : undefined;
-
   try {
-    // Layer 1 requires sessionPath (results are persisted to disk).
-    if (opts.sessionPath) {
-      for (const maxResultChars of [10_000, 5_000, 2_000, 500]) {
-        const next = applyToolResultBudget(current, {
-          sessionPath: opts.sessionPath,
-          maxResultChars,
-          persistedIds,
-          telemetry,
-        });
-        // No-op layer ⇒ re-estimation would yield the same number.
-        if (next === current) continue;
-        current = next;
-        const before = estimate;
-        estimate = estimateMessageTokens(current);
-        telemetry?.layer({
-          method: "truncate",
-          threshold: maxResultChars,
-          tokensBefore: before,
-          tokensAfter: estimate,
-        });
-        if (estimate <= messagesBudget) return finish(true);
-      }
-    }
-
-    for (const keepRecentSteps of [6, 3, 1]) {
-      const next = snipOldSteps(current, { keepRecentSteps, telemetry });
-      if (next === current) continue;
-      current = next;
-      const before = estimate;
-      estimate = estimateMessageTokens(current);
-      telemetry?.layer({
-        method: "snip",
-        threshold: keepRecentSteps,
-        tokensBefore: before,
-        tokensAfter: estimate,
-      });
-      if (estimate <= messagesBudget) return finish(true);
-    }
-
-    return finish(false);
+    const need = Math.max(
+      estimate - messagesBudget,
+      Math.ceil(messagesBudget * CLEAR_AT_LEAST_FRACTION),
+    );
+    const batch = selectClearBatch(current, cleared, need);
+    if (batch.length === 0) return finish(false);
+    for (const id of batch) cleared.add(id);
+    current = prepareToolResults(messages, {
+      maxBytes,
+      sessionPath: opts.sessionPath,
+      cleared,
+      telemetry,
+    });
+    const before = estimate;
+    estimate = estimateMessageTokens(current);
+    telemetry?.layer({
+      method: "clear",
+      threshold: need,
+      tokensBefore: before,
+      tokensAfter: estimate,
+    });
+    return finish(estimate <= messagesBudget);
   } catch (error) {
     telemetry?.fail(error);
     throw error;
@@ -583,28 +481,40 @@ function stringifyToolOutput(output: unknown): string {
   return JSON.stringify(output);
 }
 
-function generateToolResultSummary(toolName: string, text: string): string {
-  const len = text.length;
-  const lines = text.split("\n").length;
-
-  if (toolName === "http_request") {
-    const statusMatch = text.match(/(\d{3})\s/);
-    const status = statusMatch ? statusMatch[1] : "???";
-    return `[${toolName}] → ${status} (${len} chars, ${lines} lines)`;
-  }
-
-  if (toolName === "execute_command") {
-    const exitMatch = text.match(/exit.?code[:\s]*(\d+)/i);
-    const exit = exitMatch ? exitMatch[1] : "?";
-    return `[${toolName}] → exit ${exit} (${len} chars, ${lines} lines)`;
-  }
-
-  return `[${toolName}] → ${len} chars, ${lines} lines`;
+/**
+ * The step the model has not answered yet, so a compaction replays its results
+ * instead of summarizing them. Skipped when it is most of the history.
+ */
+function splitUnreadStep(
+  messages: ModelMessage[],
+): ReturnType<typeof splitPendingApprovals> {
+  const start =
+    messages.at(-1)?.role === "tool"
+      ? messages.findLastIndex((message) => message.role === "assistant")
+      : -1;
+  const pinned = start < 0 ? [] : messages.slice(start);
+  if (
+    pinned.length === 0 ||
+    estimateMessageTokens(pinned) > estimateMessageTokens(messages) / 2
+  )
+    return { head: messages, pinned: [], pinnedToolCallIds: [] };
+  return {
+    head: messages.slice(0, start),
+    pinned,
+    pinnedToolCallIds: pinned.flatMap((message) =>
+      typeof message.content === "string"
+        ? []
+        : message.content.flatMap((part) =>
+            part.type === "tool-call" ? [part.toolCallId] : [],
+          ),
+    ),
+  };
 }
 
 /**
  * Tail the SDK needs to replay pending approvals: unresolved responses in the
  * last message, plus their requests, tool calls and everything after them.
+ * Without pending approvals, the unread step.
  */
 export function splitPendingApprovals(messages: ModelMessage[]): {
   head: ModelMessage[];
@@ -633,8 +543,7 @@ export function splitPendingApprovals(messages: ModelMessage[]): {
     pendingCallIds.add(toolCallId);
     pendingApprovalIds.add(part.approvalId);
   }
-  if (pendingCallIds.size === 0)
-    return { head: messages, pinned: [], pinnedToolCallIds: [] };
+  if (pendingCallIds.size === 0) return splitUnreadStep(messages);
   const start = messages.findIndex(
     (message) =>
       message.role === "assistant" &&

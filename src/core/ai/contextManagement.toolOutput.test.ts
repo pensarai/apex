@@ -21,16 +21,13 @@ import { z } from "zod";
 import { LocalBackends } from "../tools/backends/local";
 import { grep } from "../tools/grep";
 import { readFile } from "../tools/readFile";
-import { resolveToolOutput } from "../tools/toolOutput";
+import { resolveToolOutput, TOOL_OUTPUT_MAX_BYTES } from "../tools/toolOutput";
 import type { ToolContext } from "../tools/types";
-import {
-  applyToolResultBudget,
-  fitMessagesToContext,
-} from "./contextManagement";
+import { fitMessagesToContext, prepareToolResults } from "./contextManagement";
 
 const roots: string[] = [];
 const options = { toolCallId: "inspect-compacted", messages: [] };
-const original = `${"noise\n".repeat(500)}COMPACTION_EVIDENCE\n${"noise\n".repeat(500)}`;
+const original = `${"noise\n".repeat(1500)}COMPACTION_EVIDENCE\n${"noise\n".repeat(1500)}`;
 function history(): ModelMessage[] {
   return [
     {
@@ -90,12 +87,15 @@ describe("compaction output references", () => {
     const sessionPath = ctx.subagentId
       ? join(root, "subagents", ctx.subagentId)
       : root;
-    let compacted = applyToolResultBudget(history(), {
+    const compacted = prepareToolResults(history(), {
+      maxBytes: TOOL_OUTPUT_MAX_BYTES,
       sessionPath,
-      maxResultChars: 500,
     });
     const text = resultText(compacted);
-    const ref = text.match(/full output saved to (.+?)\]$/)?.[1];
+    expect(text).not.toContain("COMPACTION_EVIDENCE");
+    const ref = text.match(
+      /Full output saved as (tool-output:[0-9a-f-]{36})/,
+    )?.[1];
     expect(ref).toMatch(/^tool-output:[0-9a-f-]{36}$/);
     if (!ref) throw new Error("missing retained output reference");
     expect(text).not.toContain(root);
@@ -104,8 +104,8 @@ describe("compaction output references", () => {
     const page = await readFile(ctx).execute?.(
       {
         path: ref,
-        startLine: 499,
-        endLine: 502,
+        startLine: 1500,
+        endLine: 1503,
         toolCallDescription: "Read compacted evidence",
       },
       options,
@@ -130,7 +130,7 @@ describe("compaction output references", () => {
     const bytes = await readFile(ctx).execute?.(
       {
         path: ref,
-        byteOffset: Buffer.byteLength("noise\n".repeat(500)),
+        byteOffset: Buffer.byteLength("noise\n".repeat(1500)),
         byteCount: 20,
         toolCallDescription: "Read compacted bytes",
       },
@@ -141,11 +141,12 @@ describe("compaction output references", () => {
       content: expect.stringContaining("COMPACTION_EVIDENCE"),
     });
     expect(remote).not.toHaveBeenCalled();
-    compacted = applyToolResultBudget(compacted, {
-      sessionPath,
-      maxResultChars: 200,
-    });
-    expect(resultText(compacted)).toContain(ref);
+    expect(
+      prepareToolResults(compacted, {
+        maxBytes: TOOL_OUTPUT_MAX_BYTES,
+        sessionPath,
+      }),
+    ).toBe(compacted);
     expect(await read(artifact!, "utf8")).toBe(original);
     const local = { ...ctx, sandbox: undefined, backends: undefined };
     expect(
@@ -278,9 +279,9 @@ describe("compaction output references", () => {
     } as ToolContext;
     const compact = (messages: ModelMessage[]) =>
       resultText(
-        applyToolResultBudget(messages, {
+        prepareToolResults(messages, {
+          maxBytes: TOOL_OUTPUT_MAX_BYTES,
           sessionPath: root,
-          maxResultChars: 500,
         }),
       ).match(/tool-output:[0-9a-f-]{36}/)?.[0];
     const first = compact(history());
@@ -312,14 +313,14 @@ describe("compaction output references", () => {
     const ctx = {
       session: { rootPath: root, logsPath: join(root, "logs") },
     } as ToolContext;
-    const opts = { sessionPath: root, maxResultChars: 500 };
-    const ref = resultText(applyToolResultBudget(history(), opts)).match(
+    const opts = { maxBytes: TOOL_OUTPUT_MAX_BYTES, sessionPath: root };
+    const ref = resultText(prepareToolResults(history(), opts)).match(
       /tool-output:[0-9a-f-]{36}/,
     )?.[0];
     if (!ref) throw new Error("missing reference");
     const artifact = await resolveToolOutput(ctx, ref);
     await writeFile(artifact!, "corrupt");
-    expect(() => applyToolResultBudget(history(), opts)).toThrow(
+    expect(() => prepareToolResults(history(), opts)).toThrow(
       "Referenced tool output is unavailable",
     );
     expect(await readdir(join(root, "logs", "tool-output"))).toHaveLength(1);
@@ -331,9 +332,9 @@ describe("compaction output references", () => {
     await mkdir(join(root, "logs"));
     await writeFile(join(root, "logs", "tool-output"), "not a directory");
     expect(() =>
-      applyToolResultBudget(history(), {
+      prepareToolResults(history(), {
+        maxBytes: TOOL_OUTPUT_MAX_BYTES,
         sessionPath: root,
-        maxResultChars: 500,
       }),
     ).toThrow(/Referenced tool output is unavailable/);
   });

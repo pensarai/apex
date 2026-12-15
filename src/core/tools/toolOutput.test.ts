@@ -15,8 +15,8 @@ import { generateText, stepCountIs } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  applyToolResultBudget,
   estimateMessageTokens,
+  prepareToolResults,
 } from "../ai/contextManagement";
 import { LocalBackends } from "./backends/local";
 import { executeCommand } from "./executeCommand";
@@ -187,7 +187,7 @@ describe("bounded model output", () => {
     expect(captured).toContain(output.stderr);
     expect(output).toEqual(original);
     expect(Buffer.byteLength(text)).toBeLessThanOrEqual(TOOL_OUTPUT_MAX_BYTES);
-    let history = [
+    const history = [
       {
         role: "tool" as const,
         content: [
@@ -200,13 +200,12 @@ describe("bounded model output", () => {
         ],
       },
     ];
-    for (const maxResultChars of [10_000, 5_000, 2_000, 500]) {
-      history = applyToolResultBudget(history, {
+    expect(
+      prepareToolResults(history, {
+        maxBytes: TOOL_OUTPUT_MAX_BYTES,
         sessionPath: ctx.session.rootPath,
-        maxResultChars,
-      }) as typeof history;
-      expect(JSON.stringify(history)).toContain(reference(text));
-    }
+      }),
+    ).toBe(history);
   });
 
   it.each([

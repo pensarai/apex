@@ -980,7 +980,7 @@ export function SandboxBrowserBackend(
     const fnStr = ${JSON.stringify(fnScript)};
     const fn = new Function('return (' + fnStr + ')')();
     const evalResult = await page.evaluate(fn);
-    resolve({ success: true, script: ${JSON.stringify(script)}, result: evalResult });
+    resolve({ success: true, result: evalResult, script: ${JSON.stringify(script)} });
         `,
         30,
       )) as BrowserEvaluateResult;
