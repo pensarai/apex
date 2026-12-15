@@ -93,14 +93,25 @@ export const AppTypeEnum = z.enum([
   "storage",
 ]);
 
-/**
- * Endpoint types for document_endpoint tool
- */
-export const EndpointTypeEnum = z.enum([
-  "api-endpoint",
-  "web-endpoint",
-  "asset",
-]);
+/** Each endpoint type and when to use it; add a type here and every consumer picks it up. */
+export const ENDPOINT_TYPES = {
+  "api-endpoint":
+    "an HTTP API route (REST, GraphQL, RPC); a gRPC method is still 'api-endpoint', with `transport` set to mark it gRPC",
+  "web-endpoint": "a page or view a browser loads, with method 'PAGE'",
+  asset:
+    "a cloud resource's access pattern (bucket URL, ARN, queue URL), not the base domain",
+} as const;
+
+export const EndpointTypeEnum = z.enum(
+  Object.keys(ENDPOINT_TYPES) as [
+    keyof typeof ENDPOINT_TYPES,
+    ...(keyof typeof ENDPOINT_TYPES)[],
+  ],
+);
+
+export const ENDPOINT_TYPE_GUIDE = Object.entries(ENDPOINT_TYPES)
+  .map(([type, use]) => `'${type}': ${use}`)
+  .join("; ");
 
 export type {
   EndpointTransport,
@@ -186,11 +197,7 @@ export const DocumentEndpointSchema = z.object({
         "application). The route path is the endpoint's display identity — there " +
         "is no separate name field.",
     ),
-  endpointType: EndpointTypeEnum.describe(
-    "Type of endpoint: 'api-endpoint' for REST/GraphQL APIs, " +
-      "'web-endpoint' for pages/views, 'asset' for other resources. " +
-      "A gRPC method is still 'api-endpoint' — set `transport` to mark it gRPC.",
-  ),
+  endpointType: EndpointTypeEnum.describe(ENDPOINT_TYPE_GUIDE),
   transport: EndpointTransportEnum.optional().describe(
     "Wire transport. Omit or 'http' for normal endpoints. Set 'grpc' " +
       "(or 'grpc_web' / 'connect') for a gRPC method and populate `grpc`.",

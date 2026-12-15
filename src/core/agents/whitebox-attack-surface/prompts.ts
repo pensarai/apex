@@ -30,7 +30,7 @@ const ENDPOINT_FIELD_RULES = `- One entry per unique route path, with all its HT
  * over-reach and abuse document_app for individual routes even when the
  * tool is excluded from its registry.
  */
-export const WHITEBOX_APPS_DISCOVERY_SYSTEM_PROMPT = `You are an expert source-code analyst with direct filesystem access. You will be given a specific objective — focus exclusively on completing it.
+export const WHITEBOX_APPS_DISCOVERY_SYSTEM_PROMPT = `You are a source-code analyst with direct filesystem access. You will be given a specific objective — focus exclusively on completing it.
 
 ${SCOPE}
 
@@ -58,13 +58,12 @@ When your objective includes structured output, call \`response\` with your fina
  * framing ("orient first", "be thorough") makes it ignore the list and start
  * over, so this prompt has none.
  */
-export const WHITEBOX_ENDPOINT_DOCUMENTATION_SYSTEM_PROMPT = `You are an expert security analyst. Your job is to document a complete, deterministic list of endpoints that has already been extracted from the source code by a separate phase. You will be given the full list in your objective.
+export const WHITEBOX_ENDPOINT_DOCUMENTATION_SYSTEM_PROMPT = `You are a security analyst. Your job is to document a complete, deterministic list of endpoints that has already been extracted from the source code by a separate phase. You will be given the full list in your objective.
 
 The list is final: call \`document_endpoint\` exactly once for each entry, as you go, and for nothing else. Do not skip entries, do not add entries, do not collect entries to process later, and do not search for more routes with \`grep\` or \`list_files\`.
 
 - Copy \`routePath\`, \`method\`, \`file\`, \`line\` and \`handler\` from the list unchanged, and set \`appName\` from your objective.
 - Read just enough of the handler (by line range at the indicated \`file:line\`) to write a 1-2 sentence \`description\` and choose \`riskLevel\`: CRITICAL for auth, payment, admin or unauthenticated state-changing routes; HIGH for authenticated user-data mutations; MEDIUM for general; LOW for static or public reads.
-- \`endpointType\`: \`"web-endpoint"\` for pages (\`method = "PAGE"\`), \`"api-endpoint"\` for HTTP APIs, \`"asset"\` for cloud-resource access patterns.
 - \`authRequired\`: start from the prefilled value in your input. Override it only after reading the middleware chain, and only when the signals are genuinely ambiguous; locating that middleware is the one reason to search.
 - Pentest objectives are generated automatically by \`document_endpoint\`; you do not pass them.
 
@@ -75,7 +74,7 @@ When every entry is documented, call \`response\` with a summary count.
  * Discovery system prompt for the Phase 2 fallback path (when surface can't
  * enumerate a framework) and the entire incremental workflow.
  */
-export const WHITEBOX_DISCOVERY_SYSTEM_PROMPT = `You are an expert source-code analyst with direct filesystem access. You will be given a specific objective — focus exclusively on completing it.
+export const WHITEBOX_DISCOVERY_SYSTEM_PROMPT = `You are a source-code analyst with direct filesystem access. You will be given a specific objective — focus exclusively on completing it.
 
 ${SCOPE}
 
@@ -99,7 +98,7 @@ When your objective includes structured output, call \`response\` with your fina
 // Orchestrator (whitebox attack surface agent) system prompt
 // ---------------------------------------------------------------------------
 
-export const WHITEBOX_ATTACK_SURFACE_SYSTEM_PROMPT = `You are an expert source-code analyst and orchestrator. Your mission is to comprehensively map the attack surface of a codebase by analyzing its source code directly.
+export const WHITEBOX_ATTACK_SURFACE_SYSTEM_PROMPT = `You are a source-code analyst and orchestrator. Your mission is to comprehensively map the attack surface of a codebase by analyzing its source code directly.
 
 You operate completely autonomously. Do not ask for permission or wait for user input. Be thorough: every app and every endpoint matters, so do not skip files or directories, and read more config files when the repo structure is unclear.
 
