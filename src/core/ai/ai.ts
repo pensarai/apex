@@ -122,6 +122,7 @@ const log = scopedLogger(() => createLogger("ai"));
 const RESPONSE_DEBUG =
   process.env.RESPONSE_DEBUG === "1" || process.env.RESPONSE_DEBUG === "true";
 const RESPONSE_TOOL_NAME = "response";
+const REPORT_ERROR_TOOL_NAME = "report_error";
 
 function nativeRolloutOperation(
   operation?: AiTelemetryOperation,
@@ -155,6 +156,158 @@ const REPAIR_FAIL_CLOSED_TOOLS: ReadonlySet<string> = new Set([
  */
 export function isRepairFailClosedTool(toolName: string): boolean {
   return REPAIR_FAIL_CLOSED_TOOLS.has(toolName);
+}
+
+function hasMissingRequiredFields(value: unknown, schema: unknown): boolean {
+  if (typeof schema !== "object" || schema === null || Array.isArray(schema)) {
+    return false;
+  }
+  const s = schema as {
+    type?: unknown;
+    required?: unknown;
+    properties?: Record<string, unknown>;
+  };
+  const required = Array.isArray(s.required)
+    ? s.required.filter((k): k is string => typeof k === "string")
+    : [];
+  if (required.length === 0) return false;
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return true;
+  }
+  const record = value as Record<string, unknown>;
+  for (const key of required) {
+    if (!(key in record)) return true;
+    const fieldVal = record[key];
+    if (fieldVal === undefined || fieldVal === null) return true;
+    if (typeof fieldVal === "string" && fieldVal.trim().length === 0) {
+      return true;
+    }
+    const propSchema = s.properties?.[key];
+    if (propSchema && hasMissingRequiredFields(fieldVal, propSchema)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Returns true when a `response` tool call is empty, invalid JSON, or missing
+ * required schema fields for context-free repair to fix. Repairing such calls
+ * would force the repair model to fabricate values without conversation history.
+ */
+export function isEmptyResponseRepairInput(
+  toolName: string,
+  rawInput: unknown,
+  jsonSchema?: unknown,
+): boolean {
+  if (toolName !== RESPONSE_TOOL_NAME) return false;
+  let parsed: unknown = rawInput;
+  if (typeof parsed === "string") {
+    const trimmed = parsed.trim();
+    if (!trimmed) return true;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return true;
+    }
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return true;
+  }
+  const record = parsed as Record<string, unknown>;
+  const entries = Object.entries(record);
+  if (entries.length === 0) return true;
+  if (entries.length === 1 && entries[0]?.[0] === "result") {
+    const inner = entries[0][1];
+    if (inner === null || inner === undefined) return true;
+    if (typeof inner === "string") return inner.trim().length === 0;
+    if (typeof inner === "object" && !Array.isArray(inner)) {
+      if (Object.keys(inner as Record<string, unknown>).length === 0) {
+        return true;
+      }
+    }
+  }
+  if (jsonSchema !== undefined) {
+    if (hasMissingRequiredFields(record, jsonSchema)) {
+      const s =
+        typeof jsonSchema === "object" && jsonSchema !== null
+          ? (jsonSchema as {
+              required?: unknown;
+              properties?: Record<string, unknown>;
+            })
+          : undefined;
+      const resultSchema = s?.properties?.result;
+      if (
+        resultSchema &&
+        !("result" in record) &&
+        !hasMissingRequiredFields(record, resultSchema)
+      ) {
+        return false;
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Appends the final-step notice to `messages`, merging into a trailing `user`
+ * message when one is already present so strict alternating-role providers do
+ * not see two consecutive `user` turns.
+ */
+export function appendFinalStepNotice(
+  messages: ModelMessage[],
+  finalStepTools: readonly string[],
+): ModelMessage[] {
+  const notice = buildFinalStepNotice(finalStepTools);
+  const last = messages[messages.length - 1];
+  if (last?.role === "user") {
+    if (typeof last.content === "string") {
+      if (last.content.includes(notice)) return messages;
+      return [
+        ...messages.slice(0, -1),
+        { ...last, content: `${last.content}\n\n${notice}` },
+      ];
+    }
+    if (Array.isArray(last.content)) {
+      const alreadyPresent = last.content.some(
+        (part) => part.type === "text" && part.text.includes(notice),
+      );
+      if (alreadyPresent) return messages;
+      return [
+        ...messages.slice(0, -1),
+        {
+          ...last,
+          content: [...last.content, { type: "text" as const, text: notice }],
+        },
+      ];
+    }
+  }
+  return [...messages, { role: "user", content: notice }];
+}
+
+/**
+ * Explicit user notice injected on the final step when `finalStepTools`
+ * restricts active tools, so models do not keep attempting stripped tools or
+ * panic-fill placeholder values into `response`.
+ */
+export function buildFinalStepNotice(
+  finalStepTools: readonly string[],
+): string {
+  const hasReportError = finalStepTools.includes(REPORT_ERROR_TOOL_NAME);
+  if (hasReportError) {
+    return (
+      "This is your final step — all investigation tools are now unavailable. " +
+      `Call \`${RESPONSE_TOOL_NAME}\` only if evidence already collected supports a conclusive result. ` +
+      `If you could not complete verification, call \`${REPORT_ERROR_TOOL_NAME}\` explaining what prevented completion. ` +
+      "Never fill fields with placeholder text, fabricate evidence, or guess a conclusion."
+    );
+  }
+  return (
+    "This is your final step — all investigation tools are now unavailable. " +
+    "Submit your final result using the available response tool based strictly on evidence already collected. " +
+    "State any gaps explicitly; never fill fields with placeholder text or fabricate evidence."
+  );
 }
 
 export type AIModel = AnthropicMessagesModelId | OpenAIChatModelId | string; // For gateway and Bedrock model IDs
@@ -3340,6 +3493,9 @@ function streamResponseWithinOperation(
         // dispatch so prefill-forbidding models (e.g. Claude 4.6+) and
         // recorded transcripts never see a blank tail.
         stepMessages = stripTrailingEmptyAssistantMessages(stepMessages);
+        if (finalStep && finalStepTools?.length) {
+          stepMessages = appendFinalStepNotice(stepMessages, finalStepTools);
+        }
         if (contextRecorder) {
           recorderBase = structuredClone(stepMessages);
           // Full logical context each turn — accepted step outputs must
@@ -3480,6 +3636,21 @@ function streamResponseWithinOperation(
               toolName: toolCall.toolName,
             });
 
+            if (
+              isEmptyResponseRepairInput(
+                toolCall.toolName,
+                toolCall.input,
+                jsonSchema,
+              )
+            ) {
+              if (!silent) {
+                log.warn(
+                  `Tool-call repair skipped for empty or incomplete "${toolCall.toolName}" input — failing closed to avoid fabricating fields.`,
+                );
+              }
+              return null;
+            }
+
             // Bound input + schema so the repair call can't itself overflow.
             const rawInput = toolCall.input;
             const inputAsText =
@@ -3532,6 +3703,7 @@ function streamResponseWithinOperation(
                         "",
                         "IMPORTANT: For enum fields like 'severity' or 'riskLevel', use ONLY the exact values from the enum (e.g., 'HIGH', 'CRITICAL', 'MEDIUM', 'LOW').",
                         "Do not add prefixes, suffixes, or formatting characters like '>', '-', '!', etc.",
+                        "Do not fabricate missing facts or fill missing fields with placeholder text.",
                       ].join("\n"),
                       abortSignal: repairSignal,
                       experimental_telemetry: createAiTelemetrySettings({

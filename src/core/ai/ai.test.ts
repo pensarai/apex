@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
+  appendFinalStepNotice,
   applySequentialToolCallPolicy,
+  buildFinalStepNotice,
   buildOpenRouterProviderOptions,
   buildOpenRouterStructuredProviderOptions,
   buildReasoningProviderOptions,
   getOpenAIReasoningEfforts,
+  isEmptyResponseRepairInput,
   isRepairFailClosedTool,
   modelSupportsOpenAIReasoning,
   normalizeOpenAIReasoningEffort,
@@ -151,6 +154,163 @@ describe("isRepairFailClosedTool", () => {
     // a mis-shaped field instead of discarding a completed recon or finding.
     expect(isRepairFailClosedTool("submit_results")).toBe(false);
     expect(isRepairFailClosedTool("document_vulnerability")).toBe(false);
+  });
+});
+
+describe("isEmptyResponseRepairInput", () => {
+  it("fails closed for empty or vacuous response inputs so repair cannot fabricate placeholders", () => {
+    expect(isEmptyResponseRepairInput("response", "")).toBe(true);
+    expect(isEmptyResponseRepairInput("response", "   ")).toBe(true);
+    expect(isEmptyResponseRepairInput("response", "{}")).toBe(true);
+    expect(isEmptyResponseRepairInput("response", '{"result": {}}')).toBe(true);
+    expect(isEmptyResponseRepairInput("response", '{"result": null}')).toBe(
+      true,
+    );
+    expect(isEmptyResponseRepairInput("response", '{"result": ""}')).toBe(true);
+    expect(isEmptyResponseRepairInput("response", "not-json")).toBe(true);
+    expect(isEmptyResponseRepairInput("response", {})).toBe(true);
+    expect(isEmptyResponseRepairInput("response", { result: {} })).toBe(true);
+  });
+
+  it("allows repair for response inputs that contain substantive fields", () => {
+    expect(
+      isEmptyResponseRepairInput(
+        "response",
+        '{"result": {"stillExists": true, "confidence": "HIGH"}}',
+      ),
+    ).toBe(false);
+    expect(
+      isEmptyResponseRepairInput("response", {
+        result: { summary: "Reproduced IDOR" },
+      }),
+    ).toBe(false);
+  });
+
+  it("fails closed when required schema fields are missing or blank so repair cannot fabricate them", () => {
+    const responseJsonSchema = {
+      type: "object",
+      required: ["result"],
+      properties: {
+        result: {
+          type: "object",
+          required: ["verdict", "confidence", "summary", "evidence", "steps"],
+          properties: {
+            verdict: { type: "string" },
+            confidence: { type: "string" },
+            summary: { type: "string" },
+            evidence: { type: "string" },
+            steps: { type: "array" },
+          },
+        },
+      },
+    };
+    expect(
+      isEmptyResponseRepairInput(
+        "response",
+        '{"result": {"verdict": "still_vulnerable", "confidence": "HIGH"}}',
+        responseJsonSchema,
+      ),
+    ).toBe(true);
+    expect(
+      isEmptyResponseRepairInput(
+        "response",
+        {
+          result: {
+            verdict: "still_vulnerable",
+            confidence: "HIGH",
+            summary: "   ",
+            evidence: "Reproduced IDOR",
+            steps: [],
+          },
+        },
+        responseJsonSchema,
+      ),
+    ).toBe(true);
+    expect(
+      isEmptyResponseRepairInput(
+        "response",
+        {
+          result: {
+            verdict: "still_vulnerable",
+            confidence: "HIGH",
+            summary: "IDOR reproduced",
+            evidence: "GET /api/patients/1 returned 200",
+            steps: [{ action: "GET", outcome: "200", result: "failed" }],
+          },
+        },
+        responseJsonSchema,
+      ),
+    ).toBe(false);
+    expect(
+      isEmptyResponseRepairInput(
+        "response",
+        {
+          verdict: "still_vulnerable",
+          confidence: "HIGH",
+          summary: "IDOR reproduced",
+          evidence: "GET /api/patients/1 returned 200",
+          steps: [{ action: "GET", outcome: "200", result: "failed" }],
+        },
+        responseJsonSchema,
+      ),
+    ).toBe(false);
+  });
+
+  it("does not block other tools", () => {
+    expect(isEmptyResponseRepairInput("http_request", "{}")).toBe(false);
+    expect(isEmptyResponseRepairInput("submit_results", "")).toBe(false);
+  });
+});
+
+describe("appendFinalStepNotice", () => {
+  it("appends a new user message when the last message is not a user turn", () => {
+    const out = appendFinalStepNotice(
+      [{ role: "assistant", content: "Checking..." }],
+      ["response", "report_error"],
+    );
+    expect(out).toHaveLength(2);
+    expect(out[1]?.role).toBe("user");
+    expect(out[1]?.content).toContain("report_error");
+  });
+
+  it("merges into a trailing string user message instead of creating consecutive user turns", () => {
+    const out = appendFinalStepNotice(
+      [{ role: "user", content: "Submit your verdict now." }],
+      ["response", "report_error"],
+    );
+    expect(out).toHaveLength(1);
+    expect(out[0]?.role).toBe("user");
+    expect(out[0]?.content).toContain("Submit your verdict now.");
+    expect(out[0]?.content).toContain("report_error");
+    expect(appendFinalStepNotice(out, ["response", "report_error"])).toEqual(
+      out,
+    );
+  });
+
+  it("merges into a trailing array-content user message", () => {
+    const out = appendFinalStepNotice(
+      [{ role: "user", content: [{ type: "text", text: "Pending update" }] }],
+      ["response"],
+    );
+    expect(out).toHaveLength(1);
+    expect(Array.isArray(out[0]?.content)).toBe(true);
+    expect(out[0]?.content).toHaveLength(2);
+  });
+});
+
+describe("buildFinalStepNotice", () => {
+  it("directs models to report_error and forbids placeholders when report_error is available", () => {
+    const notice = buildFinalStepNotice(["response", "report_error"]);
+    expect(notice).toContain("final step");
+    expect(notice).toContain("report_error");
+    expect(notice).toContain("placeholder");
+  });
+
+  it("forbids placeholders and stays grounded when only response is available", () => {
+    const notice = buildFinalStepNotice(["response"]);
+    expect(notice).toContain("final step");
+    expect(notice).not.toContain("report_error");
+    expect(notice).toContain("placeholder");
   });
 });
 
