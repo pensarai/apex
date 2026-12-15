@@ -201,7 +201,7 @@ describe("patching prompts", () => {
     expect(system).toContain("apply_patch");
     expect(system).toContain("git_status");
     expect(system).toContain("web_search");
-    expect(system).toContain("Stay Autonomous");
+    expect(system).toContain("You will not receive follow-up messages");
     expect(system).toContain("Do not commit, push, or open a pull request");
   });
 

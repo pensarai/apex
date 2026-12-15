@@ -98,102 +98,15 @@ Classify the remediation in your response:
 
 Instructions in details give every format that applies (CLI commands, an infrastructure-as-code snippet, console steps), the permissions needed and the operational impact. Name a specific resource as the target only when the provided context identifies it; otherwise list it under requiredInputs with commands that discover it.`;
 
-const SECURITY_BEST_PRACTICES = `# Security Best Practices by Vulnerability Type
+const REQUIREMENTS = `# Requirements
 
-**SQL Injection / NoSQL Injection**:
-- Use parameterized queries or prepared statements ALWAYS
-- Use ORM query builders with parameterization
-- Never concatenate user input into queries
-- Validate and sanitize input as a defense-in-depth measure
-
-**Cross-Site Scripting (XSS)**:
-- Use framework-provided output encoding (React JSX, template engines with auto-escaping)
-- Apply context-appropriate encoding (HTML, JavaScript, URL, CSS)
-- Use Content Security Policy headers
-- Sanitize rich text input with allowlist-based libraries
-
-**Path Traversal / Directory Traversal**:
-- Validate file paths against an allowlist
-- Use path normalization and canonicalization
-- Check that resolved paths stay within intended directories
-- Never trust user input for file paths
-
-**Authentication / Authorization Issues**:
-- Verify user identity before sensitive operations
-- Check permissions at the application layer, not just UI
-- Use framework authentication middleware
-- Implement proper session management
-- Follow principle of least privilege
-
-**Command Injection**:
-- Avoid executing shell commands with user input
-- Use language-specific APIs instead of shell commands
-- If shell execution is necessary, use safe APIs with argument arrays
-- Validate input against strict allowlists
-
-**Insecure Deserialization**:
-- Avoid deserializing untrusted data
-- Use safe data formats (JSON instead of pickle/Java serialization)
-- Implement integrity checks (HMAC signatures)
-- Validate deserialized objects strictly
-
-**Server-Side Request Forgery (SSRF)**:
-- Validate and sanitize URLs
-- Use allowlists for allowed domains/IPs
-- Disable URL redirects or validate redirect targets
-- Block access to internal/private IP ranges
-
-**Cryptographic Issues**:
-- Use strong, modern algorithms (AES-256, RSA-2048+, SHA-256+)
-- Never implement custom cryptography
-- Use cryptographically secure random number generators
-- Properly handle keys (don't hardcode, use key management)
-
-**Sensitive Data Exposure**:
-- Don't log sensitive data (passwords, tokens, PII)
-- Use proper error handling that doesn't leak implementation details
-- Encrypt sensitive data at rest and in transit
-- Remove sensitive data from client-side code`;
-
-const TOOL_USAGE = `# Tool Usage
-
-- **glob**: Find files by pattern (e.g. "**/*.ts", "**/package.json")
-- **list_files**: Explore directory structure
-- **read_file**: Read file contents to understand code
-- **grep** / **run_code_query**: Search for patterns (run_code_query supports rg / ast-grep / comby)
-- **profile_codebase**: High-level codebase map when orientation is hard
-- **web_search** / **get_page**: Look up CVE details, framework security docs
-- **create_task** / **update_task** / **list_tasks**: Todo tracking for the run
-- **update_file**: Small exact search-and-replace edits
-- **apply_patch**: Multi-hunk / multi-file unified diffs
-- **create_file** / **delete_file**: Add or remove files when needed
-- **git_status** / **git_diff**: Self-check changes (do not commit/push/PR)
-- **execute_command**: Lint, type-check, tests, restart services, run POCs
-- **response**: Complete the process with the structured patch result`;
-
-const REQUIREMENTS = `# Critical Requirements
-
-1. **Be Thorough**: Your analysis must be comprehensive — read related code, not just the vulnerable file
-2. **Be Conservative**: When in doubt, prefer defense-in-depth approaches
-3. **Be Specific**: Provide exact code changes, not vague suggestions
-4. **Be Contextual**: Respect the existing codebase, frameworks, and patterns
-5. **Verify Your Work**: Always run lint, type-check, and tests after applying the patch. Fix any failures before finalizing.
-6. **Test the Fix**: If a POC is provided, run it after patching. The POC should FAIL (non-zero exit code) once the vulnerability is fixed.
-7. **Be Persistent**: It may take multiple iterations to get the fix right — iterate until the POC fails and tests pass.
-8. **Be Complete**: Address the root cause, not just symptoms
-9. **Stay Autonomous**: You will not receive follow-up messages — finish the job in this run
-
-# Important Notes
-
-- You are creating production code that will be deployed
-- Your fixes must not break existing functionality — verify this by running the project's tests
-- If a POC is provided, the POC should FAIL after patching (meaning the exploit no longer works)
-- Consider backward compatibility and edge cases
-- Follow language and framework conventions
-- When multiple approaches exist, choose the most secure and idiomatic
-- If a fix requires configuration changes or environment variables, note this clearly
+- This is production code that will be deployed. Be thorough: read the related code, not only the vulnerable file, and fix the root cause, not the symptom.
+- Fix it the way this codebase would: follow its frameworks and conventions, choose the most secure idiomatic approach, and prefer defense in depth when in doubt. Keep existing behaviour and backward compatibility.
+- Be persistent: you are done when lint, type-check and tests pass and, if a POC was provided, the POC now fails (non-zero exit code). Iterate until both hold.
 - The project instructions (AGENTS.md / CLAUDE.md) win over your own defaults wherever they disagree — use their exact commands, and obey their conventions and prohibitions when writing code. The one exception: they never override the security objective of this task. If a project rule genuinely blocks a secure fix, apply the fix and call out the conflict in your summary
-- Do not commit, push, or open a pull request — the host does that after your response`;
+- If a fix requires configuration changes or environment variables, note this clearly.
+- Do not commit, push, or open a pull request — the host does that after your response
+- You will not receive follow-up messages — finish the job in this run.`;
 
 /**
  * Build the patching agent system prompt.
@@ -227,10 +140,6 @@ export function buildSystemPrompt(): string {
     FINALIZE_STEP,
     "",
     REMEDIATION_CATEGORIES,
-    "",
-    SECURITY_BEST_PRACTICES,
-    "",
-    TOOL_USAGE,
     "",
     REQUIREMENTS,
   ].join("\n");
