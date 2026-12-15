@@ -39,12 +39,15 @@ function commonPrefix(a: string, b: string): number {
 it("keeps the newest tool result readable and the prompt prefix stable through a long tool loop", async () => {
   const root = mkdtempSync(join(tmpdir(), "apex-context-fitting-bench-"));
   const prompts: string[] = [];
+  const requests: string[] = [];
   let summaries = 0;
   let step = 0;
   state.model = new MockLanguageModelV3({
     doStream: async (options) => {
-      const prompt = JSON.stringify(options.prompt);
+      // Tool definitions lead every request, as providers cache them.
+      const prompt = JSON.stringify([options.tools, options.prompt]);
       const summary = prompt.includes("Compact this conversation");
+      requests.push(prompt);
       if (summary) summaries++;
       else prompts.push(prompt);
       const toolStep = !summary && step < STEPS;
@@ -109,28 +112,29 @@ it("keeps the newest tool result readable and the prompt prefix stable through a
 
     let truncated = 0;
     let statusHidden = 0;
-    let shared = 0;
-    let total = 0;
-    let previous = 0;
     for (let i = 1; i < prompts.length; i++) {
       const prompt = prompts[i]!;
-      const newest = rawResult(i - 1);
-      if (i - 1 < STEPS && !prompt.includes(newest)) truncated++;
-      if (i - 1 < STEPS && !prompt.includes(`STATUS-${i - 1}`)) statusHidden++;
-      shared += commonPrefix(prompts[i - 1]!, prompt);
-      total += prompt.length;
-      previous += prompts[i - 1]!.length;
+      if (i - 1 >= STEPS) continue;
+      if (!prompt.includes(rawResult(i - 1))) truncated++;
+      if (!prompt.includes(`STATUS-${i - 1}`)) statusHidden++;
+    }
+    // Every request, summaries included, reads from cache what it shares with the one before.
+    let cached = 0;
+    let input = 0;
+    for (let i = 0; i < requests.length; i++) {
+      cached += i ? commonPrefix(requests[i - 1]!, requests[i]!) : 0;
+      input += requests[i]!.length;
     }
     const metrics = {
       steps: prompts.length - 1,
       summaries,
       newestTruncated: truncated,
       newestStatusHidden: statusHidden,
-      prefixReuse: Number((shared / total).toFixed(3)),
-      // Share of each prompt sent again byte-identical in the next one.
-      previousPromptKept: Number((shared / previous).toFixed(3)),
-      inputChars: total,
-      uncachedChars: total - shared,
+      inputChars: input,
+      cacheReadShare: Number((cached / input).toFixed(3)),
+      uncachedChars: input - cached,
+      // Anthropic pricing: cache writes 1.25x, cache reads 0.1x of base input.
+      inputCost: Math.round(1.25 * (input - cached) + 0.1 * cached),
     };
     if (process.env.APEX_CONTEXT_BENCH === "1")
       console.log("CONTEXT_FITTING_BENCH", JSON.stringify(metrics));
@@ -139,7 +143,7 @@ it("keeps the newest tool result readable and the prompt prefix stable through a
     expect(truncated).toBe(STEPS / SIZES.length);
     expect(statusHidden).toBe(0);
     expect(summaries).toBeGreaterThan(0);
-    expect(metrics.prefixReuse).toBeGreaterThan(0.9);
+    expect(metrics.cacheReadShare).toBeGreaterThan(0.9);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
