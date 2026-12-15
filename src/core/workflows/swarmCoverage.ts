@@ -1,6 +1,10 @@
 import {
+  type AssessmentResultView,
+  buildAssessmentResultView,
   type CheckEvent,
   type CheckResult,
+  type CoverageRequest,
+  type ReportDeliveryState,
   readCheck,
   reduceCheck,
 } from "../checks";
@@ -58,6 +62,56 @@ export function swarmCoverage(
     };
   });
   return { complete: checks.every((check) => check.tested), checks };
+}
+
+export function buildSwarmAssessmentResult(
+  entries: readonly AgentManifestEntry[],
+  options: {
+    snapshotId: string;
+    revision: string;
+    reportDelivery?: { state: ReportDeliveryState; reportId?: string | null };
+  },
+): AssessmentResultView {
+  const requested: CoverageRequest[] = [];
+  const events: CheckEvent[] = [];
+  const seenCheckIds = new Set<string>();
+  const knownEntries: Array<{
+    check: Extract<ReturnType<typeof readCheck>, { state: "known" }>["check"];
+    entry: AgentManifestEntry;
+  }> = [];
+  for (const entry of entries) {
+    const stored = readCheck(entry.check);
+    if (stored.state !== "known") continue;
+    knownEntries.push({ check: stored.check, entry });
+  }
+  const revision =
+    knownEntries[knownEntries.length - 1]?.check.assignment.revision ??
+    options.revision;
+  const priorRevisions = new Set<string>();
+  const historicalCheckIds: string[] = [];
+  for (const { check, entry } of knownEntries) {
+    if (check.assignment.revision !== revision) {
+      priorRevisions.add(check.assignment.revision);
+      historicalCheckIds.push(check.checkId);
+      continue;
+    }
+    if (!seenCheckIds.has(check.checkId)) {
+      seenCheckIds.add(check.checkId);
+      requested.push({ check });
+    }
+    events.push(...workerEvents(check.checkId, entry));
+  }
+  return buildAssessmentResultView({
+    snapshotId: options.snapshotId,
+    revision,
+    requested,
+    events,
+    reportDelivery: options.reportDelivery,
+    historicalCoverage: {
+      priorRevisions: [...priorRevisions],
+      settledCheckIds: historicalCheckIds,
+    },
+  });
 }
 
 function workerEvents(
