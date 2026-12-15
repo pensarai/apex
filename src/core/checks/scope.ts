@@ -279,9 +279,13 @@ export function reconcileScope({
   });
 
   const requestedIds = new Set(operations.map((entry) => entry.operationId));
+  const requestedApps = new Set(
+    selection.requested.map((operation) => operation.applicationId),
+  );
   for (const entry of prior?.handoff.operations ?? []) {
     if (
       entry.origin !== "requested" ||
+      !requestedApps.has(entry.applicationId) ||
       entry.state === "removed" ||
       requestedIds.has(entry.operationId) ||
       listed.has(entry.operationId)

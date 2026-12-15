@@ -52,6 +52,29 @@ describe("scope reconciliation across revisions", () => {
     expect(outcome.summary.inherited).toEqual(["orders"]);
   });
 
+  it("does not mark routes of an application outside the launch as removed", () => {
+    const previous = previousScopeSnapshot(checks);
+    const other = {
+      operationId: "billing",
+      applicationId: "synthetic-other-app",
+      resourceId: "/billing",
+    };
+    const snapshot = checks.reconcileScope({
+      selection: {
+        version: 1,
+        source: "manual",
+        revision: "r2",
+        requested: [other],
+        accepted: ["billing"],
+        exclusions: [],
+        baseline: null,
+      },
+      catalog: [other],
+      previous,
+    });
+    expect(checks.summarizeScope(snapshot).removed).toEqual([]);
+  });
+
   it("never inherits an old verdict for a route the baseline does not vouch for", () => {
     for (const name of ["changed-revision", "forged-baseline"]) {
       const outcome = view(replayScopeCase(scenario(name), checks));
