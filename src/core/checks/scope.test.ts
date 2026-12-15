@@ -132,6 +132,18 @@ describe("scope reconciliation across revisions", () => {
     tampered.handoff.operations = [];
     expect(checks.readScopeSnapshot(tampered)).toEqual({ state: "unknown" });
     expect(checks.readScopeSnapshot(undefined)).toEqual({ state: "unknown" });
+    const forged = structuredClone(previous);
+    forged.settled = [
+      ...forged.settled,
+      { operationId: "admin", revision: "r1", checkId: "x", verdict: "denied" },
+    ];
+    expect(checks.readScopeSnapshot(forged)).toEqual({ state: "unknown" });
+    const restamped = structuredClone(previous);
+    restamped.settled = restamped.settled.map((entry) => ({
+      ...entry,
+      revision: "r0",
+    }));
+    expect(checks.readScopeSnapshot(restamped)).toEqual({ state: "unknown" });
   });
 
   it("grows outstanding work for a discovered operation without rewriting the requested scope", () => {

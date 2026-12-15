@@ -152,6 +152,32 @@ export function readScopeSnapshot(
   const parsed = ScopeSnapshotSchema.safeParse(input);
   if (!parsed.success || parsed.data.snapshotId !== digest(parsed.data.handoff))
     return { state: "unknown" };
+  const { handoff, discovered, settled } = parsed.data;
+  const requested = new Set(
+    handoff.operations
+      .filter((entry) => entry.origin === "requested")
+      .map((entry) => entry.operationId),
+  );
+  const open = new Set(
+    handoff.operations
+      .filter((entry) => entry.state === "selected")
+      .map((entry) => entry.operationId),
+  );
+  for (const entry of discovered) {
+    if (requested.has(entry.operationId) || open.has(entry.operationId))
+      return { state: "unknown" };
+    open.add(entry.operationId);
+  }
+  const seen = new Set<string>();
+  for (const entry of settled) {
+    if (
+      !open.has(entry.operationId) ||
+      seen.has(entry.operationId) ||
+      entry.revision !== handoff.revision
+    )
+      return { state: "unknown" };
+    seen.add(entry.operationId);
+  }
   return { state: "known", snapshot: parsed.data };
 }
 
