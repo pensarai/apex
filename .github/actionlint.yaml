@@ -1,0 +1,8 @@
+# actionlint config (the `shell-and-workflow-lint` job in ci.yml).
+paths:
+  .github/workflows/**/*.{yml,yaml}:
+    ignore:
+      # GitHub syntax actionlint does not know yet: the self-repository `uses: $/…`
+      # form (docs/agents/github-actions.md) and `concurrency.queue`.
+      - 'reusable workflow call "\$/.+" at "uses" is not following the format'
+      - 'unexpected key "queue" for "concurrency" section'

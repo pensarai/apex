@@ -180,6 +180,7 @@ The CI pipeline (`.github/workflows/ci.yml`) runs these jobs in parallel on ever
 - **Windows tool contracts** — the Windows-specific tool tests on `windows-latest`
 - **vulnerable-dependencies** — the osv gate (PRs only; see [`dependencies.md`](docs/agents/dependencies.md#vulnerable-dependencies--the-osv-gate))
 - **zizmor** — static analysis of the workflows themselves
+- **shell-and-workflow-lint** — actionlint on every workflow and shellcheck on every shell script (see [`github-actions.md`](docs/agents/github-actions.md))
 
 The **Image scan** workflow (`.github/workflows/image-scan.yml`, PRs only) builds and scans each container image a PR changes; see [`docs/agents/docker-images.md`](docs/agents/docker-images.md).
 
