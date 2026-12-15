@@ -18,6 +18,7 @@ import {
   Hook,
   isFormatted,
   isTemporaryIndex,
+  missingTooling,
   readStagedBlob,
   stagedFiles,
 } from "./pre-commit";
@@ -78,6 +79,17 @@ describe("stagedFiles", () => {
     git("add", "added.ts");
 
     expect(stagedFiles(repo, true)).toEqual({ fix: [], check: ["added.ts"] });
+  });
+
+  it("fixes a symlink replaced by a regular file", () => {
+    symlinkSync("kept.ts", join(repo, "link.ts"));
+    git("add", "link.ts");
+    git("commit", "-q", "-m", "link");
+    unlinkSync(join(repo, "link.ts"));
+    write("link.ts", "export const l = 1;\n");
+    git("add", "link.ts");
+
+    expect(stagedFiles(repo)).toEqual({ fix: ["link.ts"], check: [] });
   });
 
   it("returns nothing when nothing is staged", () => {
@@ -235,6 +247,64 @@ describe("Hook.fix", () => {
     expect(stagedText("notes.md")).toBe("# Title\n\ntext");
     expect(readFileSync(join(repo, "notes.md"), "utf8")).toBe(
       "edited meanwhile\n",
+    );
+  });
+
+  it("leaves a file staged again during the run as staged, in the index and the working file", async () => {
+    write("notes.md", "# Title\n\n\n\ntext\n");
+    git("add", "notes.md");
+    const hook = new Hook(repo);
+    const snapshot = hook.snapshot(["notes.md"]);
+    write("notes.md", "# Title\n\n\n\ntext\n\nmore\n");
+    git("add", "notes.md");
+
+    expect(await hook.fixSnapshot(snapshot)).toBe(true);
+    expect(stagedText("notes.md")).toBe("# Title\n\n\n\ntext\n\nmore");
+    expect(readFileSync(join(repo, "notes.md"), "utf8")).toBe(
+      "# Title\n\n\n\ntext\n\nmore\n",
+    );
+  });
+
+  it("judges Prettier ignores by the staged .prettierignore, not the working copy", async () => {
+    write(".prettierignore", "");
+    git("add", ".prettierignore");
+    git("commit", "-q", "-m", "ignore");
+    write("notes.md", "# Title\n\n\n\ntext\n");
+    git("add", "notes.md");
+    write(".prettierignore", "notes.md\n");
+
+    expect(await new Hook(repo).check(["notes.md"])).toBe(false);
+
+    git("add", ".prettierignore");
+    expect(await new Hook(repo).check(["notes.md"])).toBe(true);
+  });
+});
+
+describe("missingTooling", () => {
+  it("finds Biome and Prettier installed in this checkout", () => {
+    expect(missingTooling()).toBeNull();
+  });
+
+  it("counts a tool resolved from outside the checkout's node_modules as missing", () => {
+    expect(missingTooling(join(repo, "node_modules"))).toBe("prettier");
+  });
+});
+
+describe(".gitattributes", () => {
+  it("checks the shell scripts out with LF endings, which bash needs", () => {
+    const attrs = execFileSync(
+      "git",
+      [
+        "check-attr",
+        "eol",
+        "--",
+        ".githooks/pre-commit",
+        "scripts/install-git-hooks.sh",
+      ],
+      { cwd: REPO_ROOT, encoding: "utf8" },
+    );
+    expect(attrs).toBe(
+      ".githooks/pre-commit: eol: lf\nscripts/install-git-hooks.sh: eol: lf\n",
     );
   });
 });

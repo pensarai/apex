@@ -16,7 +16,8 @@
  *
  * Biome has no in-process API here, and its stdin mode neither applies the ignore
  * settings nor reports errors it cannot fix, so it runs on a scratch tree of the
- * staged copies and the staged Biome and git ignore configuration.
+ * staged copies and the staged configuration. Prettier resolves its options in the
+ * same tree, so both judge a file by the configuration being committed.
  */
 import { execFileSync, spawnSync } from "node:child_process";
 import {
@@ -31,20 +32,31 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
-import * as prettier from "prettier";
+import { basename, dirname, join, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import type * as Prettier from "prettier";
 
 // The files `bun run format` gives to Prettier; Biome decides which of the rest it handles.
 export const PRETTIER_EXT = /\.(md|yml|yaml)$/;
-// What Biome reads its settings and ignores from, copied into the scratch tree.
-const BIOME_CONFIG = [
+// What Biome and Prettier read their settings and ignores from, copied into the scratch tree.
+const CONFIG = [
   ":(glob)**/biome.json",
   ":(glob)**/biome.jsonc",
   ":(glob)**/.gitignore",
+  ":(glob)**/.prettierignore",
+  ":(glob)**/.prettierrc*",
+  ":(glob)**/prettier.config.*",
+  ":(glob)**/.editorconfig",
+  ":(glob)**/package.json",
 ];
-const BIOME_BIN = createRequire(import.meta.url).resolve(
-  "@biomejs/biome/bin/biome",
-);
+// Resolved when used, so a checkout without `bun install` skips the hook instead of failing it.
+const TOOLING = ["prettier", "@biomejs/biome/bin/biome"] as const;
+const localRequire = createRequire(import.meta.url);
+let prettierModule: typeof Prettier | undefined;
+const loadPrettier = async () => {
+  prettierModule ??= await import("prettier");
+  return prettierModule;
+};
 const SYMLINK_MODE = "120000";
 // Staged blobs can exceed the 1 MiB default capture limit.
 const MAX_BLOB_BYTES = 256 * 1024 * 1024;
@@ -76,7 +88,7 @@ export function stagedFiles(
         "--cached",
         "-z",
         "--name-only",
-        "--diff-filter=ACMR",
+        "--diff-filter=ACMRT",
         "--ignore-submodules=all",
       ],
       cwd,
@@ -109,14 +121,46 @@ export function readStagedBlob(file: string, cwd: string): Buffer {
   });
 }
 
+/**
+ * The first tool the hook needs that is not installed in this checkout's
+ * `node_modules`, or null. Bun resolves a missing package from its global cache
+ * (auto-install) at whatever version it has, so that counts as missing.
+ */
+export function missingTooling(
+  modules = join(dirname(fileURLToPath(import.meta.url)), "..", "node_modules"),
+): string | null {
+  for (const id of TOOLING) {
+    try {
+      if (!localRequire.resolve(id).startsWith(`${modules}${sep}`)) return id;
+    } catch {
+      return id;
+    }
+  }
+  return null;
+}
+
+/** A staged file as the hook read it: the index entry and its content. */
+export interface StagedEntry {
+  mode: string;
+  sha: string;
+  content: Buffer;
+}
+
+const indexEntry = (file: string, cwd: string) => {
+  const [meta] = git(["ls-files", "-s", "-z", "--", file], cwd).split("\t");
+  const [mode, sha] = meta.split(" ");
+  return { mode, sha };
+};
+
 // Prettier's options for a file, or null when `bun run format` would skip it (not
 // Markdown or YAML, ignored, or no parser). In-process, with the CLI's ignore files
 // and `.editorconfig` handling.
 async function prettierOptions(
   file: string,
   cwd: string,
-): Promise<prettier.Options | null> {
+): Promise<Prettier.Options | null> {
   if (!PRETTIER_EXT.test(file)) return null;
+  const prettier = await loadPrettier();
   const path = join(cwd, file);
   const info = await prettier.getFileInfo(path, {
     ignorePath: [join(cwd, ".gitignore"), join(cwd, ".prettierignore")],
@@ -133,35 +177,41 @@ export async function isFormatted(
   cwd: string,
 ): Promise<boolean> {
   const options = await prettierOptions(file, cwd);
-  return options === null || prettier.check(source, options);
+  return options === null || (await loadPrettier()).check(source, options);
 }
 
 export class Hook {
   constructor(private readonly cwd: string) {}
 
-  // The staged text files; a blob with a NUL byte is binary and left alone.
-  private stagedTexts(files: string[]): Map<string, Buffer> {
-    const texts = new Map<string, Buffer>();
+  /** The staged text files with their index entries; a blob with a NUL byte is binary and left alone. */
+  snapshot(files: string[]): Map<string, StagedEntry> {
+    const entries = new Map<string, StagedEntry>();
     for (const file of files) {
-      const staged = readStagedBlob(file, this.cwd);
-      if (!staged.includes(0)) texts.set(file, staged);
+      const { mode, sha } = indexEntry(file, this.cwd);
+      const content = execFileSync("git", ["cat-file", "blob", sha], {
+        cwd: this.cwd,
+        maxBuffer: MAX_BLOB_BYTES,
+      });
+      if (!content.includes(0)) entries.set(file, { mode, sha, content });
     }
-    return texts;
+    return entries;
   }
 
-  // Runs `biome check` on the staged copies in a scratch tree, then hands the
-  // tree's root to `use` before removing it.
+  // Runs `biome check` on the staged copies in a scratch tree that also holds the
+  // staged configuration, then hands the tree's root to `use` before removing it.
   private async biome<T>(
-    staged: Map<string, Buffer>,
+    staged: Map<string, StagedEntry>,
     write: boolean,
     use: (root: string, ok: boolean) => Promise<T>,
   ): Promise<T> {
     const root = mkdtempSync(join(tmpdir(), "pre-commit-"));
     try {
       const configs = splitNul(
-        git(["ls-files", "-z", "--", ...BIOME_CONFIG], this.cwd),
+        git(["ls-files", "-z", "--", ...CONFIG], this.cwd),
       );
-      const files = new Map(staged);
+      const files = new Map(
+        [...staged].map(([file, entry]) => [file, entry.content]),
+      );
       for (const file of configs)
         if (!files.has(file)) files.set(file, readStagedBlob(file, this.cwd));
       for (const [file, content] of files) {
@@ -171,7 +221,7 @@ export class Hook {
       const result = spawnSync(
         process.execPath,
         [
-          BIOME_BIN,
+          localRequire.resolve("@biomejs/biome/bin/biome"),
           "check",
           ...(write ? ["--write"] : []),
           "--files-ignore-unknown=true",
@@ -236,16 +286,25 @@ export class Hook {
     }
   }
 
-  // Writes the fix to the index, and to the working file if it is unchanged.
-  private stage(file: string, fixed: string): void {
-    const original = git(["rev-parse", `:${file}`], this.cwd).trim();
-    const [mode] = git(["ls-files", "-s", "--", file], this.cwd).split(" ");
+  // Writes the fix to the index, and to the working file if it is unchanged. Both
+  // are left alone when the file was staged again while the hook ran.
+  private stage(file: string, entry: StagedEntry, fixed: string): void {
+    const current = indexEntry(file, this.cwd);
+    if (current.sha !== entry.sha || current.mode !== entry.mode) {
+      process.stderr.write(
+        `pre-commit: ${file} was staged again while the hook ran; it is committed as staged, without the fix.\n`,
+      );
+      return;
+    }
     const sha = git(
       ["hash-object", "-w", "--stdin", "--path", file],
       this.cwd,
       fixed,
     ).trim();
-    git(["update-index", "--cacheinfo", `${mode},${sha},${file}`], this.cwd);
+    git(
+      ["update-index", "--cacheinfo", `${entry.mode},${sha},${file}`],
+      this.cwd,
+    );
     // The checkout form (line endings, filters) of the fix, written only if the
     // working file, cleaned the same way, is still the original staged blob.
     const checkoutForm = execFileSync(
@@ -253,25 +312,29 @@ export class Hook {
       ["cat-file", "--filters", `--path=${file}`, sha],
       { cwd: this.cwd, maxBuffer: MAX_BLOB_BYTES },
     );
-    if (!this.replaceWorkingFile(file, original, checkoutForm))
+    if (!this.replaceWorkingFile(file, entry.sha, checkoutForm))
       process.stderr.write(
         `pre-commit: ${file} changed while the hook ran; the fix is staged, your working copy is left as is.\n`,
       );
   }
 
   /** Fixes the staged copies, writes them to the index, and to each working file that is unchanged. */
-  async fix(files: string[]): Promise<boolean> {
-    const staged = this.stagedTexts(files);
+  fix(files: string[]): Promise<boolean> {
+    return this.fixSnapshot(this.snapshot(files));
+  }
+
+  /** Fixes staged copies read earlier by {@link snapshot}. */
+  async fixSnapshot(staged: Map<string, StagedEntry>): Promise<boolean> {
     if (staged.size === 0) return true;
     return this.biome(staged, true, async (root, linted) => {
       let ok = linted;
-      for (const [file, blob] of staged) {
-        const source = blob.toString("utf8");
+      for (const [file, entry] of staged) {
+        const source = entry.content.toString("utf8");
         let fixed = readFileSync(join(root, file), "utf8");
-        const options = await prettierOptions(file, this.cwd);
+        const options = await prettierOptions(file, root);
         if (options !== null) {
           try {
-            fixed = await prettier.format(fixed, options);
+            fixed = await (await loadPrettier()).format(fixed, options);
           } catch (error) {
             ok = this.unformatted(
               file,
@@ -280,7 +343,7 @@ export class Hook {
             continue;
           }
         }
-        if (fixed !== source) this.stage(file, fixed);
+        if (fixed !== source) this.stage(file, entry, fixed);
       }
       return ok;
     });
@@ -288,12 +351,12 @@ export class Hook {
 
   /** Lints and checks the formatting of the staged copies without changing anything. */
   async check(files: string[]): Promise<boolean> {
-    const staged = this.stagedTexts(files);
+    const staged = this.snapshot(files);
     if (staged.size === 0) return true;
-    return this.biome(staged, false, async (_root, linted) => {
+    return this.biome(staged, false, async (root, linted) => {
       let ok = linted;
-      for (const [file, blob] of staged)
-        if (!(await isFormatted(file, blob.toString("utf8"), this.cwd)))
+      for (const [file, entry] of staged)
+        if (!(await isFormatted(file, entry.content.toString("utf8"), root)))
           ok = this.unformatted(file, "staged copy is not formatted");
       return ok;
     });
@@ -304,6 +367,13 @@ if (import.meta.main) {
   const cwd = git(["rev-parse", "--show-toplevel"], process.cwd()).trim();
   const temporaryIndex = isTemporaryIndex(process.env.GIT_INDEX_FILE);
   const { fix, check } = stagedFiles(cwd, temporaryIndex);
+  const missing = fix.length + check.length > 0 ? missingTooling() : null;
+  if (missing !== null) {
+    process.stderr.write(
+      `pre-commit: ${missing} is not installed here (run \`bun install\`); skipping lint and format (CI still runs them).\n`,
+    );
+    process.exit(0);
+  }
   const hook = new Hook(cwd);
   const fixed = await hook.fix(fix);
   const checked = await hook.check(check);
