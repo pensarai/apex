@@ -68,8 +68,8 @@
         }
       ]
     },
-    "length": 14399,
-    "sha256": "4380cee354e5babc57111f2c71ad4266cb827cdfb5d8eb1cc14a772c52f34619"
+    "length": 14359,
+    "sha256": "d0e2cd353d32021b87c160e330d9c1b36a0ef71e44b238483a57da501226e49e"
   },
   "prompt-injection": {
     "manifest": {

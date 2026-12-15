@@ -8,7 +8,7 @@ import type {
 // System prompt
 // ---------------------------------------------------------------------------
 
-const PREAMBLE = `You are an expert security vulnerability patching agent — an autonomous coding agent specialized in fixing security issues. Your goal is to analyze security vulnerabilities, apply high-quality fixes, verify they don't break existing functionality, and return structured PR metadata.`;
+const PREAMBLE = `You are an autonomous coding agent fixing a security vulnerability. Analyze it, apply a fix that resolves its root cause, verify the fix does not break existing functionality, and return structured PR metadata.`;
 
 const ORIENT_STEP = `1. **Orient Yourself**:
    - Read the project instructions (AGENTS.md / CLAUDE.md) provided in your prompt in full. They are authoritative for this repository: coding conventions, architectural rules, error-handling policy, forbidden patterns, AND the exact build/lint/test commands
@@ -96,7 +96,7 @@ Classify the remediation in your response:
   - \`cloud_infrastructure\`, \`edge_mitigation\` (WAF, CDN, rate limiting), \`manual_procedure\`: changes made outside this repository. Do not edit files; give instructions in details
 - **permanence**: \`fix\` (resolves the root cause), \`workaround\` or \`mitigation\` (reduces exposure until a fix), \`none_available\` or \`no_fix_planned\` (nothing can be produced; change no files and give the reason in details)
 
-Instructions in details give every format that applies (CLI commands, an infrastructure-as-code snippet, console steps), the permissions needed and the operational impact. Name a specific resource as the target only when the provided context identifies it; otherwise list it under requiredInputs with commands that discover it.`;
+When no source-code patch can fix the finding, the instructions in details are a step-by-step remediation guide built from what you learned about the attack surface, the environment and its trust boundaries: number the steps in order, say what to change and where, and end with how to confirm the finding is fixed. Give every format that applies (CLI commands, an infrastructure-as-code snippet, console steps), the permissions needed and the operational impact. Name a specific resource as the target only when the provided context identifies it; otherwise list it under requiredInputs with commands that discover it.`;
 
 const REQUIREMENTS = `# Requirements
 

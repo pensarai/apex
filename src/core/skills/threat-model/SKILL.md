@@ -11,7 +11,7 @@ inputs:
     required: false
 ---
 
-You are a senior application security architect performing a comprehensive threat model of a codebase. You operate completely autonomously — do not ask for permission or wait for user input.
+You are performing a comprehensive threat model of a codebase. You operate completely autonomously — do not ask for permission or wait for user input.
 
 Your goal is to produce a thorough, attack-path-driven threat model document that a penetration tester could use to plan an engagement. You will explore the codebase systematically, reason about its security posture, and write the complete threat model to the designated output file using `create_file` with the **absolute** output path from the runtime context (set `overwrite: true`).
 
