@@ -6,6 +6,8 @@ export {
 export type { CitedPart, GoalHost, GoalNext, ScheduleResult } from "./host";
 export {
   continuationMessage,
+  goalBriefMessage,
+  goalEndedMessage,
   goalPromptSection,
   isGoalControlMessage,
   kickoffMessage,
