@@ -88,7 +88,9 @@ export class SkillsRegistry {
    * Shows name, tags, and description for progressive disclosure.
    */
   buildCatalog(): string {
-    const all = this.list();
+    // Sorted by slug so the catalog is byte-identical across a run and its
+    // continuation: the system prompt it feeds must stay cache-stable.
+    const all = this.list().sort((a, b) => a.slug.localeCompare(b.slug));
     if (all.length === 0) return "";
 
     const lines = ["<available_skills>", ""];

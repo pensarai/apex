@@ -723,6 +723,9 @@ export interface SpecializedAgentInput extends AgentHooks {
   /** How deep this agent is below its root, forwarded to {@link OffensiveSecurityAgentInput}; unset for a root. */
   subagentDepth?: SubagentDepth;
 
+  /** Skills the host lets this agent read with read_skill, forwarded to {@link OffensiveSecurityAgentInput}. */
+  skillsRegistry?: SkillsRegistry;
+
   /** Harness operating mode forwarded to {@link OffensiveSecurityAgentInput}. */
   mode?: AgentMode;
 
