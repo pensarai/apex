@@ -1016,10 +1016,57 @@ describe("lockedPackages", () => {
       ),
     ).toThrow("no packages map");
     expect(() => lockedPackages("yarn.lock", "")).toThrow(
-      "reads bun.lock and package-lock.json only",
+      "reads bun.lock, package-lock.json and requirements*.txt only",
     );
     expect(() => lockedPackages("bun.lock", '{ "packages": ')).toThrow(
       SyntaxError,
+    );
+  });
+});
+
+describe("locked Python requirements", () => {
+  const path = "python/requirements-dev.txt";
+
+  it("counts exact pins independently of extras, markers, hashes and name spelling", () => {
+    const locked = lockedPackages(
+      path,
+      [
+        "# generated requirements",
+        "--require-hashes",
+        "Demo_Pkg[extra]==1.2 ; python_version >= '3.11' \\",
+        "    --hash=sha256:123",
+        "demo.pkg==1.2 # same package and version",
+        "Hidden_Pkg==2.0",
+        "Unread_Pkg==3.0",
+      ].join("\n"),
+    );
+    expect(locked).toEqual({
+      registry: new Set(["demo-pkg@1.2", "hidden-pkg@2.0", "unread-pkg@3.0"]),
+      other: 0,
+    });
+    expect(
+      unreadPackages(
+        locked,
+        scanOf(pkg("Demo.Pkg", "1.2")),
+        new Set(["Hidden.Pkg@2.0"]),
+        path,
+      ),
+    ).toEqual({
+      total: 3,
+      other: 0,
+      hidden: ["hidden-pkg@2.0"],
+      missing: ["unread-pkg@3.0"],
+    });
+  });
+
+  it.each([
+    "demo>=1.2",
+    "demo==1.*",
+    "-r common.txt",
+    "demo @ file:./demo",
+  ])("rejects %s instead of silently skipping it", (line) => {
+    expect(() => lockedPackages(path, line)).toThrow(
+      "requirement 1 must be an exact registry pin",
     );
   });
 });
@@ -1444,6 +1491,110 @@ describe("fullScanExceptionProblems", () => {
     ).not.toContainEqual(expect.stringContaining("has no reason"));
   });
 });
+
+describe.skipIf(process.platform === "win32")(
+  "tracked requirements scans",
+  () => {
+    it("discovers root and nested pins in both modes and compares PR pins to the base", () => {
+      const repo = mkdtempSync(join(tmpdir(), "osv-requirements-test-"));
+      try {
+        const write = (path: string, contents: string) =>
+          writeFileSync(join(repo, path), contents);
+        const git = (...args: string[]) => {
+          const result = spawnSync("git", args, {
+            cwd: repo,
+            encoding: "utf8",
+          });
+          expect(result.status, result.stderr).toBe(0);
+        };
+        const nested = "python/requirements-dev.txt";
+        const root = "requirements.txt";
+        git("init", "-q");
+        mkdirSync(join(repo, "python"));
+        mkdirSync(join(repo, GATED_LOCKFILES[1]!, ".."), { recursive: true });
+        for (const lockfile of GATED_LOCKFILES)
+          write(lockfile, '{"packages":{}}');
+        write("osv-scanner.toml", "");
+        write(nested, "test-package==1.9\n");
+        git("add", "osv-scanner.toml", ...GATED_LOCKFILES, nested);
+        git(
+          "-c",
+          "user.name=t",
+          "-c",
+          "user.email=t@t",
+          "commit",
+          "-qm",
+          "base",
+        );
+
+        write(nested, "test-package==1.10\n");
+        write(root, "test-package==1.10\n");
+        write("requirements-untracked.txt", "-r should-not-be-read.txt\n");
+        git("add", nested, root);
+        git(
+          "-c",
+          "user.name=t",
+          "-c",
+          "user.email=t@t",
+          "commit",
+          "-qm",
+          "head",
+        );
+        writeFileSync(
+          join(repo, "osv-scanner"),
+          `#!/usr/bin/env bun
+import { readFileSync } from "node:fs";
+const args = process.argv.slice(2);
+const results = args.flatMap((arg, i) => {
+  if (arg !== "-L") return [];
+  const path = args[i + 1];
+  const version = readFileSync(path, "utf8").trim().split("==")[1];
+  const packages = [{ package: { name: "Test_Package", version, ecosystem: "PyPI" },
+    groups: [{ ids: ["TEST-advisory"], max_severity: "8.0" }] }];
+  return [{ source: { path }, packages }];
+});
+console.log(JSON.stringify({ results }));
+process.exit(1);
+`,
+          { mode: 0o755 },
+        );
+        const run = (...args: string[]) =>
+          spawnSync("bun", [join(__dirname, "osv-gate.ts"), ...args], {
+            cwd: repo,
+            encoding: "utf8",
+            env: { ...process.env, PATH: `${repo}:${process.env.PATH}` },
+          });
+
+        const pr = run("--base", "HEAD^", "--redact");
+        expect(pr.status, pr.stderr).toBe(1);
+        expect(pr.stdout).toContain(
+          `No critical, high or malware advisories introduced in \`${nested}\`.`,
+        );
+        expect(pr.stdout).toContain(
+          `\`${root}\` is new in this PR, so every advisory in it counts as introduced.`,
+        );
+        expect(pr.stdout).not.toContain("requirements-untracked.txt");
+
+        const full = run("--full", "--json");
+        expect(full.status, full.stderr).toBe(1);
+        const report = JSON.parse(full.stdout);
+        expect(report.lockfiles).toEqual([...GATED_LOCKFILES, nested, root]);
+        expect(report.problems).toEqual([]);
+        expect(report.findings).toEqual(
+          [nested, root].map((lockfile) =>
+            expect.objectContaining({
+              lockfile,
+              direct: true,
+              version: "1.10",
+            }),
+          ),
+        );
+      } finally {
+        rmSync(repo, { recursive: true, force: true });
+      }
+    });
+  },
+);
 
 describe("the PR gate in redacted mode", () => {
   it("deletes its lockfile copies when the scan fails", () => {
