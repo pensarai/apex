@@ -898,6 +898,9 @@ describe("documentVulnerability finding-judge subagent lifecycle", () => {
 describe("pocPortabilityErrors", () => {
   it.each([
     ["grep -oP", `id=$(echo "$r" | grep -oP '(?<=id":)[0-9]+')`],
+    ["grep -P after an -e pattern", "grep -e foo -P flags.txt"],
+    ["grep -P after the pattern", "grep foo -P flags.txt"],
+    ["grep --perl-regexp", "grep --perl-regexp foo flags.txt"],
     ["bc", `total=$(echo "1 + 2" | bc)`],
     ["stat -c", "size=$(stat -c %s out.bin)"],
     ["date --rfc-3339", "now=$(date --rfc-3339=seconds)"],
@@ -923,6 +926,11 @@ describe("pocPortabilityErrors", () => {
     ["a multiline quoted body", `curl -d '{"cmd":\n"stat -c %s f | bc"}' $T`],
     ["a heredoc body", "cat <<EOF > body.txt\nstat -c %s f\ngrep -P x\nEOF"],
     ["a literal -P pattern after --", "grep -c -- -P flags.txt"],
+    ["a -P pattern given to -e", "grep -e -P flags.txt"],
+    ["a -P pattern given to a flag cluster ending in -e", "grep -ce -P f"],
+    ["a -P file name given to -f", "grep -f -P flags.txt"],
+    ["a pattern attached to -e", "grep -ePATH flags.txt"],
+    ["a -P operand of a long option", "grep --regexp -P flags.txt"],
   ])("accepts %s", (_name, line) => {
     expect(pocPortabilityErrors(`#!/bin/bash\n${line}`, "bash")).toEqual([]);
   });

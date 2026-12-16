@@ -1386,6 +1386,32 @@ export function validatePocPortability(
   ];
 }
 
+const GREP_SHORT_OPTIONS_WITH_OPERAND = "efABCmdD";
+const GREP_LONG_OPTIONS_WITH_OPERAND =
+  /^--(regexp|file|after-context|before-context|context|max-count|devices|directories|include|exclude|exclude-dir|exclude-from|label|color|colour|binary-files)$/;
+
+/** True when a grep command sets -P; an option's operand (`grep -e -P`) is a pattern, not a flag. */
+function grepUsesPerlRegex(code: string): boolean {
+  for (const [, args] of code.matchAll(/\bgrep\b([^|;&\n]*)/g)) {
+    const tokens = args.split(/\s+/).filter(Boolean);
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i];
+      if (token === "--") break;
+      if (token === "--perl-regexp") return true;
+      if (GREP_LONG_OPTIONS_WITH_OPERAND.test(token)) i++;
+      if (!/^-[a-zA-Z0-9]+$/.test(token)) continue;
+      for (let j = 1; j < token.length; j++) {
+        if (token[j] === "P") return true;
+        if (GREP_SHORT_OPTIONS_WITH_OPERAND.includes(token[j])) {
+          if (j === token.length - 1) i++;
+          break;
+        }
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * Non-portable commands that reject a bash PoC before it runs. Heredocs,
  * quoted strings and comments are dropped first so only command words and their flags match;
@@ -1402,11 +1428,7 @@ export function pocPortabilityErrors(
     .replace(/(^|\s)#.*$/gm, "$1");
   const errors: string[] = [];
 
-  if (
-    /\bgrep\b(?:(?!\s--\s)[^|;&\n])*?\s(-[a-zA-Z]*P[a-zA-Z]*|--perl-regexp)(?=\s|$)/m.test(
-      code,
-    )
-  ) {
+  if (grepUsesPerlRegex(code)) {
     errors.push(
       "Non-portable: grep -P or grep -oP (Perl regex) detected. Use grep -E (extended regex) or grep -o instead for macOS/BusyBox compatibility.",
     );
