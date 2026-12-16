@@ -287,6 +287,12 @@ describe("runGeneralizedReconToReport with an update", () => {
     expect(brief).toContain("Go deepest on what changed since the baseline");
     expect(brief).toMatch(/Commits since the baseline[^\n]*\n- shop: a1b2c3/);
     expect(brief).toContain("clone_repository with that ref");
+    expect(brief).toContain(
+      "Compare only when both clones succeed and come back at different paths",
+    );
+    expect(brief).toContain(
+      "When you cannot get it, say so in the report and review the repository's surface against the map instead.",
+    );
     expect(brief).toMatch(/baseline never read[^\n]*\n- admin-portal/);
     expect(brief).toMatch(
       /Origins no component lists[^\n]*\n- https:\/\/admin\.shop\.example/,

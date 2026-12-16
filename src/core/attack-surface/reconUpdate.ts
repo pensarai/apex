@@ -192,7 +192,7 @@ function scheduleWork(
   const changes = [
     ...(read.length
       ? [
-          `Commits since the baseline, in each connected repository it read. Clone the repository at the revision listed (clone_repository with that ref) and at its current one, and compare the two (diff -rq; git diff <revision>..HEAD when the clone has history). The same revision means nothing changed there. Read every change that can alter the surface, re-check the records whose evidence cites a changed file, and look in the files no record cites for components, flows, or controls that were added or removed:\n${list(read.map((r) => `${r.name}: ${r.revision}`))}`,
+          `Commits since the baseline, in each connected repository it read, at the revision listed. Find what changed since that revision: git diff <revision>..HEAD when the clone has that history, otherwise clone it at that revision too (clone_repository with that ref) and compare the two checkouts. Compare only when both clones succeed and come back at different paths; a clone that fails or returns the path you already have is not the baseline revision. When you cannot get it, say so in the report and review the repository's surface against the map instead. Read every change that can alter the surface, re-check the records whose evidence cites a changed file, and look in the files no record cites for components, flows, or controls that were added or removed:\n${list(read.map((r) => `${r.name}: ${r.revision}`))}`,
         ]
       : []),
     ...(unread.length
