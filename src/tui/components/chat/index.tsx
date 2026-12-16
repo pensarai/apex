@@ -34,9 +34,9 @@ export function ChatApp({
 
   // View state
   const [currentView, setCurrentView] = useState<ChatAppView>(initialView);
-  const [activeSession, setActiveSession] = useState<SessionInfo | null>(null);
-  const [sessionModel, setSessionModel] = useState<ModelInfo>(model);
-  const [initialDirective, setInitialDirective] = useState<string | undefined>(
+  const [_activeSession, setActiveSession] = useState<SessionInfo | null>(null);
+  const [_sessionModel, setSessionModel] = useState<ModelInfo>(model);
+  const [_initialDirective, setInitialDirective] = useState<string | undefined>(
     undefined,
   );
 
@@ -111,7 +111,7 @@ export function ChatApp({
   }, []);
 
   // Handle exit from chat view
-  const handleExitChat = useCallback(() => {
+  const _handleExitChat = useCallback(() => {
     setCurrentView("home");
     setActiveSession(null);
     setInitialDirective(undefined);

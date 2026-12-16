@@ -71,7 +71,7 @@ async function runAttackSurface(options: AttackSurfaceOptions): Promise<void> {
 
   try {
     // "default" omits headers so sessions.create snapshots the global default.
-    const sessionConfig = {
+    const _sessionConfig = {
       ...(headerMode === "custom"
         ? { headers: customHeaders ?? {} }
         : headerMode === "none"
@@ -111,7 +111,7 @@ async function runAttackSurface(options: AttackSurfaceOptions): Promise<void> {
     bus.on("tool-result", (d) => console.log(`✓ ${d.toolName} completed`));
     bus.on("error", (d) => console.error(d.error));
 
-    const result = await runAttackSurfaceAgent({
+    await runAttackSurfaceAgent({
       target: TARGET_URL,
       model: "claude-haiku-4-5",
       session,
@@ -174,7 +174,7 @@ async function runAttackSurface(options: AttackSurfaceOptions): Promise<void> {
 
         console.log();
       }
-    } catch (error) {
+    } catch {
       // Silently ignore if results file doesn't exist or can't be read
       console.log(
         "\nNote: Could not read attack surface results for endpoint display",

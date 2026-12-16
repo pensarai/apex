@@ -62,8 +62,6 @@ const sendEmailInputSchema = z.object({
     ),
 });
 
-type SendEmailInput = z.infer<typeof sendEmailInputSchema>;
-
 export interface SendEmailResult {
   success: boolean;
   messageId?: string;

@@ -890,22 +890,3 @@ function buildWebSearchStyledText(
   }
   return new StyledText(chunks);
 }
-
-/**
- * Format a result value for detailed display (with truncation).
- */
-function formatResultDetail(result: unknown, maxLength: number = 2000): string {
-  let str: string;
-  try {
-    str = JSON.stringify(result, null, 2);
-  } catch {
-    str = String(result);
-  }
-  const truncated =
-    str.length > maxLength
-      ? `${str.substring(0, maxLength)}\n... (truncated)`
-      : str;
-  // No obfuscation here — callers render this through `<text>` string
-  // children, which the central TextNodeRenderable patch redacts.
-  return truncated;
-}

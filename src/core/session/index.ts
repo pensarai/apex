@@ -8,7 +8,6 @@ import type { AIAuthConfig, AIModel } from "../ai";
 import { CredentialManager } from "../credentials";
 import * as Identifier from "../id/id";
 import { getCurrentVersion } from "../installation";
-import type { Message } from "../messages/types";
 import { RateLimiter } from "../services/rateLimiter";
 import * as Storage from "../storage";
 
@@ -66,8 +65,6 @@ const ScopeConstraintsObject = z.object({
   allowedPorts: z.number().array().optional(),
   strictScope: z.boolean().optional(),
 });
-
-type ScopeConstraints = z.infer<typeof ScopeConstraintsObject>;
 
 // The header map IS the state — empty record means "send no custom headers".
 const SessionHeadersRecord = z.record(z.string(), z.string());
@@ -335,39 +332,6 @@ const SessionConfigObject = z.object({
 
 export type SessionConfig = z.infer<typeof SessionConfigObject>;
 
-// ============================================================================
-// ExecutionSession - Legacy-compatible session interface for agent consumption
-// ============================================================================
-
-/**
- * Legacy-compatible session interface that provides directory paths
- * for agent artifact storage (findings, POCs, logs, etc.)
- *
- * This replaces the old core/agent/sessions module with safe Storage writes.
- */
-interface ExecutionSession {
-  /** Unique session identifier (format: {prefix}-ses_{timestamp}_{random}) */
-  id: string;
-  /** Root path for all session artifacts (~/.pensar/sessions/{id}) */
-  rootPath: string;
-  /** Path for security findings (~/.pensar/sessions/{id}/findings) */
-  findingsPath: string;
-  /** Path for agent scratchpad notes (~/.pensar/sessions/{id}/scratchpad) */
-  scratchpadPath: string;
-  /** Path for execution logs (~/.pensar/sessions/{id}/logs) */
-  logsPath: string;
-  /** Path for proof-of-concept scripts (~/.pensar/sessions/{id}/pocs) */
-  pocsPath: string;
-  /** Target URL or system being tested */
-  target: string;
-  /** Testing objective description */
-  objective: string;
-  /** ISO timestamp when session was created */
-  startTime: string;
-  /** Session configuration */
-  config?: SessionConfig;
-}
-
 /**
  * Input for creating an execution session
  */
@@ -427,8 +391,6 @@ async function createSessionDirs(input: CreateExecutionInput): Promise<void> {
   await Storage.createDir(["sessions", session.id, "logs"]);
   await Storage.createDir(["sessions", session.id, "pocs"]);
 
-  const startTime = new Date().toISOString();
-
   // Write README.md
   const readme = generateSessionReadme(session);
   await Storage.writeRaw(["sessions", session.id, "README.md"], readme);
@@ -463,28 +425,6 @@ Security findings will be documented in the \`findings/\` directory as individua
 
 Testing in progress...
 `;
-}
-
-/**
- * Get an execution session by ID
- */
-async function getExecution(
-  sessionId: string,
-): Promise<ExecutionSession | null> {
-  try {
-    const metadata = await Storage.read<
-      ExecutionSession & {
-        version: string;
-        time: { created: number; updated: number };
-      }
-    >(["sessions", sessionId, "session"]);
-    return metadata;
-  } catch (e) {
-    if (e instanceof Storage.NotFoundError) {
-      return null;
-    }
-    throw e;
-  }
 }
 
 // Translate the deprecated `offensiveHeaders: { mode, headers? }` into
@@ -709,8 +649,6 @@ export const get = async (id: string) => {
   return read;
 };
 
-const sessionPath = (id: string) => Storage.locate(["sessions", id], "");
-
 async function update(id: string, editor: (session: SessionInfo) => void) {
   const result = await Storage.update<SessionInfo>(
     ["sessions", id, "session"],
@@ -759,26 +697,6 @@ const remove = async (input: z.output<typeof RemoveInput>) => {
   } catch (e) {
     console.error(e);
   }
-};
-
-const updateMessage = async (msg: Message) => {
-  await Storage.write(["sessions", msg.sessionId, "messages", msg.id], msg);
-  return msg;
-};
-
-const RemoveMsgInput = z.object({
-  sessionId: Identifier.schema("session"),
-  messageId: Identifier.schema("message"),
-});
-
-const removeMessage = async (input: z.output<typeof RemoveMsgInput>) => {
-  await Storage.remove([
-    "sessions",
-    input.sessionId,
-    "messages",
-    input.messageId,
-  ]);
-  return input.messageId;
 };
 
 // ============================================================================

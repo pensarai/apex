@@ -22,8 +22,6 @@ const webSearchInputSchema = z.object({
     ),
 });
 
-type WebSearchInput = z.infer<typeof webSearchInputSchema>;
-
 interface WebSearchResult {
   title: string;
   url: string;

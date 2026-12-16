@@ -225,7 +225,7 @@ export function markdownToStyledText(
     }
 
     return new StyledText(chunks);
-  } catch (error) {
+  } catch {
     // Fallback to plain text if parsing fails
     return new StyledText([
       {

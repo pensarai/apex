@@ -8,11 +8,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import {
-  EndpointIndex,
-  type EndpointInfo,
-  type MapResult,
-} from "@pensar/surface";
+import type { EndpointInfo } from "@pensar/surface";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
@@ -32,21 +28,6 @@ function makeEndpointInfo(
     params: [],
     auth: [],
     internal: false,
-    ...overrides,
-  };
-}
-
-function makeMapResult(
-  endpoints: EndpointInfo[],
-  overrides?: Partial<MapResult>,
-): MapResult {
-  const frameworks = overrides?.frameworks ?? [];
-  return {
-    repoPath: "/fake/repo",
-    frameworks,
-    endpoints: new EndpointIndex(endpoints),
-    services: [],
-    filesScanned: 0,
     ...overrides,
   };
 }

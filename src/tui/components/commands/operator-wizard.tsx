@@ -23,15 +23,6 @@ interface HITLWizardProps {
   initialRequireApproval?: boolean;
   initialModel?: string;
 }
-
-const providerNames: Record<string, string> = {
-  anthropic: "Claude",
-  openai: "OpenAI",
-  openrouter: "OpenRouter",
-  concentrate: "Concentrate",
-  inference: "Inference.net",
-  bedrock: "Bedrock",
-};
 const providerOrder = [
   "anthropic",
   "openai",
@@ -47,9 +38,9 @@ export default function HITLWizard(props: HITLWizardProps) {
 
   const route = useRoute();
   const config = useConfig();
-  const { model, setModel, isModelUserSelected } = useAgent();
+  const { model, setModel } = useAgent();
 
-  const [currentStep, setCurrentStep] = useState<WizardStep>("config");
+  const [currentStep] = useState<WizardStep>("config");
   const [state, setState] = useState<WizardState>(() => ({
     target: initialTarget || "",
     requireApproval: initialRequireApproval ?? true,
@@ -57,11 +48,11 @@ export default function HITLWizard(props: HITLWizardProps) {
   }));
 
   const [focusedField, setFocusedField] = useState(0); // 0=approval, 1=model, 2=sandbox, 3=submit
-  const [error, setError] = useState<string | null>(null);
+  const [error] = useState<string | null>(null);
 
   // Model picker state
   const [availableModels, setAvailableModels] = useState<ModelInfo[]>([]);
-  const [modelSearchQuery, setModelSearchQuery] = useState("");
+  const [modelSearchQuery] = useState("");
   const [expandedProviders, setExpandedProviders] = useState<Set<string>>(
     new Set(["anthropic"]),
   );

@@ -15,7 +15,6 @@ import { useConfig } from "../../context/config";
 import { useDialog } from "../../context/dialog";
 import { useDimensions } from "../../context/dimensions";
 import { useFocus } from "../../context/focus";
-import { useInput } from "../../context/input";
 import { useRoute } from "../../context/route";
 import { useTheme } from "../../theme";
 import { PromptInput } from "../shared";
@@ -43,7 +42,6 @@ export function HomeView({ onNavigate, onStartSession }: HomeViewProps) {
     commandNames,
     skillsRegistry,
   } = useCommand();
-  const { setInputValue } = useInput();
   const { promptRef } = useFocus();
   const { externalDialogOpen, stack } = useDialog();
 

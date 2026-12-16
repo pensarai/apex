@@ -11,14 +11,14 @@ import {
   CODE_AGENT_SYSTEM_PROMPT,
 } from "./prompts";
 
-export interface CodeAgentInput<TResult = void> extends SpecializedAgentInput {
+export interface CodeAgentInput<_TResult = void> extends SpecializedAgentInput {
   /** Root path of the codebase to work in (absolute path) */
   codebasePath: string;
   /** The specific objective for this agent to accomplish */
   objective: string;
   /**
    * Zod schema for structured output via the `response` tool; `consume()`
-   * then returns `TResult`.
+   * then returns `_TResult`.
    */
   responseSchema?: z.ZodSchema;
   system?: string;

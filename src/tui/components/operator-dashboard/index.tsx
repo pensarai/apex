@@ -209,8 +209,6 @@ export default function OperatorDashboard({
   );
   const {
     model,
-    setModel,
-    isModelUserSelected,
     setThinking,
     setIsExecuting,
     usageStore,

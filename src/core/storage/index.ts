@@ -64,20 +64,6 @@ export async function writeRaw(key: string[], content: string) {
   });
 }
 
-/**
- * Append raw content to a file within the .pensar directory
- */
-async function appendRaw(key: string[], content: string) {
-  const dir = getBaseDir();
-  const target = path.join(dir, ...key);
-  return withErrorHandling(async () => {
-    using _ = await Lock.write(target);
-    const parentDir = path.dirname(target);
-    await fs.mkdir(parentDir, { recursive: true });
-    await fs.appendFile(target, content);
-  });
-}
-
 export async function read<T>(key: string[], ext?: string) {
   const dir = getBaseDir();
   const target = path.join(dir, ...key) + (ext ? ext : ".json");

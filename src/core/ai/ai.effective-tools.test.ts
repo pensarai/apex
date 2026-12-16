@@ -171,19 +171,6 @@ async function drain(stream: { fullStream: AsyncIterable<unknown> }) {
   return parts;
 }
 
-function recordingTool(name: string, schema: z.ZodType) {
-  const executions: Array<unknown>[] = [];
-  const tool = {
-    description: `${name} fixture tool`,
-    inputSchema: schema,
-    execute: async (input: unknown) => {
-      executions.push([input]);
-      return `${name} ok`;
-    },
-  };
-  return { tool, executions };
-}
-
 // ---------------------------------------------------------------------------
 // resolveEffectiveTools (pure)
 // ---------------------------------------------------------------------------

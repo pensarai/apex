@@ -77,8 +77,3 @@ export function contextPercentage(context: ContextUsage | null): number | null {
   const raw = (context.usedTokens / context.contextLimit) * 100;
   return Math.min(100, Math.max(0, raw));
 }
-
-function nonNeg(value: unknown): number {
-  const n = Number(value);
-  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
-}
