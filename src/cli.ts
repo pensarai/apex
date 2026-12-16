@@ -301,6 +301,8 @@ Usage:
   pensar status <pentestId>           Show or follow cloud pentest progress
   pensar findings <pentestId>         Read stored cloud pentest claims
   pensar stop <pentestId>             Stop a cloud pentest
+  pensar retest <pentestId>           Retry a cloud pentest's unfinished checks
+  pensar scan [options]               Dispatch a cloud pentest (pentests dispatch)
   pensar topology                     Read and edit the system topology
   pensar agent-runs                   Record and inspect local agent runs
   pensar targets                      List pentest targets and view their agent logs
@@ -951,7 +953,9 @@ try {
   } else if (
     command === "status" ||
     command === "findings" ||
-    command === "stop"
+    command === "stop" ||
+    command === "retest" ||
+    command === "scan"
   ) {
     const { runPentestMonitoringCommand } = await import(
       "./cli/pentest-monitoring"

@@ -212,6 +212,7 @@ export { runPatchingAgent } from "./patching";
 export {
   getPentestStatus,
   listPentestClaims,
+  retryPentestChecks,
   stopPentest,
 } from "./pentestMonitoring";
 export type {
