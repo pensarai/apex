@@ -135,8 +135,19 @@ async function sendAndWait(
       : chat.messages.filter(
           (m) => m.role === "assistant" && m.sequence > (after ?? 0),
         );
+  const status = chat.turn?.status;
+  const unsuccessful =
+    status === "failed" ||
+    status === "dispatch_failed" ||
+    status === "cancelled";
+  if (unsuccessful) markCommandFailed();
   if (json) return console.log(JSON.stringify(chat, null, 2));
   for (const m of reply) console.log(stripVTControlCharacters(m.text));
+  if (unsuccessful && !chat.failure) {
+    console.log(
+      `Turn ended with status ${status}; Console did not provide a reason.`,
+    );
+  }
   printOutcome(chat);
   if (
     !TERMINAL_TURN.has(chat.turn?.status ?? "") &&

@@ -306,8 +306,31 @@ describe("pensar chat", () => {
               body: read("failed", [question], { failure: "Could not finish" }),
             },
       );
-      expect(result.status).toBe(0);
+      expect(result.status).toBe(1);
       expect(result.stdout).toContain("Turn failed: Could not finish");
+    });
+
+    it.each([
+      "failed",
+      "dispatch_failed",
+      "cancelled",
+    ])("exits non-zero for %s in text and JSON mode", async (status) => {
+      const final = read(status, [question]);
+      const respond: Responder = (request) =>
+        request.startsWith("POST")
+          ? { status: 202, body: { messageId: "msg_3", jobId: "job_2" } }
+          : { status: 200, body: final };
+      const args = ["--session", "ses_123", "hi"];
+      const [plain, json] = await Promise.all([
+        run(args, respond),
+        run([...args, "--json"], respond),
+      ]);
+      expect(plain.status).toBe(1);
+      expect(plain.stdout).toContain(
+        `Turn ended with status ${status}; Console did not provide a reason.`,
+      );
+      expect(json.status).toBe(1);
+      expect(JSON.parse(json.stdout)).toEqual(final);
     });
 
     it("surfaces a turn already in flight", async () => {
