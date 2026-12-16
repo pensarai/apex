@@ -274,6 +274,21 @@ export interface BrowserBackend {
   getCookies(o?: { urls?: string[] }): Promise<BrowserCookiesResult>;
 }
 
+/** A browser backend that can also report the requests its pages make. */
+export interface ObservingBrowserBackend extends BrowserBackend {
+  /**
+   * Returns the fetch/XHR requests pages made since the last call, and
+   * forgets them.
+   */
+  drainObservedRequests(): Promise<ObservedRequest[]>;
+}
+
+/** A request a page made on its own, and the frame that made it. */
+export interface ObservedRequest {
+  url: string;
+  pageUrl: string;
+}
+
 /** One request a session test domain received. */
 export interface CallbackHit {
   id: string;

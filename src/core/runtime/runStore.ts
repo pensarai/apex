@@ -33,6 +33,8 @@ const runScopeShape = {
   allowedHosts: z.array(z.string().min(1)),
   allowedPorts: z.array(z.number().int().min(1).max(65535)),
   strictScope: z.boolean(),
+  // Absent means not admitted: a run recorded without it never allowed it.
+  allowObservedHosts: z.boolean().optional(),
   allowDestructiveActions: z.boolean(),
   allowRateLimitTesting: z.boolean(),
 };

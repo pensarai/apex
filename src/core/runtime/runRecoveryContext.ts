@@ -58,7 +58,9 @@ function requireSessionConsistency(
     !scope ||
     !isDeepStrictEqual(scope.allowedHosts ?? [], spec.scope.allowedHosts) ||
     !isDeepStrictEqual(scope.allowedPorts ?? [], spec.scope.allowedPorts) ||
-    scope.strictScope !== spec.scope.strictScope
+    scope.strictScope !== spec.scope.strictScope ||
+    (scope.allowObservedHosts ?? false) !==
+      (spec.scope.allowObservedHosts ?? false)
   ) {
     throw blocker("session scope constraints do not match the admitted spec");
   }
