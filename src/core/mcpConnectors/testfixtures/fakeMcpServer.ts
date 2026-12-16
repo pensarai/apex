@@ -193,6 +193,20 @@ async function main() {
     });
     return;
   }
+  if (mode === "browser") {
+    // Like Playwright MCP: starts a browser of its own, which inherits its env,
+    // and writes the browser's pid to the path in argv[3].
+    const { spawn } = await import("node:child_process");
+    const { writeFileSync } = await import("node:fs");
+    const browser = spawn(
+      process.execPath,
+      ["-e", "setInterval(() => {}, 1000)"],
+      {
+        stdio: "ignore",
+      },
+    );
+    writeFileSync(process.argv[3]!, String(browser.pid));
+  }
   if (mode === "stubborn") {
     process.on("SIGTERM", () => {});
     process.stdin.on("end", () => {});

@@ -43,6 +43,8 @@ export interface McpConnectionOptions {
   /** Redacted from stderr and warnings. */
   secretValues?: string[];
   closeTimeoutMs?: number;
+  /** Called once the client closes, whether the server went away or `close` ran. */
+  onClose?: () => void;
 }
 
 /** One MCP client and the server it talks to, stdio child or HTTP session. */
@@ -132,6 +134,7 @@ export function openMcpConnection(
   };
   client.onclose = () => {
     conn.alive = false;
+    options.onClose?.();
   };
 
   if (transport instanceof StreamableHTTPClientTransport) {
