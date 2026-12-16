@@ -757,6 +757,7 @@ export class OffensiveSecurityAgent<TResult = void> {
     let tools: ToolSet = extraTools
       ? { ...builtinTools, ...extraTools }
       : { ...builtinTools };
+    if (input.wrapTools) tools = input.wrapTools(tools);
 
     // Only approved calls may reach the execution journal.
     if (input.toolExecutionRecorder) {

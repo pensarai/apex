@@ -6,14 +6,18 @@ import { jsonSchema, simulateReadableStream } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { expect, it, vi } from "vitest";
 
-const state = vi.hoisted(() => ({ model: undefined as unknown }));
+const state = vi.hoisted(() => ({
+  model: undefined as unknown,
+  builtins: {} as Record<string, unknown>,
+}));
 
 vi.mock("../ai/utils", async () => ({
   ...(await vi.importActual<typeof import("../ai/utils")>("../ai/utils")),
   getProviderModel: () => state.model,
 }));
-vi.mock("../tools", () => ({
-  createToolsForNames: () => ({}),
+vi.mock("../tools", async () => ({
+  pendingMessages: (await import("../tools/backgroundJobs")).pendingMessages,
+  createToolsForNames: () => state.builtins,
   createAllTools: () => ({}),
   EMAIL_TOOL_NAMES_ACTIVE: [],
   SEND_EMAIL_TOOL_NAME: "send_email",
@@ -115,4 +119,53 @@ it("a call held for approval is surfaced as an approval request, never closed as
   expect(executed).toEqual(["list"]);
   expect(results.map((r) => r.toolCallId)).toEqual(["c1"]);
   expect(JSON.stringify(results)).not.toContain("did not complete");
+});
+
+it("a built-in tool the host holds through wrapTools waits for approval", async () => {
+  state.model = new MockLanguageModelV3({
+    provider: "mock",
+    modelId: "claude-haiku-4-5",
+    doStream: async () => ({ stream: simulateReadableStream({ chunks }) }),
+  });
+  const executed: string[] = [];
+  const builtin = (name: string) => ({
+    description: name,
+    inputSchema: jsonSchema({ type: "object", properties: {} }),
+    execute: async () => {
+      executed.push(name);
+      return { ok: 1 };
+    },
+  });
+  state.builtins = { list: builtin("list"), del: builtin("del") };
+  const rootPath = mkdtempSync(join(tmpdir(), "approval-"));
+  const agent = new OffensiveSecurityAgent({
+    prompt: "go",
+    system: "s",
+    model: "claude-haiku-4-5",
+    session: {
+      id: "ses_wrap",
+      rootPath,
+      scratchpadPath: join(rootPath, "sp"),
+    },
+    activeTools: ["list", "del"],
+    wrapTools: (tools: Record<string, object>) => ({
+      ...tools,
+      del: { ...tools.del, needsApproval: true },
+    }),
+    sandbox: {},
+  } as never);
+
+  const approvals: string[] = [];
+  agent.eventBus.on("tool-approval-request", (e) =>
+    approvals.push(e.toolCallId),
+  );
+
+  try {
+    await agent.consume();
+  } finally {
+    state.builtins = {};
+  }
+
+  expect(approvals).toEqual(["c2"]);
+  expect(executed).toEqual(["list"]);
 });
