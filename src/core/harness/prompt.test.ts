@@ -111,7 +111,7 @@ describe("external finding policy prompts", () => {
 
   it("keeps exploration guidance without directing an unavailable finding tool", () => {
     const prompt = buildBaseSystemPrompt({ findingPolicy: "external" });
-    expect(prompt).toContain("Source code analysis");
+    expect(prompt).toContain("Thoroughness and persistence come before");
     expect(prompt).toContain("caller grades them after the run");
     expect(prompt).not.toContain("document_vulnerability");
     expect(prompt).not.toContain("published PoCs");
