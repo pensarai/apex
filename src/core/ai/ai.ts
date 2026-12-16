@@ -57,6 +57,7 @@ import {
   type CompactionTrigger,
 } from "./compactionTelemetry";
 import {
+  type ClearedToolResult,
   estimateMessageTokens,
   estimateTokens,
   estimateToolsOverheadTokens,
@@ -1359,6 +1360,7 @@ function wrapStreamWithErrorHandler(
                         sessionPath: opts.sessionPath,
                         clearedToolResults:
                           opts._compaction?.clearedToolResults,
+                        onCleared: opts.onResultsCleared,
                         telemetry: {
                           trigger: "context_overflow",
                           model: opts.model,
@@ -1527,6 +1529,8 @@ function wrapStreamWithErrorHandler(
                     kind: "reset",
                     summary: "",
                     pinnedToolCallIds,
+                    prompt: minimalPrompt,
+                    replayedLatestUser: latestUser !== undefined,
                   });
                   const reset = beginCompaction("reset", {
                     trigger: "summary_overflow",
@@ -1849,6 +1853,10 @@ export interface ContextCompaction {
   kind: "summary" | "reset";
   summary: string;
   pinnedToolCallIds: string[];
+  /** The user message sent in place of the dropped history; absent from compactions recorded before it was kept. */
+  prompt?: string;
+  /** Whether the restart resent the latest user message after the prompt; absent from compactions recorded before it was kept. */
+  replayedLatestUser?: boolean;
 }
 
 /** Cache token metrics extracted from Anthropic providerMetadata */
@@ -1915,6 +1923,8 @@ export interface StreamResponseOpts {
    * new messages (not the full pre-summarization history).
    */
   onSummarized?: (compaction: ContextCompaction) => void;
+  /** Told each tool result cleared to free context and the text sent in its place, once, when it is decided. */
+  onResultsCleared?: (cleared: ClearedToolResult[]) => void;
   /** The fitted context and prior generated-message count for transcript writers. */
   onContextPrepared?: (context: {
     messages: ModelMessage[];
@@ -2328,6 +2338,7 @@ function streamResponseWithinOperation(
       tools,
       sessionPath: opts.sessionPath,
       clearedToolResults: compactionState.clearedToolResults,
+      onCleared: opts.onResultsCleared,
       resultMaxBytes,
       telemetry: {
         trigger: "proactive",
@@ -2712,6 +2723,7 @@ function streamResponseWithinOperation(
             overheadTokens: estimatedOverheadTokens,
             sessionPath,
             clearedToolResults: compactionState.clearedToolResults,
+            onCleared: opts.onResultsCleared,
             resultMaxBytes,
             safetyMarginTokens: inputSafetyMarginTokens,
             telemetry: {

@@ -48,6 +48,7 @@ import type { CallbackBackend, ToolBackends } from "../tools/backends/types";
 import type { EmailAdapterResolver } from "../tools/email/adapters";
 import type { SmsInbox } from "../tools/smsInbox";
 import type { AgentInbox } from "./inbox";
+import type { RecordedEvent } from "./recordedEvents";
 import type { SubagentDepth } from "./subagentDepth";
 import type { SubagentSpawner } from "./subagentSpawner";
 
@@ -200,6 +201,9 @@ export interface AgentHooks {
 
   /** Factory for streamed message/part ids. Unset → random ULIDs, unchanged. */
   streamIdFactory?: StreamIdFactory;
+
+  /** A continued run's earlier events, replayed through its trackers' live handlers; a compaction of its messages does not touch them. */
+  recordedEvents?: RecordedEvent[];
 
   /** Transport for inbound SMS reads. Unset → the Console agent API over HTTP. */
   smsInbox?: SmsInbox;

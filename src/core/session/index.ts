@@ -892,7 +892,7 @@ export function normalizeMessages(messages: ModelMessage[]): ModelMessage[] {
  * raw string to the structured `{ type: "text", value: string }` format
  * expected by the AI SDK v6 `outputSchema`.
  */
-function fixToolOutputs(messages: ModelMessage[]): ModelMessage[] {
+export function fixToolOutputs(messages: ModelMessage[]): ModelMessage[] {
   let changed = false;
 
   const fixed = messages.map((msg) => {

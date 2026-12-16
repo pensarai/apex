@@ -377,6 +377,8 @@ export class OffensiveSecurityAgent<TResult = void> {
 
   /** Reported on the next step, so only a reset the model continued from is announced. */
   private pendingCompaction: ContextCompaction | null = null;
+  /** Results cleared while preparing the next step, announced with that step's id. */
+  private pendingClears: { toolCallId: string; value: string }[] = [];
 
   private streamTextPartIndex = 0;
 
@@ -1084,6 +1086,8 @@ export class OffensiveSecurityAgent<TResult = void> {
     // factory with settled-or-unknown facts — never host facts — guarded so
     // exactly one model stream exists either way.
     let responseCorrections = 0;
+    // A run started from history is a continuation: everything queued for it is its first input.
+    let continuing = !!input.messages?.length;
     this.createStream = (facts, connectors) => {
       // The detached resolver belongs to the stream owner, not its closing response tool.
       resolveInStreamContext = AsyncLocalStorage.snapshot();
@@ -1171,8 +1175,9 @@ export class OffensiveSecurityAgent<TResult = void> {
               // Queued messages are read before the last step, since its response is accepted as is.
               const inbound = await this.inbox?.drain({
                 wait: false,
-                mode: wait || finalStep ? "all" : "steer",
+                mode: wait || finalStep || continuing ? "all" : "steer",
               });
+              continuing = false;
               const ready = [
                 ...jobs,
                 ...this.deliver([
@@ -1250,6 +1255,9 @@ export class OffensiveSecurityAgent<TResult = void> {
           };
           traceWriter.markSummarized();
           this.pendingCompaction = compaction;
+        },
+        onResultsCleared: (cleared) => {
+          this.pendingClears.push(...cleared);
         },
         onFinish: async (event) => {
           // Flush any pending persistence before finishing
@@ -1699,6 +1707,14 @@ export class OffensiveSecurityAgent<TResult = void> {
               }) ?? newPartId(),
           });
           this.pendingCompaction = null;
+        }
+        if (this.pendingClears.length > 0) {
+          bus.emit("tool-results-cleared", {
+            results: this.pendingClears.splice(0),
+            subagentId: sid,
+            sessionId: this.busSessionId,
+            messageId: ids.messageId,
+          });
         }
         break;
       case "text-start":
