@@ -943,18 +943,21 @@ export const TOOL_REGISTRY = [
     name: "share_observation",
     factory: shareObservation,
     effect: "write",
+    sensitive: true,
     toolset: "planning",
   },
   {
     name: "read_observations",
     factory: readObservations,
     effect: "read",
+    sensitive: true,
     toolset: "planning",
   },
   {
     name: "read_evidence",
     factory: readEvidence,
     effect: "read",
+    sensitive: true,
     toolset: "planning",
   },
 
