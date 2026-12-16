@@ -1,0 +1,2 @@
+# Bash runs these, and rejects a CRLF checkout of them.
+*.sh text eol=lf

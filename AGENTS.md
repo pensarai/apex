@@ -138,6 +138,8 @@ The bar is: future agents shouldn't hit the same wall. Trust compounds when guar
 
 See `package.json` `scripts` for the full list.
 
+A pre-commit hook runs Biome's fixer (`biome check --write`) and Prettier on the staged files and re-stages them, so a commit never carries what `bun run format` would fix. It blocks only on errors no fixer resolves; fix them rather than committing with `--no-verify`. It is a head start, not a substitute for the validation commands. `bun install` installs it (`scripts/install-git-hooks.sh`, from `prepare`) as a fixed shim in the repository's shared hooks dir, which runs the checked-out tree's `scripts/pre-commit.ts` at commit time. Git never runs a hook file that a branch carries, so checking out a branch runs none of its code. Committing on a branch runs that branch's `scripts/pre-commit.ts`, the same trust as running `bun install` on it.
+
 ### Testing notes
 
 - Unit tests (`src/core/installation/`, `src/core/findings/`, `src/core/credentials/`) and AI stream tests (`src/core/ai/ai.test.ts`) run without API keys.
