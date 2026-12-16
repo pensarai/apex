@@ -52,8 +52,16 @@ export async function runWithBoundedConcurrency<T, R>(
         const idx = nextIdx++;
         active++;
 
-        context
-          .with(parentContext, () => fn(items[idx]!, idx))
+        let task: Promise<R>;
+        try {
+          task = Promise.resolve(
+            context.with(parentContext, () => fn(items[idx]!, idx)),
+          );
+        } catch (err) {
+          task = Promise.reject(err);
+        }
+
+        task
           .then((r) => {
             results[idx] = r;
           })

@@ -83,6 +83,18 @@ describe("runWithBoundedConcurrency", () => {
     expect(results).toEqual([1, null, null, 4]);
   });
 
+  it("handles synchronous throws on initial and continuation launches without deadlocking", async () => {
+    const items = [1, 2, 3, 4];
+    const results = await runWithBoundedConcurrency(items, 1, (item) => {
+      if (item === 1 || item === 3) {
+        throw new Error(`sync boom ${item}`);
+      }
+      return Promise.resolve(item * 10);
+    });
+
+    expect(results).toEqual([null, 20, null, 40]);
+  });
+
   it("handles empty input array", async () => {
     const results = await runWithBoundedConcurrency([], 5, async (item) => {
       return item;
