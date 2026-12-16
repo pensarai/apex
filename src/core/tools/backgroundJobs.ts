@@ -303,3 +303,16 @@ export function commandJob(ctx: ToolContext) {
     },
   });
 }
+
+/** Host notices first; job notifications wait only when there is nothing else to deliver. */
+export function pendingMessages(
+  notices: (() => Promise<ModelMessage[]>) | undefined,
+  jobs: ((wait: boolean) => Promise<ModelMessage[]>) | undefined,
+): ((wait: boolean) => Promise<ModelMessage[]>) | undefined {
+  if (!notices) return jobs;
+  return async (wait) => {
+    const delivered = await notices();
+    const finished = (await jobs?.(wait && delivered.length === 0)) ?? [];
+    return [...delivered, ...finished];
+  };
+}

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { BackgroundJobs } from "./backgroundJobs";
+import { BackgroundJobs, pendingMessages } from "./backgroundJobs";
 import {
   type ExecuteCommandInput,
   type ExecuteCommandResult,
@@ -150,5 +150,48 @@ describe("background command tools", () => {
     for (const job of launched)
       expect(jobs.status(job.jobId!).exitCode).toBe(130);
     expect(await jobs.notifications(false)).toEqual([]);
+  });
+});
+
+describe("pendingMessages", () => {
+  const notice = { role: "user" as const, content: "budget closeout" };
+  const job = { role: "user" as const, content: "job done" };
+
+  it("returns the job source unchanged without host notices", () => {
+    const jobs = async () => [job];
+    expect(pendingMessages(undefined, jobs)).toBe(jobs);
+    expect(pendingMessages(undefined, undefined)).toBeUndefined();
+  });
+
+  it("delivers notices first and does not wait on jobs when a notice is due", async () => {
+    const waits: boolean[] = [];
+    const read = pendingMessages(
+      async () => [notice],
+      async (wait) => {
+        waits.push(wait);
+        return [job];
+      },
+    );
+    expect(await read?.(true)).toEqual([notice, job]);
+    expect(waits).toEqual([false]);
+  });
+
+  it("still waits on jobs when no notice is due", async () => {
+    const waits: boolean[] = [];
+    const read = pendingMessages(
+      async () => [],
+      async (wait) => {
+        waits.push(wait);
+        return [];
+      },
+    );
+    expect(await read?.(true)).toEqual([]);
+    expect(waits).toEqual([true]);
+  });
+
+  it("works with notices alone", async () => {
+    expect(
+      await pendingMessages(async () => [notice], undefined)?.(true),
+    ).toEqual([notice]);
   });
 });

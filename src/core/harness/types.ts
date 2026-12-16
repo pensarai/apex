@@ -193,6 +193,9 @@ export interface AgentHooks {
   /** Recorded-run tool journal. Unset → tool executes are never wrapped. */
   toolExecutionRecorder?: ToolExecutionRecorder;
 
+  /** Host-written messages for this agent, read before each step; never inherited by spawned agents. */
+  harnessNotices?: () => Promise<ModelMessage[]>;
+
   /** Per-run usage recorder. Unset → the process-global usage callback fires as today. */
   usageRecorder?: UsageRecorder;
 

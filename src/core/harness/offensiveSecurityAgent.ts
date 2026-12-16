@@ -50,6 +50,7 @@ import {
   PerCommandShell,
   PLAN_MODE_TOOL_NAMES,
   PlaywrightMcpSession,
+  pendingMessages,
   REPORT_ERROR_TOOL_NAME,
   RESPONSE_TOOL_NAME,
   resolveBrowserHeaderPolicy,
@@ -1135,11 +1136,13 @@ export class OffensiveSecurityAgent<TResult = void> {
                 ];
               }
             : undefined,
-        getPendingMessages: this.backgroundJobs
-          ? (wait) =>
+        getPendingMessages: pendingMessages(
+          input.harnessNotices,
+          this.backgroundJobs &&
+            ((wait) =>
               this.backgroundJobs?.notifications(wait, toolCtx) ??
-              Promise.resolve([])
-          : undefined,
+              Promise.resolve([])),
+        ),
         languageModelMiddleware: startup
           ? [...[middleware ?? []].flat(), startup]
           : middleware,

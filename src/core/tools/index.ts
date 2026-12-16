@@ -9,7 +9,7 @@ export {
   type AskUserQuestionsResult,
 } from "./askUserQuestions";
 // Core pentest tools
-export { BackgroundJobs } from "./backgroundJobs";
+export { BackgroundJobs, pendingMessages } from "./backgroundJobs";
 export {
   type BrowserHeaderPolicy,
   resolveBrowserHeaderPolicy,
