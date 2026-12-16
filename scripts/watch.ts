@@ -20,7 +20,7 @@ async function startApp() {
     try {
       currentProcess.kill();
       await new Promise((resolve) => setTimeout(resolve, 100));
-    } catch (e) {
+    } catch {
       // Process already dead
     }
   }
@@ -56,33 +56,29 @@ let debounceTimer: Timer | null = null;
 for (const dir of WATCH_DIRS) {
   const watchPath = resolve(process.cwd(), dir);
 
-  const watcher = watch(
-    watchPath,
-    { recursive: true },
-    (_eventType, filename) => {
-      if (!filename) return;
+  watch(watchPath, { recursive: true }, (_eventType, filename) => {
+    if (!filename) return;
 
-      // Ignore non-source files
-      if (
-        !filename.endsWith(".tsx") &&
-        !filename.endsWith(".ts") &&
-        !filename.endsWith(".jsx") &&
-        !filename.endsWith(".js")
-      ) {
-        return;
-      }
+    // Ignore non-source files
+    if (
+      !filename.endsWith(".tsx") &&
+      !filename.endsWith(".ts") &&
+      !filename.endsWith(".jsx") &&
+      !filename.endsWith(".js")
+    ) {
+      return;
+    }
 
-      // Debounce rapid changes
-      if (debounceTimer) {
-        clearTimeout(debounceTimer);
-      }
+    // Debounce rapid changes
+    if (debounceTimer) {
+      clearTimeout(debounceTimer);
+    }
 
-      debounceTimer = setTimeout(() => {
-        console.log(`\x1b[36m[watch]\x1b[0m File changed: ${filename}`);
-        startApp();
-      }, 100);
-    },
-  );
+    debounceTimer = setTimeout(() => {
+      console.log(`\x1b[36m[watch]\x1b[0m File changed: ${filename}`);
+      startApp();
+    }, 100);
+  });
 }
 
 // Handle Ctrl+C gracefully

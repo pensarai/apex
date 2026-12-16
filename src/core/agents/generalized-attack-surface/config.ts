@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { hasToolCall, stepCountIs } from "ai";
+import { stepCountIs } from "ai";
 import { z } from "zod";
 import { GENERALIZED_ATTACK_SURFACE_TOOLS } from "../../attack-surface/reconToolset";
 import {
@@ -85,6 +85,7 @@ export const generalizedAttackSurfaceConfig = defineAgentConfig<
       };
     },
   },
+  runEndingTools: ["create_attack_surface_report"],
   hooks: {
     setup: (input, run) => {
       const subagentFolder = join(
@@ -111,10 +112,7 @@ export const generalizedAttackSurfaceConfig = defineAgentConfig<
       const excluded = new Set(input.excludeTools);
       return tools.filter((tool) => !excluded.has(tool));
     },
-    stopWhen: () => [
-      hasToolCall("create_attack_surface_report"),
-      stepCountIs(10_000),
-    ],
+    stopWhen: () => stepCountIs(10_000),
     resolveResult: (_input, _answer, _stream, run) => {
       const root = requireRun(run).session.rootPath;
       const resultsPath = join(root, "attack-surface-results.json");

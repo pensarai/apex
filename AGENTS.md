@@ -18,6 +18,8 @@ The facts shared skills and agents read to work in this repo.
 
 ## Non-negotiables
 
+**Agents are configuration. Any change to what an agent does, whether a fix, a new capability or an improvement, goes through the primitives it runs on (its prompt, the compaction prompt, context management, a tool, a skill or a general harness capability), never through code written for one agent, one data type or one incident.** For a fix, read the run before you decide what is wrong; for new work, check whether an existing primitive already expresses it. Name the primitive you changed in the PR. How: [Changing what an agent does](docs/agents/agent-harness.md#changing-what-an-agent-does).
+
 The rules that keep getting re-decided, and where the detail lives. Each is enforced by a check or by a documented contract; read the linked section before working in that area.
 
 |                                                                                                                                                                                                          |                                                                                                 |
@@ -30,7 +32,7 @@ The rules that keep getting re-decided, and where the detail lives. Each is enfo
 | **Dockerfiles pin every input**: images by digest, downloads only through `ADD --checksum`; `check:dockerfile-pins` enforces it                                                                          | [Docker images](docs/agents/docker-images.md#docker-images--pinned-bases-and-checked-downloads) |
 | **Every image a PR changes is scanned**: a fixable critical or high fails it; exceptions in `.grype.yaml`                                                                                                | [Image scanning](docs/agents/docker-images.md#image-scanning--grype)                            |
 | **Every release ships `checksums.txt` and attestations**; npm publishes only from the release workflows, with provenance                                                                                 | [Releases](docs/agents/releases.md#releases--verifiable-assets-and-npm-provenance)              |
-| **Before you add or change an agent, an agent type, an agent capability or feature, a tool, a skill or the harness, read [`docs/agents/agent-harness.md`](docs/agents/agent-harness.md) and follow it.** | [Agents and the harness](docs/agents/agent-harness.md#the-principle)                            |
+| **Before you add or change an agent, an agent type, an agent capability or feature, a tool, a skill or the harness, read [`docs/agents/agent-harness.md`](docs/agents/agent-harness.md) and follow it.** | [Changing what an agent does](docs/agents/agent-harness.md#changing-what-an-agent-does)         |
 | **Module barrels, not folder barrels**; cross-module imports go through the barrel, and Biome's `noRestrictedImports` enforces the list                                                                  | [Barrel files](#barrel-files)                                                                   |
 | **A dependent PR stack is linked natively** with `gh stack link <bottom> … <top>`                                                                                                                        | [PR stacks](.agent-instructions/skills/pr/stacks.md#link-the-native-stack)                      |
 | **`src/` imports only `src/`, packages and `package.json`**, so a consumer can ship `src/` alone; `check:src-imports` enforces it                                                                        | [`check-src-imports.ts`](scripts/check-src-imports.ts)                                          |
@@ -136,6 +138,8 @@ The bar is: future agents shouldn't hit the same wall. Trust compounds when guar
 
 See `package.json` `scripts` for the full list.
 
+A pre-commit hook runs Biome's fixer (`biome check --write`) and Prettier on the staged files and re-stages them, so a commit never carries what `bun run format` would fix. It blocks only on errors no fixer resolves; fix them rather than committing with `--no-verify`. It is a head start, not a substitute for the validation commands. `bun install` installs it (`scripts/install-git-hooks.sh`, from `prepare`) as a fixed shim in the repository's shared hooks dir, which runs the checked-out tree's `scripts/pre-commit.ts` at commit time. Git never runs a hook file that a branch carries, so checking out a branch runs none of its code. Committing on a branch runs that branch's `scripts/pre-commit.ts`, the same trust as running `bun install` on it.
+
 ### Testing notes
 
 - Unit tests (`src/core/installation/`, `src/core/findings/`, `src/core/credentials/`) and AI stream tests (`src/core/ai/ai.test.ts`) run without API keys.
@@ -176,6 +180,7 @@ The CI pipeline (`.github/workflows/ci.yml`) runs these jobs in parallel on ever
 - **Windows tool contracts** — the Windows-specific tool tests on `windows-latest`
 - **vulnerable-dependencies** — the osv gate (PRs only; see [`dependencies.md`](docs/agents/dependencies.md#vulnerable-dependencies--the-osv-gate))
 - **zizmor** — static analysis of the workflows themselves
+- **shell-and-workflow-lint** — actionlint on every workflow and shellcheck on every shell script (see [`github-actions.md`](docs/agents/github-actions.md))
 
 The **Image scan** workflow (`.github/workflows/image-scan.yml`, PRs only) builds and scans each container image a PR changes; see [`docs/agents/docker-images.md`](docs/agents/docker-images.md).
 

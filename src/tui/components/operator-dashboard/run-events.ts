@@ -44,6 +44,7 @@ export interface OperatorRunEventHandlers {
   onError?: (e: AgentEventMap["error"]) => void;
   onSubagentSpawn?: (e: AgentEventMap["subagent-spawn"]) => void;
   onSubagentComplete?: (e: AgentEventMap["subagent-complete"]) => void;
+  onMessageDelivered?: (e: AgentEventMap["message-delivered"]) => void;
   onWorkflowPhaseStart?: (e: AgentEventMap["workflow-phase-start"]) => void;
   onWorkflowPhaseComplete?: (
     e: AgentEventMap["workflow-phase-complete"],
@@ -104,6 +105,7 @@ export function bindOperatorRunEvents(
   bind("error", handlers.onError);
   bind("subagent-spawn", handlers.onSubagentSpawn);
   bind("subagent-complete", handlers.onSubagentComplete);
+  bind("message-delivered", handlers.onMessageDelivered);
   bind("workflow-phase-start", handlers.onWorkflowPhaseStart);
   bind("workflow-phase-complete", handlers.onWorkflowPhaseComplete);
 
@@ -148,6 +150,8 @@ export interface DisplayEventAdapter {
   /** Partial streamed assistant text so far — abort recovery reads it. */
   getPartialText(): string;
   resetPartialText(): void;
+  /** The next streamed text starts a new assistant message, e.g. after the agent was handed a message. */
+  breakText(): void;
   /** Flush buffered command output into the display immediately. */
   flushCommandOutput(): void;
   /** Stop the flush timer without flushing or discarding buffered output. */
@@ -172,6 +176,7 @@ export function createDisplayEventHandlers(
   sink: DisplayEventSink,
 ): DisplayEventAdapter {
   let partialText = "";
+  let textBroken = false;
   const toolArgsDeltas = new Map<
     string,
     { accumulated: string; dirty: boolean }
@@ -231,8 +236,19 @@ export function createDisplayEventHandlers(
       sink.setThinking(false);
       partialText += e.text;
       const accumulated = partialText;
+      const fresh = textBroken;
+      textBroken = false;
       sink.updateMessages((messages) =>
-        appendStreamedText(messages, accumulated),
+        fresh
+          ? [
+              ...messages,
+              {
+                role: "assistant",
+                content: accumulated,
+                createdAt: new Date(),
+              },
+            ]
+          : appendStreamedText(messages, accumulated),
       );
     },
     onToolCallStart(e) {
@@ -299,6 +315,10 @@ export function createDisplayEventHandlers(
     resetPartialText() {
       partialText = "";
     },
+    breakText() {
+      partialText = "";
+      textBroken = true;
+    },
     flushCommandOutput,
     stopCommandOutputFlush,
     finish,
@@ -337,7 +357,7 @@ export interface SubagentEventSink {
   ): void;
   updateToolResult(id: string, toolCallId: string, result: unknown): void;
   spawnSession(id: string, name?: string, input?: unknown): void;
-  completeSession(id: string, status: "completed" | "failed"): void;
+  completeSession(id: string, status: "completed" | "failed" | "stopped"): void;
 }
 
 export interface RunEventProjectionDeps {
@@ -459,6 +479,9 @@ export function createRunEventProjections(deps: RunEventProjectionDeps): {
         if (d.subagentId) return;
         display.onCommandOutput(d);
       },
+      onMessageDelivered: (d) => {
+        if (!d.subagentId) display.breakText();
+      },
       onError: (d) => {
         if (d.subagentId) {
           const errMsg =
@@ -481,11 +504,11 @@ export function createRunEventProjections(deps: RunEventProjectionDeps): {
           applyWorkflowSubagentSpawn(wd, subagentId, name),
         );
       },
-      onSubagentComplete: ({ subagentId, status }) => {
+      onSubagentComplete: ({ subagentId, status, stopped }) => {
         // Mirror the spawn-handler filter: synthetic per-app grouping nodes
         // were never registered as sessions, so don't try to complete them.
         if (subagentId.startsWith("app:")) return;
-        subagents.completeSession(subagentId, status);
+        subagents.completeSession(subagentId, stopped ? "stopped" : status);
         if (!isPentestAgent(subagentId)) return;
         // Update workflowData swarm status
         updateWorkflowData((wd) =>

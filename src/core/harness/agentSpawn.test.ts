@@ -188,6 +188,45 @@ describe("spawning by name", () => {
     expect(agent?.opts.subagentId).toBe("ses_child");
   });
 
+  it("lets an agent with children start a copy of itself, one level deeper, until the depth limit", async () => {
+    const lead = config({ name: "lead", agents: ["worker"] });
+    const spawner = spawnerFor(lead, config());
+    const names = (agent: FakeAgent | undefined) =>
+      (agent?.opts.spawnableAgents as { name: string }[]).map((a) => a.name);
+
+    await spawn(spawner, {
+      agent: "lead",
+      runtime: { subagentDepth: { depth: 1, maxDepth: 2 } },
+    });
+    expect(agents[0]?.definition).toMatchObject({ name: "lead" });
+    expect(names(agents[0])).toEqual(["worker", "lead"]);
+    expect(agents[0]?.opts.subagentDepth).toEqual({ depth: 1, maxDepth: 2 });
+
+    // The deepest level gets no children, its own copy included.
+    await spawn(spawner, {
+      agent: "lead",
+      runtime: { subagentDepth: { depth: 2, maxDepth: 2 } },
+    });
+    expect(names(agents[1])).toEqual([]);
+
+    // A config's maxSubagentDepth lowers the limit it inherits, never raises it.
+    const shallow = config({
+      name: "lead",
+      agents: ["worker"],
+      limits: { steps: 5, maxSubagentDepth: 1 },
+    });
+    await spawn(spawnerFor(shallow, config()), {
+      agent: "lead",
+      runtime: { subagentDepth: { depth: 1, maxDepth: 2 } },
+    });
+    expect(names(agents[2])).toEqual([]);
+    expect(agents[2]?.opts.subagentDepth).toEqual({ depth: 1, maxDepth: 1 });
+
+    // An agent with no children does not get a copy of itself either.
+    await spawn(spawner);
+    expect(names(agents[3])).toEqual([]);
+  });
+
   it("gives a native child the spawner that resolved it, so its own spawns use the same registry", async () => {
     const spawner = spawnerFor(config({ agents: ["worker"] }));
     await spawn(spawner);
@@ -229,7 +268,8 @@ describe("spawning by name", () => {
   it("applies no deadline when the config sets no time budget", async () => {
     await spawn(spawnerFor(config()));
     expect(agents[0]?.opts.languageModelMiddleware).toBeUndefined();
-    expect(agents[0]?.opts.abortSignal).toBeUndefined();
+    // Only the stop signal every running child carries.
+    expect((agents[0]?.opts.abortSignal as AbortSignal).aborted).toBe(false);
   });
 });
 
@@ -659,6 +699,13 @@ describe("native config capabilities", () => {
     ).toBeUndefined();
   });
 
+  it("hands the run-ending tools a config declares to the harness", () => {
+    const built = definitionOf({ runEndingTools: ["http_request"] });
+    expect(built.definition.runEndingTools?.(built.input, built.state)).toEqual(
+      ["http_request"],
+    );
+  });
+
   it("adds the stop conditions a hook returns for this input", () => {
     const stopWhen = vi.fn((_input: unknown, _run: AgentRunContext) => [
       hasToolCall("done"),
@@ -776,6 +823,51 @@ describe("native config capabilities", () => {
     const bare = definitionOf({}).state.run;
     expect(bare.environmentVariableNames).toBeUndefined();
     expect(bare.findingPolicy).toBeUndefined();
+  });
+
+  it("records the run's own tool calls with their success and status, not its children's, and stops at dispose", () => {
+    const bus = new AgentEventBus();
+    const { definition, state } = definitionOf(
+      {},
+      {},
+      { eventBus: bus, subagentId: "ses_self" },
+    );
+    bus.emit("tool-result", {
+      toolCallId: "call_upload",
+      toolName: "http_request",
+      result: { success: false, status: 400 },
+      subagentId: "ses_self",
+    });
+    bus.emit("tool-result", {
+      toolCallId: "call_shell",
+      toolName: "execute_command",
+      result: "ok",
+      subagentId: "ses_self",
+    });
+    bus.emit("tool-result", {
+      toolCallId: "call_child",
+      toolName: "http_request",
+      result: { success: true, status: 200 },
+      subagentId: "ses_child",
+    });
+    expect(state.run.toolCalls()).toEqual([
+      {
+        toolCallId: "call_upload",
+        toolName: "http_request",
+        success: false,
+        status: 400,
+      },
+      { toolCallId: "call_shell", toolName: "execute_command" },
+    ]);
+    definition.dispose?.(state);
+    bus.emit("tool-result", {
+      toolCallId: "call_late",
+      toolName: "http_request",
+      result: { success: true, status: 200 },
+      subagentId: "ses_self",
+    });
+    expect(state.run.toolCalls()).toHaveLength(2);
+    expect(definitionOf({}).state.run.toolCalls()).toEqual([]);
   });
 
   it("builds credentialsText from the caller's credential manager before the session's", () => {
@@ -938,6 +1030,26 @@ describe("native config capabilities", () => {
     expect(check()).toBeTypeOf("function");
     expect(check(() => true)).toBeTypeOf("function");
     expect(check(() => false)).toBeUndefined();
+  });
+
+  it("refuses the response tool while the agent's own background children are live", () => {
+    let live = 1;
+    const liveChildren = vi.fn(() =>
+      Array.from({ length: live }, (_, i) => ({ childId: `c${i}` })),
+    );
+    const built = definitionOf(
+      { output, hooks: { validateResponse: () => "configured" } },
+      {},
+      { subagentSpawner: { liveChildren } as never, subagentId: "ses_lead" },
+    );
+    const validate = built.definition.validateResponse?.(
+      built.input,
+      built.state,
+    );
+    expect(validate?.({})).toContain("1 subagent you started is still running");
+    expect(liveChildren).toHaveBeenCalledWith("ses_lead");
+    live = 0;
+    expect(validate?.({})).toBe("configured");
   });
 
   it("hands the subagent name to hooks on the run", () => {

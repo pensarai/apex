@@ -633,7 +633,6 @@ describeOrSkip("AI Stream Response", () => {
     };
 
     let toolCallCount = 0;
-    const toolRepairAttempted = false;
     let toolExecuted = false;
 
     const stream = streamResponse({

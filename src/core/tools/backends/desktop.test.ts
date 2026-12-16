@@ -126,9 +126,46 @@ describe("desktop tool routing", () => {
   });
 
   it.each([
-    "global.zai.glm-5.3",
     "global.zai.glm-5.4",
     "us.zai.glm-5.4",
+  ])("returns image-data for a screenshot on Bedrock multimodal model %s", async (model) => {
+    const image = Buffer.from("image fixture");
+    const perform = vi.fn().mockResolvedValue({
+      action: "screenshot",
+      image,
+      width: 1280,
+      height: 720,
+    });
+    const ctx = context({ model });
+    ctx.backends = { ...LocalBackends(ctx), desktop: { perform } };
+    const desktop = computerUse(ctx);
+    const options = { toolCallId: "bedrock-glm", messages: [] };
+    const output = await desktop.execute?.({ action: "screenshot" }, options);
+    expect(output).toEqual({
+      success: true,
+      action: "screenshot",
+      width: 1280,
+      height: 720,
+    });
+    const modelOutput = await desktop.toModelOutput?.({
+      toolCallId: options.toolCallId,
+      input: { action: "screenshot" },
+      output: output as never,
+    });
+    expect(modelOutput).toEqual({
+      type: "content",
+      value: [
+        {
+          type: "image-data",
+          data: image.toString("base64"),
+          mediaType: "image/png",
+        },
+      ],
+    });
+  });
+
+  it.each([
+    "global.zai.glm-5.3",
     "z-ai/glm-5.3",
     "concentrate:glm-5.3",
     undefined,

@@ -47,6 +47,8 @@ import type {
 import type { CallbackBackend, ToolBackends } from "../tools/backends/types";
 import type { EmailAdapterResolver } from "../tools/email/adapters";
 import type { SmsInbox } from "../tools/smsInbox";
+import type { AgentInbox } from "./inbox";
+import type { SubagentDepth } from "./subagentDepth";
 import type { SubagentSpawner } from "./subagentSpawner";
 
 // Backward-compatible Finding schema (toolCallDescription is optional for parsing old findings)
@@ -179,6 +181,9 @@ export interface AgentHooks {
   /** Seam through which orchestration tools spawn sub-agents. Unset → the in-process spawner. */
   subagentSpawner?: SubagentSpawner;
 
+  /** The run's inbox, drained between steps. Unset → no inbound messages. */
+  inbox?: AgentInbox;
+
   /** Provider middleware applied only to this agent's model calls. Unset → raw model. */
   languageModelMiddleware?: LanguageModelMiddleware | LanguageModelMiddleware[];
 
@@ -278,6 +283,9 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
   /** Structured multi-application scope forwarded to pentest workers. */
   systemScope?: SystemPentestScope;
 
+  /** How deep this agent is below its root; unset for a root. */
+  subagentDepth?: SubagentDepth;
+
   /**
    * Which tools the agent is allowed to use.
    *
@@ -358,6 +366,9 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
 
   /** Agents this one may spawn by name with `spawn_agent`; empty or unset → no `spawn_agent`. */
   spawnableAgents?: readonly AnyAgentConfig[];
+
+  /** Cap on live background children, from the owning config's `limits.subagentConcurrency`. */
+  subagentConcurrency?: number;
 
   /**
    * Transport for inbound SMS reads. Forwarded into the {@link ToolContext};
@@ -464,6 +475,8 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
   validateResponse?: (result: unknown) => string | undefined;
   /** Allow two in-context corrections when the model ends without a result. */
   recoverIncompleteResponse?: boolean;
+  /** Tools besides `response` whose accepted call ends the run; refused like `response` while messages are queued or background children run. */
+  runEndingTools?: readonly string[];
 
   /**
    * Skills registry for on-demand skill loading.
@@ -708,11 +721,20 @@ export interface SpecializedAgentInput extends AgentHooks {
   /** Structured multi-application scope forwarded to {@link OffensiveSecurityAgentInput}. */
   systemScope?: SystemPentestScope;
 
+  /** How deep this agent is below its root, forwarded to {@link OffensiveSecurityAgentInput}; unset for a root. */
+  subagentDepth?: SubagentDepth;
+
+  /** Skills the host lets this agent read with read_skill, forwarded to {@link OffensiveSecurityAgentInput}. */
+  skillsRegistry?: SkillsRegistry;
+
   /** Harness operating mode forwarded to {@link OffensiveSecurityAgentInput}. */
   mode?: AgentMode;
 
   /** Children spawnable by name, forwarded to {@link OffensiveSecurityAgentInput}. */
   spawnableAgents?: readonly AnyAgentConfig[];
+
+  /** Cap on live background children, from the owning config's `limits.subagentConcurrency`. */
+  subagentConcurrency?: number;
 }
 
 /**

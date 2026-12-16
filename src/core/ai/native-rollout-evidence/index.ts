@@ -5,6 +5,7 @@ export type {
 } from "./capture";
 export {
   createNativeRolloutEvidenceCapture,
+  currentNativeRolloutOperationKind,
   DEFAULT_NATIVE_ROLLOUT_CAPTURE_LIMITS,
   runWithNativeRolloutOperation,
   runWithNativeRolloutSession,

@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { generalizedAttackSurfaceConfig } from "../agents/generalized-attack-surface/config";
-import { buildGeneralizedAttackSurfacePrompt } from "../agents/generalized-attack-surface/prompts";
+import {
+  buildGeneralizedAttackSurfacePrompt,
+  GENERALIZED_ATTACK_SURFACE_SYSTEM_PROMPT,
+} from "../agents/generalized-attack-surface/prompts";
 import { reconWorkerConfig } from "../agents/recon-worker/config";
+import { RECON_WORKER_SYSTEM_PROMPT } from "../agents/recon-worker/prompts";
 import { nativeAgentDefinition } from "../harness/agentSpawn";
 import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
 import type { SessionInfo } from "../session";
@@ -38,6 +42,32 @@ describe("recon toolsets", () => {
     );
     expect(RECON_WORKER_TOOLS).not.toContain("spawn_recon_agent");
     expect(RECON_WORKER_TOOLS).not.toContain("create_attack_surface_report");
+  });
+
+  it("lets the orchestrator message, stop and read the workers it runs", () => {
+    expect(GENERALIZED_ATTACK_SURFACE_TOOLS).toEqual(
+      expect.arrayContaining([
+        "send_message",
+        "stop_agent",
+        "list_sessions",
+        "read_session",
+        "search_sessions",
+        "command_job",
+      ]),
+    );
+    expect(RECON_WORKER_TOOLS).toContain("command_job");
+    expect(RECON_WORKER_TOOLS).not.toContain("send_message");
+    expect(RECON_WORKER_TOOLS).not.toContain("stop_agent");
+  });
+
+  it("tells the orchestrator to run workers in the background and answer them", () => {
+    for (const rule of [
+      "Run workers in the background with wait: false and keep working; each worker's completion arrives as a message carrying its result, so do not sleep or poll for it.",
+      "A worker may ask you a question and wait: answer it with send_message to that worker, stop a worker that has gone off track with stop_agent, and run slow commands with background: true rather than sleeping or polling.",
+      "Wait for every background worker's completion before you finalize",
+    ]) {
+      expect(GENERALIZED_ATTACK_SURFACE_SYSTEM_PROMPT).toContain(rule);
+    }
   });
 
   it("does not enumerate endpoints (no document_endpoint)", () => {
@@ -119,8 +149,15 @@ describe("recon worker definition", () => {
   it("is a worker that cannot spawn or finalize", () => {
     const { definition, tools } = rosterOf(reconWorkerConfig, { goal: "g" });
     expect(definition.role).toBe("worker");
-    expect(tools).toEqual(RECON_WORKER_TOOLS);
+    expect(tools).toEqual([...RECON_WORKER_TOOLS, "send_message"]);
     expect(tools).not.toContain("spawn_recon_agent");
+    expect(tools).not.toContain("stop_agent");
+  });
+
+  it("can ask its parent a question", () => {
+    expect(RECON_WORKER_SYSTEM_PROMPT).toContain(
+      "If you are blocked on something only your parent can answer, send_message it a short question and wait for the reply. Ask rarely; prefer finishing your goal.",
+    );
   });
 
   it("honors excludeTools", () => {

@@ -61,7 +61,7 @@ export function redactSecretsInHistoryEntry(entry: string): string {
     /^(\/headers\s+(?:add|set|import)\s+)(.+)$/i,
   );
   if (slashMatch) {
-    const [, prefix, payload] = slashMatch;
+    const [, , payload] = slashMatch;
     const colon = payload.indexOf(":");
     if (colon === -1) return entry;
     return `${entry.slice(0, entry.length - payload.length)}${payload.slice(0, colon)}: <redacted>`;

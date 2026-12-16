@@ -34,6 +34,7 @@ import { createPlaywrightBrowserBackend } from "../playwrightMcp";
 import { readFileImpl } from "../readFileImpl";
 import { SandboxBrowserBackend } from "../sandboxPlaywright";
 import { resolverSessionFromCtx } from "../scopeGuard";
+import { createLocalSessionBackend } from "../sessions/local";
 import { HttpSmsInbox } from "../smsInbox";
 import type { ToolContext } from "../types";
 import { postPensarWebSearch } from "../webSearch";
@@ -411,6 +412,7 @@ export function LocalBackends(
     http,
     browser,
     inbox,
+    sessions: createLocalSessionBackend(ctx),
     ...(desktop && {
       desktop: {
         async perform(action, signal) {

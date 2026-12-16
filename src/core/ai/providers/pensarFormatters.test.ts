@@ -254,7 +254,11 @@ describe("convertToBedrockFormat → Anthropic cache breakpoints", () => {
                 toolName: "http_get",
                 input: {},
               },
-              { type: "reasoning", text: "thinking out loud" },
+              {
+                type: "reasoning",
+                text: "thinking out loud",
+                providerOptions: { anthropic: { signature: "sig" } },
+              },
             ],
             ...CACHED,
           },
@@ -267,6 +271,124 @@ describe("convertToBedrockFormat → Anthropic cache breakpoints", () => {
     expect(messages[1].content.at(-1)).toEqual({
       type: "thinking",
       thinking: "thinking out loud",
+      signature: "sig",
     });
+  });
+
+  it("replays signed and redacted thinking, and leaves out thinking with no signature", () => {
+    const body = convertToBedrockFormat(
+      CLAUDE,
+      baseOptions({
+        prompt: [
+          { role: "user", content: [{ type: "text", text: "Scan this." }] },
+          {
+            role: "assistant",
+            content: [{ type: "reasoning", text: "saved before signatures" }],
+          },
+          { role: "user", content: [{ type: "text", text: "Go on." }] },
+          {
+            role: "assistant",
+            content: [
+              { type: "reasoning", text: "unsigned" },
+              {
+                type: "reasoning",
+                text: "",
+                providerOptions: { anthropic: { redactedData: "opaque" } },
+              },
+              {
+                type: "reasoning",
+                text: "signed",
+                providerOptions: { anthropic: { signature: "sig" } },
+              },
+              { type: "text", text: "Done." },
+            ],
+          },
+        ],
+      } as unknown as Partial<LanguageModelV3CallOptions>),
+    );
+    expect(body.messages).toEqual([
+      { role: "user", content: "Scan this." },
+      { role: "user", content: "Go on." },
+      {
+        role: "assistant",
+        content: [
+          { type: "redacted_thinking", data: "opaque" },
+          { type: "thinking", thinking: "signed", signature: "sig" },
+          { type: "text", text: "Done." },
+        ],
+      },
+    ]);
+  });
+});
+
+describe("convertToBedrockFormat → screenshot tool results", () => {
+  const screenshot = baseOptions({
+    prompt: [
+      { role: "user", content: [{ type: "text", text: "Look." }] },
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "tool-call",
+            toolCallId: "shot",
+            toolName: "computer_use",
+            input: {},
+          },
+        ],
+      },
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "shot",
+            toolName: "computer_use",
+            output: {
+              type: "content",
+              value: [
+                { type: "text", text: "Screenshot taken." },
+                {
+                  type: "image-data",
+                  data: "iVBORw0KGgo=",
+                  mediaType: "image/png",
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  } as unknown as Partial<LanguageModelV3CallOptions>);
+
+  it("sends the screenshot as an image block, not base64 text", () => {
+    const body = convertToBedrockFormat(
+      "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+      screenshot,
+    );
+    expect(JSON.stringify(body.messages)).toContain(
+      JSON.stringify({
+        type: "tool_result",
+        tool_use_id: "shot",
+        content: [
+          { type: "text", text: "Screenshot taken." },
+          {
+            type: "image",
+            source: {
+              type: "base64",
+              media_type: "image/png",
+              data: "iVBORw0KGgo=",
+            },
+          },
+        ],
+      }),
+    );
+  });
+
+  it("leaves the base64 out of a Responses function_call_output", () => {
+    const body = convertToBedrockFormat("openai.gpt-5.5", screenshot);
+    const output = (body.input as Array<Record<string, unknown>>).find(
+      (item) => item.type === "function_call_output",
+    );
+    expect(output?.output).toBe("Screenshot taken.\n[image-data omitted]");
   });
 });

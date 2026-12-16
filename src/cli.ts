@@ -1,18 +1,15 @@
 #!/usr/bin/env bun
 
-import { resolveCliReasoning } from "./core/cli/reasoning";
-
 /**
  * Pensar - AI-Powered Penetration Testing CLI
  *
  * Unified entry point for standalone binary compilation.
- * All modules are statically imported so Bun can bundle them.
  */
 
 import { resolve } from "node:path";
 import { config as loadEnv } from "dotenv";
 import packageJson from "../package.json";
-import { type AIModel, buildAuthConfig } from "./core/ai";
+import type { AIModel } from "./core/ai";
 import { setCurrentCommand } from "./core/api/clientIdentity";
 import { resolveCliLogLevel } from "./core/cli/logLevelArgs";
 import {
@@ -20,7 +17,6 @@ import {
   parseMcpFlags,
   withoutMcpFlags,
 } from "./core/cli/mcpFlags";
-import { resolveExplicitCliModel } from "./core/cli/model";
 import { stripObfuscateFlags } from "./core/cli/obfuscateArgs";
 import { flagIsSet, readOptionValues } from "./core/cli/optionValues";
 import {
@@ -28,18 +24,17 @@ import {
   resolvePentestMode,
 } from "./core/cli/pentestMode";
 import { parseTuiArgs } from "./core/cli/tuiArgs";
-import { AgentEventBus } from "./core/eventBus";
+import type { AgentEventBus } from "./core/eventBus";
 import { getCurrentVersion, upgrade } from "./core/installation";
 import {
   createHerdrReporter,
   type HerdrReport,
   type HerdrState,
 } from "./core/integrations/herdr";
-import { logger } from "./core/logger";
 import {
-  installObservabilityExitHandlers,
-  startObservabilityRuntime,
-} from "./core/observability/runtime";
+  isOtelSdkDisabled,
+  resolveTracesEndpoint,
+} from "./core/observability/runtime-config";
 import type { SessionInfo } from "./core/session";
 import {
   combinePromptParts,
@@ -70,7 +65,6 @@ if (stripObfuscateFlags(args)) {
     );
   }
   if (level) {
-    logger.setLevel(level);
     process.env.PENSAR_LOG_LEVEL = level;
   }
 }
@@ -145,6 +139,7 @@ async function createInstrumentedBus(
   session: SessionInfo,
   model: AIModel,
 ): Promise<{ bus: AgentEventBus; cleanup: () => Promise<void> }> {
+  const { AgentEventBus } = await import("./core/eventBus");
   headlessHerdrSession = {
     id: session.id,
     resumeArgv: [
@@ -232,6 +227,7 @@ async function resolveCliHeaders(): Promise<
  * a model that will fail at the API call level.
  */
 async function resolveCliModel(): Promise<AIModel> {
+  const { resolveExplicitCliModel } = await import("./core/cli/model");
   const { config: appConfig } = await import("./core/config");
   const { getDefaultModelForConfig } = await import("./core/providers/utils");
   const pensarConfig = await appConfig.get();
@@ -401,6 +397,8 @@ Custom inference:
 // ---------------------------------------------------------------------------
 
 async function runPentest() {
+  const { buildAuthConfig } = await import("./core/ai");
+  const { resolveCliReasoning } = await import("./core/cli/reasoning");
   const { sessions } = await import("./core/session");
   const { config: appConfig } = await import("./core/config");
 
@@ -531,6 +529,8 @@ POCs:      ${pocsPath}${reportPath ? `\nReport:    ${reportPath}` : ""}`);
 }
 
 async function runTargetedPentest() {
+  const { buildAuthConfig } = await import("./core/ai");
+  const { resolveCliReasoning } = await import("./core/cli/reasoning");
   const { runTargetedPentestAgent } = await import(
     "./core/api/targetedPentest"
   );
@@ -625,6 +625,9 @@ POCs:      ${pocsPath}`);
 }
 
 async function runThreatModel() {
+  const { buildAuthConfig } = await import("./core/ai");
+  const { resolveCliReasoning } = await import("./core/cli/reasoning");
+  const { AgentEventBus } = await import("./core/eventBus");
   const { runThreatModelWorkflow } = await import("./core/api/threatModel");
   const { config: appConfig } = await import("./core/config");
   const path = await import("node:path");
@@ -669,6 +672,8 @@ Model:    ${model}
 }
 
 async function runOperator() {
+  const { buildAuthConfig } = await import("./core/ai");
+  const { resolveCliReasoning } = await import("./core/cli/reasoning");
   const { runOffensiveSecurityAgent } = await import("./core/api/offesecAgent");
   const { sessions, normalizeMessages, getResumeMessages } = await import(
     "./core/session"
@@ -834,12 +839,18 @@ async function runUpgrade() {
 
 const tuiArgs = withoutMcpFlags(args);
 const tuiRequested = tuiArgs.length === 0 || tuiArgs[0] === "--resume";
+const operatorRequested = hasFlag("-p") || command === "--prompt";
+const showVersion =
+  command === "version" || command === "--version" || command === "-v";
+const showUsage =
+  command === "help" || command === "--help" || command === "-h";
+const informationalCommand =
+  !tuiRequested && !operatorRequested && (showVersion || showUsage);
 const headlessHerdr =
   !tuiRequested &&
   process.stdin.isTTY &&
   process.stdout.isTTY &&
-  (hasFlag("-p") ||
-    command === "--prompt" ||
+  (operatorRequested ||
     command === "pentest" ||
     command === "targeted-pentest" ||
     command === "threat-model")
@@ -852,8 +863,13 @@ let cliMcpProvider: { close(): Promise<void> } | undefined;
 // Standalone CLI entrypoint: own the optional OTel runtime. No-op unless an
 // OTLP endpoint is configured; the TUI branch below takes over the process
 // and manages the runtime's lifecycle in its own exit path.
-const observabilityRuntime =
-  command === "export-trajectory" ? null : startObservabilityRuntime();
+const observability =
+  command === "export-trajectory" ||
+  (informationalCommand &&
+    (isOtelSdkDisabled(process.env) || !resolveTracesEndpoint(process.env)))
+    ? null
+    : await import("./core/observability/runtime");
+const observabilityRuntime = observability?.startObservabilityRuntime() ?? null;
 const standaloneRuntime = observabilityRuntime && {
   ...observabilityRuntime,
   shutdown: async () => {
@@ -869,8 +885,8 @@ const standaloneRuntime = observabilityRuntime && {
 // commands only; the TUI installs its own handlers alongside renderer
 // teardown.
 const exitAfterObservabilityShutdown =
-  standaloneRuntime !== null && !tuiRequested
-    ? installObservabilityExitHandlers(standaloneRuntime, {
+  observability !== null && standaloneRuntime !== null && !tuiRequested
+    ? observability.installObservabilityExitHandlers(standaloneRuntime, {
         onError: (error) => {
           console.error("Uncaught exception:", error);
         },
@@ -895,15 +911,11 @@ try {
       const { startTui } = await import("./tui/index.tsx");
       await startTui(options);
     }
-  } else if (hasFlag("-p") || command === "--prompt") {
+  } else if (operatorRequested) {
     await runOperator();
-  } else if (
-    command === "version" ||
-    command === "--version" ||
-    command === "-v"
-  ) {
+  } else if (showVersion) {
     console.log(`v${version}`);
-  } else if (command === "help" || command === "--help" || command === "-h") {
+  } else if (showUsage) {
     showHelp();
   } else if (command === "export-trajectory") {
     process.argv = [process.argv[0], process.argv[1], ...args.slice(1)];

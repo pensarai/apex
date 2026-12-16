@@ -10,31 +10,11 @@ import {
   type MarkdownBlock,
   type Renderable,
   type RenderNodeContext,
-  type ScrollBoxRenderable,
   SyntaxStyle,
 } from "@opentui/core";
 import { useRenderer } from "@opentui/react";
-import { type ReactNode, useCallback, useMemo, useRef } from "react";
+import { useCallback, useMemo } from "react";
 import { useTheme } from "../../theme";
-
-interface MarkdownViewerProps {
-  /** Markdown content to render */
-  content: string;
-  /** Show loading placeholder instead of content */
-  loading?: boolean;
-  /** Available width — used for separator line calculation */
-  width: number;
-  /** Header left side (title, name, etc.) */
-  headerLeft: ReactNode;
-  /** Header right side (path, token count, etc.) */
-  headerRight?: ReactNode;
-  /** Optional section between header and scrollable content (e.g. metadata) */
-  beforeContent?: ReactNode;
-  /** Footer left side (keyboard hints) */
-  footerLeft: ReactNode;
-  /** Footer right side (line count, etc.) */
-  footerRight?: ReactNode;
-}
 
 /**
  * Shared markdown SyntaxStyle derived from theme colors.
@@ -88,108 +68,5 @@ export function useMarkdownRenderBlock() {
       return undefined;
     },
     [colors.markdownCode],
-  );
-}
-
-function MarkdownViewer({
-  content,
-  loading = false,
-  width,
-  headerLeft,
-  headerRight,
-  beforeContent,
-  footerLeft,
-  footerRight,
-}: MarkdownViewerProps) {
-  const { colors } = useTheme();
-  const scrollRef = useRef<ScrollBoxRenderable>(null);
-  const syntaxStyle = useMarkdownSyntaxStyle();
-  const renderBlock = useMarkdownRenderBlock();
-  const separatorLine = "─".repeat(Math.max(0, width - 2));
-
-  return (
-    <box flexDirection="column" width="100%">
-      {/* Header */}
-      <box
-        width="100%"
-        padding={1}
-        flexDirection="row"
-        justifyContent="space-between"
-      >
-        {headerLeft}
-        {headerRight}
-      </box>
-
-      {/* Separator */}
-      <box width="100%" height={1}>
-        <text fg={colors.border}>{separatorLine}</text>
-      </box>
-
-      {/* Optional metadata section */}
-      {beforeContent}
-
-      {/* Separator after metadata (only when metadata is present) */}
-      {beforeContent && (
-        <box width="100%" height={1} marginTop={1}>
-          <text fg={colors.border}>{separatorLine}</text>
-        </box>
-      )}
-
-      {/* Scrollable markdown content */}
-      <scrollbox
-        ref={scrollRef}
-        style={{
-          rootOptions: {
-            flexGrow: 1,
-            flexShrink: 1,
-            width: "100%",
-            overflow: "hidden",
-          },
-          contentOptions: {
-            paddingLeft: 2,
-            paddingRight: 2,
-            paddingTop: 1,
-            paddingBottom: 1,
-            flexDirection: "column",
-          },
-          scrollbarOptions: {
-            trackOptions: {
-              foregroundColor: colors.textMuted,
-              backgroundColor: colors.backgroundElement,
-            },
-          },
-        }}
-        stickyScroll={false}
-        focused={true}
-      >
-        {loading ? (
-          <text fg={colors.textMuted}>Loading...</text>
-        ) : (
-          <markdown
-            content={content}
-            syntaxStyle={syntaxStyle}
-            fg={colors.text}
-            conceal={true}
-            renderBlock={renderBlock}
-          />
-        )}
-      </scrollbox>
-
-      {/* Separator */}
-      <box width="100%" height={1}>
-        <text fg={colors.border}>{separatorLine}</text>
-      </box>
-
-      {/* Footer */}
-      <box
-        width="100%"
-        padding={1}
-        flexDirection="row"
-        justifyContent="space-between"
-      >
-        {footerLeft}
-        {footerRight}
-      </box>
-    </box>
   );
 }

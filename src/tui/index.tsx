@@ -101,7 +101,7 @@ interface AppProps {
 
 function App({ appConfig, onExit, initialSessionId }: AppProps) {
   const [focusIndex, setFocusIndex] = useState(0);
-  const [cwd, setCwd] = useState(process.cwd());
+  const [cwd] = useState(process.cwd());
   const [ctrlCPressTime, setCtrlCPressTime] = useState<number | null>(null);
   const [showExitWarning, setShowExitWarning] = useState(false);
   const [inputKey, setInputKey] = useState(0);
@@ -495,9 +495,6 @@ function AppContent({
       initialSkill: { slug: "pentest", args: skillArgs },
     });
   };
-
-  // Check if we're on the home route
-  const isHomeRoute = route.data.type === "base" && route.data.path === "home";
 
   return (
     <box

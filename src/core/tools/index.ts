@@ -280,12 +280,17 @@ import { runAttackSurface } from "./runAttackSurface";
 import { runCodeQuery } from "./runCodeQuery";
 import { runPentestWorkflow } from "./runPentestWorkflow";
 import { runWhiteboxScan } from "./runWhiteboxScan";
+import { sendMessage } from "./sendMessage";
+import { listSessions } from "./sessions/listSessions";
+import { readSession } from "./sessions/readSession";
+import { searchSessions } from "./sessions/searchSessions";
 import { smsListMessages } from "./smsListMessages";
 import { spawnAgent } from "./spawnAgent";
 import { spawnCodingAgent } from "./spawnCodingAgent";
 import { spawnPentestAgent } from "./spawnPentestAgent";
 import { spawnPentestSwarm } from "./spawnPentestSwarm";
 import { spawnReconAgent } from "./spawnReconAgent";
+import { stopAgent } from "./stopAgent";
 import { submitPlan } from "./submitPlan";
 import type { ToolContext } from "./types";
 import { updateFile } from "./updateFile";
@@ -378,7 +383,8 @@ export const TOOL_REGISTRY = [
   {
     name: "command_job",
     factory: commandJob,
-    available: (ctx: ToolContext) => !!ctx.backgroundJobs,
+    available: (ctx: ToolContext) =>
+      !!ctx.backgroundJobs || !!ctx.backends?.backgroundCommand,
     effect: "sandbox",
     toolset: "shell",
     needs: ["sandbox"],
@@ -684,6 +690,18 @@ export const TOOL_REGISTRY = [
     available: (ctx: ToolContext) => Boolean(ctx.spawnableAgents?.length),
   },
   {
+    name: "send_message",
+    factory: sendMessage,
+    effect: "write",
+    toolset: "orchestration",
+  },
+  {
+    name: "stop_agent",
+    factory: stopAgent,
+    effect: "write",
+    toolset: "orchestration",
+  },
+  {
     name: "run_pentest_workflow",
     factory: runPentestWorkflow,
     effect: "write",
@@ -950,6 +968,26 @@ export const TOOL_REGISTRY = [
     effect: "input",
     toolset: "planning",
   },
+
+  // Sessions in the run's tree (the sessions backend)
+  {
+    name: "list_sessions",
+    factory: listSessions,
+    effect: "read",
+    toolset: "sessions",
+  },
+  {
+    name: "read_session",
+    factory: readSession,
+    effect: "read",
+    toolset: "sessions",
+  },
+  {
+    name: "search_sessions",
+    factory: searchSessions,
+    effect: "read",
+    toolset: "sessions",
+  },
 ] as const satisfies readonly ToolFactoryEntry[];
 
 /** Registry order is the canonical schema order; grouped factories appear once per member. */
@@ -1136,6 +1174,8 @@ export const ALL_TOOL_NAMES: ToolName[] = [
   "spawn_pentest_agent",
   "spawn_coding_agent",
   "spawn_recon_agent",
+  "send_message",
+  "stop_agent",
   "run_pentest_workflow",
   "run_whitebox_scan",
   "create_whitebox_candidate",
@@ -1177,6 +1217,10 @@ export const ALL_TOOL_NAMES: ToolName[] = [
   // Plan mode
   "write_plan",
   "submit_plan",
+  // Sessions in the run's tree
+  "list_sessions",
+  "read_session",
+  "search_sessions",
   ASK_USER_QUESTIONS_TOOL_NAME,
 ];
 
@@ -1193,6 +1237,7 @@ const PLAN_MODE_DENIED_TOOLSETS: ReadonlySet<ApexToolset> = new Set([
   "workspace",
   "callbacks",
   "skills",
+  "sessions",
 ]);
 // Historical exceptions the effect rule alone would decide the other way.
 const PLAN_MODE_OVERRIDES: Partial<Record<ToolName, boolean>> = {

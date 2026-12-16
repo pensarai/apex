@@ -1,3 +1,4 @@
+import pkg from "../../package.json";
 import { AgentModeSchema, EXTERNAL_FINDING_POLICY_CAPABILITY } from "./harness";
 
 /**
@@ -6,6 +7,7 @@ import { AgentModeSchema, EXTERNAL_FINDING_POLICY_CAPABILITY } from "./harness";
  * Apex CI rather than downstream controller builds.
  */
 export const EVAL_RUNTIME_PROTOCOL_VERSION = "v1" as const;
+export const EVAL_RUNTIME_MARKER_VERSION = "v1" as const;
 
 export const EVAL_RUNTIME_CAPABILITIES = Object.freeze({
   protocolVersion: EVAL_RUNTIME_PROTOCOL_VERSION,
@@ -15,6 +17,66 @@ export const EVAL_RUNTIME_CAPABILITIES = Object.freeze({
 } as const);
 
 export type EvalRuntimeCapabilities = typeof EVAL_RUNTIME_CAPABILITIES;
+
+export interface EvalRuntimeMarkerInput {
+  role: string;
+  entrypoint: string;
+  workflow?: string;
+  buildMarker?: string;
+  revision?: string;
+  sourceDigest?: string;
+}
+
+export interface EvalRuntimeMarker {
+  readonly schemaVersion: "eval-runtime-marker-v1";
+  readonly markerVersion: typeof EVAL_RUNTIME_MARKER_VERSION;
+  readonly protocolVersion: typeof EVAL_RUNTIME_PROTOCOL_VERSION;
+  readonly packageName: string;
+  readonly packageVersion: string;
+  readonly buildMarker: string;
+  readonly role: string;
+  readonly entrypoint: string;
+  readonly workflow: string | null;
+  readonly revision: string | null;
+  readonly sourceDigest: string | null;
+  readonly capabilities: EvalRuntimeCapabilities;
+}
+
+/**
+ * Emit an inert build and role marker before provider initialization so
+ * external harnesses can verify which build and entrypoint loaded.
+ */
+export function createEvalRuntimeMarker(
+  input: EvalRuntimeMarkerInput,
+): EvalRuntimeMarker {
+  const role = input.role.trim();
+  const entrypoint = input.entrypoint.trim();
+  if (!role) {
+    throw new Error("Eval runtime marker requires a non-empty role");
+  }
+  if (!entrypoint) {
+    throw new Error("Eval runtime marker requires a non-empty entrypoint");
+  }
+  const buildMarker =
+    input.buildMarker?.trim() ||
+    process.env.APEX_EVAL_BUILD_MARKER?.trim() ||
+    `${pkg.name}@${pkg.version}`;
+
+  return Object.freeze({
+    schemaVersion: "eval-runtime-marker-v1" as const,
+    markerVersion: EVAL_RUNTIME_MARKER_VERSION,
+    protocolVersion: EVAL_RUNTIME_PROTOCOL_VERSION,
+    packageName: pkg.name,
+    packageVersion: pkg.version,
+    buildMarker,
+    role,
+    entrypoint,
+    workflow: input.workflow?.trim() || null,
+    revision: input.revision?.trim() || null,
+    sourceDigest: input.sourceDigest?.trim() || null,
+    capabilities: EVAL_RUNTIME_CAPABILITIES,
+  });
+}
 
 export {
   type CliNativeRolloutEvidenceResult,

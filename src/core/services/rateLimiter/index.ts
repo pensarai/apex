@@ -99,8 +99,6 @@ export class RateLimiter {
     // FIFO serialization.  Chain the resolution to previousPromise instead.
     let chainedResolution = false;
 
-    let acquired = false;
-
     try {
       if (signal?.aborted) {
         chainedResolution = true;
@@ -120,7 +118,6 @@ export class RateLimiter {
       }
 
       this.tokens -= 1;
-      acquired = true;
       return true;
     } finally {
       if (chainedResolution) {

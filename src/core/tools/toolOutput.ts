@@ -47,8 +47,15 @@ export async function resolveToolOutput(
 ): Promise<string | undefined> {
   if (!reference.startsWith(REFERENCE_PREFIX)) return undefined;
   const id = reference.slice(REFERENCE_PREFIX.length);
+  return ownedToolOutputFile(outputDirectory(ctx), id);
+}
+
+/** The retained output `id` in `directory`, refused unless both are ordinary and the file has no other link. */
+export async function ownedToolOutputFile(
+  directory: string,
+  id: string,
+): Promise<string> {
   if (!UUID.test(id)) throw new Error("Invalid tool-output reference");
-  const directory = outputDirectory(ctx);
   const dirInfo = await rethrowUnavailable(() => lstat(directory));
   if (!dirInfo.isDirectory() || dirInfo.isSymbolicLink()) {
     throw new Error("Tool-output directory is not an ordinary directory");
@@ -166,6 +173,20 @@ function lineCount(text: string): number {
   return count;
 }
 
+export function fitsToolOutputLimits(
+  text: string,
+  maxBytes = TOOL_OUTPUT_MAX_BYTES,
+): boolean {
+  return (
+    Buffer.byteLength(text) <= maxBytes &&
+    lineCount(text) <= TOOL_OUTPUT_MAX_LINES
+  );
+}
+
+export function readReferenceHint(reference: string): string {
+  return `Full output saved as ${reference}. Read the omitted part with read_file (startLine/endLine or byteOffset/byteCount) or search it with grep before drawing conclusions from this result.`;
+}
+
 export function boundedOutputPreview(
   text: string,
   marker: string,
@@ -233,11 +254,10 @@ export async function toolOutputForModel<T extends TextToolResult>(
       toolCallId,
       rendered,
     );
-    notice = `${reference}\nCaptured result saved. Use read_file (line or byte windows) or grep with this reference.`;
+    notice = `Output truncated. ${readReferenceHint(reference)}`;
   } catch {
     notice = "Failed to save captured result. Omitted evidence is unavailable.";
   }
-  // Keep the reference first so cascading context-budget previews retain it.
   const header = `${notice}\n${status}\n`;
   return {
     type: "text",

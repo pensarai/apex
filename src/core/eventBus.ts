@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import type { TextStreamPart, ToolSet } from "ai";
+import type { ProviderMetadata, TextStreamPart, ToolSet } from "ai";
 import type { OllamaModelLoadEvent } from "./ollama";
 
 export type PendingModelLoad = Pick<
@@ -57,18 +57,25 @@ export type AgentEventMap = {
     subagentId?: string;
     sessionId?: string;
     messageId?: string;
+    providerMetadata?: ProviderMetadata;
   };
   /** A reasoning block opened. Lets consumers time the thinking window. */
   "reasoning-start": {
     subagentId?: string;
     sessionId?: string;
     messageId?: string;
+    providerMetadata?: ProviderMetadata;
   };
-  /** A reasoning block closed. Paired with `reasoning-start` to derive duration. */
+  /**
+   * A reasoning block closed. Paired with `reasoning-start` to derive duration.
+   * The block's `providerMetadata` (signature, redacted data) is the last one any
+   * of its events carried, as the AI SDK records it for replay.
+   */
   "reasoning-end": {
     subagentId?: string;
     sessionId?: string;
     messageId?: string;
+    providerMetadata?: ProviderMetadata;
   };
   "tool-call-start": {
     toolCallId: string;
@@ -142,6 +149,8 @@ export type AgentEventMap = {
     /** The completed child's own session id (`ses_…`). */
     sessionId?: string;
     status: "completed" | "failed";
+    /** Set when its parent or a user stopped the child; `status` is then `failed`. */
+    stopped?: true;
     /** Omitted means top-level. Auto-populated by {@link AgentEventBus.attachChild}. */
     parentSubagentId?: string;
     /** Parent agent's session id (`ses_…`). Auto-populated by {@link AgentEventBus.attachChild}. */
@@ -192,6 +201,12 @@ export type AgentEventMap = {
     };
   };
   "command-output": { data: string; subagentId?: string };
+  /** The loop handed an inbound message to the model. */
+  "message-delivered": {
+    message: import("./harness/inbox").InboundMessage;
+    subagentId?: string;
+    sessionId?: string;
+  };
   error: { error: unknown; subagentId?: string };
   "trace-record": {
     record: import("./harness/trace").TraceRecord;
@@ -239,6 +254,7 @@ const CHILD_BUS_FORWARD_POLICY: {
   "background-job": "forward",
   "background-finding-documented": "forward",
   "command-output": "forward",
+  "message-delivered": "forward",
   error: "forward",
   "trace-record": "forward",
   // Emitted only by orchestrator workflow code (pentest.ts,
@@ -394,7 +410,12 @@ export class AgentEventBus {
         });
         break;
       case "reasoning-start":
-        this.emit("reasoning-start", { subagentId, sessionId, messageId });
+        this.emit("reasoning-start", {
+          subagentId,
+          sessionId,
+          messageId,
+          providerMetadata: chunk.providerMetadata,
+        });
         break;
       case "reasoning-delta":
         this.emit("reasoning-delta", {
@@ -402,10 +423,16 @@ export class AgentEventBus {
           subagentId,
           sessionId,
           messageId,
+          providerMetadata: chunk.providerMetadata,
         });
         break;
       case "reasoning-end":
-        this.emit("reasoning-end", { subagentId, sessionId, messageId });
+        this.emit("reasoning-end", {
+          subagentId,
+          sessionId,
+          messageId,
+          providerMetadata: chunk.providerMetadata,
+        });
         break;
       case "tool-input-start":
         this.emit("tool-call-start", {

@@ -4,7 +4,12 @@ import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import type { LanguageModelV3, LanguageModelV3Prompt } from "@ai-sdk/provider";
+import type {
+  LanguageModelV3,
+  LanguageModelV3FilePart,
+  LanguageModelV3Prompt,
+  LanguageModelV3TextPart,
+} from "@ai-sdk/provider";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import {
   defaultSettingsMiddleware,
@@ -34,6 +39,8 @@ import {
   buildReasoningProviderOptions,
   getContextWindow,
   mergeProviderOptions,
+  modelSupportsImages,
+  modelSupportsToolResultImages,
   recordContextRestart,
   resumeMessagesWithPinned,
   type StreamResponseOpts,
@@ -129,6 +136,100 @@ export function sanitizeBedrockPrompt(
     changed = true;
     return { ...message, content: nextContent };
   });
+  return changed ? nextPrompt : prompt;
+}
+
+/**
+ * Bedrock Converse rejects `image` blocks inside `ToolResultContentBlock` for
+ * non-Claude/non-Nova models (e.g. GLM 5.4, Kimi K2.5, Pixtral, Llama 4), even
+ * when the model accepts top-level user images. Hoisting tool-result images
+ * into a trailing `user` message lets `@ai-sdk/amazon-bedrock`'s
+ * `groupIntoBlocks` merge `[toolResult(text), text, image]` into one Converse
+ * `user` turn.
+ */
+export function hoistBedrockToolResultImages(
+  prompt: LanguageModelV3Prompt,
+): LanguageModelV3Prompt {
+  let changed = false;
+  const nextPrompt: LanguageModelV3Prompt = [];
+
+  for (const message of prompt) {
+    if (message.role !== "tool") {
+      nextPrompt.push(message);
+      continue;
+    }
+
+    const userParts: Array<LanguageModelV3TextPart | LanguageModelV3FilePart> =
+      [];
+    const nextContent = message.content.map((part) => {
+      if (part.type !== "tool-result" || part.output.type !== "content") {
+        return part;
+      }
+
+      const remaining: typeof part.output.value = [];
+      const hoisted: LanguageModelV3FilePart[] = [];
+
+      for (const contentPart of part.output.value) {
+        if (
+          contentPart.type === "image-data" ||
+          (contentPart.type === "file-data" &&
+            contentPart.mediaType.startsWith("image/"))
+        ) {
+          hoisted.push({
+            type: "file",
+            mediaType: contentPart.mediaType,
+            data: contentPart.data,
+            ...(contentPart.type === "file-data" && contentPart.filename
+              ? { filename: contentPart.filename }
+              : {}),
+            ...(contentPart.providerOptions
+              ? { providerOptions: contentPart.providerOptions }
+              : {}),
+          });
+        } else {
+          remaining.push(contentPart);
+        }
+      }
+
+      if (hoisted.length === 0) return part;
+
+      if (remaining.length === 0) {
+        remaining.push({
+          type: "text",
+          text: "Image attached in following user content.",
+        });
+      }
+
+      userParts.push({
+        type: "text",
+        text: `Image from ${part.toolName} (toolCallId=${part.toolCallId}):`,
+      });
+      userParts.push(...hoisted);
+
+      return {
+        ...part,
+        output: {
+          ...part.output,
+          value: remaining,
+        },
+      };
+    });
+
+    if (userParts.length === 0) {
+      nextPrompt.push(message);
+      continue;
+    }
+
+    changed = true;
+    const { providerOptions, ...toolRest } = message;
+    nextPrompt.push({ ...toolRest, content: nextContent });
+    nextPrompt.push({
+      role: "user",
+      content: userParts,
+      ...(providerOptions ? { providerOptions } : {}),
+    });
+  }
+
   return changed ? nextPrompt : prompt;
 }
 
@@ -372,12 +473,17 @@ export function getProviderModel(
         >["credentialProvider"],
         fetch: bedrockFetch as typeof globalThis.fetch,
       });
+      const hoistToolResultImages =
+        modelSupportsImages(model) && !modelSupportsToolResultImages(model);
       providerModel = wrapLanguageModel({
         model: bedrock(model),
         middleware: {
           specificationVersion: "v3",
           transformParams: async ({ params }) => {
-            const prompt = sanitizeBedrockPrompt(params.prompt);
+            let prompt = sanitizeBedrockPrompt(params.prompt);
+            if (hoistToolResultImages) {
+              prompt = hoistBedrockToolResultImages(prompt);
+            }
             const nextParams =
               prompt === params.prompt ? params : { ...params, prompt };
             const reasoning =

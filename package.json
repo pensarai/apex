@@ -582,6 +582,7 @@
     "lint:fix": "biome lint --write src/",
     "pensar": "node bin/pensar.js",
     "perf:tui": "bun --no-env-file scripts/tui-performance.ts",
+    "prepare": "if [ -f scripts/install-git-hooks.sh ]; then bash scripts/install-git-hooks.sh || true; fi",
     "prepublishOnly": "npm run build && npm run build:lib",
     "start": "bun run src/tui/index.tsx",
     "test": "vitest run",

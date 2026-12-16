@@ -10,10 +10,29 @@ import { apiRequest } from "./apiClient";
 
 // ── Types ────────────────────────────────────────────────────────────
 
+export type PentestStatus =
+  | "queued"
+  | "running"
+  | "paused"
+  | "completed"
+  | "incomplete"
+  | "failed";
+
+export type PentestTargetStatus =
+  | "queued"
+  | "inProgress"
+  | "retrying"
+  | "paused"
+  | "resuming"
+  | "completed"
+  | "incomplete"
+  | "error";
+
 export interface ScanSummary {
   id: string;
   label: string;
-  status: string;
+  status: PentestStatus;
+  failureCode?: string;
   scanType?: string;
   branch?: string;
   startedAt?: string;
@@ -26,6 +45,20 @@ export interface ScanDetail extends ScanSummary {
   errorMessage?: string;
   issuesFound: number;
   reportReady: boolean;
+}
+
+export interface PentestReportSummary {
+  id: string;
+  status: "generating" | "completed" | "failed" | "approved" | "signed";
+  createdAt: string;
+  completedAt: string | null;
+  downloadPath: string | null;
+}
+
+export interface PentestReportDownload {
+  url: string;
+  filename: string;
+  expiresAt: string;
 }
 
 /**
@@ -287,7 +320,8 @@ export interface PentestTargetSummary {
   url: string | null;
   applicationId: string;
   applicationName: string;
-  status: string;
+  status: PentestTargetStatus;
+  failureCode?: string;
   attempt: number;
   startedAt?: string;
   completedAt?: string;
@@ -362,12 +396,50 @@ export async function listPentestTargets(
   );
 }
 
+export async function listPentestReports(
+  pentestId: string,
+): Promise<PentestReportSummary[]> {
+  return apiRequest(
+    "GET",
+    `/pentests/${encodeURIComponent(pentestId)}/reports`,
+  );
+}
+
+export async function getPentestReportDownload(
+  pentestId: string,
+  reportId: string,
+): Promise<PentestReportDownload> {
+  return apiRequest(
+    "GET",
+    `/pentests/${encodeURIComponent(pentestId)}/reports/${encodeURIComponent(reportId)}/download`,
+  );
+}
+
 export interface DispatchPentestInput {
+  forceNew?: boolean;
+  allowRateLimitTesting?: boolean;
+  rateLimitRps?: number;
+  allowDestructiveActions?: boolean;
   branch?: string;
   scanLevel?: "priority" | "full";
   endpointIds?: string[];
   applicationIds?: string[];
   knowledgeEntryIds?: string[];
+  customTest?: {
+    /** The custom objectives. */
+    brief: string;
+    label?: string;
+    applications: { applicationId: string; endpointIds?: string[] }[];
+    relationships?: {
+      fromApplicationId: string;
+      toApplicationId: string;
+      type: string;
+      notes?: string;
+      transport?: string;
+      auth?: string;
+      crossesTrustBoundary?: boolean;
+    }[];
+  };
 }
 
 export async function dispatchPentest(
@@ -639,5 +711,17 @@ export async function searchTargetLogs(
     "POST",
     `/targets/${targetId}/logs/search`,
     { query, ...opts },
+  );
+}
+
+export async function pentestSchedules(
+  method: "GET" | "POST" | "PATCH" | "DELETE",
+  id?: string,
+  input?: unknown,
+) {
+  return apiRequest<unknown>(
+    method,
+    `/pentest-schedules${id ? `/${encodeURIComponent(id)}` : ""}`,
+    input,
   );
 }

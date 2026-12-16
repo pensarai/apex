@@ -1,6 +1,6 @@
 import type { KeyEvent } from "@opentui/core";
 import { useKeyboard } from "@opentui/react";
-import { createContext, type ReactNode, useContext } from "react";
+import { createContext, type ReactNode } from "react";
 import {
   createKeybindings,
   fromParsedKey,
@@ -81,12 +81,4 @@ export function KeybindingProvider({
       {children}
     </KeybindingContext.Provider>
   );
-}
-
-function useKeybinding() {
-  const context = useContext(KeybindingContext);
-  if (!context) {
-    throw new Error("useKeybinding must be used within KeybindingProvider");
-  }
-  return context;
 }

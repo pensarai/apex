@@ -135,7 +135,8 @@ it.each([
           call.maxOutputTokens,
       ).toBeLessThanOrEqual(65_536);
     }
-    expect(calls[0].maxOutputTokens).toBe(calls[1].maxOutputTokens);
+    // Each call gets the room its own input leaves.
+    expect(calls[1].maxOutputTokens).toBeLessThan(calls[0].maxOutputTokens!);
     expect(JSON.stringify(calls[1].prompt)).not.toContain("e".repeat(80_000));
     expect(estimateTokens(system)).toBe(4_334);
   } finally {
@@ -253,4 +254,194 @@ it("preserves prompt-only output when no tools are active", async () => {
     /* Drain the provider stream. */
   }
   expect(calls[0].maxOutputTokens).toBe(64_000);
+});
+
+it("shows the model the status at the end of a large browser_evaluate result it has not read yet", async () => {
+  const root = mkdtempSync(join(tmpdir(), "apex-unread-result-"));
+  try {
+    const status = 'other -> 404 {"error":"No accessible sessions found"}';
+    const evaluate = tool({
+      description: "Run a script in the page",
+      inputSchema: z.object({ script: z.string() }),
+      execute: async ({ script }) => ({
+        success: true,
+        script,
+        result: status,
+      }),
+    });
+    // Prior steps fill most of the history budget, as in long pentest runs.
+    const prior = Array.from({ length: 30 }, (_, i) => [
+      {
+        role: "assistant" as const,
+        content: [
+          {
+            type: "tool-call" as const,
+            toolCallId: `prior-${i}`,
+            toolName: "browser_evaluate",
+            input: { script: "1" },
+          },
+        ],
+      },
+      {
+        role: "tool" as const,
+        content: [
+          {
+            type: "tool-result" as const,
+            toolCallId: `prior-${i}`,
+            toolName: "browser_evaluate",
+            output: { type: "text" as const, value: "r".repeat(12_000) },
+          },
+        ],
+      },
+    ]).flat();
+    const prompts: string[] = [];
+    state.model = new MockLanguageModelV3({
+      doStream: async (options) => {
+        prompts.push(JSON.stringify(options.prompt));
+        const chunks: LanguageModelV3StreamPart[] =
+          prompts.length === 1
+            ? [
+                {
+                  type: "tool-call",
+                  toolCallId: "watch",
+                  toolName: "browser_evaluate",
+                  input: JSON.stringify({
+                    script: `/* echoed */ ${"//probe\n".repeat(8_000)}`,
+                  }),
+                },
+                {
+                  type: "finish",
+                  finishReason: { unified: "tool-calls", raw: "tool-calls" },
+                  usage,
+                },
+              ]
+            : [
+                { type: "text-start", id: "t" },
+                { type: "text-delta", id: "t", delta: "done" },
+                { type: "text-end", id: "t" },
+                {
+                  type: "finish",
+                  finishReason: { unified: "stop", raw: "stop" },
+                  usage,
+                },
+              ];
+        return { stream: simulateReadableStream({ chunks }) };
+      },
+    });
+    const response = streamResponse({
+      model: "custom:fixture:opus",
+      prompt: "",
+      messages: [
+        { role: "user", content: "Test the watch endpoint." },
+        ...prior,
+      ],
+      tools: { browser_evaluate: evaluate },
+      authConfig: {
+        customProviders: {
+          fixture: {
+            baseUrl: "https://example.invalid/v1",
+            models: [
+              { id: "opus", contextLength: 200_000, maxOutputTokens: 128_000 },
+            ],
+          },
+        },
+      },
+      sessionPath: root,
+      silent: true,
+      stopWhen: stepCountIs(3),
+    });
+    for await (const _part of response.fullStream) {
+      /* Drain the provider stream. */
+    }
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).not.toContain("Compact this conversation");
+    expect(prompts[1]).toContain("No accessible sessions found");
+    expect(prompts[1]).toMatch(
+      /Full output saved as tool-output:[0-9a-f-]{36}/,
+    );
+    // Earlier results reach the provider exactly as they did on the first step.
+    expect(prompts[1].startsWith(prompts[0].slice(0, -2))).toBe(true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("keeps working after a screenshot instead of compacting on every step", async () => {
+  const root = mkdtempSync(join(tmpdir(), "apex-screenshot-"));
+  try {
+    const screenshot = tool({
+      description: "Take a screenshot",
+      inputSchema: z.object({}),
+      execute: async () => "ok",
+      toModelOutput: () => ({
+        type: "content",
+        value: [
+          {
+            type: "image-data",
+            data: "A".repeat(2_000_000),
+            mediaType: "image/png",
+          },
+        ],
+      }),
+    });
+    const prompts: string[] = [];
+    state.model = new MockLanguageModelV3({
+      doStream: async (options) => {
+        prompts.push(JSON.stringify(options.prompt));
+        const chunks: LanguageModelV3StreamPart[] =
+          prompts.length < 3
+            ? [
+                {
+                  type: "tool-call",
+                  toolCallId: `shot-${prompts.length}`,
+                  toolName: "screenshot",
+                  input: "{}",
+                },
+                {
+                  type: "finish",
+                  finishReason: { unified: "tool-calls", raw: "tool-calls" },
+                  usage,
+                },
+              ]
+            : [
+                { type: "text-start", id: "t" },
+                { type: "text-delta", id: "t", delta: "done" },
+                { type: "text-end", id: "t" },
+                {
+                  type: "finish",
+                  finishReason: { unified: "stop", raw: "stop" },
+                  usage,
+                },
+              ];
+        return { stream: simulateReadableStream({ chunks }) };
+      },
+    });
+    const response = streamResponse({
+      model: "custom:fixture:opus",
+      prompt: "Look at the page.",
+      tools: { screenshot },
+      authConfig: {
+        customProviders: {
+          fixture: {
+            baseUrl: "https://example.invalid/v1",
+            models: [
+              { id: "opus", contextLength: 200_000, maxOutputTokens: 128_000 },
+            ],
+          },
+        },
+      },
+      sessionPath: root,
+      silent: true,
+      stopWhen: stepCountIs(5),
+    });
+    for await (const _part of response.fullStream) {
+      /* Drain the provider stream. */
+    }
+    expect(prompts).toHaveLength(3);
+    expect(prompts.some((p) => p.includes("Compact this conversation"))).toBe(
+      false,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

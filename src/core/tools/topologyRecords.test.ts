@@ -18,6 +18,7 @@ import {
   reviewTopologyRecords,
   updateRecord,
 } from "./documentTopology";
+import { assertedBySchema } from "./topologyRecordSchemas";
 import {
   componentRecordSchema,
   controlRecordSchema,
@@ -577,6 +578,26 @@ describe("asserted and excluded records", () => {
       renameFrom: "Beta tenant",
     });
     expect(result.error).toBe("excluded");
+  });
+
+  it("keeps a record a pentest agent asserted when recon documents it again", async () => {
+    const ctx = makeCtx();
+    await baseline(ctx);
+    const byPentest = {
+      type: "agent",
+      id: "scan_1",
+      name: "Pentest on Shop API",
+    } as const;
+    expect(assertedBySchema.parse(byPentest)).toEqual(byPentest);
+    mark(ctx, "Shop API", {
+      assertedBy: byPentest,
+      evidence: [{ source: "asserted", detail: "Seen during the pentest" }],
+    });
+    await run(documentComponent(ctx), app("Shop API", { tech: "Flask" }));
+    const rec = loadTopology(ctx.session.rootPath).components.find(
+      (c) => c.name === "Shop API",
+    );
+    expect(rec?.assertedBy).toEqual(byPentest);
   });
 
   it("keeps assertedBy and asserted evidence on flows and threats documented again", async () => {

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LanguageModelMiddleware } from "ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { SkillsRegistry } from "../skills/registry";
 
 // Each mocked child entrypoint records the input the spawner built for it.
 const mocks = vi.hoisted(() => ({
@@ -98,6 +99,7 @@ function sentinels(backends?: ToolBackends): InheritedRuntime {
       list: async () => [],
       invoke: async () => ({ output: null }),
     },
+    skillsRegistry: { __sentinel: "skills" } as unknown as SkillsRegistry,
   };
 }
 
@@ -124,6 +126,8 @@ function recordingSpawner() {
     },
     spawnMany: (items, worker) =>
       Promise.all(items.map((item, index) => worker(item, index))),
+    start: vi.fn(),
+    liveChildren: () => [],
   };
   return { spawner, runtimes };
 }

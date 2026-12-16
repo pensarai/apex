@@ -24,24 +24,6 @@ export function fromParsedKey(key: ParsedKey, _leader = false): KeybindInfo {
   };
 }
 
-function keybindToString(info: KeybindInfo | undefined): string {
-  if (!info) return "";
-  const parts: string[] = [];
-
-  if (info.ctrl) parts.push("ctrl");
-  if (info.meta) parts.push("alt");
-  if (info.super) parts.push("super");
-  if (info.shift) parts.push("shift");
-  if (info.name) {
-    if (info.name === "delete") parts.push("del");
-    else parts.push(info.name);
-  }
-
-  const result = parts.join("+");
-
-  return result;
-}
-
 export function parseKeybind(key: string): KeybindInfo[] {
   if (key === "none") return [];
 

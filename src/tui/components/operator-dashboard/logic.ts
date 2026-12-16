@@ -1,7 +1,13 @@
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Goal } from "../../../core/goals";
-import { type AgentMode, buildBaseSystemPrompt } from "../../../core/harness";
+import {
+  type AgentInbox,
+  type AgentMode,
+  buildBaseSystemPrompt,
+  type StopOutcome,
+} from "../../../core/harness";
 import type {
   OperatorMode,
   OperatorSessionState,
@@ -323,6 +329,62 @@ export function resolveAbortAction(
     return { type: "cancel-command" };
   }
   return { type: "kill-agent" };
+}
+
+export interface SendNowRun {
+  inbox?: Pick<AgentInbox, "push">;
+  interrupt: () => boolean;
+}
+
+/**
+ * Promotes a queued message into the running agent as a steer and ends its
+ * in-flight model step. Returns the message id, or undefined when there is no
+ * run to steer, so the caller restarts with the message instead.
+ */
+export function sendNow(
+  run: SendNowRun | undefined,
+  text: string,
+): string | undefined {
+  if (!run?.inbox?.push) return undefined;
+  const id = `operator:${randomUUID()}`;
+  run.inbox.push({
+    id,
+    origin: "user",
+    from: { userId: "operator", name: "the operator" },
+    text,
+    createdAt: new Date().toISOString(),
+    delivery: "steer",
+  });
+  run.interrupt();
+  return id;
+}
+
+/** The sent-now messages a finished run never read, in send order. */
+export async function unreadSendNow<
+  T extends { id: string; inbox: Pick<AgentInbox, "drain"> },
+>(sent: readonly T[]): Promise<T[]> {
+  const left = new Set<string>();
+  for (const inbox of new Set(sent.map((s) => s.inbox)))
+    for (const message of await inbox.drain({ wait: false, mode: "all" }))
+      left.add(message.id);
+  return sent.filter((s) => left.has(s.id));
+}
+
+/** Stops one live subagent as the user, nested ones included, and waits for it to unwind. */
+export async function stopSubagent(
+  spawner: {
+    liveChildren(): readonly { childId: string; parentId: string }[];
+    stop(
+      parentId: string,
+      childId: string,
+      stoppedBy: "user",
+    ): Promise<StopOutcome>;
+  },
+  childId: string,
+): Promise<StopOutcome> {
+  const child = spawner.liveChildren().find((c) => c.childId === childId);
+  if (!child) return { status: "not_found" };
+  return spawner.stop(child.parentId, childId, "user");
 }
 
 // ---------------------------------------------------------------------------

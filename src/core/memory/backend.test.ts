@@ -49,7 +49,12 @@ const ctx: ToolContext = {
     pocsPath: "/tmp/test/pocs",
   }),
   agentCwd: "/tmp/test",
-  subagentSpawner: { spawn: vi.fn(), spawnMany: vi.fn() },
+  subagentSpawner: {
+    spawn: vi.fn(),
+    spawnMany: vi.fn(),
+    start: vi.fn(),
+    liveChildren: () => [],
+  },
 };
 const executeAdd = addTool(ctx).execute;
 const executeList = listTool(ctx).execute;
