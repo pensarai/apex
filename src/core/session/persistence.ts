@@ -1011,7 +1011,8 @@ function consoleMessageToModelMessages(
   }
 
   const out: ModelMessage[] = [];
-  if (assistantContent.length > 0) {
+  // A step stopped mid-thinking never reached the live history, and its reasoning alone is no turn a provider accepts.
+  if (assistantContent.some((part) => part.type !== "reasoning")) {
     out.push({ role: "assistant", content: assistantContent } as ModelMessage);
   }
   if (toolResults.length > 0) {
