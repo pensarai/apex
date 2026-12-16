@@ -128,6 +128,8 @@ export interface AgentLimits {
   /** Wall-clock budget for one run of this agent. */
   timeMinutes?: number;
   onDeadline?: "wrap-up" | "stop";
+  /** Consecutive tool calls failing with the same tool and error that end the run. Default 10. */
+  repeatedToolFailures?: number;
   subagentConcurrency?: number;
   maxSubagentDepth?: number;
 }

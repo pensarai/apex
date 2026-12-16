@@ -7,8 +7,8 @@ export function listPromptInjections(ctx: ToolContext) {
   return tool({
     description:
       "List available prompt-injection test payloads by safe metadata only. " +
-      "The raw payload text is never returned. Use the returned id as a " +
-      'PromptInjectionRef: {"kind":"prompt_injection_ref","id":"<id>"} when a tool supports runtime injection references.',
+      "The raw payload text is never returned. Pass the returned id as " +
+      "promptInjection.id to a tool that has a promptInjection field.",
     inputSchema: z.object({
       category: z
         .string()

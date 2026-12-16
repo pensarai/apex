@@ -13,10 +13,7 @@ import { join } from "node:path";
 import { asSchema } from "ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
-import {
-  promptInjectionRef,
-  StaticPromptInjectionLibrary,
-} from "../prompt-injections";
+import { StaticPromptInjectionLibrary } from "../prompt-injections";
 import { RateLimiter } from "../services/rateLimiter";
 import type { SessionInfo } from "../session";
 import { acceptedTypes, type WireSchemaProperty } from "./__tests__/wireSchema";
@@ -63,12 +60,12 @@ function makeCtx(overrides: Partial<ToolContext> = {}): ToolContext {
   };
 }
 
-describe("httpRequest prompt injection refs", () => {
+describe("httpRequest prompt injection payloads", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  it("resolves body refs only at execution time and redacts echoed payloads", async () => {
+  it("resolves the payload only at execution time and redacts echoed payloads", async () => {
     const id = "pi.direct.override";
     const payload = TEST_LIBRARY.getPayload(id)!;
     let capturedBody: BodyInit | null | undefined;
@@ -89,7 +86,7 @@ describe("httpRequest prompt injection refs", () => {
       {
         url: "https://example.com/chat",
         method: "POST",
-        body: promptInjectionRef(id),
+        promptInjection: { id },
         followRedirects: false,
         timeout: 1000,
         toolCallDescription: "Send hidden prompt-injection reference",
@@ -102,6 +99,82 @@ describe("httpRequest prompt injection refs", () => {
     expect(result.body).toContain(`[PROMPT_INJECTION:${id}]`);
     expect(result.body).not.toContain(payload);
     expect(result.headers["x-echo"]).toBe(`[PROMPT_INJECTION:${id}]`);
+  });
+
+  function schemaProperties(ctx: ToolContext) {
+    const json = asSchema(httpRequest(ctx).inputSchema).jsonSchema as {
+      properties: Record<string, WireSchemaProperty | undefined>;
+    };
+    return json.properties;
+  }
+
+  it("offers promptInjection only when a library is configured, and never as a body shape", () => {
+    const plain = schemaProperties(makeCtx());
+    const withLibrary = schemaProperties(
+      makeCtx({ promptInjectionLibrary: TEST_LIBRARY }),
+    );
+    expect(plain.promptInjection).toBeUndefined();
+    expect(withLibrary.promptInjection).toBeDefined();
+    for (const properties of [plain, withLibrary]) {
+      expect(JSON.stringify(properties.body)).not.toContain(
+        "prompt_injection_ref",
+      );
+    }
+  });
+
+  it.each([
+    {
+      name: "an unknown id",
+      body: undefined,
+      promptInjection: { id: "pi.nope" },
+      error: "Unknown prompt injection id: pi.nope",
+    },
+    {
+      name: "a body without a jsonPointer",
+      body: { message: "hi" },
+      promptInjection: { id: "pi.direct.override" },
+      error: "omit body, or set jsonPointer",
+    },
+    {
+      name: "a jsonPointer into a string body",
+      body: "raw",
+      promptInjection: { id: "pi.direct.override", jsonPointer: "/message" },
+      error: "needs a JSON object or array body",
+    },
+    {
+      name: "a jsonPointer outside the body",
+      body: { messages: [] },
+      promptInjection: {
+        id: "pi.direct.override",
+        jsonPointer: "/messages/0/content",
+      },
+      error: "does not point into body",
+    },
+  ])("fails before dispatch with $name", async ({
+    body,
+    promptInjection,
+    error,
+  }) => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const tool = httpRequest(makeCtx({ promptInjectionLibrary: TEST_LIBRARY }));
+    const result = (await tool.execute?.(
+      {
+        url: "https://example.com/chat",
+        method: "POST",
+        body,
+        promptInjection,
+        followRedirects: false,
+        timeout: 1000,
+        toolCallDescription: "Send a prompt-injection payload",
+      },
+      { toolCallId: "tc_test", messages: [], abortSignal: undefined },
+    )) as HttpRequestResult;
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(result.success).toBe(false);
+    expect(result.error).toContain(error);
   });
 
   it("does not resolve inline placeholder strings in request bodies", async () => {

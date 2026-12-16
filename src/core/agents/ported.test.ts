@@ -146,10 +146,10 @@ describe("code-agent config", () => {
 
   it("keeps the caller's stop condition instead of the 10000-step cap", () => {
     const stopWhen = stepCountIs(3);
-    expect(build(codeAgentConfig, input, "").stops).toHaveLength(1);
-    expect(build(codeAgentConfig, { ...input, stopWhen }, "").stops).toEqual([
-      stopWhen,
-    ]);
+    expect(build(codeAgentConfig, input, "").stops).toHaveLength(2);
+    const withCaller = build(codeAgentConfig, { ...input, stopWhen }, "").stops;
+    expect(withCaller).toHaveLength(2);
+    expect(withCaller).toContain(stopWhen);
   });
 
   it("takes the objective from a spawn's task", () => {
@@ -175,6 +175,6 @@ describe("recon-worker config", () => {
     );
     expect(built.prompt.startsWith("# Goal\n\nMap.")).toBe(true);
     expect(built.prompt).toContain("## Target\n- https://a.test");
-    expect(built.stops).toHaveLength(1);
+    expect(built.stops).toHaveLength(2);
   });
 });

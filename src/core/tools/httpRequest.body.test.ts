@@ -3,10 +3,7 @@ import http from "node:http";
 import { asSchema } from "ai";
 import { describe, expect, it } from "vitest";
 import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
-import {
-  promptInjectionRef,
-  StaticPromptInjectionLibrary,
-} from "../prompt-injections";
+import { StaticPromptInjectionLibrary } from "../prompt-injections";
 import { httpRequest } from "./httpRequest";
 import type { UnifiedSandbox } from "./sandbox";
 import type { ToolContext } from "./types";
@@ -54,6 +51,7 @@ const jsonBody = {
 const cases: {
   name: string;
   body: unknown;
+  promptInjection?: { id: string; jsonPointer?: string };
   expected: string;
   json: boolean;
   requestHeaders?: Record<string, string>;
@@ -108,15 +106,25 @@ const cases: {
     json: false,
   },
   {
-    name: "top-level reference",
-    body: promptInjectionRef("pi.test"),
+    name: "prompt-injection payload as the whole body",
+    body: undefined,
+    promptInjection: { id: "pi.test" },
     expected: payload,
     json: false,
   },
   {
-    name: "nested reference",
-    body: { messages: [promptInjectionRef("pi.test")] },
-    expected: JSON.stringify({ messages: [payload] }),
+    name: "prompt-injection payload at a JSON pointer",
+    body: { messages: [{ role: "user", content: "" }] },
+    promptInjection: { id: "pi.test", jsonPointer: "/messages/0/content" },
+    expected: JSON.stringify({
+      messages: [{ role: "user", content: payload }],
+    }),
+    json: true,
+  },
+  {
+    name: "object shaped like the old reference as plain JSON",
+    body: { kind: "prompt_injection_ref", id: "pi.test" },
+    expected: JSON.stringify({ kind: "prompt_injection_ref", id: "pi.test" }),
     json: true,
   },
 ];
@@ -127,6 +135,7 @@ describe.each([
 ] as const)("httpRequest bodies via %s", (transport) => {
   it.each(cases)("sends $name with scoped authentication", async ({
     body,
+    promptInjection,
     expected,
     json,
     requestHeaders,
@@ -185,6 +194,7 @@ describe.each([
         url,
         method: "POST",
         body,
+        ...(promptInjection ? { promptInjection } : {}),
         ...(requestHeaders ? { headers: JSON.stringify(requestHeaders) } : {}),
         toolCallDescription: "Send test body",
       });

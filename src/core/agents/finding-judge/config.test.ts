@@ -69,7 +69,7 @@ describe("finding judge config — golden prompt/toolset", () => {
     const { definition, state } = built(opts);
     expect(definition.extraTools?.(opts, state)).toBeUndefined();
     const stops = [definition.stopWhen?.(opts, state)].flat();
-    expect(stops).toHaveLength(1);
+    expect(stops).toHaveLength(2);
     const steps = (count: number) =>
       Array.from({ length: count }, () => ({ toolCalls: [] })) as never;
     expect(stops[0]?.({ steps: steps(59) })).toBe(false);

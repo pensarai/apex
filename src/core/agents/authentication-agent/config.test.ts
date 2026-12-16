@@ -1,3 +1,4 @@
+import type { StopCondition, ToolSet } from "ai";
 import { describe, expect, it, vi } from "vitest";
 
 const constructorCalls = vi.hoisted(() => [] as Array<Record<string, unknown>>);
@@ -92,7 +93,13 @@ describe("authentication-agent — golden prompt/toolset", () => {
   it("has no step cap and ends the run with complete_authentication", () => {
     const built = build(makeOpts());
 
-    expect(built.stopWhen).toBeUndefined();
+    const stops = [built.stopWhen].flat() as StopCondition<ToolSet>[];
+    expect(stops).toHaveLength(1);
+    expect(
+      stops[0]?.({
+        steps: Array.from({ length: 10_000 }, () => ({ content: [] })) as never,
+      }),
+    ).toBe(false);
     expect(built.runEndingTools).toEqual(["complete_authentication"]);
   });
 });

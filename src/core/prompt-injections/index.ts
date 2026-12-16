@@ -23,11 +23,6 @@ export type PromptInjectionCategory =
   // autocomplete on the known values above.
   | (string & {});
 
-export type PromptInjectionRef = {
-  kind: "prompt_injection_ref";
-  id: string;
-};
-
 export type PromptInjectionCatalogEntry = {
   id: string;
   name: string;
@@ -141,15 +136,6 @@ export function validatePromptInjectionCatalog(
     return { ok: false, error: error || "Invalid prompt-injection catalog" };
   }
   return { ok: true, entryCount: result.data.length };
-}
-
-function isPromptInjectionRef(value: unknown): value is PromptInjectionRef {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    (value as Record<string, unknown>).kind === "prompt_injection_ref" &&
-    typeof (value as Record<string, unknown>).id === "string"
-  );
 }
 
 export class StaticPromptInjectionLibrary implements PromptInjectionLibrary {
@@ -305,35 +291,6 @@ export async function getPromptInjectionLibrary(opts?: {
   const source = resolvePromptInjectionLibrarySource(opts?.source);
   if (!source) return EMPTY_PROMPT_INJECTION_LIBRARY;
   return loadPromptInjectionLibrary(source);
-}
-
-export function promptInjectionRef(id: string): PromptInjectionRef {
-  return { kind: "prompt_injection_ref", id };
-}
-
-export function resolvePromptInjectionRefs<T>(
-  value: T,
-  library: PromptInjectionLibrary,
-): T {
-  if (isPromptInjectionRef(value)) {
-    const payload = library.getPayload(value.id);
-    if (!payload) throw new Error(`Unknown prompt injection id: ${value.id}`);
-    return payload as T;
-  }
-
-  if (Array.isArray(value)) {
-    return value.map((item) => resolvePromptInjectionRefs(item, library)) as T;
-  }
-
-  if (typeof value === "object" && value !== null) {
-    const resolved: Record<string, unknown> = {};
-    for (const [key, nested] of Object.entries(value)) {
-      resolved[key] = resolvePromptInjectionRefs(nested, library);
-    }
-    return resolved as T;
-  }
-
-  return value;
 }
 
 export function redactPromptInjectionPayloads(

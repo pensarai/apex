@@ -8,7 +8,6 @@ import {
   getPromptInjectionLibrary,
   type PromptInjectionLibrary,
   redactPromptInjectionPayloads,
-  resolvePromptInjectionRefs,
 } from "../prompt-injections";
 import { agentLogsDir } from "./agentScratch";
 import { resolveBackends } from "./backends/resolve";
@@ -101,12 +100,23 @@ export type HttpRequestResult = {
   };
 };
 
-const promptInjectionRefSchema = z.object({
-  kind: z.literal("prompt_injection_ref"),
-  id: z
-    .string()
-    .describe("Stable prompt-injection id returned by list_prompt_injections"),
-});
+const promptInjectionSchema = z
+  .object({
+    id: z
+      .string()
+      .describe(
+        "Stable prompt-injection id returned by list_prompt_injections",
+      ),
+    jsonPointer: z
+      .string()
+      .optional()
+      .describe(
+        'JSON Pointer (RFC 6901) to the field of a JSON object or array `body` that receives the payload string, e.g. "/messages/0/content". Omit it, and omit `body`, to send the payload as the whole request body.',
+      ),
+  })
+  .describe(
+    "Deliver a hidden payload from the prompt-injection library. Omit this field unless you are testing prompt injection with an id from list_prompt_injections. The payload is resolved at execution time and redacted from the result; never put payload text in `body`.",
+  );
 
 const httpRequestInputSchema = z.object({
   url: z.string().describe("The URL to request"),
@@ -122,13 +132,12 @@ const httpRequestInputSchema = z.object({
   body: z
     .union([
       z.string(),
-      promptInjectionRefSchema,
       z.record(z.string(), z.unknown()),
       z.array(z.unknown()),
     ])
     .optional()
     .describe(
-      "Request body (for POST, PUT, PATCH). JSON objects and arrays are serialized as JSON. Strings are sent verbatim: use a string for malformed JSON, duplicate keys, prototype-pollution payloads, or any exact-byte test. To use a hidden prompt-injection payload, pass a PromptInjectionRef object instead of raw payload text.",
+      "Request body (for POST, PUT, PATCH). JSON objects and arrays are serialized as JSON. Strings are sent verbatim: use a string for malformed JSON, duplicate keys, prototype-pollution payloads, or any exact-byte test.",
     ),
   followRedirects: z
     .boolean()
@@ -157,29 +166,59 @@ const httpRequestInputSchema = z.object({
     ),
 });
 
-/**
- * Check if a value contains any PromptInjectionRef (recursively).
- */
-function containsPromptInjectionRef(value: unknown): boolean {
-  if (
-    typeof value === "object" &&
-    value !== null &&
-    (value as Record<string, unknown>).kind === "prompt_injection_ref"
-  ) {
-    return true;
-  }
+const httpRequestWithInjectionSchema = httpRequestInputSchema.extend({
+  promptInjection: promptInjectionSchema.optional(),
+});
 
-  if (Array.isArray(value)) {
-    return value.some((item) => containsPromptInjectionRef(item));
-  }
+function unescapePointerSegment(segment: string): string {
+  return segment.replaceAll("~1", "/").replaceAll("~0", "~");
+}
 
-  if (typeof value === "object" && value !== null) {
-    return Object.values(value).some((nested) =>
-      containsPromptInjectionRef(nested),
+/** Places `payload` where `jsonPointer` points in a copy of `body`, or makes it the whole body. */
+function placePromptInjection(
+  body: unknown,
+  jsonPointer: string | undefined,
+  payload: string,
+): unknown {
+  if (jsonPointer === undefined) {
+    if (body !== undefined) {
+      throw new Error(
+        "promptInjection without jsonPointer sends the payload as the whole body: omit body, or set jsonPointer to the body field that receives it",
+      );
+    }
+    return payload;
+  }
+  if (typeof body !== "object" || body === null) {
+    throw new Error(
+      "promptInjection.jsonPointer needs a JSON object or array body",
     );
   }
-
-  return false;
+  if (!jsonPointer.startsWith("/")) {
+    throw new Error(
+      `promptInjection.jsonPointer must start with "/": ${jsonPointer}`,
+    );
+  }
+  const segments = jsonPointer.slice(1).split("/").map(unescapePointerSegment);
+  const last = segments.pop() ?? "";
+  const copy = structuredClone(body);
+  let parent: unknown = copy;
+  for (const segment of segments) {
+    parent =
+      typeof parent === "object" && parent !== null
+        ? (parent as Record<string, unknown>)[segment]
+        : undefined;
+  }
+  if (
+    typeof parent !== "object" ||
+    parent === null ||
+    (Array.isArray(parent) && !/^(0|[1-9]\d*)$/.test(last))
+  ) {
+    throw new Error(
+      `promptInjection.jsonPointer ${jsonPointer} does not point into body`,
+    );
+  }
+  (parent as Record<string, unknown>)[last] = payload;
+  return copy;
 }
 
 /**
@@ -251,6 +290,9 @@ function parseHeaders(raw: string | undefined): Record<string, string> {
 }
 
 export function httpRequest(ctx: ToolContext) {
+  const injectionEnabled = !!(
+    ctx.promptInjectionLibrary || ctx.promptInjectionLibrarySource
+  );
   return tool({
     description: `Send one HTTP request and get the status, headers and body. Use it for precise single requests; use execute_command for volume and scripted sequences.
 
@@ -264,17 +306,21 @@ CORS: test by sending "Origin: https://evil.example.com" and checking whether Ac
 - Reflected origin with Access-Control-Allow-Credentials: true on an authenticated endpoint is the real finding: high. "null" with credentials is medium to high (reachable from sandboxed iframes).
 - A wildcard origin is low; wildcard with credentials is a misconfiguration browsers refuse, also low.
 - On an endpoint with no authentication, CORS changes nothing: do not file it.`,
-    inputSchema: httpRequestInputSchema,
+    // The payload field exists only when a library is configured; without it the input never carries one.
+    inputSchema: (injectionEnabled
+      ? httpRequestWithInjectionSchema
+      : httpRequestInputSchema) as typeof httpRequestWithInjectionSchema,
     execute: async ({
       url,
       method,
       headers: rawHeaders,
       body,
+      promptInjection,
       followRedirects,
       timeoutMs,
       timeout,
     }): Promise<HttpResponse> => {
-      let headers = parseHeaders(rawHeaders);
+      const headers = parseHeaders(rawHeaders);
 
       // Pre-dispatch failures: nothing was requested, so nothing was captured.
       const notSent = (
@@ -322,27 +368,33 @@ CORS: test by sending "Origin: https://evil.example.com" and checking whether Ac
       let library: PromptInjectionLibrary = EMPTY_PROMPT_INJECTION_LIBRARY;
 
       try {
-        // Check if we need to load the library (only if there are prompt injection refs)
-        const needsLibrary =
-          containsPromptInjectionRef(body) ||
-          containsPromptInjectionRef(headers);
-        library = needsLibrary
-          ? await getPromptInjectionLibrary({
-              library: ctx.promptInjectionLibrary,
-              source: ctx.promptInjectionLibrarySource,
-            })
-          : EMPTY_PROMPT_INJECTION_LIBRARY;
-
-        headers = resolvePromptInjectionRefs(headers, library);
-        const resolved = resolvePromptInjectionRefs(body, library);
+        let requestBody: unknown = body;
+        if (promptInjection) {
+          library = await getPromptInjectionLibrary({
+            library: ctx.promptInjectionLibrary,
+            source: ctx.promptInjectionLibrarySource,
+          });
+          const payload = library.getPayload(promptInjection.id);
+          if (!payload) {
+            throw new Error(
+              `Unknown prompt injection id: ${promptInjection.id}. Call list_prompt_injections for valid ids.`,
+            );
+          }
+          requestBody = placePromptInjection(
+            body,
+            promptInjection.jsonPointer,
+            payload,
+          );
+        }
         const isJsonBody =
-          resolved !== undefined && typeof resolved !== "string";
-        resolvedBody = isJsonBody ? JSON.stringify(resolved) : resolved;
+          requestBody !== undefined && typeof requestBody !== "string";
+        resolvedBody = isJsonBody
+          ? JSON.stringify(requestBody)
+          : (requestBody as string | undefined);
 
         // Enforce the destructive-action guard on the fully resolved body and
         // the EFFECTIVE headers (agent-supplied + session/credential headers
-        // merged in) — a prompt-injection ref expands to a concrete string only
-        // here, and a method-override header can be injected by the session
+        // merged in) — a prompt-injection payload is placed only here, and a method-override header can be injected by the session
         // layer, so classifying before this point (or on agent headers alone)
         // would miss those.
         const effectiveHeaders = resolveEffectiveHeaders(

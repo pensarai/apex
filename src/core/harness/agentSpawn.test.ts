@@ -2,6 +2,7 @@ import {
   hasToolCall,
   type LanguageModelMiddleware,
   type OnStepFinishEvent,
+  type StepResult,
   type StreamTextOnStepFinishCallback,
   type ToolSet,
   tool,
@@ -50,6 +51,7 @@ import type { SessionInfo } from "../session";
 import type { PlaywrightMcpSession } from "../tools";
 import { nativeAgentDefinition, resolveAgentSpawn } from "./agentSpawn";
 import type { AgentDefinition } from "./defineAgent";
+import { DEFAULT_REPEATED_TOOL_FAILURES } from "./repeatedToolFailures";
 import {
   AgentSpawnError,
   type ChildDeadlineResult,
@@ -366,12 +368,12 @@ describe("run context", () => {
     expect(
       Object.keys(structured?.definition.extraTools?.(s.opts, s.state) ?? {}),
     ).toEqual(["report_error"]);
-    expect(structured?.definition.stopWhen?.(s.opts, s.state)).toHaveLength(2);
+    expect(structured?.definition.stopWhen?.(s.opts, s.state)).toHaveLength(3);
 
     const p = build(plain);
     expect(p.activeTools).toEqual(["http_request"]);
     expect(plain?.definition.extraTools?.(p.opts, p.state)).toBeUndefined();
-    expect(plain?.definition.stopWhen?.(p.opts, p.state)).toHaveLength(1);
+    expect(plain?.definition.stopWhen?.(p.opts, p.state)).toHaveLength(2);
   });
 
   it("adds a hook's per-run tools and their stop condition", async () => {
@@ -396,7 +398,7 @@ describe("run context", () => {
     );
     expect(
       agents[0]?.definition.stopWhen?.(child.opts, child.state),
-    ).toHaveLength(2);
+    ).toHaveLength(3);
   });
 });
 
@@ -682,21 +684,60 @@ describe("native config capabilities", () => {
       "response",
       "report_error",
     ]);
-    expect(withIt.stops).toHaveLength(2);
+    expect(withIt.stops).toHaveLength(3);
     expect(without.activeTools).toEqual(["http_request", "response"]);
     expect(without.extraTools).toBeUndefined();
-    expect(without.stops).toHaveLength(1);
+    expect(without.stops).toHaveLength(2);
     expect(
       without.definition.responseSchema?.(without.input, without.state),
     ).toBe(output);
   });
 
-  it("omitting limits.steps adds no step cap, and no stop at all when nothing else stops the run", () => {
-    expect(definitionOf({ limits: {} }).stops).toBeUndefined();
-    expect(definitionOf({ limits: {}, output }).stops).toHaveLength(1);
+  it("omitting limits.steps adds no step cap, leaving only the repeated-failure stop", () => {
+    expect(definitionOf({ limits: {} }).stops).toHaveLength(1);
+    expect(definitionOf({ limits: {}, output }).stops).toHaveLength(2);
     expect(
       definitionOf({ limits: {}, output, reportError: false }).stops,
-    ).toBeUndefined();
+    ).toHaveLength(1);
+  });
+
+  it("stops a run after limits.repeatedToolFailures identical failed tool calls", async () => {
+    const failing = (count: number) =>
+      ({
+        content: Array.from({ length: count }, (_, i) => ({
+          type: "tool-result",
+          toolCallId: `c${i}`,
+          toolName: "http_request",
+          input: {},
+          output: { success: false, error: "Unknown prompt injection id: x" },
+        })),
+      }) as unknown as StepResult<ToolSet>;
+    const stops = (limits: NativeAgentConfig<Names>["limits"]) => {
+      const built = definitionOf({ limits });
+      return async (count: number) => {
+        const results = await Promise.all(
+          [built.stops ?? []]
+            .flat()
+            .map((stop) => stop({ steps: [failing(count)] })),
+        );
+        return { stopped: results.some(Boolean), state: built.state };
+      };
+    };
+
+    expect((await stops({ repeatedToolFailures: 3 })(2)).stopped).toBe(false);
+    const tripped = await stops({ repeatedToolFailures: 3 })(3);
+    expect(tripped.stopped).toBe(true);
+    expect(tripped.state.repeatedFailure).toEqual({
+      toolName: "http_request",
+      error: "Unknown prompt injection id: x",
+      count: 3,
+    });
+    expect((await stops({})(DEFAULT_REPEATED_TOOL_FAILURES - 1)).stopped).toBe(
+      false,
+    );
+    expect((await stops({})(DEFAULT_REPEATED_TOOL_FAILURES)).stopped).toBe(
+      true,
+    );
   });
 
   it("hands the run-ending tools a config declares to the harness", () => {
@@ -712,14 +753,14 @@ describe("native config capabilities", () => {
       hasToolCall("finished"),
     ]);
     const built = definitionOf({ hooks: { stopWhen } });
-    expect(built.stops).toHaveLength(3);
+    expect(built.stops).toHaveLength(4);
     expect(stopWhen).toHaveBeenCalledWith(INPUT, built.state.run);
     expect(
       definitionOf({
         limits: {},
         hooks: { stopWhen: () => hasToolCall("done") },
       }).stops,
-    ).toHaveLength(1);
+    ).toHaveLength(2);
   });
 
   it("lets a step hook wrap the caller's callback and falls back to it without one", async () => {
@@ -942,7 +983,7 @@ describe("native config capabilities", () => {
       "response",
       "report_error",
     ]);
-    expect(structured.stops).toHaveLength(2);
+    expect(structured.stops).toHaveLength(3);
 
     const plain = definitionOf({ output: pick });
     expect(
@@ -950,7 +991,7 @@ describe("native config capabilities", () => {
     ).toBeUndefined();
     expect(plain.activeTools).toEqual(["http_request"]);
     expect(plain.extraTools).toBeUndefined();
-    expect(plain.stops).toHaveLength(1);
+    expect(plain.stops).toHaveLength(2);
   });
 
   it("narrows only the declared roster, then adds the response tool after it", () => {

@@ -8,6 +8,7 @@ import {
 } from "ai";
 import { z } from "zod";
 import type { AgentEventBus, AgentEventMap } from "../eventBus";
+import { createLogger } from "../logger/structured";
 import type {
   AgentLimits,
   AgentRunContext,
@@ -25,6 +26,7 @@ import {
   type ReportedError,
 } from "../tools/reportError";
 import { RESPONSE_TOOL_NAME } from "../tools/response";
+import { scopedLogger } from "../util/lazyLogger";
 import type { AgentDefinition } from "./defineAgent";
 import {
   type DocumentedFindings,
@@ -33,9 +35,17 @@ import {
   trackDocumentedFindings,
   trackSpawnedAgents,
 } from "./findingAttribution";
+import {
+  DEFAULT_REPEATED_TOOL_FAILURES,
+  type RepeatedToolFailure,
+  RepeatedToolFailureError,
+  repeatedToolFailures,
+} from "./repeatedToolFailures";
 import type { AgentSubagentSpec, SubagentSpawner } from "./subagentSpawner";
 import { type ToolCallLog, trackToolCalls } from "./toolCallLog";
 import type { SpecializedAgentInput } from "./types";
+
+const log = scopedLogger(() => createLogger("agent-spawn"));
 
 /** A spawn by name the spawner cannot run: unknown agent, bad input, or a root-only agent. */
 export class AgentSpawnError extends Error {
@@ -138,6 +148,7 @@ interface NativeRunState {
   prompt: { system?: string; task: string };
   extra?: AgentRunTools;
   reportedError: ReportedError | null;
+  repeatedFailure?: RepeatedToolFailure;
   findings?: DocumentedFindings;
   children?: SpawnedAgents;
   calls?: ToolCallLog;
@@ -356,6 +367,16 @@ export function nativeAgentDefinition(
           ? undefined
           : stepCountIs(config.limits.steps),
         reportsError(state) ? hasToolCall(REPORT_ERROR_TOOL_NAME) : undefined,
+        repeatedToolFailures(
+          config.limits.repeatedToolFailures ?? DEFAULT_REPEATED_TOOL_FAILURES,
+          (failure) => {
+            state.repeatedFailure = failure;
+            log.warn("Stopping a run stuck on one failing tool call", {
+              agent: config.name,
+              ...failure,
+            });
+          },
+        ),
         state.extra?.stopWhen,
         hooks?.stopWhen?.(input, state.run),
       );
@@ -366,6 +387,9 @@ export function nativeAgentDefinition(
     resolveResult: async (_opts, state, stream, validated) => {
       if (state.reportedError) {
         throw new PentestReportedError(state.reportedError);
+      }
+      if (state.repeatedFailure && validated === undefined) {
+        throw new RepeatedToolFailureError(state.repeatedFailure);
       }
       return hooks?.resolveResult
         ? await hooks.resolveResult(

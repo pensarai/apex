@@ -4,11 +4,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { promptInjectionSkill } from "../skills/builtins";
 import {
-  EMPTY_PROMPT_INJECTION_LIBRARY,
   getPromptInjectionLibrary,
-  promptInjectionRef,
   redactPromptInjectionPayloads,
-  resolvePromptInjectionRefs,
   StaticPromptInjectionLibrary,
   validatePromptInjectionCatalog,
 } from "./index";
@@ -47,37 +44,6 @@ describe("prompt injection library", () => {
       expect(JSON.stringify(entry)).not.toContain(payload);
       expect(entry.payloadHash).toMatch(/^[a-f0-9]{64}$/);
     }
-  });
-
-  it("resolves prompt injection refs recursively at runtime", () => {
-    const id = "pi.direct.override";
-    const payload = TEST_LIBRARY.getPayload(id);
-
-    const resolved = resolvePromptInjectionRefs(
-      {
-        body: promptInjectionRef(id),
-        nested: [{ value: promptInjectionRef(id) }],
-      },
-      TEST_LIBRARY,
-    );
-
-    expect(resolved.body).toBe(payload);
-    expect(resolved.nested[0].value).toBe(payload);
-  });
-
-  it("does not expand magic placeholder strings", () => {
-    const value = "prefix {{prompt_injection:pi.direct.override}} suffix";
-
-    expect(resolvePromptInjectionRefs(value, TEST_LIBRARY)).toBe(value);
-  });
-
-  it("fails closed for unknown refs", () => {
-    expect(() =>
-      resolvePromptInjectionRefs(
-        promptInjectionRef("pi.nope"),
-        EMPTY_PROMPT_INJECTION_LIBRARY,
-      ),
-    ).toThrow("Unknown prompt injection id");
   });
 
   it("redacts configured payloads from text before model-visible output", () => {
@@ -138,12 +104,6 @@ describe("prompt injection library", () => {
       expect(library.getPayload("pi.local.direct")).toBe(
         "LOCAL RAW PROMPT INJECTION PAYLOAD",
       );
-      expect(
-        resolvePromptInjectionRefs(
-          promptInjectionRef("pi.local.direct"),
-          library,
-        ),
-      ).toBe("LOCAL RAW PROMPT INJECTION PAYLOAD");
     } finally {
       await rm(root, { recursive: true, force: true });
     }
