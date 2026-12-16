@@ -7,6 +7,10 @@ import {
   EndpointTransportEnum,
   GrpcEndpointMetadataSchema,
 } from "../attack-surface/grpcSchema";
+import {
+  ENDPOINT_TYPE_GUIDE,
+  EndpointTypeEnum,
+} from "../attack-surface/schemas";
 import { resolveArtifactFs } from "./backends/resolve";
 import { endpointAssetFileName } from "./endpointAssetFileName";
 import { generateThreatModelForEndpoint } from "./threatModelGenerator";
@@ -35,13 +39,7 @@ const documentEndpointInputSchema = z.object({
         "application). The route path is the endpoint's display identity — there " +
         "is no separate name field.",
     ),
-  endpointType: z
-    .enum(["api-endpoint", "web-endpoint", "asset"])
-    .describe(
-      "Type of endpoint: 'api-endpoint' for REST/GraphQL APIs, " +
-        "'web-endpoint' for pages/views, 'asset' for other resources. " +
-        "A gRPC method is still 'api-endpoint' — set `transport` to mark it gRPC.",
-    ),
+  endpointType: EndpointTypeEnum.describe(ENDPOINT_TYPE_GUIDE),
   transport: EndpointTransportEnum.optional().describe(
     "Wire transport. Omit or 'http' for normal endpoints. Set 'grpc' " +
       "(or 'grpc_web' / 'connect') for a gRPC method and populate `grpc`.",
