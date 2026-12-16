@@ -6,4 +6,6 @@ If this changes what an agent does, or a tool, a skill or the harness, add a lin
 
 `Primitive: <prompt | compaction prompt | context fitting | tool | skill | harness capability | none> — <what, or why none>`
 
+If this changes the harness itself, also add `Harness research: <how Codex, OpenCode and Claude Code do this> — <where we differ, and why>`.
+
 ### How did you verify your code works?
