@@ -61,6 +61,8 @@ export interface SpawnedAgentResult {
   input: unknown;
   /** Findings the child itself documented, from its own events. */
   findingIds: readonly string[];
+  /** The endpoint each documented finding was filed at, when its call reported one. */
+  findingEndpoints?: Readonly<Record<string, string>>;
 }
 
 export interface SpawnedAgents {
@@ -87,9 +89,20 @@ export function trackSpawnedAgents(
     { agent: string; result: Record<string, unknown>; input: unknown }
   >();
   const documented = new Map<string, string[]>();
+  const endpoints = new Map<string, Record<string, string>>();
+  const documentEndpoints = new Map<string, string>();
   const inputs = new Map<string, unknown>();
   const onCall = (event: AgentEventMap["tool-call-complete"]) => {
     const own = !event.subagentId || event.subagentId === subagentId;
+    if (
+      event.toolName === DOCUMENT_TOOL &&
+      !own &&
+      isRecord(event.args) &&
+      typeof event.args.endpoint === "string"
+    ) {
+      documentEndpoints.set(event.toolCallId, event.args.endpoint);
+      return;
+    }
     if (event.toolName !== SPAWN_TOOL || !own || !isRecord(event.args)) return;
     inputs.set(event.toolCallId, event.args.input);
   };
@@ -101,6 +114,13 @@ export function trackSpawnedAgents(
       const ids = documented.get(event.subagentId) ?? [];
       if (!ids.includes(id)) ids.push(id);
       documented.set(event.subagentId, ids);
+      const endpoint = documentEndpoints.get(event.toolCallId);
+      if (endpoint) {
+        endpoints.set(event.subagentId, {
+          ...endpoints.get(event.subagentId),
+          [id]: endpoint,
+        });
+      }
       return;
     }
     if (event.toolName !== SPAWN_TOOL || !own || !isRecord(event.result)) {
@@ -126,6 +146,7 @@ export function trackSpawnedAgents(
         result,
         input,
         findingIds: documented.get(childId) ?? [],
+        findingEndpoints: endpoints.get(childId) ?? {},
       })),
     dispose: () => {
       bus.off("tool-call-complete", onCall);
