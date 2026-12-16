@@ -47,7 +47,9 @@ import {
   resolveThreatModelPrompt,
 } from "./tui/utils/command-flags";
 
-const args = process.argv.slice(2);
+const rawArgs = process.argv.slice(2);
+const delimiter = rawArgs.indexOf("--");
+const args = delimiter === -1 ? rawArgs : rawArgs.slice(0, delimiter);
 const version = packageJson.version;
 
 // Detect global --obfuscate flag and propagate to the TUI via env so the
@@ -78,6 +80,8 @@ if (stripObfuscateFlags(args)) {
 // Resolve the subcommand AFTER global flags (--obfuscate, --log-level, etc.)
 // are stripped, so `pensar --verbose pentest` still routes to `pentest`.
 const command = args[0];
+const operatorRequested = hasFlag("-p") || command === "--prompt";
+if (delimiter !== -1) args.push(...rawArgs.slice(delimiter));
 
 loadEnv({ quiet: true });
 
@@ -305,6 +309,7 @@ Usage:
   pensar scan [options]               Dispatch a cloud pentest (pentests dispatch)
   pensar topology                     Read and edit the system topology
   pensar agent-runs                   Record and inspect local agent runs
+  pensar chat "<message>"             Talk to the Pensar agent in workspace chat
   pensar targets                      List pentest targets and view their agent logs
   pensar incidents                    Read incidents and record decisions
   pensar issues                       List and manage security issues
@@ -859,8 +864,7 @@ const headlessHerdr =
   !tuiRequested &&
   process.stdin.isTTY &&
   process.stdout.isTTY &&
-  (hasFlag("-p") ||
-    command === "--prompt" ||
+  (operatorRequested ||
     command === "pentest" ||
     command === "targeted-pentest" ||
     command === "threat-model")
@@ -916,7 +920,7 @@ try {
       const { startTui } = await import("./tui/index.tsx");
       await startTui(options);
     }
-  } else if (hasFlag("-p") || command === "--prompt") {
+  } else if (operatorRequested) {
     await runOperator();
   } else if (
     command === "version" ||
@@ -964,6 +968,9 @@ try {
   } else if (command === "agent-runs") {
     const { runAgentRunsCommand } = await import("./cli/agent-runs");
     await runAgentRunsCommand(args.slice(1));
+  } else if (command === "chat") {
+    const { runChatCommand } = await import("./cli/chat");
+    await runChatCommand(args.slice(1));
   } else if (command === "targets") {
     process.argv = [process.argv[0], process.argv[1], ...args.slice(1)];
     await import("./cli/targets");
