@@ -495,13 +495,18 @@ describe("PlaywrightMcpSession on the shared MCP connection", () => {
   // disconnect() with it, stranding an endpoint that had already finished.
   it("disconnects within the close bound when the server ignores stdin closing and SIGTERM", async () => {
     const session = newSession();
-    useFakeServer(session, "stubborn");
+    const pidFile = join(dir, "browser.pid");
+    useFakeServer(session, "browser-stubborn", pidFile);
     const pid = Number(await session.callTool("pid", {}));
+    const browser = await browserPid(pidFile);
 
     const started = Date.now();
     await session.disconnect();
     expect(Date.now() - started).toBeLessThan(8_000);
-    await vi.waitFor(() => expect(isRunning(pid)).toBe(false));
+    await vi.waitFor(() => {
+      expect(isRunning(pid)).toBe(false);
+      expect(isRunning(browser)).toBe(false);
+    });
   });
 
   // Regression: killing only the MCP node orphaned the browser it launched,
