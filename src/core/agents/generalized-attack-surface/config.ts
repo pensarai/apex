@@ -67,7 +67,7 @@ export const generalizedAttackSurfaceConfig = defineAgentConfig<
   limits: {},
   prompt: {
     build: (input, run) => {
-      const { session, credentialsText } = requireRun(run);
+      const { session, credentialReferences } = requireRun(run);
       return {
         system: GENERALIZED_ATTACK_SURFACE_SYSTEM_PROMPT,
         task: buildGeneralizedAttackSurfacePrompt(
@@ -77,7 +77,7 @@ export const generalizedAttackSurfaceConfig = defineAgentConfig<
           input.continuation,
           input.updateBrief,
           buildCredentialsBlock(
-            credentialsText,
+            credentialReferences ?? [],
             session.config?.authenticationInstructions,
           ),
           input.clientArtifacts,

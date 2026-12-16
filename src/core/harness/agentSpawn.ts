@@ -177,6 +177,11 @@ function agentRunContext(
       (
         opts.credentialManager ?? opts.session.credentialManager
       )?.formatForPrompt() || undefined,
+    credentialReferences:
+      opts.credentialReferences ??
+      (
+        opts.credentialManager ?? opts.session.credentialManager
+      )?.listReferences(),
     extraToolNames: Object.keys(opts.extraTools ?? {}),
     environmentVariableNames: opts.environmentVariables
       ? Object.keys(opts.environmentVariables)

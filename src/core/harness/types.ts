@@ -27,7 +27,7 @@ import type {
 import type { GrpcPentestContext } from "../attack-surface/grpcSchema";
 import type { CodeCellResult } from "../code-mode";
 import type { ConnectorToolProvider } from "../connectors";
-import type { CredentialManager } from "../credentials";
+import type { CredentialManager, CredentialReference } from "../credentials";
 import type { AgentEventBus } from "../eventBus";
 import type { AttackSurfaceRegistry } from "../findings/attackSurfaceRegistry";
 import type { FindingsRegistry } from "../findings/registry";
@@ -414,6 +414,9 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
    */
   credentialManager?: CredentialManager;
 
+  /** The run's credentials as secret-free references, for a host that keeps credentials out of the session; spawned children inherit them. */
+  credentialReferences?: CredentialReference[];
+
   /**
    * Called after the stream is fully consumed to produce a typed result.
    *
@@ -647,6 +650,9 @@ export interface SpecializedAgentInput extends AgentHooks {
 
   /** In-memory credential store for secret-free agent prompts */
   credentialManager?: CredentialManager;
+
+  /** The run's credentials as secret-free references, for a host that keeps credentials out of the session; spawned children inherit them. */
+  credentialReferences?: CredentialReference[];
 
   /** Override the default stop condition */
   stopWhen?: StopCondition<ToolSet>;

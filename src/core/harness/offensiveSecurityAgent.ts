@@ -696,6 +696,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       documentedFindingTitles: input.documentedFindingTitles,
       attackSurfaceRegistry: input.attackSurfaceRegistry,
       credentialManager,
+      credentialReferences: input.credentialReferences,
       secretValues: runSecretValues(input),
       environmentVariables: input.environmentVariables,
       commandShell: this.commandShell,

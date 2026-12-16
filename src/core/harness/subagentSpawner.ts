@@ -24,7 +24,7 @@ import {
   type ConnectorToolSelection,
   selectConnectorTools,
 } from "../connectors";
-import type { CredentialManager } from "../credentials";
+import type { CredentialManager, CredentialReference } from "../credentials";
 import { AgentEventBus } from "../eventBus";
 import type { AttackSurfaceRegistry } from "../findings/attackSurfaceRegistry";
 import type { FindingJudgeInput } from "../findings/judge";
@@ -225,6 +225,7 @@ export interface SpawnRuntime {
   /** The run's callback domain reader, inherited so workers can read callbacks. */
   callbacks?: CallbackBackend;
   credentialManager?: CredentialManager;
+  credentialReferences?: CredentialReference[];
   display?: string;
   enableThinking?: boolean;
   thinkingEffort?: ThinkingEffort | null;
@@ -895,6 +896,7 @@ async function runNativeChild(
     ...inheritRuntime(ctx),
     callbacks: ctx.callbacks,
     credentialManager: ctx.credentialManager,
+    credentialReferences: ctx.credentialReferences,
     environmentVariables: ctx.environmentVariables,
     secretValues: ctx.secretValues,
     display: ctx.display,
