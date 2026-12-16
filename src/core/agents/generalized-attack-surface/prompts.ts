@@ -164,7 +164,7 @@ export function buildGeneralizedAttackSurfacePrompt(
 ${repoBlock}${buildClientArtifactsBlock(clientArtifacts)}${credentials ?? ""}${operatorBlock}${updateBlock}${continuationBlock}
 ${
   update
-    ? "Begin now. Update the map from what the trigger points at, keep everything else, and finish by calling create_attack_surface_report."
+    ? "Begin now. Work through the update run above in its order, and finish by calling create_attack_surface_report."
     : "Begin now. Probe each origin, map it to connected source, document the boundaries, components, and flows behind it with evidence, analyze the controls at every layer, threat-model every user flow and component, and finish by calling create_attack_surface_report."
 }`;
 }
