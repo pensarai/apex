@@ -11,7 +11,7 @@ exports[`standalone tool roster and prompt bytes > approvalGate is unchanged 1`]
     "spawn_pentest_agent",
     "ask_user_questions",
   ],
-  "system": "0d47035bed648f8838f61cc8c88a2b5ba249762e44c8f978ddb1e504e82be3fc",
+  "system": "b0da33d97139872f5a0a7687c5ae8216a225fbb0979d97117291e4cbf4e3e29a",
   "tools": {
     "ask_user_questions": "2e5e5002b171f15f9d649502653b2e790421935f84ec8ce5bc0ae6590c7cfbff",
     "document_vulnerability": "6546e1c4240a3edf8a7da19077c0b054eab12f88316c93350518c9fab25addac",
@@ -37,7 +37,7 @@ exports[`standalone tool roster and prompt bytes > codeMode is unchanged 1`] = `
     "spawn_pentest_agent",
     "ask_user_questions",
   ],
-  "system": "c816586afcecba928db331d6c96bac532112d5b69619c1a1260e601585bae2ff",
+  "system": "a8353b9562bdacd53b32c41957a138ed65264e100b14d50f96483ad4c5aba2a9",
   "tools": {
     "ask_user_questions": "2e5e5002b171f15f9d649502653b2e790421935f84ec8ce5bc0ae6590c7cfbff",
     "document_vulnerability": "6546e1c4240a3edf8a7da19077c0b054eab12f88316c93350518c9fab25addac",
@@ -63,7 +63,7 @@ exports[`standalone tool roster and prompt bytes > direct is unchanged 1`] = `
     "spawn_pentest_agent",
     "ask_user_questions",
   ],
-  "system": "0d47035bed648f8838f61cc8c88a2b5ba249762e44c8f978ddb1e504e82be3fc",
+  "system": "b0da33d97139872f5a0a7687c5ae8216a225fbb0979d97117291e4cbf4e3e29a",
   "tools": {
     "ask_user_questions": "2e5e5002b171f15f9d649502653b2e790421935f84ec8ce5bc0ae6590c7cfbff",
     "document_vulnerability": "6546e1c4240a3edf8a7da19077c0b054eab12f88316c93350518c9fab25addac",
@@ -88,7 +88,7 @@ exports[`standalone tool roster and prompt bytes > extraTools is unchanged 1`] =
     "ask_user_questions",
     "custom_lookup",
   ],
-  "system": "0d47035bed648f8838f61cc8c88a2b5ba249762e44c8f978ddb1e504e82be3fc",
+  "system": "b0da33d97139872f5a0a7687c5ae8216a225fbb0979d97117291e4cbf4e3e29a",
   "tools": {
     "ask_user_questions": "2e5e5002b171f15f9d649502653b2e790421935f84ec8ce5bc0ae6590c7cfbff",
     "custom_lookup": "e97f7b88156bb1b8a5e85beb387f80528b457993f52b9c65d301fd0b52ba5f04",
@@ -110,7 +110,7 @@ exports[`standalone tool roster and prompt bytes > plan is unchanged 1`] = `
     "read_file",
     "web_search",
   ],
-  "system": "0d47035bed648f8838f61cc8c88a2b5ba249762e44c8f978ddb1e504e82be3fc",
+  "system": "b0da33d97139872f5a0a7687c5ae8216a225fbb0979d97117291e4cbf4e3e29a",
   "tools": {
     "execute_command": "04bdd50f9213c345c034cbe9e8b7dbced1d5aad332a4bf4ebab5915b196849b3",
     "http_request": "6c79d2f605a32bf45a145a939ed53a4f1c7ae0eaf2a08788dfc4cca6d4da2654",
@@ -127,7 +127,7 @@ exports[`standalone tool roster and prompt bytes > siem triage is unchanged 1`] 
     "response",
     "search_siem_logs",
   ],
-  "system": "d5c8030348f56afdb71496694795315ddcdb48da432b9b5aac41aa916f1053a4",
+  "system": "1656fcc4db70dcb4e2574600809010abbccbbab2fa91837c741d8325f3ff0010",
   "tools": {
     "response": "42c2d2c6717e592836e51848f0731ed8c5a3129405722a422978c41e64d83839",
     "search_siem_logs": "b803f4a2b984d7012ef4809ac05c2574a75abdb83ccb308e2c6d3089825cae79",

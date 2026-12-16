@@ -485,32 +485,11 @@ describe("buildRuntimeContextSection", () => {
     expect(section).not.toMatch(/\/(repo|workspace|helpers)/);
   });
 
-  it("keeps the helper check/run/repair guidance without an operator persona", () => {
+  it("says the inventory is not a checklist and how to handle a missing tool", () => {
     const section = buildRuntimeContextSection(facts, { platform: "posix" });
-    expect(section).toContain(
-      "Syntax-check or compile new or changed helper scripts",
-    );
-    expect(section).toContain("repair failures, and rerun");
+    expect(section).toContain("not a list of things to run");
+    expect(section).toContain("command -v <tool>");
     expect(section).not.toContain("Operator Mode");
-  });
-
-  it("recommends exec for coordination only when code mode is enabled", () => {
-    const direct = buildRuntimeContextSection(facts, { platform: "posix" });
-    expect(direct).toContain(
-      "build the equivalent with the available interpreters",
-    );
-    expect(direct).not.toContain("use exec");
-    const codeMode = buildRuntimeContextSection(facts, {
-      platform: "posix",
-      codeModeEnabled: true,
-    });
-    expect(codeMode).toContain(
-      "Prefer exec for predictable tool orchestration",
-    );
-    expect(codeMode).toContain(
-      "Use execute_command with available interpreters",
-    );
-    expect(codeMode).toContain("installed libraries");
   });
 
   it("unknown facts never read as absent", () => {
@@ -544,7 +523,7 @@ describe("buildBundledAssetsSection", () => {
     expect(section).toMatch(/TINY_WORDLIST=\S+tiny\.txt/);
     expect(section).toMatch(/DEFAULT_WORDLIST=\S+common\.txt/);
     expect(section).toMatch(/LARGE_WORDLIST=\S+large\.txt/);
-    expect(section).toContain("do NOT probe the filesystem");
-    expect(section).toContain("Do NOT assume /usr/share/wordlists/* exists");
+    expect(section).toContain("/usr/share/wordlists may not");
+    expect(section).toContain("Having them is not a reason to fuzz");
   });
 });

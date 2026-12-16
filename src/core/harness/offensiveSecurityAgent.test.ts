@@ -288,10 +288,10 @@ describe("assembled file-workspace instructions", () => {
       const system = streamResponseCalls[0].system as string;
       expect(system).toContain(`Your shell starts in ${agentCwd}`);
       expect(system).toContain(
-        `Native file tools are confined to ${fileWorkspaceRoot}`,
+        `see only ${fileWorkspaceRoot} and resolve relative paths there`,
       );
       expect(system).toContain(
-        "Use absolute helper paths with `execute_command`",
+        "run helper scripts from the shell by absolute path",
       );
       expect(system).toContain(providedPath);
       expect(system).toContain("sample.txt");
@@ -328,7 +328,7 @@ describe("assembled file-workspace instructions", () => {
       expect(toolContexts[0].fileWorkspaceRoot).toBe(remoteRoot);
       const system = streamResponseCalls[0].system as string;
       expect(system).toContain(
-        `Native file tools are confined to ${remoteRoot}`,
+        `see only ${remoteRoot} and resolve relative paths there`,
       );
       expect(system).not.toContain(join(rootPath, "scratchpad"));
     } finally {
@@ -361,7 +361,7 @@ describe("assembled file-workspace instructions", () => {
       expect(toolContexts[0].fileWorkspaceRoot).toBe(childRoot);
       const system = streamResponseCalls[0].system as string;
       expect(system).toContain(
-        `Native file tools are confined to ${childRoot}`,
+        `see only ${childRoot} and resolve relative paths there`,
       );
     } finally {
       rmSync(rootPath, { recursive: true, force: true });

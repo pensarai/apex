@@ -93,19 +93,21 @@ export function buildSessionWorkspaceSection(
   );
 
   if (fileWorkspaceRoot) {
-    const artifactsGuidance =
+    const findingsGuidance =
       findingPolicy === "external"
-        ? `Session artifacts live at ${session.rootPath}. Follow the caller's output contract for findings; browser tools save their own evidence.`
-        : `Session artifacts live at ${session.rootPath}. Findings and published PoCs are written by \`document_vulnerability\`, and browser tools save their own evidence.`;
+        ? "Follow the caller's output contract for findings."
+        : "Findings and PoCs are written by `document_vulnerability`; do not write reports to the file workspace.";
     return `
 
-# Working Directory and File Workspace
+# Workspace
 
-Your shell starts in ${agentCwd}. Native file tools are confined to ${fileWorkspaceRoot}; their relative paths resolve inside that directory, independently of the shell's working directory.
+Your shell starts in ${agentCwd}. Native file tools (read_file, grep, create_file and the rest) see only ${fileWorkspaceRoot} and resolve relative paths there; run helper scripts from the shell by absolute path.
 
-Create and edit helper scripts inside the file workspace. Use absolute helper paths with \`execute_command\` to check and run them. Do not prefix native file-tool paths with \`scratchpad/\` or \`provided_files/\` to reach session directories outside the file workspace.
+To read anything else with file tools (JavaScript the target served, saved command output, session logs, provided files), save or copy it into the file workspace first, or pass the \`tool-output:\` reference a command returned.
 
-${artifactsGuidance} Session logs and provided files outside the file workspace must be inspected through command tools or copied into the file workspace before native file tools can read them.${providedFilesSection}${sourceAssessmentSection}`;
+Credentials and secrets need the most care of anything you handle: they belong to the customer. Reference them only through environment variables or credential IDs. NEVER write a secret value into a file, script, POC, command line, finding or your response, and never print one to output.
+
+Session artifacts live at ${session.rootPath}; browser tools save their own evidence there. ${findingsGuidance}${providedFilesSection}${sourceAssessmentSection}`;
   }
 
   if (sandboxMode) {

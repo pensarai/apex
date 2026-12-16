@@ -300,7 +300,6 @@ export function resolveCommandPlatform(ctx: ToolContext): "posix" | "windows" {
 
 export interface RuntimeContextSectionOptions {
   platform: "posix" | "windows";
-  codeModeEnabled?: boolean;
 }
 
 function hasTool(facts: RuntimeExecutionFacts, tool: string): boolean {
@@ -358,14 +357,7 @@ export function buildRuntimeContextSection(
     "[RUNTIME CONTEXT]",
     `OS: ${facts.probed ? (facts.os ?? "unknown") : "unknown"} | Shell: ${shellFact(facts)} | Python: ${pythonFact(facts)} | Node: ${toolFact(facts, "node")} | ffuf: ${toolFact(facts, "ffuf")}`,
     inventoryLine(facts),
-    `Treat this inventory as facts, not as a checklist: pick techniques from evidence. ${
-      opts.codeModeEnabled
-        ? "When a tool is absent, choose an available tool or runtime that fits the work. Prefer exec for predictable tool orchestration and processing intermediate results when it reduces model round trips or unnecessary output. Use direct calls when one operation is sufficient or the next step requires fresh model judgment. Use execute_command with available interpreters (shell/Python/Node) when a native command or script handles the work naturally, including installed libraries, services, and file processing."
-        : "When a tool is absent, build the equivalent with the available interpreters (shell/Python/Node) instead of assuming the tool exists."
-    } For tools listed unknown, verify with \`${verify}\` before first use.`,
-    "Before implementing a transformation over unfamiliar data, inspect representative inputs and confirm the fields and structure your logic depends on.",
-    "Syntax-check or compile new or changed helper scripts with the runtime's available tools before execution; inspect the exit status and output, repair failures, and rerun.",
-    "Before declaring success, check the result against the task's requirements using an independent calculation, representative cases, or relevant tests. Creating or reading back an output file alone does not establish correctness.",
+    `This is what is installed, not a list of things to run. If a tool is missing or unknown, check with \`${verify}\` or do the job with shell, Python or Node.`,
     "[/RUNTIME CONTEXT]",
   ];
   return lines.filter(Boolean).join("\n");
@@ -381,14 +373,10 @@ export function buildBundledAssetsSection(): string | null {
   if (wordlists === null) return null;
 
   return `[BUNDLED ASSETS]
-This block is your authoritative inventory of wordlist assets shipped with the CLI. When the user asks what wordlists / assets / capabilities you have, answer directly from the entries below — do NOT probe the filesystem (\`ls /usr/share/wordlists\`, \`which gobuster\`, \`find / -name wordlists\`, etc.). Those paths are not where these live; the inventory is here.
-
-TINY_WORDLIST=${wordlists.tiny} (~200 entries — smoke checks / time-pressured runs)
-DEFAULT_WORDLIST=${wordlists.common} (~4.7k entries — normal recon, the default)
-LARGE_WORDLIST=${wordlists.large} (~30k entries — escalation only)
-
-These paths can be passed as \`-w\` arguments to gobuster/ffuf/dirb/wfuzz/dirsearch, OR iterated line-by-line in shell loops and \`http_request\` scripts. Their presence is NOT a reason to run a wordlist-based tool; choose techniques based on the task.
-
-If you do invoke a wordlist-based tool: default to DEFAULT_WORDLIST. Use TINY only under explicit time pressure or for a first-pass smoke probe. Use LARGE only after DEFAULT finishes and the target still looks under-mapped, or when the user explicitly asked for a deeper scan. Do NOT chain tiers automatically. Do NOT assume /usr/share/wordlists/* exists — it is missing on macOS, Alpine, most Docker images, and CI.
+Wordlists shipped with Apex (the only ones guaranteed to exist; /usr/share/wordlists may not):
+TINY_WORDLIST=${wordlists.tiny} (~200 entries, quick first pass)
+DEFAULT_WORDLIST=${wordlists.common} (~4.7k entries, use this by default)
+LARGE_WORDLIST=${wordlists.large} (~30k entries, only when the default finished and the target still looks under-mapped)
+Having them is not a reason to fuzz.
 [/BUNDLED ASSETS]`;
 }
