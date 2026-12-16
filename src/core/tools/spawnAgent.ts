@@ -174,7 +174,7 @@ ${agents.map(describeAgent).join("\n")}`,
       name: z
         .string()
         .describe(
-          "Short human-readable label for this sub-agent shown in the UI (e.g. 'SQLi /api/users', 'IDOR orders', 'Final chain & explore').",
+          "Human-readable label shown on the subagent chip. Use about 3–6 words in sentence case that say what is being tested and where. Omit internal IDs, such as objective IDs; keep them in input if required. Examples: 'Token forgery on /api/me', 'Cross-tenant battery commands', 'Shared document disclosure'.",
         ),
       task: z
         .string()
@@ -190,7 +190,7 @@ ${agents.map(describeAgent).join("\n")}`,
       toolCallDescription: z
         .string()
         .describe(
-          "A concise, human-readable description of what this tool call is doing",
+          "Concise, human-readable description shown in the tool call row. Use sentence case and omit internal IDs (e.g. 'Delegate shared document disclosure').",
         ),
     }),
     execute: async (
