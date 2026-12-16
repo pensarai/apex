@@ -624,7 +624,10 @@ export const PromptInput = forwardRef<PromptInputRef, PromptInputProps>(
         ta.extmarks.getAll().length === 0 &&
         !text.startsWith("/")
       ) {
-        const redacted = engineObfuscate(text, { aliases: false });
+        const redacted = engineObfuscate(text, {
+          aliases: false,
+          liveInput: true,
+        });
         if (redacted !== text) {
           isObfuscatingRef.current = true;
           ta.setText(redacted);
