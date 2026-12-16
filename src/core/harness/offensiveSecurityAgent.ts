@@ -1467,6 +1467,17 @@ export class OffensiveSecurityAgent<TResult = void> {
         !this._responseToolFired &&
         !reportErrorCompleted
       ) {
+        rlog.warn("Structured agent ended without a validated response", {
+          sessionId: this.busSessionId,
+          responseRejections: this.responseRejections,
+          lastRejection: this.responseValidationError?.message,
+          lastToolError:
+            responseError instanceof Error
+              ? responseError.message
+              : responseError === undefined
+                ? undefined
+                : String(responseError),
+        });
         throw Object.assign(
           new Error("Structured agent ended without a validated response", {
             cause: this.responseValidationError ?? responseError,

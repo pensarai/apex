@@ -367,6 +367,21 @@ describe("structured response through the SDK loop", () => {
     await f.agent.drained;
     expect(f.calls()).toBe(3);
   });
+  it("ends with the accepted response after earlier rejected submissions", async () => {
+    const f = fixture(
+      [
+        { result: { done: false } },
+        { result: { done: false } },
+        { result: { done: true } },
+      ],
+      (result) =>
+        (result as { done: boolean }).done ? undefined : "Mark it done.",
+    );
+    await expect(f.agent.consume()).resolves.toEqual({ done: true });
+    await f.agent.drained;
+    expect(f.calls()).toBe(3);
+  });
+
   it("stops a response rejected the same way within the repair budget", async () => {
     const feedback =
       "vulnerable is unsupported: f-1 was recorded for another workerId.";
