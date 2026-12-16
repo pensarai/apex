@@ -209,6 +209,11 @@ export {
 } from "./offesecAgent";
 export type { PatchingAgentInput, PatchResult } from "./patching";
 export { runPatchingAgent } from "./patching";
+export {
+  getPentestStatus,
+  listPentestClaims,
+  stopPentest,
+} from "./pentestMonitoring";
 export type {
   RecordedRunAgentInput,
   RecordedRunOutcome,

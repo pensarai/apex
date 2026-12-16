@@ -298,6 +298,9 @@ Usage:
   pensar uninstall                    Uninstall Pensar (keeps sessions, memories, skills)
   pensar apps                         Manage the attack surface (apps & endpoints)
   pensar pentests                     List and manage pentests
+  pensar status <pentestId>           Show or follow cloud pentest progress
+  pensar findings <pentestId>         Read stored cloud pentest claims
+  pensar stop <pentestId>             Stop a cloud pentest
   pensar topology                     Read and edit the system topology
   pensar agent-runs                   Record and inspect local agent runs
   pensar targets                      List pentest targets and view their agent logs
@@ -945,6 +948,15 @@ try {
   } else if (command === "pentests") {
     process.argv = [process.argv[0], process.argv[1], ...args.slice(1)];
     await import("./cli/pentests");
+  } else if (
+    command === "status" ||
+    command === "findings" ||
+    command === "stop"
+  ) {
+    const { runPentestMonitoringCommand } = await import(
+      "./cli/pentest-monitoring"
+    );
+    await runPentestMonitoringCommand(command, args.slice(1));
   } else if (command === "agent-runs") {
     const { runAgentRunsCommand } = await import("./cli/agent-runs");
     await runAgentRunsCommand(args.slice(1));
