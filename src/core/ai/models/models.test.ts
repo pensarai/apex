@@ -16,6 +16,32 @@ import {
 } from "./index";
 
 describe("Bedrock catalog ids", () => {
+  it("lists Opus 5.5 for the Pensar gateway", () => {
+    const id = "pensar:anthropic.claude-opus-5-5";
+    expect(getModelInfo(id)).toMatchObject({
+      name: "Claude Opus 5.5",
+      provider: "pensar",
+      contextLength: 1_000_000,
+      inputModalities: ["text", "image"],
+    });
+    expect(modelSupportsToolResultImages(id)).toBe(false);
+  });
+
+  it.each([
+    ["anthropic.claude-opus-5-5", "Bedrock"],
+    ["us.anthropic.claude-opus-5-5", "US"],
+    ["global.anthropic.claude-opus-5-5", "Global"],
+  ])("registers %s with the Opus 5.5 limits and modalities", (id, label) => {
+    expect(getModelInfo(id)).toMatchObject({
+      name: `Claude Opus 5.5 (${label})`,
+      provider: "bedrock",
+      contextLength: 1_000_000,
+      inputModalities: ["text", "image"],
+    });
+    expect(getMaxOutputTokens(id)).toBe(128_000);
+    expect(modelSupportsToolResultImages(id)).toBe(false);
+  });
+
   it.each([
     ["global.zai.glm-5.3", 128_000],
     ["us.zai.glm-5.3", 128_000],
