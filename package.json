@@ -369,6 +369,11 @@
       "import": "./build/lib/core/tools/toolOutput.js",
       "types": "./build/lib/core/tools/toolOutput.d.ts"
     },
+    "./credentials": {
+      "default": "./build/lib/core/credentials/index.js",
+      "import": "./build/lib/core/credentials/index.js",
+      "types": "./build/lib/core/credentials/index.d.ts"
+    },
     "./eval-runtime": {
       "default": "./build/lib/core/evalRuntime.js",
       "import": "./build/lib/core/evalRuntime.js",

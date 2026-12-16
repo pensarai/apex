@@ -27,7 +27,12 @@ import type {
 /** What the config reads of {@link GeneralizedAttackSurfaceAgentInput}. */
 export type GeneralizedConfigInput = Pick<
   GeneralizedAttackSurfaceAgentInput,
-  "target" | "excludeTools" | "continuation" | "clientArtifacts" | "updateBrief"
+  | "target"
+  | "excludeTools"
+  | "continuation"
+  | "clientArtifacts"
+  | "updateBrief"
+  | "credentialReferences"
 >;
 
 export const generalizedAttackSurfaceConfig = defineAgentConfig<
@@ -67,7 +72,7 @@ export const generalizedAttackSurfaceConfig = defineAgentConfig<
   limits: {},
   prompt: {
     build: (input, run) => {
-      const { session, credentialsText } = requireRun(run);
+      const { session } = requireRun(run);
       return {
         system: GENERALIZED_ATTACK_SURFACE_SYSTEM_PROMPT,
         task: buildGeneralizedAttackSurfacePrompt(
@@ -77,7 +82,9 @@ export const generalizedAttackSurfaceConfig = defineAgentConfig<
           input.continuation,
           input.updateBrief,
           buildCredentialsBlock(
-            credentialsText,
+            input.credentialReferences ??
+              session.credentialManager?.listReferences() ??
+              [],
             session.config?.authenticationInstructions,
           ),
           input.clientArtifacts,

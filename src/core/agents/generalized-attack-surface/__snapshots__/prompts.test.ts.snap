@@ -3,21 +3,8 @@
 exports[`recon prompt snapshots > credentials block 1`] = `
 "
 ## Credentials
-The workspace holds credentials for the roles below. They are context for the analysis; recon does not log in with them, and the list's instructions for using a credential are for the pentest that will. Use them to learn which roles and sign-in flows the system has, find where the source authenticates each role and decides what it may reach (authentication, authorization, and tenant isolation), and name the role a threat needs in its preconditions.
-<available_credentials>
-The following credentials are available. To use a credential, pass its ID to the appropriate tool.
-Do NOT ask the user for passwords or secrets — they are resolved automatically from the credential ID.
-"Additional secret fields" are operator-supplied named secrets: pass the name as "credentialField"
-to browser_fill, or read the matching environment variable in execute_command. Their values are
-never shown to you and are redacted from command output.
-
-- Credential ID: cred-1
-  Label: Tenant admin
-  Type: username-password
-  Role: admin
-  Username: admin@acme.example
-  Login URL: https://app.acme.example/login
-</available_credentials>
+The workspace holds credentials for the roles below. They are context for the analysis; recon does not log in with them. Use them to learn which roles and sign-in flows the system has, find where the source authenticates each role and decides what it may reach (authentication, authorization, and tenant isolation), and name the role a threat needs in its preconditions.
+- Role: admin; Label: Tenant admin; Type: username-password; Username: admin@acme.example; Login URL: https://app.acme.example/login
 How the operator says a tester signs in:
 Use the SSO button.
 "

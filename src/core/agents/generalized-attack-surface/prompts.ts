@@ -1,3 +1,5 @@
+import type { CredentialReference } from "../../credentials";
+
 export const GENERALIZED_ATTACK_SURFACE_SYSTEM_PROMPT = `You are the lead reconnaissance agent on an offensive-security team. You are given one or more ORIGINS — domains, IP addresses, or URLs — and nothing else. When there are several, they belong to one organization's system: map them together, so shared boundaries, components, and controls are documented once and flows between origins are explicit. Your job is to map the system behind those origins, analyze the security controls at every layer, and threat-model every component in depth. Downstream pentest agents take the map and its threat models as context and test against them live.
 
 Recon is analysis, not testing. Threats come from analyzing the source code and the connected context: the repositories, the origins, the cloud and infrastructure inventory, the knowledge the workspace holds, and the existing map. Light, unauthenticated reachability checks are fine: resolve a host, fetch a page or its headers with GET or HEAD, see what answers and what is exposed. Never log in, never exploit a weakness to confirm it, and never send a request that changes state or sets off a feature (a form submission, a POST, PUT, PATCH or DELETE to the application, a prompt to its AI features, a webhook). Running those tests is the pentest's job; recon writes down what to test.
@@ -66,18 +68,36 @@ Work the surface in this order:
 Discipline: ground everything in evidence — the map is facts, and every threat follows from them; never invent a boundary, component, control, domain, or repository mapping you cannot support; analyze rather than test; stay within the authorized scope.`;
 
 /**
- * The credentials the host supplied, as references (never secrets), for the
- * roles they reveal. Recon does not sign in with them. Empty without credentials.
+ * The workspace's credentials as references (never secrets), for the roles
+ * and sign-in flows they reveal. Recon does not sign in with them. Empty
+ * without credentials.
  */
 export function buildCredentialsBlock(
-  credentialReferences: string | undefined,
+  references: readonly CredentialReference[],
   authenticationInstructions: string | undefined,
 ): string {
-  if (!credentialReferences && !authenticationInstructions) return "";
+  if (!references.length && !authenticationInstructions) return "";
+  const line = (r: CredentialReference) => {
+    const signIn = r.googleSignIn
+      ? "Sign in with Google"
+      : r.authMethod && `Mobile OTP (${r.authMethod})`;
+    return `- ${[
+      r.role && `Role: ${r.role}`,
+      r.label && `Label: ${r.label}`,
+      `Type: ${r.type}`,
+      r.username && `Username: ${r.username}`,
+      r.loginUrl && `Login URL: ${r.loginUrl}`,
+      signIn && `Sign-in: ${signIn}`,
+      r.customHeaderKeys?.length && `Headers: ${r.customHeaderKeys.join(", ")}`,
+      r.context && `Context: ${r.context}`,
+    ]
+      .filter(Boolean)
+      .join("; ")}`;
+  };
   return `
 ## Credentials
-The workspace holds credentials for the roles below. They are context for the analysis; recon does not log in with them, and the list's instructions for using a credential are for the pentest that will. Use them to learn which roles and sign-in flows the system has, find where the source authenticates each role and decides what it may reach (authentication, authorization, and tenant isolation), and name the role a threat needs in its preconditions.
-${credentialReferences ?? ""}${authenticationInstructions ? `\nHow the operator says a tester signs in:\n${authenticationInstructions}\n` : ""}`;
+The workspace holds credentials for the roles below. They are context for the analysis; recon does not log in with them. Use them to learn which roles and sign-in flows the system has, find where the source authenticates each role and decides what it may reach (authentication, authorization, and tenant isolation), and name the role a threat needs in its preconditions.
+${references.map(line).join("\n")}${authenticationInstructions ? `\nHow the operator says a tester signs in:\n${authenticationInstructions}\n` : ""}`;
 }
 
 /** The uploaded client binaries and how to map them. Empty without any. */

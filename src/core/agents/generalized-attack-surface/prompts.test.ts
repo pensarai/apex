@@ -14,24 +14,50 @@ import {
 
 describe("buildCredentialsBlock", () => {
   it("is empty without credentials", () => {
-    expect(buildCredentialsBlock(undefined, undefined)).toBe("");
-    expect(buildCredentialsBlock("", undefined)).toBe("");
+    expect(buildCredentialsBlock([], undefined)).toBe("");
   });
 
-  it("lists credential references as context, never the secret, and does not send recon to log in", () => {
+  it("lists each credential's role, type and sign-in method as context, never a secret, and does not send recon to log in", () => {
     const manager = new CredentialManager();
     manager.add({
       id: "cred-1",
+      role: "admin",
       username: "admin@acme.example",
       password: "hunter2-secret",
       loginUrl: "https://app.acme.example/login",
     });
+    manager.add({ role: "service", tokens: { bearerToken: "tok-secret" } });
+    manager.add({
+      role: "edge",
+      tokens: { customHeaders: { "X-Edge-Key": "hdr-secret" } },
+    });
+    manager.add({
+      role: "operator",
+      username: "ops@acme.example",
+      password: "pw-secret",
+      additionalFields: { phoneNumber: "+15550100", authMethod: "sms-mfa" },
+    });
+    manager.add({
+      role: "staff",
+      username: "a@acme.example",
+      googleSignIn: true,
+    });
     const block = buildCredentialsBlock(
-      manager.formatForPrompt(),
+      manager.listReferences(),
       "Use the SSO button.",
     );
-    expect(block).toContain("cred-1");
-    expect(block).toContain("https://app.acme.example/login");
+    expect(block).toContain(
+      "- Role: admin; Type: username-password; Username: admin@acme.example; Login URL: https://app.acme.example/login",
+    );
+    expect(block).toContain("- Role: service; Type: bearer-token");
+    expect(block).toContain(
+      "- Role: edge; Type: custom-headers; Headers: X-Edge-Key",
+    );
+    expect(block).toContain("Sign-in: Mobile OTP (sms-mfa)");
+    expect(block).toContain("Sign-in: Sign in with Google");
+    expect(block).not.toMatch(
+      /hunter2-secret|tok-secret|hdr-secret|pw-secret|\+15550100|browser_fill|credentialId/,
+    );
     expect(block).toContain(
       "They are context for the analysis; recon does not log in with them",
     );
@@ -127,7 +153,7 @@ describe("recon prompt snapshots", () => {
       loginUrl: "https://app.acme.example/login",
     });
     expect(
-      buildCredentialsBlock(manager.formatForPrompt(), "Use the SSO button."),
+      buildCredentialsBlock(manager.listReferences(), "Use the SSO button."),
     ).toMatchSnapshot();
   });
 });

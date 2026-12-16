@@ -8,6 +8,7 @@ import type {
   AttackSurfaceAnalysisResults,
   PentestTarget,
 } from "../../attack-surface/types";
+import type { CredentialReference } from "../../credentials";
 import type { SpecializedAgentInput } from "../../harness";
 import { createAgentFromConfig } from "../../harness/agentRunner";
 import { describeDocumentedTopology } from "../../tools/documentTopology";
@@ -43,6 +44,8 @@ export interface GeneralizedAttackSurfaceAgentInput
   continuation?: string;
   /** Client binaries to map alongside the origins and repositories. */
   clientArtifacts?: ClientArtifact[];
+  /** The workspace's credentials as references; the session's own when unset. */
+  credentialReferences?: CredentialReference[];
   /** Re-map from an earlier run's map instead of from scratch. */
   update?: ReconUpdate;
   /** Set by {@link runGeneralizedReconToReport}: the update section of the prompt. */
