@@ -351,5 +351,15 @@ describe("pensar chat", () => {
       expect(result.status).toBe(1);
       expect(result.requests).toEqual([]);
     });
+
+    it.each([
+      "",
+      "  ",
+    ])("rejects an explicitly empty message instead of reading the transcript", async (message) => {
+      const result = await run(["--session", "ses_123", message], null);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain("Chat message must not be empty.");
+      expect(result.requests).toEqual([]);
+    });
   });
 });

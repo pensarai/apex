@@ -176,6 +176,9 @@ export async function runChatCommand(args: string[]) {
     if (values.help || args.length === 0) return console.log(help);
     const id = values.session?.trim();
     const message = positionals.join(" ").trim();
+    if (positionals.length > 0 && !message) {
+      throw new Error("Chat message must not be empty.");
+    }
     if (values.list && (id !== undefined || message)) {
       throw new Error("Choose either --list or --session <id>.");
     }
