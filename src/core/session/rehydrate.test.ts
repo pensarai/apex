@@ -710,6 +710,44 @@ describe("rehydrateFromConsoleTree reasoning", () => {
     });
   });
 
+  it("leaves out an assistant step that only reasoned, as a step stopped mid-thinking never reached the live history", () => {
+    const id = newSessionId();
+    const message = (
+      sid: string,
+      role: "user" | "assistant",
+      sequence: number,
+    ) => ({
+      id: `msg_${sequence}`,
+      sessionId: sid,
+      role,
+      sequence,
+      stepSeq: role === "user" ? null : sequence,
+      data: null,
+      createdAt: new Date().toISOString(),
+    });
+    const tree = {
+      ...emptyNode(id, null),
+      messages: [
+        message(id, "user", 0),
+        message(id, "assistant", 1),
+        message(id, "user", 2),
+      ],
+      parts: [
+        textPart("msg_0", id, 0, "go"),
+        reasoningPart("msg_1", id, 0, {
+          text: "half a thought",
+          providerMetadata: { anthropic: { signature: "s" } },
+        }),
+        textPart("msg_2", id, 0, "go on"),
+      ],
+      descendants: [],
+    } as ConsoleSessionTree;
+
+    expect(rehydrateFromConsoleTree(id as SessionID, tree).messages).toEqual([
+      { role: "user", content: "go\n\ngo on" },
+    ]);
+  });
+
   it("replays unsigned reasoning as text alone, and leaves out a block whose text was moved to storage", () => {
     const assistant = rehydrate((id) => [
       reasoningPart("msg_a1", id, 0, { text: "plain thoughts" }),
