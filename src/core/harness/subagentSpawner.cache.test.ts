@@ -123,6 +123,8 @@ const backends = {
       })();
     },
   },
+  // The browser tools read this when they are built; the child never browses.
+  browser: {},
 } as unknown as ToolBackends;
 const probed = () => commands.some((cmd) => cmd.includes("AVAIL"));
 
