@@ -269,14 +269,17 @@ describe("runGeneralizedReconToReport with an update", () => {
       kind: "schedule",
       cloudChanges: "- new bucket shop-exports (public)",
       repositories: [
-        { name: "shop", revision: "a1b2c3" },
+        { name: "shop", id: "repo-1", revision: "a1b2c3" },
+        { name: "shop", id: "repo-2", revision: "d4e5f6" },
         { name: "admin-portal" },
       ],
     });
     input.target = "https://api.shop.example";
     input.session.targets = [
       "https://api.shop.example",
+      "api.shop.example:443",
       "https://admin.shop.example",
+      "https://api.shop.example:8443",
     ];
     const seen: GeneralizedAttackSurfaceAgentInput[] = [];
     await runGeneralizedReconToReport(input, (i) => {
@@ -285,8 +288,10 @@ describe("runGeneralizedReconToReport with an update", () => {
     });
     const brief = seen[0]?.updateBrief ?? "";
     expect(brief).toContain("Go deepest on what changed since the baseline");
-    expect(brief).toMatch(/Commits since the baseline[^\n]*\n- shop: a1b2c3/);
-    expect(brief).toContain("clone_repository with that ref");
+    expect(brief).toMatch(
+      /Commits since the baseline[^\n]*\n- shop \(id repo-1\): a1b2c3\n- shop \(id repo-2\): d4e5f6/,
+    );
+    expect(brief).toContain("clone_repository with its id and that ref");
     expect(brief).toContain(
       "Compare only when both clones succeed and come back at different paths",
     );
@@ -298,6 +303,8 @@ describe("runGeneralizedReconToReport with an update", () => {
       /Origins no component lists[^\n]*\n- https:\/\/admin\.shop\.example/,
     );
     expect(brief).not.toContain("- https://api.shop.example\n");
+    expect(brief).not.toContain("- api.shop.example:443");
+    expect(brief).toContain("- https://api.shop.example:8443");
     expect(brief).toContain("new bucket shop-exports (public)");
     expect(brief).not.toContain("Nothing is recorded as changed");
     expect(brief).toContain("no-threats: Shop API");

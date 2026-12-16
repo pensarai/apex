@@ -35,7 +35,7 @@ export type ReconTrigger =
       /** What changed in the cloud inventory since the baseline, when one was collected. */
       cloudChanges?: string;
       /** Connected repositories, with the commit the baseline read each at; no revision when it never read one. */
-      repositories?: { name: string; revision?: string }[];
+      repositories?: { name: string; id?: string; revision?: string }[];
     }
   | {
       kind: "scope";
@@ -152,16 +152,20 @@ const list = (items: readonly string[]) =>
 
 const MAX_LISTED_GAPS = 40;
 
+/** Host plus any non-default port, so a scheme-less endpoint matches its URL form. */
 function hostOf(value: string): string | undefined {
   try {
-    return new URL(/^[a-z]+:\/\//i.test(value) ? value : `http://${value}`)
-      .hostname;
+    const url = new URL(
+      /^[a-z]+:\/\//i.test(value) ? value : `http://${value}`,
+    );
+    const port = ["", "80", "443"].includes(url.port) ? "" : `:${url.port}`;
+    return url.hostname + port;
   } catch {
     return undefined;
   }
 }
 
-/** Origins whose host no component lists among its endpoints. */
+/** Origins whose host and port no component lists among its endpoints. */
 function unmappedOrigins(
   topology: LoadedTopology,
   origins: readonly string[],
@@ -186,13 +190,15 @@ function scheduleWork(
   origins: readonly string[],
 ): string {
   const repositories = trigger.repositories ?? [];
+  const label = (r: { name: string; id?: string }) =>
+    r.id ? `${r.name} (id ${r.id})` : r.name;
   const read = repositories.filter((r) => r.revision);
-  const unread = repositories.filter((r) => !r.revision).map((r) => r.name);
+  const unread = repositories.filter((r) => !r.revision).map(label);
   const newOrigins = unmappedOrigins(topology, origins);
   const changes = [
     ...(read.length
       ? [
-          `Commits since the baseline, in each connected repository it read, at the revision listed. Find what changed since that revision: git diff <revision>..HEAD when the clone has that history, otherwise clone it at that revision too (clone_repository with that ref) and compare the two checkouts. Compare only when both clones succeed and come back at different paths; a clone that fails or returns the path you already have is not the baseline revision. When you cannot get it, say so in the report and review the repository's surface against the map instead. Read every change that can alter the surface, re-check the records whose evidence cites a changed file, and look in the files no record cites for components, flows, or controls that were added or removed:\n${list(read.map((r) => `${r.name}: ${r.revision}`))}`,
+          `Commits since the baseline, in each connected repository it read, at the revision listed. Find what changed since that revision: git diff <revision>..HEAD when the clone has that history, otherwise clone it at that revision too (clone_repository with its id and that ref) and compare the two checkouts. Compare only when both clones succeed and come back at different paths; a clone that fails or returns the path you already have is not the baseline revision. When you cannot get it, say so in the report and review the repository's surface against the map instead. Read every change that can alter the surface, re-check the records whose evidence cites a changed file, and look in the files no record cites for components, flows, or controls that were added or removed:\n${list(read.map((r) => `${label(r)}: ${r.revision}`))}`,
         ]
       : []),
     ...(unread.length
