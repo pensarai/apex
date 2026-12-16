@@ -67,6 +67,7 @@ const CheckSummarySchema = OpenCheckSchema.extend({
   attempted: z.boolean(),
   settled: z.boolean(),
   observations: z.array(z.enum(["verified", "denied"])),
+  evidenceIds: z.array(z.string().min(1)).optional(),
   issues: z.array(z.string()),
 });
 
@@ -221,7 +222,7 @@ function coverageFor(input: AssessmentResultInput) {
   ) {
     throw new Error("Requested check does not belong to this revision");
   }
-  return summarizeCheckCoverage(input);
+  return summarizeCheckCoverage({ ...input, includeEvidenceIds: true });
 }
 
 export function buildAssessmentResultView(

@@ -11,10 +11,12 @@ export function summarizeCheckCoverage({
   requested,
   events,
   noChange = false,
+  includeEvidenceIds = false,
 }: {
   requested: readonly CoverageRequest[];
   events: readonly CheckEvent[];
   noChange?: boolean;
+  includeEvidenceIds?: boolean;
 }) {
   if (noChange && (requested.length || events.length)) {
     throw new Error("No-change coverage cannot include check work");
@@ -80,6 +82,12 @@ export function summarizeCheckCoverage({
         settled,
         verdict: policyReason === null ? result.verdict : "excluded",
         observations: result.observations.map(({ verdict }) => verdict).sort(),
+        ...(includeEvidenceIds &&
+        settled &&
+        decision &&
+        "evidenceIds" in decision
+          ? { evidenceIds: [...new Set(decision.evidenceIds)].sort() }
+          : {}),
         issues: result.issues.map(({ code }) => code).sort(),
         blocker:
           decision?.verdict === "blocked" ? (decision.reason ?? null) : null,

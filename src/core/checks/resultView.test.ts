@@ -118,6 +118,41 @@ describe("buildAssessmentResultView", () => {
     });
   });
 
+  it("keeps settled evidence references in a cancelled assessment snapshot", async () => {
+    const input = await readFixture("two-denials");
+    const [finished, open] = input.requested;
+    const events = input.events.filter(
+      ({ checkId }) => checkId === finished.check.checkId,
+    );
+    const decision = events.find((event) => event.kind === "decision");
+    if (!decision || !("evidenceIds" in decision))
+      throw new Error("Fixture is missing a supported verdict");
+
+    const snapshot = checks.AssessmentResultViewSchema.parse(
+      JSON.parse(
+        JSON.stringify(
+          checks.buildAssessmentResultView({
+            ...input,
+            events,
+            runOutcome: "cancelled",
+          }),
+        ),
+      ),
+    );
+
+    expect(snapshot.status).toBe("cancelled");
+    expect(
+      snapshot.checks.find(({ checkId }) => checkId === finished.check.checkId),
+    ).toMatchObject({
+      verdict: "denied",
+      settled: true,
+      evidenceIds: decision.evidenceIds,
+    });
+    expect(
+      snapshot.checks.find(({ checkId }) => checkId === open.check.checkId),
+    ).not.toHaveProperty("evidenceIds");
+  });
+
   it("does not count historical coverage as testing on an unchanged revision", () => {
     const historicalCoverage = {
       priorRevisions: ["v0"],
