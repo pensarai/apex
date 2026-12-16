@@ -212,6 +212,15 @@ export type AgentEventMap = {
     };
   };
   "command-output": { data: string; subagentId?: string };
+  /** A fresh run's first user turn and system prompt, exactly as the model receives them; a continued run has none. */
+  "run-prompt": {
+    text: string;
+    system: string;
+    subagentId?: string;
+    sessionId?: string;
+    messageId?: string;
+    partId?: string;
+  };
   /** The loop handed an inbound message to the model. */
   "message-delivered": {
     message: import("./harness/inbox").InboundMessage;
@@ -266,6 +275,7 @@ const CHILD_BUS_FORWARD_POLICY: {
   "background-job": "forward",
   "background-finding-documented": "forward",
   "command-output": "forward",
+  "run-prompt": "forward",
   "message-delivered": "forward",
   error: "forward",
   "trace-record": "forward",

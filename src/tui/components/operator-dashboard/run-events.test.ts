@@ -683,6 +683,7 @@ describe("createRunEventProjections", () => {
       addToolCall: vi.fn(),
       updateToolResult: vi.fn(),
       spawnSession: vi.fn(),
+      resumeSession: vi.fn(),
       completeSession: vi.fn(),
     };
     const workflowUpdaters: Array<(wd: WorkflowData) => WorkflowData> = [];
@@ -999,6 +1000,22 @@ describe("createRunEventProjections", () => {
       ["assistant", "an essay cut mid-word"],
       ["assistant", "ANSWER done"],
     ]);
+    s.unbind();
+  });
+
+  it("marks a child running again when it is handed a message", () => {
+    const s = setup();
+    s.bus.emit("message-delivered", {
+      message: {
+        id: "m-follow-up",
+        origin: "agent",
+        from: { sessionId: "parent", relation: "parent" },
+        text: "follow up",
+        createdAt: "2026-12-13T00:00:00Z",
+      },
+      subagentId: "child-1",
+    });
+    expect(s.subagents.resumeSession).toHaveBeenCalledWith("child-1");
     s.unbind();
   });
 

@@ -424,8 +424,20 @@ export function createSubagentSessionHelpers(setState: SetState) {
     });
   };
 
+  /** A finished child that reads a new message is running again. */
+  const resumeSession = (id: string) => {
+    setState((prev) => {
+      const session = prev.get(id);
+      if (!session || session.status === "running") return prev;
+      const next = new Map(prev);
+      next.set(id, { ...session, status: "running", completedAt: undefined });
+      return next;
+    });
+  };
+
   return {
     spawnSession,
+    resumeSession,
     appendText,
     addStreamingToolCall,
     appendToolCallDelta,

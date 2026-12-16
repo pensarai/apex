@@ -338,6 +338,24 @@ describe("SubagentStore counts", () => {
     expect(countListener).not.toHaveBeenCalled();
   });
 
+  it("runs a finished child again when it reads a new message, keeping its transcript", () => {
+    const store = createSubagentStore();
+    const helpers = createSubagentSessionHelpers(store.setState);
+    helpers.spawnSession("child", "IDOR");
+    helpers.appendText("child", "first pass");
+    helpers.completeSession("child", "completed");
+    const finished = store.getSnapshot();
+    helpers.resumeSession("child");
+    expect(store.getSnapshot().get("child")).toMatchObject({
+      status: "running",
+      completedAt: undefined,
+      messages: [{ role: "assistant", content: "first pass" }],
+    });
+    expect(finished.get("child")?.status).toBe("completed");
+    const running = store.getSnapshot();
+    helpers.resumeSession("child");
+    expect(store.getSnapshot()).toBe(running);
+  });
   it("isolates store instances and independently unsubscribes both channels", () => {
     const store = createSubagentStore();
     const other = createSubagentStore();

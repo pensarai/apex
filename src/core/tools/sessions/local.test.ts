@@ -30,7 +30,14 @@ const result = (id: string, toolName: string, value: unknown) => ({
 
 let rootPath: string;
 let live: { childId: string; parentId?: string; blocking?: boolean }[];
-let started: { childId: string; parentId: string; startedAt: string }[];
+let started: {
+  childId: string;
+  parentId: string;
+  startedAt: string;
+  ended?: { outcome: string; stoppedBy?: string };
+}[];
+let continued: unknown[][];
+let continueResult: unknown;
 
 function write(path: string, value: unknown) {
   mkdirSync(join(path, ".."), { recursive: true });
@@ -44,7 +51,26 @@ function backend(subagentId?: string) {
     subagentSpawner: {
       liveChildren: (parentId?: string) =>
         live.filter((c) => !parentId || c.parentId === parentId) as never,
-      startedChildren: (root: string) => (root === "ses_root" ? started : []),
+      startedChildren: (root: string) =>
+        (root === "ses_root" ? started : []) as never,
+    },
+  });
+}
+
+const callerRun = new AbortController();
+
+function continuingBackend() {
+  return createLocalSessionBackend({
+    session: { id: "ses_root", rootPath } as never,
+    subagentConcurrency: 2,
+    abortSignal: callerRun.signal,
+    subagentSpawner: {
+      liveChildren: () => [],
+      startedChildren: () => started as never,
+      continue: async (...args) => {
+        continued.push(args);
+        return continueResult as never;
+      },
     },
   });
 }
@@ -53,6 +79,8 @@ beforeEach(() => {
   rootPath = mkdtempSync(join(tmpdir(), "apex-sessions-"));
   live = [];
   started = [];
+  continued = [];
+  continueResult = undefined;
   write(join(rootPath, "messages.json"), [
     { role: "user", content: "scan the target" },
     {
@@ -542,7 +570,8 @@ describe("local session backend", () => {
       ).rejects.toThrow(/not found/);
       live = [];
       expect(await backend().send({ sessionId: "ses_child" }, "hi")).toEqual({
-        refused: "Session ses_child is not running.",
+        refused:
+          "Session ses_child is not running, and this host cannot continue it.",
       });
       await expect(
         backend().send({ sessionId: "ses_nobody" }, "hi"),
@@ -550,6 +579,67 @@ describe("local session backend", () => {
     } finally {
       unregister();
     }
+  });
+
+  it("continues a finished child through the spawner, with the message as its first input", async () => {
+    continueResult = { continued: true, generation: 1 };
+    const sent = await continuingBackend().send(
+      { sessionId: "ses_child" },
+      "Retest /admin.",
+    );
+    expect(sent).toEqual({
+      messageId: expect.any(String),
+      continued: true,
+      generation: 1,
+    });
+    expect(continued).toEqual([
+      [
+        "ses_root",
+        "ses_child",
+        expect.objectContaining({
+          id: (sent as { messageId: string }).messageId,
+          text: "Retest /admin.",
+          origin: "agent",
+          from: { sessionId: "ses_root", relation: "parent" },
+        }),
+        { concurrency: 2, abortSignal: callerRun.signal },
+      ],
+    ]);
+
+    continueResult = { refused: "Concurrent subagent limit reached (2)." };
+    expect(
+      await continuingBackend().send({ sessionId: "ses_child" }, "Again."),
+    ).toEqual({ refused: "Concurrent subagent limit reached (2)." });
+    expect(
+      await continuingBackend().send(
+        { sessionId: "ses_child" },
+        "Which token?",
+        "question",
+      ),
+    ).toEqual({ refused: expect.stringContaining("Only your parent answers") });
+    await expect(
+      continuingBackend().send({ sessionId: "ses_grandchild" }, "hi"),
+    ).rejects.toThrow(/not found/);
+    expect(continued).toHaveLength(2);
+  });
+
+  it("reports a child whose last run failed or was stopped as error, not completed", async () => {
+    const status = async () =>
+      (await backend().list({ parentId: "current" }, { limit: 10 })).items[0]
+        ?.status;
+    started = [
+      {
+        childId: "ses_child",
+        parentId: "ses_root",
+        startedAt: "2026-12-14T00:00:00Z",
+        ended: { outcome: "completed" },
+      },
+    ];
+    expect(await status()).toBe("completed");
+    started[0].ended = { outcome: "failed" };
+    expect(await status()).toBe("error");
+    started[0].ended = { outcome: "stopped", stoppedBy: "user" };
+    expect(await status()).toBe("error");
   });
 
   it("delivers a child's message to its parent, frames a question, and finds no sibling", async () => {
