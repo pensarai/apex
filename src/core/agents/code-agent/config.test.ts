@@ -45,13 +45,10 @@ describe("code-agent stays a read-focused analysis agent", () => {
       "list_files",
       "grep",
       "execute_command",
-      "profile_codebase",
-      "query_whitebox_catalog",
       "run_code_query",
+      "create_whitebox_candidate",
       "document_app",
       "document_endpoint",
-      "web_search",
-      "get_page",
     ]) {
       expect(activeTools).toContain(tool);
     }
@@ -101,7 +98,7 @@ describe("code-agent stays a read-focused analysis agent", () => {
 
   it("does not tell an externally graded code child to use the native finding tool", () => {
     const input = makeAgent({ findingPolicy: "external" });
-    expect(input.system).toContain("sink-first work");
+    expect(input.system).toContain("Work sink-first");
     expect(input.system).not.toContain("document_vulnerability");
   });
 });
