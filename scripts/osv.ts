@@ -51,6 +51,28 @@ export interface OsvFinding {
 
 const VERSION = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$/;
 
+export const isPipRequirements = (path: string) =>
+  /^requirements.*\.txt$/.test(basename(path));
+
+export const normalizePipName = (name: string) =>
+  name.toLowerCase().replace(/[-_.]+/g, '-');
+
+/** Orders numeric Python releases; other PEP 440 versions are unordered here. */
+export function comparePipVersions(a: string, b: string): number | null {
+  const release = /^\d+(?:\.\d+)*$/;
+  const leftRelease = a.replace(/^v/i, '');
+  const rightRelease = b.replace(/^v/i, '');
+  if (!release.test(leftRelease) || !release.test(rightRelease)) return null;
+  const x = leftRelease.split('.');
+  const y = rightRelease.split('.');
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const left = BigInt(x[i] ?? '0');
+    const right = BigInt(y[i] ?? '0');
+    if (left !== right) return left > right ? 1 : -1;
+  }
+  return 0;
+}
+
 /** Orders `x.y.z[-pre]` versions; null when either is not one. */
 export function compareVersions(a: string, b: string): number | null {
   const x = VERSION.exec(a);
