@@ -178,9 +178,10 @@ describe("structured response through the SDK loop", () => {
   it("bounds unsuccessful corrections and still fails loudly", async () => {
     const f = fixture(["finish", "finish", "finish"], undefined, true);
     observed.useRecovery = true;
-    await expect(f.agent.consume()).rejects.toThrow(
-      "Structured agent ended without a validated response",
-    );
+    await expect(f.agent.consume()).rejects.toMatchObject({
+      name: "StructuredResponseMissingError",
+      message: "Structured agent ended without a validated response",
+    });
     await f.agent.drained;
     expect(f.calls()).toBe(3);
   });

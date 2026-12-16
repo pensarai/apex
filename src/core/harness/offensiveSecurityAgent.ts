@@ -115,6 +115,8 @@ const log = scopedLogger(() => createLogger("approval-gate"));
 // Opt-in `response` tool lifecycle tracer (RESPONSE_DEBUG=1) for the empty-`{}` / "Tool call did not complete" loop on threat-model sub-agents.
 /** Response attempts a structured run gets: the first plus two corrections, whether the run ended without one or it was rejected. */
 const RESPONSE_REPAIR_BUDGET = 3;
+/** Error name for a structured run that finished, fully finalized, without an accepted response. */
+const STRUCTURED_RESPONSE_MISSING_ERROR = "StructuredResponseMissingError";
 const RESPONSE_DEBUG =
   process.env.RESPONSE_DEBUG === "1" || process.env.RESPONSE_DEBUG === "true";
 const rlog = scopedLogger(() => createLogger("response-debug"));
@@ -1482,7 +1484,10 @@ export class OffensiveSecurityAgent<TResult = void> {
           new Error("Structured agent ended without a validated response", {
             cause: this.responseValidationError ?? responseError,
           }),
-          { sessionId: this.busSessionId },
+          {
+            name: STRUCTURED_RESPONSE_MISSING_ERROR,
+            sessionId: this.busSessionId,
+          },
         );
       }
 
