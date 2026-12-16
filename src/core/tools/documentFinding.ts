@@ -63,7 +63,11 @@ export const documentVulnerabilityInputSchema = z.object({
     .describe(
       "Run validation as a managed background job. Defaults to true in local unrecorded sessions: returns a jobId immediately and delivers the final verdict automatically. Set false to wait synchronously.",
     ),
-  title: z.string().describe("Finding title"),
+  title: z
+    .string()
+    .describe(
+      'Finding title in plain English: what an attacker can do and where, e.g. "Any signed-in user can read other workspaces\' notes". No CWE numbers or bare acronyms.',
+    ),
   description: z.string().describe("Detailed description of the finding"),
   impact: z.string().describe("Potential impact if exploited"),
   evidence: z.string().describe("Evidence/proof of the vulnerability"),
