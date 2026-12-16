@@ -7,16 +7,24 @@ vi.mock("./apiClient", () => ({ apiRequest }));
 import type { IssueDetail, IssueSummary } from "./issues";
 import {
   dispatchPentest,
+  getCurrentRemediation,
   getIssue,
   getIssueEvidence,
   getPentestReportDownload,
+  getRemediation,
+  getRemediationHandoff,
+  linkPullRequest,
   listIssueRetests,
   listIssues,
   listPentestReports,
+  listRemediations,
+  refineRemediation,
+  requestRemediation,
   retestIssue,
 } from "./issues";
 
 const ISSUE_ID = "11111111-1111-1111-1111-111111111111";
+const REMEDIATION_ID = "44444444-4444-4444-8444-444444444444";
 
 const ISSUE_SUMMARY: IssueSummary = {
   id: ISSUE_ID,
@@ -42,9 +50,94 @@ describe("retestIssue", () => {
   it("POSTs to the issue retest endpoint", async () => {
     await retestIssue(ISSUE_ID);
 
-    expect(apiRequest).toHaveBeenCalledWith(
+    expect(apiRequest).toHaveBeenCalledExactlyOnceWith(
       "POST",
       `/issues/${ISSUE_ID}/retest`,
+      undefined,
+    );
+  });
+
+  it("names the deployed remediation version so a pass verifies it", async () => {
+    await retestIssue(ISSUE_ID, { remediationId: REMEDIATION_ID });
+
+    expect(apiRequest).toHaveBeenCalledExactlyOnceWith(
+      "POST",
+      `/issues/${ISSUE_ID}/retest`,
+      { remediationId: REMEDIATION_ID },
+    );
+  });
+});
+
+describe("linkPullRequest", () => {
+  beforeEach(() => apiRequest.mockReset());
+
+  const url = "https://github.com/acme/app/pull/42";
+
+  it("links only the URL when no version is named", async () => {
+    await linkPullRequest(ISSUE_ID, url);
+    expect(apiRequest).toHaveBeenCalledExactlyOnceWith(
+      "POST",
+      `/issues/${ISSUE_ID}/pull-requests`,
+      { url },
+    );
+  });
+
+  it("links the remediation version the pull request applies", async () => {
+    await linkPullRequest(ISSUE_ID, url, { remediationId: REMEDIATION_ID });
+    expect(apiRequest).toHaveBeenCalledExactlyOnceWith(
+      "POST",
+      `/issues/${ISSUE_ID}/pull-requests`,
+      { url, remediationId: REMEDIATION_ID },
+    );
+  });
+});
+
+describe("remediations API", () => {
+  beforeEach(() => apiRequest.mockReset());
+
+  it("lists an issue's versions", async () => {
+    await listRemediations("VULN-000123");
+    expect(apiRequest).toHaveBeenCalledExactlyOnceWith(
+      "GET",
+      "/issues/VULN-000123/remediations",
+    );
+  });
+
+  it("reads a version by id and the current version by issue", async () => {
+    await getRemediation(REMEDIATION_ID);
+    await getCurrentRemediation(ISSUE_ID);
+    expect(apiRequest.mock.calls).toEqual([
+      ["GET", `/remediations/${REMEDIATION_ID}`],
+      ["GET", `/issues/${ISSUE_ID}/remediations/current`],
+    ]);
+  });
+
+  it("reads the handoff for the current or a named version", async () => {
+    await getRemediationHandoff("VULN-000123");
+    await getRemediationHandoff("VULN-000123", {
+      remediationId: REMEDIATION_ID,
+    });
+    expect(apiRequest.mock.calls).toEqual([
+      ["GET", "/issues/VULN-000123/handoff"],
+      ["GET", `/issues/VULN-000123/handoff?remediationId=${REMEDIATION_ID}`],
+    ]);
+  });
+
+  it("queues a patching run for the issue", async () => {
+    await requestRemediation(ISSUE_ID);
+    expect(apiRequest).toHaveBeenCalledExactlyOnceWith(
+      "POST",
+      `/issues/${ISSUE_ID}/remediations`,
+    );
+  });
+
+  it("saves a refined patch against the version it was based on", async () => {
+    const patch = "diff --git a/x b/x\n";
+    await refineRemediation(REMEDIATION_ID, patch);
+    expect(apiRequest).toHaveBeenCalledExactlyOnceWith(
+      "POST",
+      `/remediations/${REMEDIATION_ID}/refinements`,
+      { patch },
     );
   });
 });
@@ -92,6 +185,7 @@ describe("issue label and url", () => {
       closedComments: null,
       closedDisposition: null,
       duplicateOf: null,
+      appliedRemediation: null,
       workspaceId: "33333333-3333-3333-3333-333333333333",
       createdAt: "2026-08-27T00:00:00.000Z",
     };

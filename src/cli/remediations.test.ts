@@ -1,0 +1,173 @@
+import { spawn, spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+
+const CLI = join(import.meta.dirname, "remediations.ts");
+const ISSUE = "VULN-000123";
+const REMEDIATION_ID = "44444444-4444-4444-8444-444444444444";
+const PATCH = "diff --git a/app.ts b/app.ts\n--- a/app.ts\n+++ b/app.ts\n";
+
+// Cases run through this exit before any API call, so they stay offline.
+function runRemediations(args: string[]) {
+  const result = spawnSync("bun", [CLI, ...args], { encoding: "utf8" });
+  return {
+    status: result.status,
+    stdout: result.stdout ?? "",
+    stderr: result.stderr ?? "",
+  };
+}
+
+// Runs the CLI against a local stand-in for the Console API and returns the one request it sent.
+async function captureRequest(args: string[], stdin = "", statusCode = 200) {
+  let request:
+    | { method?: string; url?: string; body: Record<string, unknown> }
+    | undefined;
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (c: Buffer) => chunks.push(c));
+    req.on("end", () => {
+      request = {
+        method: req.method,
+        url: req.url,
+        body: JSON.parse(Buffer.concat(chunks).toString("utf-8") || "{}"),
+      };
+      res.writeHead(statusCode, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify(
+          statusCode < 400 ? { id: REMEDIATION_ID } : { error: "Conflict" },
+        ),
+      );
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (address === null || typeof address === "string") {
+    throw new Error("no port");
+  }
+  const home = mkdtempSync(join(tmpdir(), "pensar-remediations-"));
+  let stdout = "";
+  let stderr = "";
+  try {
+    const status = await new Promise<number | null>((resolve, reject) => {
+      const child = spawn("bun", [CLI, ...args], {
+        env: {
+          ...process.env,
+          HOME: home,
+          PENSAR_API_KEY: "test-key",
+          PENSAR_API_URL: `http://127.0.0.1:${address.port}`,
+        },
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      child.stdin.end(stdin);
+      child.stdout.on("data", (data) => {
+        stdout += data.toString();
+      });
+      child.stderr.on("data", (data) => {
+        stderr += data.toString();
+      });
+      child.on("error", reject);
+      child.on("close", resolve);
+    });
+    expect(status).toBe(statusCode < 400 ? 0 : 1);
+  } finally {
+    server.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+  if (!request) throw new Error("CLI sent no request");
+  return { ...request, stdout, stderr };
+}
+
+describe("pensar remediations CLI", () => {
+  it.each([
+    [["list", ISSUE], "GET", `/issues/${ISSUE}/remediations`],
+    [["request", ISSUE], "POST", `/issues/${ISSUE}/remediations`],
+    [["handoff", ISSUE], "GET", `/issues/${ISSUE}/handoff`],
+    [
+      ["handoff", ISSUE, "--remediation-id", REMEDIATION_ID],
+      "GET",
+      `/issues/${ISSUE}/handoff?remediationId=${REMEDIATION_ID}`,
+    ],
+    [["get", REMEDIATION_ID], "GET", `/remediations/${REMEDIATION_ID}`],
+    [["get", "--issue", ISSUE], "GET", `/issues/${ISSUE}/remediations/current`],
+  ])("%j sends %s %s", async (args, method, url) => {
+    const request = await captureRequest(args);
+    expect(request.method).toBe(method);
+    expect(request.url).toBe(url);
+    expect(JSON.parse(request.stdout)).toEqual({ id: REMEDIATION_ID });
+  });
+
+  it("refines a version with the patch read from a file", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "pensar-patch-"));
+    const file = join(dir, "fix.patch");
+    writeFileSync(file, PATCH);
+    try {
+      const request = await captureRequest([
+        "refine",
+        REMEDIATION_ID,
+        "--patch-file",
+        file,
+      ]);
+      expect(request.method).toBe("POST");
+      expect(request.url).toBe(`/remediations/${REMEDIATION_ID}/refinements`);
+      expect(request.body).toEqual({ patch: PATCH });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("refines a version with the patch read from stdin", async () => {
+    const request = await captureRequest(
+      ["refine", REMEDIATION_ID, "--patch-file", "-"],
+      PATCH,
+    );
+    expect(request.body).toEqual({ patch: PATCH });
+  });
+
+  it("fails when the version is no longer current", async () => {
+    const { stderr } = await captureRequest(
+      ["refine", REMEDIATION_ID, "--patch-file", "-"],
+      PATCH,
+      409,
+    );
+    expect(stderr).toContain("API error (409)");
+  });
+
+  it.each([
+    [["list"], "issue ID is required"],
+    [["request"], "issue ID is required"],
+    [["handoff"], "issue ID is required"],
+    [["get"], "not both"],
+    [["get", REMEDIATION_ID, "--issue", ISSUE], "not both"],
+    [["refine", REMEDIATION_ID], "--patch-file are required"],
+  ])("rejects %j before calling the API", (args, message) => {
+    const { status, stderr } = runRemediations(args);
+    expect(status).toBe(1);
+    expect(stderr).toContain(message);
+  });
+
+  it("refuses an empty patch", () => {
+    const result = spawnSync(
+      "bun",
+      [CLI, "refine", REMEDIATION_ID, "--patch-file", "-"],
+      { encoding: "utf8", input: "\n" },
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("the patch is empty");
+  });
+
+  it("prints help for `refine --help` instead of treating it as an id", () => {
+    const { status, stdout, stderr } = runRemediations(["refine", "--help"]);
+    expect(status).toBe(0);
+    expect(stdout).toContain("pensar remediations — Read, request and refine");
+    expect(stderr).toBe("");
+  });
+
+  it("fails on an unknown subcommand", () => {
+    const { status, stderr } = runRemediations(["apply", ISSUE]);
+    expect(status).toBe(1);
+    expect(stderr).toContain('unknown subcommand "apply"');
+  });
+});

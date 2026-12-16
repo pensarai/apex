@@ -156,6 +156,17 @@ export interface IssueDetail {
   closedComments: string | null;
   closedDisposition: ClosedDisposition | null;
   duplicateOf: string | null;
+  /** The remediation version the customer applied; null when none is. */
+  appliedRemediation: AppliedRemediation | null;
+}
+
+export interface AppliedRemediation {
+  id: string;
+  version: number;
+  category: string;
+  /** Only a retest verifies; a merged PR or confirmed deploy is applied, not verified. */
+  verification: "verified" | "still_vulnerable" | "unverified";
+  retestId: string | null;
 }
 
 export interface IssueEvidence {
@@ -211,6 +222,8 @@ export interface IssueRetest {
   evidence: string | null;
   recommendation: string | null;
   error: string | null;
+  /** The applied remediation version this retest verified. */
+  remediationId: string | null;
   queuedAt?: string;
   startedAt?: string;
   completedAt?: string;
@@ -276,6 +289,10 @@ export interface PullRequestSummary {
   url: string;
   status: string;
   createMethod: string;
+  /** The surface that linked a PR opened outside Pensar; null for PRs Pensar opened. */
+  linkedVia: "mcp" | "rest" | "cli" | "chat" | null;
+  /** The remediation version the PR applies; its merge applies that version. */
+  remediationId: string | null;
   createdAt: string;
 }
 
@@ -289,17 +306,81 @@ export interface LinkPullRequestResult {
     name: string | null;
     pullRequest: string;
   };
+  /** The version the PR was linked to; null when the issue has no remediation. */
+  remediation: { id: string; version: number } | null;
 }
 
 export interface FixSummary {
   id: string;
   filePath: string;
+  /** Null for a patch written before remediation versions were recorded. */
+  remediationId: string | null;
+  version: number | null;
+  category: string | null;
 }
 
 export interface FixDetail extends FixSummary {
   diff: string;
   explanation: string;
   issueId: string;
+}
+
+export interface RemediationSummary {
+  id: string;
+  issueId: string;
+  version: number;
+  previousVersionId: string | null;
+  category: string;
+  /** True for the version the issue's fixes hold now. */
+  isCurrent: boolean;
+  origin: "patching" | "chat" | "refine" | "recorded";
+  /** The user who refined it or the operator who saved it in chat; null otherwise. */
+  createdBy: string | null;
+  createdAt: string;
+}
+
+export interface RemediationSelfCheckEntry {
+  status: "passed" | "failed" | "not_run";
+  reason?: string;
+}
+
+export interface Remediation extends RemediationSummary {
+  files: {
+    fixId: string;
+    filePath: string | null;
+    diff: string | null;
+    explanation: string | null;
+  }[];
+  /** Every file's diff as one patch that `git apply` accepts. */
+  patch: string;
+  baseSha: string | null;
+  /** Reported by the patching agent, never verified. */
+  selfCheck: {
+    lint: RemediationSelfCheckEntry;
+    tests: RemediationSelfCheckEntry;
+    poc: RemediationSelfCheckEntry;
+  } | null;
+  pullRequestTitle: string | null;
+  pullRequestBody: string | null;
+  /** Hands this version to a coding agent, with the steps that link the result back. */
+  prompt: string;
+}
+
+export interface RequestRemediationResult {
+  issueId: string;
+  jobId: string;
+  status: "queued";
+  message: string;
+}
+
+export interface RefinedRemediation extends RemediationSummary {
+  fileCount: number;
+}
+
+export interface RemediationHandoff {
+  /** Null when the issue has no remediation; the prompt still hands off the finding. */
+  remediation: { id: string; version: number } | null;
+  prompt: string;
 }
 
 export interface DispatchPentestResult {
@@ -609,23 +690,40 @@ export async function createIssueComment(
   );
 }
 
-export async function retestIssue(issueId: string): Promise<RetestIssueResult> {
-  return apiRequest<RetestIssueResult>("POST", `/issues/${issueId}/retest`);
+/**
+ * Queue a retest. `remediationId` names the remediation version you deployed:
+ * Pensar records it as applied, and a passing retest verifies that version.
+ */
+export async function retestIssue(
+  issueId: string,
+  options?: { remediationId?: string },
+): Promise<RetestIssueResult> {
+  return apiRequest<RetestIssueResult>(
+    "POST",
+    `/issues/${issueId}/retest`,
+    options?.remediationId
+      ? { remediationId: options.remediationId }
+      : undefined,
+  );
 }
 
 /**
- * Link an externally opened pull request to an issue so Pensar tracks its
- * status and closes the issue when the PR merges. `issueId` accepts a UUID
- * or a `VULN-XXXXXX` label. Idempotent per (issue, url).
+ * Link an externally opened pull request, and the remediation version it
+ * applies, to an issue so Pensar tracks it. Merging does not close the issue:
+ * retest it once the fix is deployed. `issueId` accepts a UUID or a
+ * `VULN-XXXXXX` label. Idempotent per (issue, url).
  */
 export async function linkPullRequest(
   issueId: string,
   url: string,
+  options?: { remediationId?: string },
 ): Promise<LinkPullRequestResult> {
   return apiRequest<LinkPullRequestResult>(
     "POST",
     `/issues/${issueId}/pull-requests`,
-    { url },
+    options?.remediationId
+      ? { url, remediationId: options.remediationId }
+      : { url },
   );
 }
 
@@ -644,6 +742,78 @@ export async function listFixes(issueId: string): Promise<FixSummary[]> {
 
 export async function getFix(fixId: string): Promise<FixDetail> {
   return apiRequest<FixDetail>("GET", `/fixes/${fixId}`);
+}
+
+/** An issue's remediation versions, newest first. */
+export async function listRemediations(
+  issueId: string,
+): Promise<RemediationSummary[]> {
+  return apiRequest<RemediationSummary[]>(
+    "GET",
+    `/issues/${issueId}/remediations`,
+  );
+}
+
+export async function getRemediation(
+  remediationId: string,
+): Promise<Remediation> {
+  return apiRequest<Remediation>("GET", `/remediations/${remediationId}`);
+}
+
+export async function getCurrentRemediation(
+  issueId: string,
+): Promise<Remediation> {
+  return apiRequest<Remediation>(
+    "GET",
+    `/issues/${issueId}/remediations/current`,
+  );
+}
+
+/**
+ * Queue Pensar's patching agent to generate a new remediation, replacing the
+ * current patch. Earlier versions stay readable.
+ */
+export async function requestRemediation(
+  issueId: string,
+): Promise<RequestRemediationResult> {
+  return apiRequest<RequestRemediationResult>(
+    "POST",
+    `/issues/${issueId}/remediations`,
+  );
+}
+
+/**
+ * The prompt that hands an issue to a coding agent: the finding, the
+ * remediation version (the current one unless `remediationId` names another),
+ * and the steps that link the result back.
+ */
+export async function getRemediationHandoff(
+  issueId: string,
+  options?: { remediationId?: string },
+): Promise<RemediationHandoff> {
+  const query = options?.remediationId
+    ? `?${new URLSearchParams({ remediationId: options.remediationId })}`
+    : "";
+  return apiRequest<RemediationHandoff>(
+    "GET",
+    `/issues/${issueId}/handoff${query}`,
+  );
+}
+
+/**
+ * Save `patch` (a complete `git diff`) as the issue's next version, attributed
+ * to you. Refused with 409 when `remediationId` is no longer current, and with
+ * 403 for a workspace API key.
+ */
+export async function refineRemediation(
+  remediationId: string,
+  patch: string,
+): Promise<RefinedRemediation> {
+  return apiRequest<RefinedRemediation>(
+    "POST",
+    `/remediations/${remediationId}/refinements`,
+    { patch },
+  );
 }
 
 export async function listAgentLogs(

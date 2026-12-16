@@ -116,6 +116,49 @@ describe("pensar issues CLI", () => {
     expect(request.body).toEqual({});
   });
 
+  it("retests the remediation version named with --remediation-id", async () => {
+    const remediationId = "44444444-4444-4444-8444-444444444444";
+    const request = await captureRequest([
+      "retest",
+      "VULN-000123",
+      "--remediation-id",
+      remediationId,
+    ]);
+    expect(request.url).toBe("/issues/VULN-000123/retest");
+    expect(request.body).toEqual({ remediationId });
+  });
+
+  it("links a pull request to the remediation version it applies", async () => {
+    const remediationId = "44444444-4444-4444-8444-444444444444";
+    const url = "https://github.com/acme/app/pull/42";
+    const request = await captureRequest([
+      "link-pr",
+      "VULN-000123",
+      "--remediation-id",
+      remediationId,
+      "--url",
+      url,
+    ]);
+    expect(request.method).toBe("POST");
+    expect(request.url).toBe("/issues/VULN-000123/pull-requests");
+    expect(request.body).toEqual({ url, remediationId });
+  });
+
+  it.each([
+    ["retest", "VULN-000123", "--remediation-id"],
+    [
+      "link-pr",
+      "VULN-000123",
+      "--url",
+      "https://x.test/pr/1",
+      "--remediation-id",
+    ],
+  ])("refuses a bare --remediation-id on %s", (...args) => {
+    const { status, stderr } = runIssues(args);
+    expect(status).toBe(1);
+    expect(stderr).toContain("--remediation-id <id>");
+  });
+
   it("requires an issue ID to launch a retest", () => {
     const { status, stderr } = runIssues(["retest"]);
     expect(status).toBe(1);

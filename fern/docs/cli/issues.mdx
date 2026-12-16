@@ -19,8 +19,10 @@ pensar issues retests <issueId> [--json]       # List retest history
 pensar issues update <issueId> [options]       # Update an issue
 pensar issues bulk-update <issueId...> --status <status> [options]
                                                # Update up to 500 issues at once
-pensar issues retest <issueId>                 # Queue an issue retest
-pensar issues link-pr <issueId> --url <url>    # Link a pull request to an issue
+pensar issues retest <issueId> [--remediation-id <id>]
+                                               # Queue an issue retest
+pensar issues link-pr <issueId> --url <url> [--remediation-id <id>]
+                                               # Link a pull request to an issue
 pensar issues prs <issueId>                    # List pull requests linked to an issue
 pensar issues comments <issueId>               # List review comments on an issue
 pensar issues comment <issueId> --body "..."   # Post a comment on an issue
@@ -157,24 +159,29 @@ workspace, or the change is not allowed, nothing is written.
 ### Retest an Issue
 
 ```bash
-pensar issues retest <issueId>
+pensar issues retest <issueId> [--remediation-id <id>]
 ```
 
 Queues an asynchronous retest of the issue against its original target. The JSON response includes the agent session ID for the queued run.
 
+| Option                  | Description |
+| ----------------------- | ----------- |
+| `--remediation-id <id>` | The [remediation](/apex/cli-commands/pensar-remediations) version you deployed. Pensar records it as applied, and a passing retest verifies that version. Omit it when the deployed fix is not a saved version. |
+
 ### Link a Pull Request
 
 ```bash
-pensar issues link-pr <issueId> --url <prUrl>
+pensar issues link-pr <issueId> --url <prUrl> [--remediation-id <id>]
 ```
 
-Links a pull request to the issue. `--url` is required.
+Links a pull request to the issue, and the remediation version it applies. `--url` is required. Merging the pull request does not close the issue: retest it once the fix is deployed.
 
-| Option        | Description                                    |
-| ------------- | ---------------------------------------------- |
-| `--url <url>` | URL of the pull request to link (**required**) |
+| Option                  | Description                                    |
+| ----------------------- | ---------------------------------------------- |
+| `--url <url>`           | URL of the pull request to link (**required**) |
+| `--remediation-id <id>` | The [remediation](/apex/cli-commands/pensar-remediations) version the pull request applies. Omitted, its merge applies no version. |
 
-Returns `{ success, created, pullRequest, issue }`. `created` distinguishes a newly linked PR from one that was already attached, so re-running the command is safe.
+Returns `{ success, created, pullRequest, issue, remediation }`. `created` distinguishes a newly linked PR from one that was already attached, so re-running the command is safe. `remediation` is the `{ id, version }` the pull request was linked to, or null.
 
 ### List Linked Pull Requests
 
@@ -265,6 +272,9 @@ pensar issues update VULN-000123 --false-positive --fp-reason "Test environment 
 # Retest an issue after deploying a fix
 pensar issues retest VULN-000123
 
+# Retest after deploying a remediation version, so a pass verifies it
+pensar issues retest VULN-000123 --remediation-id 44444444-4444-4444-8444-444444444444
+
 # Reference an issue by its label instead of its UUID
 pensar issues get VULN-000123
 
@@ -286,6 +296,13 @@ pensar issues comment VULN-000123 --body "Confirmed exploitable, rescored to 7.1
     href="/apex/cli-commands/pensar-fixes"
   >
     View suggested fixes for an issue
+  </Card>
+  <Card
+    title="pensar remediations"
+    icon="code-branch"
+    href="/apex/cli-commands/pensar-remediations"
+  >
+    Hand a remediation version to a coding agent
   </Card>
   <Card title="pensar logs" icon="scroll" href="/apex/cli-commands/pensar-logs">
     View agent execution logs for an issue

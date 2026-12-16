@@ -12,8 +12,10 @@
  *   pensar issues retests <issueId> [--json]      List retest history
  *   pensar issues update <issueId> [opts]         Update an issue
  *   pensar issues bulk-update <issueId...> [opts] Update up to 500 issues at once
- *   pensar issues retest <issueId>                Retest an issue
- *   pensar issues link-pr <issueId> --url <url>   Link a pull request to an issue
+ *   pensar issues retest <issueId> [--remediation-id <id>]
+ *                                                 Retest an issue
+ *   pensar issues link-pr <issueId> --url <url> [--remediation-id <id>]
+ *                                                 Link a pull request to an issue
  *   pensar issues prs <issueId>                   List pull requests linked to an issue
  *   pensar issues comments <issueId>              List review comments on an issue
  *   pensar issues comment <issueId> --body <text> Post a comment on an issue
@@ -50,6 +52,13 @@ function getFlag(flag: string, argv: string[]): string | undefined {
   return idx !== -1 && idx + 1 < argv.length ? argv[idx + 1] : undefined;
 }
 
+// An optional flag that, when present, needs a value: null means it was given bare.
+function optionValue(flag: string, argv: string[]): string | undefined | null {
+  if (!argv.includes(flag)) return undefined;
+  const value = getFlag(flag, argv);
+  return value && !value.startsWith("-") ? value : null;
+}
+
 function showHelp(): void {
   console.log(`pensar issues — Manage security issues via the Pensar API
 
@@ -63,8 +72,10 @@ Usage:
   pensar issues update <issueId> [options]       Update an issue
   pensar issues bulk-update <issueId...> --status <status> [options]
                                                  Update up to 500 issues at once
-  pensar issues retest <issueId>                 Retest an issue
-  pensar issues link-pr <issueId> --url <url>    Link a pull request to an issue
+  pensar issues retest <issueId> [--remediation-id <id>]
+                                                 Retest an issue
+  pensar issues link-pr <issueId> --url <url> [--remediation-id <id>]
+                                                 Link a pull request to an issue
   pensar issues prs <issueId>                    List pull requests linked to an issue
   pensar issues comments <issueId>               List review comments on an issue
   pensar issues comment <issueId> --body <text>  Post a comment on an issue
@@ -105,8 +116,19 @@ Bulk-update options:
 
   Issues come as arguments (comma-separated is fine), from --ids-file, or both.
 
+Retest options:
+  --remediation-id <id>     The remediation version you deployed: Pensar records
+                            it as applied, and a passing retest verifies it.
+                            Omit it when the deployed fix is not a saved Pensar
+                            version (see \`pensar remediations\`)
+
 Link-pr options:
   --url <url>               URL of the pull request to link (required)
+  --remediation-id <id>     The remediation version the pull request applies;
+                            omitted, its merge applies no version
+
+Merging a linked pull request does not close the issue: retest it once the fix
+is deployed.
 
 Comments options:
   --page <n>                Page number (default 1)
@@ -420,22 +442,33 @@ async function main(): Promise<void> {
       await create(args.slice(1));
     } else if (sub === "retest") {
       const issueId = args[1];
-      if (!issueId) {
+      const remediationId = optionValue("--remediation-id", args);
+      if (!issueId || issueId.startsWith("--") || remediationId === null) {
         console.error("Error: issue ID is required");
-        console.error("Usage: pensar issues retest <issueId>");
+        console.error(
+          "Usage: pensar issues retest <issueId> [--remediation-id <id>]",
+        );
         return markCommandFailed();
       }
-      const result = await retestIssue(issueId);
+      const result = await retestIssue(issueId, { remediationId });
       console.log(JSON.stringify(result, null, 2));
     } else if (sub === "link-pr") {
       const issueId = args[1];
       const url = getFlag("--url", args);
-      if (!issueId || issueId.startsWith("--") || !url) {
+      const remediationId = optionValue("--remediation-id", args);
+      if (
+        !issueId ||
+        issueId.startsWith("--") ||
+        !url ||
+        remediationId === null
+      ) {
         console.error("Error: issue ID and --url are required");
-        console.error("Usage: pensar issues link-pr <issueId> --url <prUrl>");
+        console.error(
+          "Usage: pensar issues link-pr <issueId> --url <prUrl> [--remediation-id <id>]",
+        );
         return markCommandFailed();
       }
-      const result = await linkPullRequest(issueId, url);
+      const result = await linkPullRequest(issueId, url, { remediationId });
       console.log(JSON.stringify(result, null, 2));
     } else if (sub === "comments") {
       const issueId = args[1];
