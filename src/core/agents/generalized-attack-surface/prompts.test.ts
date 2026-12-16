@@ -18,7 +18,7 @@ describe("buildCredentialsBlock", () => {
     expect(buildCredentialsBlock("", undefined)).toBe("");
   });
 
-  it("lists credential references and how to log in, never the secret", () => {
+  it("lists credential references as context, never the secret, and does not send recon to log in", () => {
     const manager = new CredentialManager();
     manager.add({
       id: "cred-1",
@@ -32,7 +32,10 @@ describe("buildCredentialsBlock", () => {
     );
     expect(block).toContain("cred-1");
     expect(block).toContain("https://app.acme.example/login");
-    expect(block).toContain("browser_fill");
+    expect(block).toContain(
+      "They are context for the analysis; recon does not log in with them",
+    );
+    expect(block).not.toContain("Log in with each credential");
     expect(block).toContain("Use the SSO button.");
     expect(block).not.toContain("hunter2-secret");
     expect(
@@ -104,5 +107,27 @@ describe("recon map guidance", () => {
       "trust boundaries the flow crosses",
     );
     expect(RECON_WORKER_TOOLS).toContain("read_skill");
+  });
+});
+
+// A change to what recon is told shows up here as a reviewable diff.
+describe("recon prompt snapshots", () => {
+  it("system prompts", () => {
+    expect(GENERALIZED_ATTACK_SURFACE_SYSTEM_PROMPT).toMatchSnapshot("lead");
+    expect(RECON_WORKER_SYSTEM_PROMPT).toMatchSnapshot("worker");
+  });
+
+  it("credentials block", () => {
+    const manager = new CredentialManager();
+    manager.add({
+      id: "cred-1",
+      label: "Tenant admin",
+      role: "admin",
+      username: "admin@acme.example",
+      loginUrl: "https://app.acme.example/login",
+    });
+    expect(
+      buildCredentialsBlock(manager.formatForPrompt(), "Use the SSO button."),
+    ).toMatchSnapshot();
   });
 });

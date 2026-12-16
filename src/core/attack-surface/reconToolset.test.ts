@@ -24,7 +24,7 @@ describe("recon toolsets", () => {
     for (const t of [
       "execute_command",
       "http_request",
-      "computer_use",
+      "browser_navigate",
       "grep",
       "read_file",
       "web_search",
@@ -33,6 +33,42 @@ describe("recon toolsets", () => {
     ]) {
       expect(RECON_WORKER_TOOLS).toContain(t);
     }
+  });
+
+  it("keeps recon to analysis: no tool that signs in, drives a page, or reads an inbox", () => {
+    for (const t of [
+      "browser_fill",
+      "browser_click",
+      "browser_evaluate",
+      "computer_use",
+      "send_email",
+      "email_list_inboxes",
+      "email_list_messages",
+      "email_search_messages",
+      "email_get_message",
+      "sms_list_messages",
+      "delegate_to_auth_subagent",
+    ]) {
+      expect(GENERALIZED_ATTACK_SURFACE_TOOLS).not.toContain(t);
+    }
+  });
+
+  it("tells recon and its workers to analyze rather than test", () => {
+    expect(GENERALIZED_ATTACK_SURFACE_SYSTEM_PROMPT).toContain(
+      "Recon is analysis, not testing.",
+    );
+    expect(GENERALIZED_ATTACK_SURFACE_SYSTEM_PROMPT).toContain(
+      "Never log in, never exploit a weakness to confirm it, and never send a request that changes state or sets off a feature",
+    );
+    expect(GENERALIZED_ATTACK_SURFACE_SYSTEM_PROMPT).toContain(
+      "Write the test down; do not run it.",
+    );
+    expect(RECON_WORKER_SYSTEM_PROMPT).toContain(
+      "Recon is analysis, not testing.",
+    );
+    expect(RECON_WORKER_SYSTEM_PROMPT).toContain(
+      "Never log in, never exploit a weakness to confirm it, and never send a request that changes state or sets off a feature",
+    );
   });
 
   it("gives spawn + finalize only to the orchestrator", () => {
@@ -163,10 +199,10 @@ describe("recon worker definition", () => {
   it("honors excludeTools", () => {
     const { tools } = rosterOf(reconWorkerConfig, {
       goal: "g",
-      excludeTools: ["browser_navigate", "computer_use"],
+      excludeTools: ["browser_navigate", "http_request"],
     });
     expect(tools).not.toContain("browser_navigate");
-    expect(tools).not.toContain("computer_use");
+    expect(tools).not.toContain("http_request");
     expect(tools).toContain("grep");
   });
 });
