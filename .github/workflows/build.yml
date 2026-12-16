@@ -46,27 +46,27 @@ jobs:
       - name: "Smoke: npm package under Node"
         run: |
           set -euo pipefail
-          node $(which pensar) --version
-          node $(which pensar) --help
-          node $(which pensar) auth --help
-          node $(which pensar) pentests --help
+          node "$(which pensar)" --version
+          node "$(which pensar)" --help
+          node "$(which pensar)" auth --help
+          node "$(which pensar)" pentests --help
 
       # Bare `pensar` under Node with no Bun on PATH should show a helpful error
       - name: "Smoke: npm TUI fallback when Bun unavailable"
         run: |
           set -euo pipefail
           PATH=$(echo "$PATH" | tr ':' '\n' | grep -v bun | tr '\n' ':') \
-            node $(which pensar) 2>/tmp/pensar-tui.txt || true
+            node "$(which pensar)" 2>/tmp/pensar-tui.txt || true
           grep -q "TUI mode requires Bun" /tmp/pensar-tui.txt
 
       # Explicitly invoke under Bun — bypasses the #!/usr/bin/env node shebang
       - name: "Smoke: npm package under Bun"
         run: |
           set -euo pipefail
-          bun $(which pensar) --version
-          bun $(which pensar) --help
-          bun $(which pensar) auth --help
-          bun $(which pensar) pentests --help
+          bun "$(which pensar)" --version
+          bun "$(which pensar)" --help
+          bun "$(which pensar)" auth --help
+          bun "$(which pensar)" pentests --help
 
       # Standalone binary — self-contained, no Node/Bun runtime needed
       - name: "Smoke: compiled binary"
