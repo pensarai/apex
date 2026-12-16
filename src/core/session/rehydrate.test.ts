@@ -630,6 +630,52 @@ describe("rehydrateFromConsoleTree compaction boundary", () => {
     );
   });
 
+  it("keeps every notice that followed the pinned step, not only the last", () => {
+    const id = newSessionId();
+    const result = rehydrateFromConsoleTree(
+      id as SessionID,
+      tree(
+        id,
+        [
+          message(id, "msg_u0", "user", 0),
+          message(id, "msg_a1", "assistant", 1),
+          message(id, "msg_a2", "assistant", 2),
+          message(id, "msg_u3", "user", 3),
+          message(id, "msg_u4", "user", 4),
+          message(id, "msg_a5", "assistant", 5),
+        ],
+        [
+          textPart("msg_u0", id, 0, "scan the app"),
+          textPart("msg_a1", id, 0, "unrelated"),
+          toolPart("msg_a2", id, 0, "call_read", "read_file", {
+            toolCallId: "call_read",
+            tool: "read_file",
+            state: {
+              status: "completed",
+              input: { path: "notes.txt" },
+              output: "unread result",
+            },
+          }),
+          textPart("msg_u3", id, 0, "first notice"),
+          textPart("msg_u4", id, 0, "second notice"),
+          compactionPart("msg_a5", id, "SUMMARY", ["call_read"]),
+          textPart("msg_a5", id, 1, "done"),
+        ],
+      ),
+    );
+
+    const text = serialized(result.messages);
+    expect(text).not.toContain("unrelated");
+    const order = [
+      "unread result",
+      "first notice",
+      "second notice",
+      "done",
+    ].map((needle) => text.indexOf(needle));
+    expect(order.every((at) => at >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+
   it("frames a reset recorded before its prompt was kept", () => {
     const id = newSessionId();
     const reset = compactionPart("msg_a1", id, "");
