@@ -144,7 +144,27 @@ describe("pensar issues CLI", () => {
     expect(request.body).toEqual({ url, remediationId });
   });
 
+  it("accepts --remediation-id=<id> on retest and link-pr", async () => {
+    const remediationId = "44444444-4444-4444-8444-444444444444";
+    const retest = await captureRequest([
+      "retest",
+      "VULN-000123",
+      `--remediation-id=${remediationId}`,
+    ]);
+    expect(retest.body).toEqual({ remediationId });
+    const url = "https://github.com/acme/app/pull/42";
+    const link = await captureRequest([
+      "link-pr",
+      "VULN-000123",
+      "--url",
+      url,
+      `--remediation-id=${remediationId}`,
+    ]);
+    expect(link.body).toEqual({ url, remediationId });
+  });
+
   it.each([
+    ["retest", "VULN-000123", "--remediation-id="],
     ["retest", "VULN-000123", "--remediation-id"],
     [
       "link-pr",

@@ -54,6 +54,8 @@ function getFlag(flag: string, argv: string[]): string | undefined {
 
 // An optional flag that, when present, needs a value: null means it was given bare.
 function optionValue(flag: string, argv: string[]): string | undefined | null {
+  const inline = argv.find((arg) => arg.startsWith(`${flag}=`));
+  if (inline !== undefined) return inline.slice(flag.length + 1) || null;
   if (!argv.includes(flag)) return undefined;
   const value = getFlag(flag, argv);
   return value && !value.startsWith("-") ? value : null;
