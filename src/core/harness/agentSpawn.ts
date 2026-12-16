@@ -234,6 +234,7 @@ export function nativeAgentDefinition(
     name: config.name,
     role: "worker",
     recoverIncompleteResponse: config.recoverIncompleteResponse,
+    citesToolCalls: config.citesToolCalls,
     createState: (opts) => {
       const findings = opts.eventBus
         ? trackDocumentedFindings(opts.eventBus, opts.subagentId)

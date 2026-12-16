@@ -54,6 +54,8 @@ export interface AgentDefinition<
   /** Structured-output schema, when this agent captures a typed result via the `response` tool. */
   responseSchema?: (opts: TOpts, state: TState) => z.ZodSchema | undefined;
   recoverIncompleteResponse?: boolean;
+  /** Each tool result shows its toolCallId, so the response can cite the calls it rests on. */
+  citesToolCalls?: boolean;
 
   /** Validates response meaning without invoking a separate tool-input repair model. */
   validateResponse?: (

@@ -471,6 +471,8 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
   validateResponse?: (result: unknown) => string | undefined;
   /** Allow two in-context corrections when the model ends without a result. */
   recoverIncompleteResponse?: boolean;
+  /** Each tool result shows its toolCallId, so the response can cite the calls it rests on. */
+  citesToolCalls?: boolean;
 
   /**
    * Skills registry for on-demand skill loading.

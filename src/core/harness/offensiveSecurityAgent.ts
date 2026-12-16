@@ -81,6 +81,7 @@ import {
 } from "./runtimeContext";
 import { responseArgBytes, StreamDiagnostics } from "./streamDiagnostics";
 import { inProcessSubagentSpawner } from "./subagentSpawner";
+import { withToolCallIds } from "./toolCallIds";
 import { wrapToolExecutionContext } from "./toolExecutionContext";
 import { ToolLifecycleTracker } from "./toolLifecycle";
 import { StepTraceWriter } from "./trace";
@@ -834,6 +835,7 @@ export class OffensiveSecurityAgent<TResult = void> {
     if (input.toolExecutionContext) {
       tools = wrapToolExecutionContext(tools, input.toolExecutionContext);
     }
+    if (input.citesToolCalls) tools = withToolCallIds(tools);
 
     if (input.resolveResult) {
       this.resolveResult = input.resolveResult;
@@ -939,6 +941,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       if (input.toolExecutionContext) {
         wrapped = wrapToolExecutionContext(wrapped, input.toolExecutionContext);
       }
+      if (input.citesToolCalls) wrapped = withToolCallIds(wrapped);
       return { ...connectors, tools: wrapped };
     };
 

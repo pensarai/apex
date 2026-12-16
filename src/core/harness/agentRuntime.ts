@@ -123,6 +123,7 @@ export class AgentRuntime<
         activeTools: definition.activeTools(opts, state),
         responseSchema: definition.responseSchema?.(opts, state),
         recoverIncompleteResponse: definition.recoverIncompleteResponse,
+        citesToolCalls: definition.citesToolCalls,
         validateResponse: definition.validateResponse?.(opts, state),
         stopWhen: definition.stopWhen?.(opts, state) ?? opts.stopWhen,
         extraTools: mergeExtraTools(
