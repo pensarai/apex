@@ -169,3 +169,70 @@ it("a built-in tool the host holds through wrapTools waits for approval", async 
   expect(approvals).toEqual(["c2"]);
   expect(executed).toEqual(["list"]);
 });
+
+it("an exec cell cannot call a built-in the host holds", async () => {
+  const execCall: LanguageModelV3StreamPart[] = [
+    { type: "stream-start", warnings: [] },
+    {
+      type: "tool-call",
+      toolCallId: "c1",
+      toolName: "exec",
+      input: JSON.stringify({ code: 'await tools.call("del", {})' }),
+    },
+    {
+      type: "finish",
+      finishReason: { unified: "tool-calls", raw: "tool-calls" },
+      usage,
+    },
+  ];
+  const done: LanguageModelV3StreamPart[] = [
+    { type: "stream-start", warnings: [] },
+    { type: "finish", finishReason: { unified: "stop", raw: "stop" }, usage },
+  ];
+  let step = 0;
+  state.model = new MockLanguageModelV3({
+    provider: "mock",
+    modelId: "claude-haiku-4-5",
+    doStream: async () => ({
+      stream: simulateReadableStream({
+        chunks: step++ === 0 ? execCall : done,
+      }),
+    }),
+  });
+  const executed: string[] = [];
+  state.builtins = {
+    del: {
+      description: "del",
+      inputSchema: jsonSchema({ type: "object", properties: {} }),
+      execute: async () => {
+        executed.push("del");
+        return { ok: 1 };
+      },
+    },
+  };
+  const rootPath = mkdtempSync(join(tmpdir(), "approval-"));
+  const agent = new OffensiveSecurityAgent({
+    prompt: "go",
+    system: "s",
+    model: "claude-haiku-4-5",
+    toolProtocol: "schema-code",
+    session: {
+      id: "ses_wrap_exec",
+      rootPath,
+      scratchpadPath: join(rootPath, "sp"),
+    },
+    activeTools: ["del"],
+    wrapTools: (tools: Record<string, object>) => ({
+      ...tools,
+      del: { ...tools.del, needsApproval: true },
+    }),
+    sandbox: {},
+  } as never);
+
+  try {
+    await agent.consume();
+  } finally {
+    state.builtins = {};
+  }
+  expect(executed).toEqual([]);
+});
