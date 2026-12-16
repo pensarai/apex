@@ -1,7 +1,6 @@
 import { stepCountIs } from "ai";
 import { z } from "zod";
 import { RECON_WORKER_TOOLS } from "../../attack-surface/reconToolset";
-import type { CredentialReference } from "../../credentials";
 import type { SpecializedAgentInput } from "../../harness";
 import {
   type ApexNames,
@@ -20,20 +19,13 @@ export interface ReconWorkerInput extends SpecializedAgentInput {
   codebasePath?: string;
   /** Tool names to exclude from the default recon-worker roster. */
   excludeTools?: string[];
-  /** The workspace's credentials as references; the session's own when unset. */
-  credentialReferences?: CredentialReference[];
 }
 
 /** What the config reads of {@link ReconWorkerInput}; a spawn by name supplies the goal as its task. */
 export type ReconWorkerConfigInput = Partial<
   Pick<
     ReconWorkerInput,
-    | "goal"
-    | "target"
-    | "codebasePath"
-    | "excludeTools"
-    | "stopWhen"
-    | "credentialReferences"
+    "goal" | "target" | "codebasePath" | "excludeTools" | "stopWhen"
   >
 >;
 
@@ -60,7 +52,7 @@ export const reconWorkerConfig = defineAgentConfig<
   prompt: {
     build: (input, run) => {
       if (input.goal === undefined) throw new Error("recon-worker has no goal");
-      const { session } = requireRun(run);
+      const { session, credentialReferences } = requireRun(run);
       return {
         system: RECON_WORKER_SYSTEM_PROMPT,
         task: buildReconWorkerPrompt(
@@ -68,9 +60,7 @@ export const reconWorkerConfig = defineAgentConfig<
           input.target,
           input.codebasePath,
           buildCredentialsBlock(
-            input.credentialReferences ??
-              session.credentialManager?.listReferences() ??
-              [],
+            credentialReferences ?? [],
             session.config?.authenticationInstructions,
           ),
         ),
