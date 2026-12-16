@@ -182,6 +182,7 @@ async function withRecovery<T>(
         ) as RunControlRecord;
         return control;
       },
+      hasWaitingMessage: () => true,
       databasePath: dbPath,
       isFreshAdmission: (runId) => fresh.has(runId),
       lockHeld: (runId) => locked.has(runId),

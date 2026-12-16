@@ -384,6 +384,7 @@ export async function openSqliteRunStore(
         return head ? { epoch: head.epoch, revision: head.revision } : null;
       },
       readControl: controlStore.readControl,
+      hasWaitingMessage: controlStore.hasWaitingMessage,
       databasePath: canonicalPath,
       runtimeVersion: getCurrentVersion(),
       isFreshAdmission: (id) => freshAdmissions.has(id),
