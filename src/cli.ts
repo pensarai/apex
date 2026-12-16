@@ -305,6 +305,7 @@ Usage:
   pensar scan [options]               Dispatch a cloud pentest (pentests dispatch)
   pensar topology                     Read and edit the system topology
   pensar agent-runs                   Record and inspect local agent runs
+  pensar chat "<message>"             Talk to the Pensar agent in workspace chat
   pensar targets                      List pentest targets and view their agent logs
   pensar incidents                    Read incidents and record decisions
   pensar issues                       List and manage security issues
@@ -964,6 +965,9 @@ try {
   } else if (command === "agent-runs") {
     const { runAgentRunsCommand } = await import("./cli/agent-runs");
     await runAgentRunsCommand(args.slice(1));
+  } else if (command === "chat") {
+    const { runChatCommand } = await import("./cli/chat");
+    await runChatCommand(args.slice(1));
   } else if (command === "targets") {
     process.argv = [process.argv[0], process.argv[1], ...args.slice(1)];
     await import("./cli/targets");
