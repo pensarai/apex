@@ -136,6 +136,27 @@ describe("recon map guidance", () => {
   });
 });
 
+describe("recon depth guidance", () => {
+  it("threat-models from both directions, per user flow and per component, without padding", () => {
+    const root = GENERALIZED_ATTACK_SURFACE_SYSTEM_PROMPT;
+    expect(root).toContain(
+      "THREAT-MODEL EVERY USER FLOW AND EVERY COMPONENT, IN DEPTH",
+    );
+    expect(root).toContain("- By user flow:");
+    expect(root).toContain("- By component:");
+    expect(root).toContain("Be thorough without padding");
+  });
+
+  it("fans out whenever there is more than a small amount of independent work", () => {
+    const root = GENERALIZED_ATTACK_SURFACE_SYSTEM_PROMPT;
+    expect(root).not.toContain("FAN OUT when useful");
+    expect(root).toContain(
+      "whenever there is more than a small amount of it that splits into independent parts",
+    );
+    expect(root).toContain("Keep small or tightly coupled work");
+  });
+});
+
 // A change to what recon is told shows up here as a reviewable diff.
 describe("recon prompt snapshots", () => {
   it("system prompts", () => {
