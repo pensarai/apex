@@ -24,6 +24,38 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("model reasoning capabilities", () => {
   it.each([
+    "anthropic.claude-opus-5-5",
+    "us.anthropic.claude-opus-5-5",
+    "global.anthropic.claude-opus-5-5",
+  ])("uses always-on adaptive thinking for %s", (id) => {
+    const capabilities = getReasoningCapabilities(id);
+    expect(capabilities).toMatchObject({
+      transport: "bedrock",
+      thinking: "adaptive",
+      alwaysOn: true,
+      defaultEffort: "medium",
+    });
+    expect(getReasoningChoices(capabilities)).toEqual([
+      "default",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+    ]);
+    expect(() => validateReasoningSetting(id, "disabled")).toThrow(
+      "not supported",
+    );
+    expect(buildModelReasoningOptions(id, "default")?.bedrock).toEqual({
+      reasoningConfig: {
+        type: "adaptive",
+        display: "summarized",
+        maxReasoningEffort: "medium",
+      },
+    });
+  });
+
+  it.each([
     ["gpt-6.1-sol", "effort", false],
     ["gpt-6.1-terra", "effort", false],
     ["concentrate:gpt-6.1-terra", "effort", false],
@@ -172,6 +204,20 @@ describe("model reasoning capabilities", () => {
     expect(body).toMatchObject({
       thinking: { type: "adaptive", display: "summarized" },
       output_config: { effort: "low" },
+    });
+  });
+
+  it("serializes Opus 5.5 adaptive thinking for Pensar's gateway", () => {
+    const id = "anthropic.claude-opus-5-5";
+    expect(
+      convertToBedrockFormat(id, {
+        prompt: [],
+        providerOptions: buildModelReasoningOptions(`pensar:${id}`, "xhigh"),
+      }),
+    ).toMatchObject({
+      thinking: { type: "adaptive", display: "summarized" },
+      output_config: { effort: "xhigh" },
+      max_tokens: 128_000,
     });
   });
 
