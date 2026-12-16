@@ -92,6 +92,7 @@ export async function runGeneralizedReconToReport(
       input.update,
       root,
       !!input.clientArtifacts?.length,
+      [input.target, ...input.session.targets],
     );
     if (start.skip)
       return {

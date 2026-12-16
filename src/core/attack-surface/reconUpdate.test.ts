@@ -263,22 +263,78 @@ describe("runGeneralizedReconToReport with an update", () => {
     ).toHaveLength(2);
   });
 
-  it("briefs a scheduled run to re-probe public endpoints and read cloud changes", async () => {
+  it("briefs a re-check to go deep on what changed since the baseline, then on the map's gaps", async () => {
     const base = await baseline();
     const { input } = updateInput(base, {
       kind: "schedule",
       cloudChanges: "- new bucket shop-exports (public)",
+      repositories: [
+        { name: "shop", id: "repo-1", revision: "a1b2c3" },
+        { name: "shop", id: "repo-2", revision: "d4e5f6" },
+        { name: "admin-portal" },
+      ],
     });
+    input.target = "https://api.shop.example";
+    input.session.targets = [
+      "https://api.shop.example",
+      "api.shop.example:443",
+      "https://admin.shop.example",
+      "https://api.shop.example:8443",
+    ];
     const seen: GeneralizedAttackSurfaceAgentInput[] = [];
     await runGeneralizedReconToReport(input, (i) => {
       seen.push(i);
       return { consume: async () => reported };
     });
     const brief = seen[0]?.updateBrief ?? "";
-    expect(brief).toContain("scheduled re-check");
-    expect(brief).toContain("- Shop API: https://api.shop.example");
-    expect(brief).not.toContain("Postgres:");
+    expect(brief).toContain("Go deepest on what changed since the baseline");
+    expect(brief).toMatch(
+      /Commits since the baseline[^\n]*\n- shop \(id repo-1\): a1b2c3\n- shop \(id repo-2\): d4e5f6/,
+    );
+    expect(brief).toContain("clone_repository with its id and that ref");
+    expect(brief).toContain(
+      "Compare only when both clones succeed and come back at different paths",
+    );
+    expect(brief).toContain(
+      "When you cannot get it, say so in the report and review the repository's surface against the map instead.",
+    );
+    expect(brief).toMatch(/baseline never read[^\n]*\n- admin-portal/);
+    expect(brief).toMatch(
+      /Origins no component lists[^\n]*\n- https:\/\/admin\.shop\.example/,
+    );
+    expect(brief).not.toContain("- https://api.shop.example\n");
+    expect(brief).not.toContain("- api.shop.example:443");
+    expect(brief).toContain("- https://api.shop.example:8443");
     expect(brief).toContain("new bucket shop-exports (public)");
+    expect(brief).not.toContain("Nothing is recorded as changed");
+    expect(brief).toContain("no-threats: Shop API");
+    expect(brief).toContain("- Shop API: https://api.shop.example");
+    expect(brief).not.toContain("Postgres: ");
+    expect(brief).toContain("unauthenticated GET or HEAD");
+  });
+
+  it("briefs a re-check with nothing changed to improve the map instead", async () => {
+    const base = await baseline();
+    const { input } = updateInput(base, { kind: "schedule" });
+    input.target = "https://api.shop.example";
+    input.session.targets = ["api.shop.example"];
+    const seen: GeneralizedAttackSurfaceAgentInput[] = [];
+    const result = await runGeneralizedReconToReport(input, (i) => {
+      seen.push(i);
+      return { consume: async () => reported };
+    });
+    const brief = seen[0]?.updateBrief ?? "";
+    expect(result.skipped).toBeUndefined();
+    expect(brief).toContain(
+      "Nothing is recorded as changed since the baseline",
+    );
+    expect(brief).toContain(
+      "When little or nothing changed, this is the run: leave the map better than you found it.",
+    );
+    expect(brief).toContain("get_topology_record");
+    expect(
+      brief.replaceAll(base.session.rootPath, "<baseline>"),
+    ).toMatchSnapshot();
   });
 
   it("briefs a scope run to map the added origins and repositories into the existing map", async () => {
@@ -298,7 +354,7 @@ describe("runGeneralizedReconToReport with an update", () => {
     expect(brief).toContain("scope grew");
     expect(brief).toContain("- https://admin.shop.example");
     expect(brief).toContain("- admin-portal");
-    expect(brief).not.toContain("scheduled re-check");
+    expect(brief).not.toContain("re-check of the whole system");
   });
 
   it("keeps the update brief on continuation passes", async () => {
