@@ -47,7 +47,9 @@ import {
   resolveThreatModelPrompt,
 } from "./tui/utils/command-flags";
 
-const args = process.argv.slice(2);
+const rawArgs = process.argv.slice(2);
+const delimiter = rawArgs.indexOf("--");
+const args = delimiter === -1 ? rawArgs : rawArgs.slice(0, delimiter);
 const version = packageJson.version;
 
 // Detect global --obfuscate flag and propagate to the TUI via env so the
@@ -78,6 +80,8 @@ if (stripObfuscateFlags(args)) {
 // Resolve the subcommand AFTER global flags (--obfuscate, --log-level, etc.)
 // are stripped, so `pensar --verbose pentest` still routes to `pentest`.
 const command = args[0];
+const operatorRequested = hasFlag("-p") || command === "--prompt";
+if (delimiter !== -1) args.push(...rawArgs.slice(delimiter));
 
 loadEnv({ quiet: true });
 
@@ -860,8 +864,7 @@ const headlessHerdr =
   !tuiRequested &&
   process.stdin.isTTY &&
   process.stdout.isTTY &&
-  (hasFlag("-p") ||
-    command === "--prompt" ||
+  (operatorRequested ||
     command === "pentest" ||
     command === "targeted-pentest" ||
     command === "threat-model")
@@ -917,7 +920,7 @@ try {
       const { startTui } = await import("./tui/index.tsx");
       await startTui(options);
     }
-  } else if (hasFlag("-p") || command === "--prompt") {
+  } else if (operatorRequested) {
     await runOperator();
   } else if (
     command === "version" ||

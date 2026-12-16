@@ -177,6 +177,20 @@ describe("pensar chat", () => {
   });
 
   describe("sending a message", () => {
+    it("does not route literal operator and global flags after --", async () => {
+      const result = await run(
+        ["--session", "ses_123", "--", "-p", "--quiet", "text"],
+        { error: "A turn is already in flight" },
+        409,
+      );
+      expect(result.stderr).toContain("API error (409)");
+      expect(result.requests).toHaveLength(1);
+      expect(result.requests[0]).toMatchObject({
+        request: "POST /chat/sessions/ses_123/messages",
+        body: { message: "-p --quiet text" },
+      });
+    });
+
     const question = {
       id: "msg_3",
       role: "user",
