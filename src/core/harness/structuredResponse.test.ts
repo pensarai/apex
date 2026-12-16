@@ -401,6 +401,9 @@ describe("structured response through the SDK loop", () => {
       "Structured agent ended without a validated response",
     );
     expect((error?.cause as Error | undefined)?.message).toBe(feedback);
+    expect(error?.cause).toMatchObject({
+      name: "ResponseValidationExhaustedError",
+    });
     expect(f.calls()).toBe(3);
   });
 

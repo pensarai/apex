@@ -1488,7 +1488,13 @@ export class OffensiveSecurityAgent<TResult = void> {
         });
         throw Object.assign(
           new Error("Structured agent ended without a validated response", {
-            cause: this.responseValidationError ?? responseError,
+            cause:
+              this.responseRejections >= RESPONSE_REPAIR_BUDGET &&
+              this.responseValidationError
+                ? Object.assign(this.responseValidationError, {
+                    name: "ResponseValidationExhaustedError",
+                  })
+                : (this.responseValidationError ?? responseError),
           }),
           {
             name: STRUCTURED_RESPONSE_MISSING_ERROR,
