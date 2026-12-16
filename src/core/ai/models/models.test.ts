@@ -190,7 +190,9 @@ describe("getMaxOutputTokens", () => {
         contextLength: 1_050_000,
         toolResultModalities: ["text"],
       });
-      expect(getMaxOutputTokens(id)).toBe(128_000);
+      expect(getMaxOutputTokens(id)).toBe(
+        id.includes("gpt-6.3-astra") ? 130_000 : 128_000,
+      );
     }
   });
 
