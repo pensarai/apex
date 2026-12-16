@@ -9,6 +9,7 @@ import type { ApexAgentName } from "../agents";
 import type { GrpcPentestContext } from "../attack-surface/grpcSchema";
 import type { FindingsRegistry } from "../findings/registry";
 import type { SpawnedAgentResult } from "../harness/findingAttribution";
+import type { ToolCallRecord } from "../harness/toolCallLog";
 import type {
   Finding,
   FindingPolicy,
@@ -76,6 +77,8 @@ export interface AgentRunContext {
   credentialsText?: string;
   /** Names, never values, of the environment variables the run exposes. */
   environmentVariableNames?: readonly string[];
+  /** Names of the extra (host-injected) tools the run was given, such as the attack surface map tools. Always set by `agentRunContext`. */
+  extraToolNames?: readonly string[];
   findingPolicy?: FindingPolicy;
   /** Findings already documented in this run, for the prompt. */
   knownFindings: readonly Finding[];
@@ -91,6 +94,8 @@ export interface AgentRunContext {
   documentedFindingTitles: Set<string>;
   /** Children this run spawned by name so far, with the findings each documented. */
   spawnedAgents(): readonly SpawnedAgentResult[];
+  /** Tool calls this run made so far that returned a result, children's excluded. */
+  toolCalls(): readonly ToolCallRecord[];
 }
 
 /** Tools added for one run, and the stop condition that goes with them. */
@@ -185,6 +190,8 @@ interface AgentConfigFields<
   connectors?: "inherit" | "none";
   output?: z.ZodType<O> | OutputSchemaBuilder<I, O, R>;
   approval?: "human" | "none";
+  /** Tools besides `response` whose call ends the run. The harness stops on an accepted call and refuses one while messages are queued or background children run. */
+  runEndingTools?: readonly N["tool"][];
   hooks?: AgentHooks<I, O, R>;
 }
 

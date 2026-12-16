@@ -10,15 +10,21 @@ import {
   tryParsePartialJson,
 } from "../shared/message-utils";
 
-export type SubagentStatus = "running" | "completed" | "failed" | "cancelled";
+export type SubagentStatus =
+  | "running"
+  | "completed"
+  | "failed"
+  | "stopped"
+  | "cancelled";
 
 export type SubagentCounts = Readonly<Record<SubagentStatus | "total", number>>;
 
 export const SUBAGENT_STATUS_ORDER: Record<SubagentStatus, number> = {
   running: 0,
   completed: 1,
-  cancelled: 2,
-  failed: 3,
+  stopped: 2,
+  cancelled: 3,
+  failed: 4,
 };
 
 export interface SubagentSession {
@@ -99,6 +105,7 @@ export function createSubagentStore(): SubagentStore {
     running: 0,
     completed: 0,
     failed: 0,
+    stopped: 0,
     cancelled: 0,
   };
   const listeners = new Set<() => void>();
@@ -118,6 +125,7 @@ export function createSubagentStore(): SubagentStore {
       running: 0,
       completed: 0,
       failed: 0,
+      stopped: 0,
       cancelled: 0,
     };
     for (const session of next.values()) nextCounts[session.status]++;
@@ -126,6 +134,7 @@ export function createSubagentStore(): SubagentStore {
       counts.running !== nextCounts.running ||
       counts.completed !== nextCounts.completed ||
       counts.failed !== nextCounts.failed ||
+      counts.stopped !== nextCounts.stopped ||
       counts.cancelled !== nextCounts.cancelled;
     // Both snapshots must be current before either subscription can read them.
     snapshot = next;
@@ -380,7 +389,10 @@ export function createSubagentSessionHelpers(setState: SetState) {
     });
   };
 
-  const completeSession = (id: string, status: "completed" | "failed") => {
+  const completeSession = (
+    id: string,
+    status: "completed" | "failed" | "stopped",
+  ) => {
     setState((prev) => {
       const session = prev.get(id);
       if (!session) return prev;

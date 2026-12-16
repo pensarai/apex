@@ -1,5 +1,4 @@
 import { join } from "node:path";
-import { hasToolCall } from "ai";
 import { z } from "zod";
 import {
   type AgentRunContext,
@@ -91,13 +90,13 @@ export const authenticationAgentConfig = defineAgentConfig<
   skills: [],
   connectors: "none",
   limits: {},
+  runEndingTools: ["complete_authentication"],
   hooks: {
     target: (input) => input.target,
     browserEngine: (_input, run) =>
       browserEngineForGoogleSignIn(
         requireRun(run).session.credentialManager?.hasGoogleSignIn() === true,
       ),
-    stopWhen: () => hasToolCall("complete_authentication"),
     resolveResult: (_input, _answer, _stream, run) =>
       loadAuthResult(
         join(requireRun(run).session.rootPath, "auth", "auth-data.json"),

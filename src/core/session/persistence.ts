@@ -858,7 +858,7 @@ export interface ConsolePartRow {
   messageId: string;
   sessionId: string;
   index: number;
-  type: "text" | "tool" | "file" | "subagent_ref" | "compaction";
+  type: "text" | "tool" | "file" | "subagent_ref" | "compaction" | "reasoning";
   toolCallId: string | null;
   s3Key: string | null;
   data: unknown;
@@ -900,6 +900,10 @@ export interface RehydrateResult {
 interface TextPartData {
   text: string;
   preview?: string;
+}
+interface ReasoningPartData {
+  text: string;
+  providerMetadata?: Record<string, unknown>;
 }
 type ToolOutput = string | { s3Key: string; preview: string };
 interface ToolStatePending {
@@ -965,6 +969,15 @@ function consoleMessageToModelMessages(
     if (part.type === "text") {
       const text = (part.data as TextPartData | null)?.text ?? "";
       if (text) assistantContent.push({ type: "text", text });
+    } else if (part.type === "reasoning") {
+      // An offloaded block holds only a preview inline; a signed block must replay whole or not at all.
+      if (part.s3Key) continue;
+      const { text, providerMetadata } = part.data as ReasoningPartData;
+      assistantContent.push({
+        type: "reasoning",
+        text,
+        ...(providerMetadata ? { providerOptions: providerMetadata } : {}),
+      });
     } else if (part.type === "tool") {
       const tool = part.data as ToolPartData | null;
       if (!tool) continue;
@@ -998,7 +1011,8 @@ function consoleMessageToModelMessages(
   }
 
   const out: ModelMessage[] = [];
-  if (assistantContent.length > 0) {
+  // A step stopped mid-thinking never reached the live history, and its reasoning alone is no turn a provider accepts.
+  if (assistantContent.some((part) => part.type !== "reasoning")) {
     out.push({ role: "assistant", content: assistantContent } as ModelMessage);
   }
   if (toolResults.length > 0) {

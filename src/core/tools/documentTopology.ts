@@ -201,7 +201,7 @@ function refuseAsserted(
   return {
     success: false,
     error: "asserted",
-    message: `This ${kind} was asserted by ${String((record.assertedBy as { name?: unknown } | undefined)?.name ?? "a person or integration")} and recon cannot drop it. The attempt is recorded as a conflict on it.`,
+    message: `This ${kind} was asserted by ${String((record.assertedBy as { name?: unknown } | undefined)?.name ?? "a person, an integration or another agent")} and recon cannot drop it. The attempt is recorded as a conflict on it.`,
   };
 }
 

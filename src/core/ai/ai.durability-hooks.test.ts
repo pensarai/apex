@@ -151,6 +151,7 @@ describe("streamResponse durability hooks", () => {
         model: mocks.baseModel,
         middleware: {
           specificationVersion: "v3",
+          transformParams: expect.any(Function),
           wrapStream: expect.any(Function),
         },
       });
@@ -180,6 +181,7 @@ describe("streamResponse durability hooks", () => {
         model: mocks.wrappedModel,
         middleware: {
           specificationVersion: "v3",
+          transformParams: expect.any(Function),
           wrapStream: expect.any(Function),
         },
       });

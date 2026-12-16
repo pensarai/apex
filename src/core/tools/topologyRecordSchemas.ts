@@ -68,7 +68,7 @@ export const evidenceSchema = z
       source: z
         .enum(EVIDENCE_SOURCES)
         .describe(
-          "observed = a live probe returned it; source = read in a connected repository (IaC, config, code); cloud = a cloud-provider API returned it; inferred = deduced, not confirmed; asserted = a person or integration told us, recon has not verified it (never tag your own findings asserted)",
+          "observed = a live probe returned it; source = read in a connected repository (IaC, config, code); cloud = a cloud-provider API returned it; inferred = deduced, not confirmed; asserted = a person, an integration or another agent (such as a pentest) told us, recon has not verified it (never tag your own findings asserted)",
         ),
       detail: z
         .string()
@@ -86,9 +86,9 @@ export const evidenceSchema = z
     "At least one piece of evidence. Never claim 'cloud' unless a cloud API returned it.",
   );
 
-/** Who told us a record is true, when recon has not verified it. */
+/** Who told us a record is true, when recon has not verified it; `agent` is an agent run such as a pentest. */
 export const assertedBySchema = z.object({
-  type: z.enum(["user", "apiKey"]),
+  type: z.enum(["user", "apiKey", "agent"]),
   id: z.string(),
   name: z.string(),
   createdBy: z.string().optional(),
@@ -226,7 +226,7 @@ export const threatFields = {
   title: z
     .string()
     .describe(
-      "Short, specific title, unique within the component, e.g. 'Read any account through legacy v1 IDs'.",
+      "Short, specific title, unique within the component, that starts with the business user flow it belongs to, e.g. 'Account settings: read any account through legacy v1 IDs'.",
     ),
   category: z.enum(THREAT_CATEGORIES),
   entryPoint: z
@@ -237,7 +237,7 @@ export const threatFields = {
   scenario: z
     .string()
     .describe(
-      "Who does what, through which entry point and flow, exploiting which trust assumption or control gap, with what result — concrete to this system.",
+      "Who does what, through which entry point and flow, exploiting which trust assumption or control gap, with what result — concrete to this system. Name the trust boundaries the flow crosses.",
     ),
   attackSteps: z
     .array(z.string())

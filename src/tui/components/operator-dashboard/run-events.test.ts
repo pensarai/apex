@@ -49,6 +49,18 @@ const EVENT_CASES: readonly EventCase[] = [
     { toolCallId: "tc-1", toolName: "execute_command", result: "done" },
   ],
   ["command-output", "onCommandOutput", { data: "line\n" }],
+  [
+    "message-delivered",
+    "onMessageDelivered",
+    {
+      message: {
+        id: "m1",
+        origin: "system",
+        text: "note",
+        createdAt: "2026-12-13T00:00:00Z",
+      },
+    },
+  ],
   ["error", "onError", { error: new Error("boom") }],
   [
     "subagent-spawn",
@@ -940,6 +952,15 @@ describe("createRunEventProjections", () => {
       "pentest-agent-1",
       "completed",
     );
+    s.bus.emit("subagent-complete", {
+      subagentId: "discovery-agent",
+      status: "failed",
+      stopped: true,
+    });
+    expect(s.subagents.completeSession).toHaveBeenLastCalledWith(
+      "discovery-agent",
+      "stopped",
+    );
     const completed = s.workflowUpdaters.at(-1)?.(spawned as WorkflowData);
     expect(completed?.pentesting.subagents["pentest-agent-1"].status).toBe(
       "completed",
@@ -952,6 +973,32 @@ describe("createRunEventProjections", () => {
     const reported = s.workflowUpdaters.at(-1)?.(completed as WorkflowData);
     expect(reported?.currentPhase).toBe("complete");
     expect(reported?.reporting.findingsCount).toBe(2);
+    s.unbind();
+  });
+
+  it("starts a new assistant message after the root agent is handed a message, not after a child is", () => {
+    const s = setup();
+    const delivered = (subagentId?: string) =>
+      s.bus.emit("message-delivered", {
+        message: {
+          id: `m-${subagentId ?? "root"}`,
+          origin: "user",
+          from: { userId: "operator", name: "the operator" },
+          text: "stop and answer",
+          createdAt: "2026-12-13T00:00:00Z",
+        },
+        ...(subagentId && { subagentId }),
+      });
+    s.bus.emit("text-delta", { text: "an essay cut mid-" });
+    delivered("child-1");
+    s.bus.emit("text-delta", { text: "word" });
+    delivered();
+    s.bus.emit("text-delta", { text: "ANSWER" });
+    s.bus.emit("text-delta", { text: " done" });
+    expect(s.getMessages().map((m) => [m.role, m.content])).toEqual([
+      ["assistant", "an essay cut mid-word"],
+      ["assistant", "ANSWER done"],
+    ]);
     s.unbind();
   });
 

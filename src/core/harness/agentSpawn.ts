@@ -32,7 +32,8 @@ import {
   trackDocumentedFindings,
   trackSpawnedAgents,
 } from "./findingAttribution";
-import type { AgentSubagentSpec } from "./subagentSpawner";
+import type { AgentSubagentSpec, SubagentSpawner } from "./subagentSpawner";
+import { type ToolCallLog, trackToolCalls } from "./toolCallLog";
 import type { SpecializedAgentInput } from "./types";
 
 /** A spawn by name the spawner cannot run: unknown agent, bad input, or a root-only agent. */
@@ -138,6 +139,7 @@ interface NativeRunState {
   reportedError: ReportedError | null;
   findings?: DocumentedFindings;
   children?: SpawnedAgents;
+  calls?: ToolCallLog;
 }
 
 /** @public Consumed by Console's durable subagent runtime. */
@@ -147,6 +149,8 @@ export interface NativeDefinitionOptions {
     run: AgentRunContext,
     opts: SpecializedAgentInput,
   ): AgentRunContext;
+  /** Whose live children refuse the response tool when the run has no `subagentSpawner` of its own. */
+  spawner?: Pick<SubagentSpawner, "liveChildren">;
 }
 
 function agentRunContext(
@@ -154,6 +158,7 @@ function agentRunContext(
   target: string | undefined,
   findings: DocumentedFindings | undefined,
   children: SpawnedAgents | undefined,
+  calls: ToolCallLog | undefined,
 ): AgentRunContext {
   const config = opts.session.config;
   return {
@@ -171,6 +176,7 @@ function agentRunContext(
       (
         opts.credentialManager ?? opts.session.credentialManager
       )?.formatForPrompt() || undefined,
+    extraToolNames: Object.keys(opts.extraTools ?? {}),
     environmentVariableNames: opts.environmentVariables
       ? Object.keys(opts.environmentVariables)
       : undefined,
@@ -184,6 +190,7 @@ function agentRunContext(
     documentedFindingIds: () => findings?.ids ?? [],
     documentedFindingTitles: new Set<string>(),
     spawnedAgents: () => children?.list() ?? [],
+    toolCalls: () => calls?.list() ?? [],
   };
 }
 
@@ -237,12 +244,16 @@ export function nativeAgentDefinition(
         opts.eventBus && config.agents?.length
           ? trackSpawnedAgents(opts.eventBus, opts.subagentId)
           : undefined;
+      const calls = opts.eventBus
+        ? trackToolCalls(opts.eventBus, opts.subagentId)
+        : undefined;
       try {
         const base = agentRunContext(
           opts,
           hooks?.target?.(input) ?? opts.target,
           findings,
           children,
+          calls,
         );
         const extended = options.extendRun?.(base, opts) ?? base;
         const run = hooks?.setup?.(input, extended) ?? extended;
@@ -258,21 +269,29 @@ export function nativeAgentDefinition(
                 task: config.prompt.task?.(input, run),
               };
         assertPromptText(config, prompt.system);
+        // Like a coding agent's skill list: the model can only load a skill it knows exists.
+        const skillCatalog = (config.tools as readonly string[]).includes(
+          "read_skill",
+        )
+          ? opts.skillsRegistry?.buildCatalog()
+          : undefined;
         return {
           run,
           output,
           prompt: {
-            system: prompt.system,
+            system: [prompt.system, skillCatalog].filter(Boolean).join("\n\n"),
             task: [prompt.task, task].filter(Boolean).join("\n\n"),
           },
           extra: hooks?.extraTools?.(input, run),
           reportedError: null,
           findings,
           children,
+          calls,
         };
       } catch (error) {
         findings?.dispose();
         children?.dispose();
+        calls?.dispose();
         throw error;
       }
     },
@@ -290,6 +309,7 @@ export function nativeAgentDefinition(
       return [...tools];
     },
     responseSchema: (_opts, state) => state.output,
+    runEndingTools: () => config.runEndingTools,
     extraTools: (opts, state) => {
       const tools: ToolSet = { ...state.extra?.tools };
       if (reportsError(state)) {
@@ -299,11 +319,26 @@ export function nativeAgentDefinition(
       }
       return Object.keys(tools).length > 0 ? tools : undefined;
     },
-    validateResponse: (_opts, state) =>
-      hooks?.validateResponse &&
-      hooks.validatesResponse?.(input, state.run) !== false
-        ? (answer) => hooks.validateResponse?.(input, answer, state.run)
-        : undefined,
+    validateResponse: (opts, state) => {
+      const configured =
+        hooks?.validateResponse &&
+        hooks.validatesResponse?.(input, state.run) !== false
+          ? (answer: unknown) =>
+              hooks.validateResponse?.(input, answer, state.run)
+          : undefined;
+      const spawner = opts.subagentSpawner ?? options.spawner;
+      if (!state.output || !spawner) return configured;
+      return (answer) => {
+        const live =
+          spawner
+            .liveChildren?.(opts.subagentId ?? opts.session.id)
+            .filter((c) => !c.blocking).length ?? 0;
+        if (live > 0) {
+          return `${live} subagent${live === 1 ? "" : "s"} you started ${live === 1 ? "is" : "are"} still running; wait for ${live === 1 ? "its" : "their"} completion message${live === 1 ? "" : "s"} before giving your response.`;
+        }
+        return configured?.(answer);
+      };
+    },
     stopWhen: (_opts, state) => {
       const stops = stopConditions(
         config.limits.steps === undefined
@@ -335,6 +370,7 @@ export function nativeAgentDefinition(
     dispose: (state) => {
       state.findings?.dispose();
       state.children?.dispose();
+      state.calls?.dispose();
     },
     target: (_opts, state) => hooks?.target?.(input, state.run),
     browserEngine: (_opts, state) => hooks?.browserEngine?.(input, state.run),

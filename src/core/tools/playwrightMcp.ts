@@ -1267,7 +1267,8 @@ export function createPlaywrightBrowserBackend(
           { function: fnScript },
           abortSignal,
         );
-        return { success: true, script, result };
+        // Result first: the script echo can be long.
+        return { success: true, result, script };
       } catch (error: unknown) {
         const message = error instanceof Error ? error.message : String(error);
         logger?.error(`browser_evaluate failed: ${message}`);

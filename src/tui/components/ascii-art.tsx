@@ -1,4 +1,3 @@
-import { RGBA } from "@opentui/core";
 import sharp from "sharp";
 
 /**
@@ -13,55 +12,7 @@ const ASCII_SETS = {
   default: " .:-=+*#%@",
 } as const;
 
-const ASCII_CHARS = ASCII_SETS.medium; // Using simpler set for clearer output
-
-/**
- * Converts an image to ASCII art
- * @param path - Path to the image file
- * @param width - Desired width in characters
- * @param invert - Invert brightness (useful for dark backgrounds)
- * @returns Array of ASCII art strings, one per line
- */
-async function convertImageToAscii(
-  path: string,
-  width: number,
-  invert: boolean = false,
-): Promise<string[]> {
-  // Convert to grayscale and get pixel data
-  const image = await sharp(path, {
-    density: 300, // Higher DPI for better SVG rendering
-  })
-    .resize(width)
-    .grayscale() // Convert to grayscale
-    .raw()
-    .toBuffer({ resolveWithObject: true });
-
-  const { data, info } = image;
-  const { width: w, height: h } = info;
-  const lines: string[] = [];
-
-  for (let y = 0; y < h; y++) {
-    let line = "";
-    for (let x = 0; x < w; x++) {
-      const idx = y * w + x;
-      let brightness = data[idx] ?? 0; // 0-255
-
-      // Optionally invert for dark backgrounds
-      if (invert) {
-        brightness = 255 - brightness;
-      }
-
-      // Map brightness to ASCII character
-      const charIndex = Math.floor(
-        (brightness / 255) * (ASCII_CHARS.length - 1),
-      );
-      line += ASCII_CHARS[charIndex];
-    }
-    lines.push(line);
-  }
-
-  return lines;
-}
+const ASCII_CHARS = ASCII_SETS.medium;
 
 /**
  * Converts an image to ASCII art with color
@@ -175,51 +126,4 @@ export async function convertImageToColoredAscii(
   }
 
   return result;
-}
-
-/**
- * Props for the ColoredAsciiArt component
- */
-interface ColoredAsciiArtProps {
-  ascii: { char: string; r: number; g: number; b: number }[][];
-  /**
-   * Optional title to display above the ASCII art
-   */
-  title?: string;
-}
-
-/**
- * Standalone component for rendering colored ASCII art
- * Handles the mapping and rendering of ASCII characters with colors
- */
-function ColoredAsciiArt({ ascii, title }: ColoredAsciiArtProps) {
-  return (
-    <box
-      position="absolute"
-      top={"50%"}
-      flexDirection="column"
-      alignItems="center"
-      justifyContent="center"
-      height="100%"
-      width="100%"
-      // flexGrow={1}
-      backgroundColor={"transparent"}
-    >
-      {title && <text>{title}</text>}
-      {ascii.map((row, y) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: positional pixel grid, rows never reorder
-        <text key={y}>
-          {row.map((pixel, x) => {
-            const color = RGBA.fromInts(pixel.r, pixel.g, pixel.b, 30);
-            return (
-              // biome-ignore lint/suspicious/noArrayIndexKey: positional pixel grid, columns never reorder
-              <span key={x} fg={color}>
-                {pixel.char}
-              </span>
-            );
-          })}
-        </text>
-      ))}
-    </box>
-  );
 }

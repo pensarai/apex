@@ -61,6 +61,12 @@ export interface AgentDefinition<
     state: TState,
   ) => ((result: unknown) => string | undefined) | undefined;
 
+  /** Tools besides `response` whose accepted call ends the run. */
+  runEndingTools?: (
+    opts: TOpts,
+    state: TState,
+  ) => readonly string[] | undefined;
+
   /** Stop condition(s) beyond the harness default (`response`/`report_error` tool calls). */
   stopWhen?: (
     opts: TOpts,

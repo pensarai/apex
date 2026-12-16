@@ -323,7 +323,6 @@ describe("getPage body liveness", () => {
   });
 
   it("caps a body delivered as many tiny chunks plus one huge chunk", async () => {
-    const CAP = 5 * 1024 * 1024;
     const tinyCount = 5_000;
     const tiny = new Uint8Array([65]); // "A"
     const huge = new Uint8Array(6 * 1024 * 1024).fill(66); // "B" * 6 MiB
@@ -948,7 +947,6 @@ describe("getPage preview-limit vs producer failure", () => {
   }, 5_000);
 
   it("a byte-cap outcome survives an abort racing the cap cancellation", async () => {
-    const CAP = 5 * 1024 * 1024;
     const chunk = new Uint8Array(64 * 1024).fill(65); // "A" * 64KiB
     const ac = new AbortController();
     const body = new ReadableStream<Uint8Array>(

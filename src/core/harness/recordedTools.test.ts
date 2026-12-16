@@ -18,8 +18,6 @@ type WiredTool = {
 // input, so these tests pass input directly at that boundary.
 // ---------------------------------------------------------------------------
 
-type Gate = { kind: "execute" } | { kind: "reuse"; output: SettledOutput };
-
 function fakeRecorder(overrides: Partial<ToolExecutionRecorder> = {}) {
   const before: Array<{
     toolCallId: string;

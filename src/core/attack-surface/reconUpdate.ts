@@ -218,7 +218,7 @@ Rules for an update:
 - Document what is new with document_*, as usual, with its flows, controls, and threats.
 - Threats follow the change: threat-model a new component, update or retire the threats a change opens, closes, or alters, and leave the rest alone.
 - Remove something only with retire_record and evidence that it is gone. Never retire a record because you did not look at it again.
-- Asserted records (evidence tagged asserted, with assertedBy) came from a person or integration and are not yet verified. Refine them with more evidence, but never silently overwrite or retire one. When what you find contradicts an asserted claim, leave the claim as written and record the conflict with update_record's conflicts field.
+- Asserted records (evidence tagged asserted, with assertedBy) came from a person, an integration or another agent such as a pentest, and are not yet verified. Refine them with more evidence, but never silently overwrite or retire one. When what you find contradicts an asserted claim, leave the claim as written and record the conflict with update_record's conflicts field.
 - Excluded records are out of the map and out of testing. Never probe, document, or threat-model one, and never re-add it under a new name or id.
 - Leave everything else untouched; records you do not revisit stay as they are.
 - Finish as usual: review_topology, then create_attack_surface_report.`;

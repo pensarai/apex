@@ -425,20 +425,3 @@ export const CWE_CATALOG: ReadonlyMap<number, string> = new Map([
     "Improper Neutralization of Special Elements Used in a Template Engine",
   ],
 ]);
-
-/**
- * Look up the canonical MITRE name for a CWE ID.
- * @param id Numeric CWE ID (e.g., 89 for CWE-89)
- * @returns The canonical name, or undefined if not in the catalog
- */
-function lookupCweName(id: number): string | undefined {
-  return CWE_CATALOG.get(id);
-}
-
-/**
- * Check whether a CWE ID exists in the catalog.
- * @param id Numeric CWE ID
- */
-function isKnownCweId(id: number): boolean {
-  return CWE_CATALOG.has(id);
-}

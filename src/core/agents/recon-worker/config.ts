@@ -37,7 +37,7 @@ export const reconWorkerConfig = defineAgentConfig<
   name: "recon-worker",
   description:
     "Pursues one scoped reconnaissance goal for the attack-surface orchestrator.",
-  tools: RECON_WORKER_TOOLS,
+  tools: [...RECON_WORKER_TOOLS, "send_message"],
   skills: [],
   connectors: "inherit",
   input: z.object({

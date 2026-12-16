@@ -5,7 +5,8 @@ import { createAmazonBedrock } from "@ai-sdk/amazon-bedrock";
 import { generateText, type ModelMessage } from "ai";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { applyToolResultBudget, truncateWithMarker } from "./contextManagement";
+import { TOOL_OUTPUT_MAX_BYTES } from "../tools/toolOutput";
+import { prepareToolResults, truncateWithMarker } from "./contextManagement";
 
 const directories: string[] = [];
 function sessionDirectory() {
@@ -54,23 +55,19 @@ afterEach(() => {
 });
 
 describe("Unicode context truncation", () => {
-  it.each([
-    500, 2000, 5000, 10000,
-  ])("preserves valid Unicode and original output at threshold %i", (maxResultChars) => {
-    const previewSize = maxResultChars / 5;
-    const original = `${"a".repeat(previewSize - 1)}😀${"b".repeat(maxResultChars)}`;
+  it("bounds a result without splitting a multi-byte character, saving the original", () => {
+    const original = "😀".repeat(20_000);
     const sessionPath = sessionDirectory();
     const result = resultText(
-      applyToolResultBudget(toolMessages(original), {
+      prepareToolResults(toolMessages(original), {
+        maxBytes: TOOL_OUTPUT_MAX_BYTES,
         sessionPath,
-        maxResultChars,
       }),
     );
     expect(result.isWellFormed()).toBe(true);
-    expect(result.split("\n\n")[0]).toBe("a".repeat(previewSize - 1));
-    expect(result).toContain(
-      `truncated ${original.length - (previewSize - 1)} chars`,
-    );
+    expect(result.startsWith("😀")).toBe(true);
+    expect(result.endsWith("😀")).toBe(true);
+    expect(result).toContain("output truncated: 80000 bytes in full");
     expect(
       readFileSync(
         join(
@@ -113,10 +110,10 @@ describe("Unicode context truncation", () => {
   });
 
   it("sends well-formed tool-result text through the actual Bedrock SDK serializer", async () => {
-    const original = `${"a".repeat(99)}😀${"b".repeat(900)}`;
-    const messages = applyToolResultBudget(toolMessages(original), {
+    const original = "😀".repeat(20_000);
+    const messages = prepareToolResults(toolMessages(original), {
+      maxBytes: TOOL_OUTPUT_MAX_BYTES,
       sessionPath: sessionDirectory(),
-      maxResultChars: 500,
     });
     let wireText: string | undefined;
     const model = createAmazonBedrock({
@@ -152,6 +149,6 @@ describe("Unicode context truncation", () => {
     });
     expect(wireText).toBeDefined();
     expect(wireText?.isWellFormed()).toBe(true);
-    expect(wireText?.slice(0, 101)).toBe(`${"a".repeat(99)}\n\n`);
+    expect(wireText).toBe(resultText(messages));
   });
 });

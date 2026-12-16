@@ -35,48 +35,6 @@ export function getStableMessageKey(
 }
 
 /**
- * Extract text content from a message.
- *
- * Handles string content, array content parts, and JSON objects.
- */
-function getMessageContent(message: DisplayMessage): string {
-  if (typeof message.content === "string") {
-    return message.content;
-  } else if (Array.isArray(message.content)) {
-    return message.content
-      .map((part: unknown) => {
-        if (typeof part === "string") return part;
-        if (
-          typeof part === "object" &&
-          part !== null &&
-          "type" in part &&
-          (part as Record<string, unknown>).type === "text"
-        )
-          return (part as Record<string, unknown>).text as string;
-        return JSON.stringify(part);
-      })
-      .join("");
-  } else {
-    return JSON.stringify(message.content, null, 2);
-  }
-}
-
-/**
- * Format a result value for display (truncate if too long).
- */
-function formatResult(result: unknown, maxLength: number = 2000): string {
-  try {
-    const str = JSON.stringify(result, null, 2);
-    if (str.length > maxLength) {
-      return `${str.substring(0, maxLength)}\n... (truncated)`;
-    }
-    return str;
-  } catch {
-    return String(result);
-  }
-}
-
-/**
  * Extract the primary text content from partially parsed tool args
  * for streaming display in the log window.
  */

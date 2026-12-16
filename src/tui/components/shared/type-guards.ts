@@ -38,27 +38,3 @@ export function isToolMessage(msg: DisplayMessage): msg is ToolDisplayMessage {
     typeof msg.status === "string"
   );
 }
-
-/**
- * Check if a message is a pending tool call (executing or streaming args).
- */
-function isPendingTool(msg: DisplayMessage): boolean {
-  return (
-    isToolMessage(msg) &&
-    (msg.status === "pending" || msg.status === "streaming")
-  );
-}
-
-/**
- * Check if a message is a completed tool call.
- */
-function isCompletedTool(msg: DisplayMessage): boolean {
-  return isToolMessage(msg) && msg.status === "completed";
-}
-
-/**
- * Check if a message is an errored tool call.
- */
-function isErroredTool(msg: DisplayMessage): boolean {
-  return isToolMessage(msg) && msg.status === "error";
-}

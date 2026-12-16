@@ -3,7 +3,6 @@ import { useAgent } from "../context/agent";
 import { useDimensions } from "../context/dimensions";
 import { useInput } from "../context/input";
 import { useObfuscation } from "../context/obfuscation";
-import { useSession } from "../context/session";
 import { useActiveSessionUsage } from "../context/session-usage";
 import { useTheme } from "../theme";
 import { buildUsageFooterLabels } from "./usage-labels";
@@ -32,7 +31,6 @@ export default function Footer({
   // the operator's local working directory in screenshots.
   const displayCwd = obfuscateEnabled ? "~/[workdir]" : rawDisplayCwd;
   const showCwd = termWidth >= 100;
-  const session = useSession();
   const { isInputEmpty } = useInput();
   const hotkeys = isExecuting
     ? [{ key: "Ctrl+C", label: "Stop Execution" }]

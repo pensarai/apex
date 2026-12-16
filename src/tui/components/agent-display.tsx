@@ -308,8 +308,6 @@ const AgentMessage = memo(function AgentMessage({
   const isPendingTool =
     message.role === "tool" &&
     (message.status === "pending" || message.status === "streaming");
-  const isCompletedTool =
-    message.role === "tool" && message.status === "completed";
   const isErrorTool = message.role === "tool" && message.status === "error";
 
   // Get args preview for tool messages
