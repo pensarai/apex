@@ -351,6 +351,17 @@ describe("pensar issues CLI", () => {
     expect(stderr).toContain("issue ID and --body are required");
   });
 
+  it("posts a comment whose body starts with a Markdown bullet", async () => {
+    const request = await captureRequest([
+      "comment",
+      "VULN-000123",
+      "--body",
+      "- Patch deployed",
+    ]);
+    expect(request.url).toBe("/issues/VULN-000123/comments");
+    expect(request.body).toEqual({ body: "- Patch deployed" });
+  });
+
   it("says posting needs a user login, not just an API key", () => {
     const { status, stdout } = runIssues(["--help"]);
 

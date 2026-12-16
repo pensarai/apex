@@ -14,6 +14,9 @@ describe("parseCommandArgs", () => {
       positionals: ["a"],
     });
     expect(parseCommandArgs(["--id", "-", "a"], spec).values.id).toBe("-");
+    expect(parseCommandArgs(["--id", "- item"], spec).values.id).toBe("- item");
+    expect(parseCommandArgs(["--id", "-1"], spec).values.id).toBe("-1");
+    expect(parseCommandArgs(["--id", "--- a"], spec).values.id).toBe("--- a");
   });
 
   it.each([
@@ -23,6 +26,7 @@ describe("parseCommandArgs", () => {
     [["a", "--id="], "--id needs a value"],
     [["a", "--id"], "--id needs a value"],
     [["a", "--id", "--json"], "--id needs a value"],
+    [["a", "--id", "--other=1"], "--id needs a value"],
     [["a", "--json=1"], "--json takes no value"],
     [["a", "--other"], "unknown option --other"],
   ])("refuses %j", (args, message) => {
