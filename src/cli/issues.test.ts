@@ -164,25 +164,68 @@ describe("pensar issues CLI", () => {
   });
 
   it.each([
-    ["retest", "VULN-000123", "--remediation-id="],
     [
-      "retest",
-      "VULN-000123",
-      "--remediation-id=44444444-4444-4444-8444-444444444444",
-      "--remediation-id",
+      ["retest", "VULN-000123", "--remediation-id="],
+      "--remediation-id needs a value",
     ],
-    ["retest", "VULN-000123", "--remediation-id"],
     [
-      "link-pr",
-      "VULN-000123",
-      "--url",
-      "https://x.test/pr/1",
-      "--remediation-id",
+      ["retest", "VULN-000123", "--remediation-id"],
+      "--remediation-id needs a value",
     ],
-  ])("refuses a bare --remediation-id on %s", (...args) => {
+    [
+      [
+        "retest",
+        "VULN-000123",
+        "--remediation-id",
+        "--url",
+        "https://x.test/pr/1",
+      ],
+      "--remediation-id needs a value",
+    ],
+    [
+      [
+        "retest",
+        "VULN-000123",
+        "--remediation-id=44444444-4444-4444-8444-444444444444",
+        "--remediation-id",
+        "55555555-5555-4555-8555-555555555555",
+      ],
+      "--remediation-id is given more than once",
+    ],
+    [
+      [
+        "link-pr",
+        "VULN-000123",
+        "--url",
+        "https://x.test/pr/1",
+        "--remediation-id",
+      ],
+      "--remediation-id needs a value",
+    ],
+    [
+      [
+        "link-pr",
+        "VULN-000123",
+        "--url",
+        "https://x.test/pr/1",
+        "--url",
+        "https://x.test/pr/2",
+      ],
+      "--url is given more than once",
+    ],
+    [
+      ["retest", "VULN-000123", "VULN-000124"],
+      'unexpected argument "VULN-000124"',
+    ],
+    [["get", "VULN-000123", "--jsn"], "unknown option --jsn"],
+    [["comment", "VULN-000123", "--body="], "--body needs a value"],
+    [["get", "VULN-000123", "--json=yes"], "--json takes no value"],
+  ])("refuses %j, naming the offending flag or argument", (args, message) => {
     const { status, stderr } = runIssues(args);
     expect(status).toBe(1);
-    expect(stderr).toContain("--remediation-id <id>");
+    expect(stderr).toContain(`Error: ${message}`);
+    expect(stderr).not.toContain("issue ID");
+    expect(stderr).toContain("Usage: pensar issues");
   });
 
   it("requires an issue ID to launch a retest", () => {
@@ -559,7 +602,7 @@ describe("staff-only commands", () => {
       "CWE-79",
     ]);
     expect(status).toBe(1);
-    expect(stderr).toContain("give exactly one issue ID");
+    expect(stderr).toContain('unexpected argument "VULN-000046"');
   });
 
   it("refuses a line number that is not a number, sending nothing", () => {

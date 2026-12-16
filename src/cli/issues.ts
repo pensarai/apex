@@ -23,7 +23,6 @@
 
 import { readFile } from "node:fs/promises";
 import { text } from "node:stream/consumers";
-import { parseArgs } from "node:util";
 import type {
   BulkUpdateIssuesResult,
   ClosedDisposition,
@@ -45,22 +44,8 @@ import {
   retestIssue,
   updateIssue,
 } from "../core/api";
+import { parseCommandArgs, UsageError } from "./command-args";
 import { markCommandFailed } from "./command-exit";
-
-function getFlag(flag: string, argv: string[]): string | undefined {
-  const idx = argv.indexOf(flag);
-  return idx !== -1 && idx + 1 < argv.length ? argv[idx + 1] : undefined;
-}
-
-// An optional flag given at most once, as `flag value` or `flag=value`: null means bare, empty or repeated.
-function optionValue(flag: string, argv: string[]): string | undefined | null {
-  const uses = argv.filter((arg) => arg === flag || arg.startsWith(`${flag}=`));
-  if (uses.length === 0) return undefined;
-  if (uses.length > 1) return null;
-  const value =
-    uses[0] === flag ? getFlag(flag, argv) : uses[0]?.slice(flag.length + 1);
-  return value && !value.startsWith("-") ? value : null;
-}
 
 function showHelp(): void {
   console.log(`pensar issues — Manage security issues via the Pensar API
@@ -127,8 +112,9 @@ Retest options:
 
 Link-pr options:
   --url <url>               URL of the pull request to link (required)
-  --remediation-id <id>     The remediation version the pull request applies;
-                            omitted, its merge applies no version
+  --remediation-id <id>     The remediation version the pull request carries.
+                            Its merge does not mark the version applied: name
+                            it on retest once it is deployed
 
 Merging a linked pull request does not close the issue: retest it once the fix
 is deployed.
@@ -224,8 +210,7 @@ async function staffFields(v: StaffValues): Promise<StaffIssueFields> {
 }
 
 async function create(args: string[]): Promise<void> {
-  const { values } = parseArgs({
-    args,
+  const { values } = parseCommandArgs(args, {
     options: {
       ...STAFF_OPTIONS,
       severity: { type: "string" },
@@ -233,6 +218,8 @@ async function create(args: string[]): Promise<void> {
       "endpoint-id": { type: "string" },
       "idempotency-key": { type: "string" },
     },
+    maxPositionals: 0,
+    usage: USAGE.create,
   });
   if (!values.name || !values.description) {
     console.error("Error: --name and --description are required");
@@ -263,19 +250,13 @@ const UPDATE_OPTIONS = {
 } as const;
 
 async function update(args: string[]): Promise<void> {
-  const { values, positionals } = parseArgs({
-    args,
+  const { values, positionals } = parseCommandArgs(args, {
     options: UPDATE_OPTIONS,
-    allowPositionals: true,
+    maxPositionals: 1,
+    usage: USAGE.update,
   });
   const [issueId] = positionals;
-  if (positionals.length !== 1) {
-    console.error("Error: give exactly one issue ID");
-    console.error(
-      "Usage: pensar issues update <issueId> [--status <status>] ...",
-    );
-    return markCommandFailed();
-  }
+  if (!issueId) throw new UsageError("give exactly one issue ID", USAGE.update);
   const disposition = values.disposition;
   if (
     disposition !== undefined &&
@@ -338,8 +319,7 @@ function formatBulkResult(result: BulkUpdateIssuesResult): string {
 }
 
 async function bulkUpdate(args: string[]): Promise<void> {
-  const { values, positionals } = parseArgs({
-    args,
+  const { values, positionals } = parseCommandArgs(args, {
     options: {
       status: { type: "string" },
       application: { type: "string" },
@@ -351,7 +331,8 @@ async function bulkUpdate(args: string[]): Promise<void> {
       "dry-run": { type: "boolean" },
       json: { type: "boolean" },
     },
-    allowPositionals: true,
+    maxPositionals: Number.POSITIVE_INFINITY,
+    usage: USAGE["bulk-update"],
   });
   const ids = positionals.flatMap((value) => value.split(","));
   const file = values["ids-file"];
@@ -403,6 +384,140 @@ function formatIssueRead(value: unknown, indent = ""): string {
   return String(value).replace(/\n/g, `\n${indent}`);
 }
 
+const USAGE = {
+  list: "pensar issues [--status <status>] [--severity <sev>] [--scan <scanId>] [--branch <branch>]",
+  get: "pensar issues get <issueId> [--json]",
+  evidence: "pensar issues evidence <issueId> [--json]",
+  retests: "pensar issues retests <issueId> [--json]",
+  update: "pensar issues update <issueId> [--status <status>] ...",
+  "bulk-update":
+    "pensar issues bulk-update <issueId...> --status <status> [options]",
+  create: "pensar issues create --name <title> --description <text> [options]",
+  retest: "pensar issues retest <issueId> [--remediation-id <id>]",
+  "link-pr":
+    "pensar issues link-pr <issueId> --url <prUrl> [--remediation-id <id>]",
+  prs: "pensar issues prs <issueId>",
+  comments: "pensar issues comments <issueId> [--page <n>] [--page-size <n>]",
+  comment: 'pensar issues comment <issueId> --body "<text>"',
+} as const;
+
+function print(result: unknown): void {
+  console.log(JSON.stringify(result, null, 2));
+}
+
+async function run(sub: string | undefined, args: string[]): Promise<void> {
+  if (sub === "get" || sub === "evidence" || sub === "retests") {
+    const { values, positionals } = parseCommandArgs(args.slice(1), {
+      options: { json: { type: "boolean" } },
+      maxPositionals: 1,
+      usage: USAGE[sub],
+    });
+    const [issueId] = positionals;
+    if (!issueId) throw new UsageError("issue ID is required", USAGE[sub]);
+    const result =
+      sub === "get"
+        ? await getIssue(issueId)
+        : sub === "evidence"
+          ? await getIssueEvidence(issueId)
+          : await listIssueRetests(issueId);
+    console.log(
+      values.json ? JSON.stringify(result, null, 2) : formatIssueRead(result),
+    );
+  } else if (sub === "update") {
+    await update(args.slice(1));
+  } else if (sub === "bulk-update") {
+    await bulkUpdate(args.slice(1));
+  } else if (sub === "create") {
+    await create(args.slice(1));
+  } else if (sub === "retest") {
+    const { values, positionals } = parseCommandArgs(args.slice(1), {
+      options: { "remediation-id": { type: "string" } },
+      maxPositionals: 1,
+      usage: USAGE.retest,
+    });
+    const [issueId] = positionals;
+    if (!issueId) throw new UsageError("issue ID is required", USAGE.retest);
+    print(
+      await retestIssue(issueId, { remediationId: values["remediation-id"] }),
+    );
+  } else if (sub === "link-pr") {
+    const { values, positionals } = parseCommandArgs(args.slice(1), {
+      options: {
+        url: { type: "string" },
+        "remediation-id": { type: "string" },
+      },
+      maxPositionals: 1,
+      usage: USAGE["link-pr"],
+    });
+    const [issueId] = positionals;
+    if (!issueId || !values.url) {
+      throw new UsageError("issue ID and --url are required", USAGE["link-pr"]);
+    }
+    print(
+      await linkPullRequest(issueId, values.url, {
+        remediationId: values["remediation-id"],
+      }),
+    );
+  } else if (sub === "comments") {
+    const { values, positionals } = parseCommandArgs(args.slice(1), {
+      options: { page: { type: "string" }, "page-size": { type: "string" } },
+      maxPositionals: 1,
+      usage: USAGE.comments,
+    });
+    const [issueId] = positionals;
+    if (!issueId) throw new UsageError("issue ID is required", USAGE.comments);
+    print(
+      await listIssueComments(issueId, {
+        page: values.page ? Number(values.page) : undefined,
+        pageSize: values["page-size"] ? Number(values["page-size"]) : undefined,
+      }),
+    );
+  } else if (sub === "comment") {
+    const { values, positionals } = parseCommandArgs(args.slice(1), {
+      options: { body: { type: "string" } },
+      maxPositionals: 1,
+      usage: USAGE.comment,
+    });
+    const [issueId] = positionals;
+    if (!issueId || !values.body) {
+      throw new UsageError("issue ID and --body are required", USAGE.comment);
+    }
+    print(await createIssueComment(issueId, values.body));
+  } else if (sub === "prs") {
+    const { positionals } = parseCommandArgs(args.slice(1), {
+      options: {},
+      maxPositionals: 1,
+      usage: USAGE.prs,
+    });
+    const [issueId] = positionals;
+    if (!issueId) throw new UsageError("issue ID is required", USAGE.prs);
+    print(await listIssuePullRequests(issueId));
+  } else if (!sub || sub === "list" || sub.startsWith("--")) {
+    const { values } = parseCommandArgs(sub === "list" ? args.slice(1) : args, {
+      options: {
+        scan: { type: "string" },
+        status: { type: "string" },
+        severity: { type: "string" },
+        branch: { type: "string" },
+      },
+      maxPositionals: 0,
+      usage: USAGE.list,
+    });
+    print(
+      await listIssues({
+        scanId: values.scan,
+        status: values.status,
+        severity: values.severity,
+        branch: values.branch,
+      }),
+    );
+  } else {
+    console.error(`Error: Unknown subcommand "${sub}"`);
+    showHelp();
+    markCommandFailed();
+  }
+}
+
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const sub = args[0];
@@ -419,110 +534,16 @@ async function main(): Promise<void> {
   }
 
   try {
-    if (sub === "get" || sub === "evidence" || sub === "retests") {
-      const issueId = args[1];
-      if (!issueId || issueId.startsWith("-")) {
-        console.error("Error: issue ID is required");
-        console.error(`Usage: pensar issues ${sub} <issueId> [--json]`);
-        return markCommandFailed();
-      }
-      const result =
-        sub === "get"
-          ? await getIssue(issueId)
-          : sub === "evidence"
-            ? await getIssueEvidence(issueId)
-            : await listIssueRetests(issueId);
-      console.log(
-        args.includes("--json")
-          ? JSON.stringify(result, null, 2)
-          : formatIssueRead(result),
-      );
-    } else if (sub === "update") {
-      await update(args.slice(1));
-    } else if (sub === "bulk-update") {
-      await bulkUpdate(args.slice(1));
-    } else if (sub === "create") {
-      await create(args.slice(1));
-    } else if (sub === "retest") {
-      const issueId = args[1];
-      const remediationId = optionValue("--remediation-id", args);
-      if (!issueId || issueId.startsWith("--") || remediationId === null) {
-        console.error("Error: issue ID is required");
-        console.error(
-          "Usage: pensar issues retest <issueId> [--remediation-id <id>]",
-        );
-        return markCommandFailed();
-      }
-      const result = await retestIssue(issueId, { remediationId });
-      console.log(JSON.stringify(result, null, 2));
-    } else if (sub === "link-pr") {
-      const issueId = args[1];
-      const url = getFlag("--url", args);
-      const remediationId = optionValue("--remediation-id", args);
-      if (
-        !issueId ||
-        issueId.startsWith("--") ||
-        !url ||
-        remediationId === null
-      ) {
-        console.error("Error: issue ID and --url are required");
-        console.error(
-          "Usage: pensar issues link-pr <issueId> --url <prUrl> [--remediation-id <id>]",
-        );
-        return markCommandFailed();
-      }
-      const result = await linkPullRequest(issueId, url, { remediationId });
-      console.log(JSON.stringify(result, null, 2));
-    } else if (sub === "comments") {
-      const issueId = args[1];
-      if (!issueId || issueId.startsWith("--")) {
-        console.error("Error: issue ID is required");
-        console.error("Usage: pensar issues comments <issueId>");
-        return markCommandFailed();
-      }
-      const page = getFlag("--page", args);
-      const pageSize = getFlag("--page-size", args);
-      const result = await listIssueComments(issueId, {
-        page: page ? Number(page) : undefined,
-        pageSize: pageSize ? Number(pageSize) : undefined,
-      });
-      console.log(JSON.stringify(result, null, 2));
-    } else if (sub === "comment") {
-      const issueId = args[1];
-      const body = getFlag("--body", args);
-      if (!issueId || issueId.startsWith("--") || !body) {
-        console.error("Error: issue ID and --body are required");
-        console.error('Usage: pensar issues comment <issueId> --body "<text>"');
-        return markCommandFailed();
-      }
-      const result = await createIssueComment(issueId, body);
-      console.log(JSON.stringify(result, null, 2));
-    } else if (sub === "prs") {
-      const issueId = args[1];
-      if (!issueId) {
-        console.error("Error: issue ID is required");
-        console.error("Usage: pensar issues prs <issueId>");
-        return markCommandFailed();
-      }
-      const result = await listIssuePullRequests(issueId);
-      console.log(JSON.stringify(result, null, 2));
-    } else if (!sub || sub === "list" || sub.startsWith("--")) {
-      const issues = await listIssues({
-        scanId: getFlag("--scan", args),
-        status: getFlag("--status", args),
-        severity: getFlag("--severity", args),
-        branch: getFlag("--branch", args),
-      });
-      console.log(JSON.stringify(issues, null, 2));
-    } else {
-      console.error(`Error: Unknown subcommand "${sub}"`);
-      showHelp();
-      return markCommandFailed();
-    }
+    await run(sub, args);
   } catch (err) {
-    console.error(
-      `\nError: ${err instanceof Error ? err.message : String(err)}`,
-    );
+    if (err instanceof UsageError) {
+      console.error(`Error: ${err.message}`);
+      console.error(`Usage: ${err.usage}`);
+    } else {
+      console.error(
+        `\nError: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
     return markCommandFailed();
   }
 }

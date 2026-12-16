@@ -164,7 +164,7 @@ export interface AppliedRemediation {
   id: string;
   version: number;
   category: string;
-  /** Only a retest verifies; a merged PR or confirmed deploy is applied, not verified. */
+  /** Only a retest verifies; a version named as deployed is applied, not verified. */
   verification: "verified" | "still_vulnerable" | "unverified";
   retestId: string | null;
 }
@@ -291,7 +291,7 @@ export interface PullRequestSummary {
   createMethod: string;
   /** The surface that linked a PR opened outside Pensar; null for PRs Pensar opened. */
   linkedVia: "mcp" | "rest" | "cli" | "chat" | null;
-  /** The remediation version the PR applies; its merge applies that version. */
+  /** The remediation version the PR carries; merging it does not mark that version applied. */
   remediationId: string | null;
   createdAt: string;
 }

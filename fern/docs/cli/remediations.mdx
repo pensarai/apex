@@ -11,8 +11,8 @@ The loop from the CLI:
 
 1. `pensar remediations handoff <issueId>` reads the prompt for the current version.
 2. A coding agent applies the patch and opens a pull request.
-3. `pensar issues link-pr <issueId> --url <url> --remediation-id <id>` records which version the pull request applies.
-4. Once it is deployed, `pensar issues retest <issueId> --remediation-id <id>` retests the issue; a passing retest verifies that version.
+3. `pensar issues link-pr <issueId> --url <url> --remediation-id <id>` records which version the pull request carries. Merging it does not mark the version applied.
+4. Once it is deployed, `pensar issues retest <issueId> --remediation-id <id>` records that version as applied and retests the issue; a passing retest verifies it.
 
 ## Usage
 
@@ -76,7 +76,7 @@ Queues Pensar's patching agent to generate a new version, replacing the current 
 pensar remediations refine <remediationId> --patch-file <file|->
 ```
 
-Saves your own patch as the issue's next version, attributed to you. The patch replaces the whole version: a unified diff with `diff --git` headers, as `git -c core.quotePath=false diff --no-renames` prints it. `-` reads it from stdin.
+Saves your own patch as the issue's next version, attributed to you, and returns it: its `id` is the new version's, which is the one to link and retest. The patch replaces the whole version: a unified diff with `diff --git` headers, as `git -c core.quotePath=false diff --no-renames` prints it, in UTF-8. `-` reads it from stdin. A patch that is not valid UTF-8 is refused before anything is sent.
 
 The API refuses a refinement with a 409 when `<remediationId>` is no longer the current version, so you never overwrite a newer one, and with a 403 for a workspace API key, which has no user to attribute the version to.
 
@@ -89,13 +89,15 @@ pensar remediations handoff VULN-000123 | jq -r .prompt
 # Apply the current patch locally
 pensar remediations get --issue VULN-000123 | jq -r .patch | git apply
 
-# Save your edited patch as the next version
-git -c core.quotePath=false diff --no-renames | pensar remediations refine 44444444-4444-4444-8444-444444444444 --patch-file -
+# Save your edited patch as the next version, keeping the new version's id
+current=$(pensar remediations get --issue VULN-000123 | jq -r .id)
+refined=$(git -c core.quotePath=false diff --no-renames \
+  | pensar remediations refine "$current" --patch-file - | jq -r .id)
 
-# Link the pull request and, once deployed, verify the version
+# Link the pull request to the new version and, once deployed, verify it
 pensar issues link-pr VULN-000123 --url https://github.com/acme/api/pull/42 \
-  --remediation-id 44444444-4444-4444-8444-444444444444
-pensar issues retest VULN-000123 --remediation-id 44444444-4444-4444-8444-444444444444
+  --remediation-id "$refined"
+pensar issues retest VULN-000123 --remediation-id "$refined"
 ```
 
 ## Related Commands

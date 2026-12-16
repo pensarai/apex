@@ -179,7 +179,7 @@ Links a pull request to the issue, and the remediation version it applies. `--ur
 | Option                  | Description                                    |
 | ----------------------- | ---------------------------------------------- |
 | `--url <url>`           | URL of the pull request to link (**required**) |
-| `--remediation-id <id>` | The [remediation](/apex/cli-commands/pensar-remediations) version the pull request applies. Omitted, its merge applies no version. |
+| `--remediation-id <id>` | The [remediation](/apex/cli-commands/pensar-remediations) version the pull request carries. Merging the pull request does not mark the version applied: name it on `retest` once it is deployed. |
 
 Returns `{ success, created, pullRequest, issue, remediation }`. `created` distinguishes a newly linked PR from one that was already attached, so re-running the command is safe. `remediation` is the `{ id, version }` the pull request was linked to, or null.
 

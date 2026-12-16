@@ -148,6 +148,68 @@ describe("pensar remediations CLI", () => {
     expect(stderr).toContain(message);
   });
 
+  it.each([
+    [["request", ISSUE, "VULN-000124"], 'unexpected argument "VULN-000124"'],
+    [["list", ISSUE, "--issue", ISSUE], "unknown option --issue"],
+    [
+      [
+        "refine",
+        REMEDIATION_ID,
+        "--patch-file",
+        "a.patch",
+        "--patch-file",
+        "b.patch",
+      ],
+      "--patch-file is given more than once",
+    ],
+    [["refine", REMEDIATION_ID, "--patch-file="], "--patch-file needs a value"],
+    [["handoff", ISSUE, "--remediation-id="], "--remediation-id needs a value"],
+    [["handoff", ISSUE, "--remediation-id"], "--remediation-id needs a value"],
+    [["get", "--issue"], "--issue needs a value"],
+  ])("refuses %j, naming the offending flag or argument", (args, message) => {
+    const { status, stderr } = runRemediations(args);
+    expect(status).toBe(1);
+    expect(stderr).toContain(`Error: ${message}`);
+    expect(stderr).toContain("Usage: pensar remediations");
+  });
+
+  it("refuses a patch that is not UTF-8 instead of re-encoding it, sending nothing", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pensar-patch-"));
+    const file = join(dir, "latin1.patch");
+    writeFileSync(
+      file,
+      Buffer.concat([
+        Buffer.from(`${PATCH}@@ -1 +1 @@\n-cafe\n+caf`),
+        Buffer.from([0xe9, 0x0a]),
+      ]),
+    );
+    try {
+      const { status, stderr } = runRemediations([
+        "refine",
+        REMEDIATION_ID,
+        "--patch-file",
+        file,
+      ]);
+      expect(status).toBe(1);
+      expect(stderr).toContain(`${file} is not valid UTF-8`);
+      expect(stderr).toContain("UTF-8 text patches");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ["non-ASCII text", `${PATCH}@@ -1 +1 @@\n-cafe\n+café\n`],
+    ["a byte order mark", `${PATCH}@@ -1 +1 @@\n-\uFEFFa\n+\uFEFFb\n`],
+    ["a leading byte order mark", `\uFEFF${PATCH}`],
+  ])("sends a UTF-8 patch with %s unchanged", async (_, patch) => {
+    const request = await captureRequest(
+      ["refine", REMEDIATION_ID, "--patch-file", "-"],
+      patch,
+    );
+    expect(request.body).toEqual({ patch });
+  });
+
   it("refuses an empty patch", () => {
     const result = spawnSync(
       "bun",

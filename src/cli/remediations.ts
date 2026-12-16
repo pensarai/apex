@@ -16,8 +16,7 @@
  */
 
 import { readFile } from "node:fs/promises";
-import { text } from "node:stream/consumers";
-import { parseArgs } from "node:util";
+import { buffer } from "node:stream/consumers";
 import {
   getCurrentRemediation,
   getRemediation,
@@ -26,6 +25,7 @@ import {
   refineRemediation,
   requestRemediation,
 } from "../core/api";
+import { parseCommandArgs, UsageError } from "./command-args";
 import { markCommandFailed } from "./command-exit";
 
 function showHelp(): void {
@@ -59,7 +59,8 @@ Handoff options:
 Refine options:
   --patch-file <file|->   The complete patch that replaces this version, as
                           \`git -c core.quotePath=false diff --no-renames\`
-                          prints it; - reads stdin (required)
+                          prints it, as UTF-8 text; - reads stdin
+                          (required)
 
 Refine is refused when the version is no longer current, and needs a user
 login: a workspace API key has no author to attribute the version to.
@@ -70,10 +71,94 @@ Options:
   -h, --help              Show this help message`);
 }
 
-function usageError(message: string, usage: string): void {
-  console.error(`Error: ${message}`);
-  console.error(`Usage: ${usage}`);
+const USAGE = {
+  list: "pensar remediations list <issueId>",
+  request: "pensar remediations request <issueId>",
+  get: "pensar remediations get <remediationId> | --issue <issueId>",
+  handoff: "pensar remediations handoff <issueId> [--remediation-id <id>]",
+  refine: "pensar remediations refine <remediationId> --patch-file <file|->",
+} as const;
+
+// The API takes the patch as UTF-8 text: decode it byte-exact (a BOM kept) or refuse it.
+async function readPatch(file: string): Promise<string> {
+  const bytes =
+    file === "-" ? await buffer(process.stdin) : await readFile(file);
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+      bytes,
+    );
+  } catch {
+    throw new UsageError(
+      `${file === "-" ? "stdin" : file} is not valid UTF-8: the remediation API takes UTF-8 text patches`,
+      USAGE.refine,
+    );
+  }
+}
+
+async function run(sub: string, args: string[]): Promise<unknown> {
+  if (sub === "list" || sub === "request") {
+    const { positionals } = parseCommandArgs(args, {
+      options: {},
+      maxPositionals: 1,
+      usage: USAGE[sub],
+    });
+    const [issueId] = positionals;
+    if (!issueId) throw new UsageError("issue ID is required", USAGE[sub]);
+    return sub === "list"
+      ? listRemediations(issueId)
+      : requestRemediation(issueId);
+  }
+  if (sub === "get") {
+    const { values, positionals } = parseCommandArgs(args, {
+      options: { issue: { type: "string" } },
+      maxPositionals: 1,
+      usage: USAGE.get,
+    });
+    const [id] = positionals;
+    if (Boolean(id) === Boolean(values.issue)) {
+      throw new UsageError(
+        "give a remediation ID or --issue <issueId>, not both",
+        USAGE.get,
+      );
+    }
+    return values.issue
+      ? getCurrentRemediation(values.issue)
+      : getRemediation(id as string);
+  }
+  if (sub === "handoff") {
+    const { values, positionals } = parseCommandArgs(args, {
+      options: { "remediation-id": { type: "string" } },
+      maxPositionals: 1,
+      usage: USAGE.handoff,
+    });
+    const [issueId] = positionals;
+    if (!issueId) throw new UsageError("issue ID is required", USAGE.handoff);
+    return getRemediationHandoff(issueId, {
+      remediationId: values["remediation-id"],
+    });
+  }
+  if (sub === "refine") {
+    const { values, positionals } = parseCommandArgs(args, {
+      options: { "patch-file": { type: "string" } },
+      maxPositionals: 1,
+      usage: USAGE.refine,
+    });
+    const [id] = positionals;
+    const file = values["patch-file"];
+    if (!id || !file) {
+      throw new UsageError(
+        "remediation ID and --patch-file are required",
+        USAGE.refine,
+      );
+    }
+    const patch = await readPatch(file);
+    if (!patch.trim()) throw new UsageError("the patch is empty", USAGE.refine);
+    return refineRemediation(id, patch);
+  }
+  console.error(`Error: unknown subcommand "${sub}"`);
+  showHelp();
   markCommandFailed();
+  return undefined;
 }
 
 async function main(): Promise<void> {
@@ -91,78 +176,18 @@ async function main(): Promise<void> {
   }
 
   try {
-    const { values, positionals } = parseArgs({
-      args: args.slice(1),
-      options: {
-        issue: { type: "string" },
-        "patch-file": { type: "string" },
-        "remediation-id": { type: "string" },
-      },
-      allowPositionals: true,
-    });
-    const id = positionals[0];
-    let result: unknown;
-
-    if (sub === "list" || sub === "request") {
-      if (!id) {
-        return usageError(
-          "issue ID is required",
-          `pensar remediations ${sub} <issueId>`,
-        );
-      }
-      result =
-        sub === "list"
-          ? await listRemediations(id)
-          : await requestRemediation(id);
-    } else if (sub === "get") {
-      if (Boolean(id) === Boolean(values.issue)) {
-        return usageError(
-          "give a remediation ID or --issue <issueId>, not both",
-          "pensar remediations get <remediationId> | --issue <issueId>",
-        );
-      }
-      result = values.issue
-        ? await getCurrentRemediation(values.issue)
-        : await getRemediation(id as string);
-    } else if (sub === "handoff") {
-      if (!id) {
-        return usageError(
-          "issue ID is required",
-          "pensar remediations handoff <issueId> [--remediation-id <id>]",
-        );
-      }
-      result = await getRemediationHandoff(id, {
-        remediationId: values["remediation-id"],
-      });
-    } else if (sub === "refine") {
-      const file = values["patch-file"];
-      if (!id || !file) {
-        return usageError(
-          "remediation ID and --patch-file are required",
-          "pensar remediations refine <remediationId> --patch-file <file|->",
-        );
-      }
-      const patch =
-        file === "-" ? await text(process.stdin) : await readFile(file, "utf8");
-      if (!patch.trim()) {
-        return usageError(
-          "the patch is empty",
-          "pensar remediations refine <remediationId> --patch-file <file|->",
-        );
-      }
-      result = await refineRemediation(id, patch);
-    } else {
-      console.error(`Error: unknown subcommand "${sub}"`);
-      showHelp();
-      return markCommandFailed();
-    }
-
-    console.log(JSON.stringify(result, null, 2));
+    const result = await run(sub, args.slice(1));
+    if (result !== undefined) console.log(JSON.stringify(result, null, 2));
   } catch (err) {
-    console.error(
-      `\nError: ${err instanceof Error ? err.message : String(err)}`,
-    );
-    return markCommandFailed();
+    if (err instanceof UsageError) {
+      console.error(`Error: ${err.message}`);
+      console.error(`Usage: ${err.usage}`);
+    } else {
+      console.error(
+        `\nError: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    markCommandFailed();
   }
 }
 
