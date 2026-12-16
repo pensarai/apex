@@ -200,11 +200,20 @@ describe("documentVulnerability judge handling", () => {
     const tool = documentVulnerability(makeToolContext(rootPath));
 
     expect(tool.description).toContain(
-      "populate attackPath with every hop in order",
+      "Set attackPath for findings that span several System members",
     );
-    expect(tool.description).toContain(
-      "do not leave the chain only in the description or evidence",
+  });
+
+  it("tells the caller to list exactly the credentials the POC used", () => {
+    const tool = documentVulnerability(makeToolContext(rootPath));
+    const schema = tool.inputSchema as unknown as {
+      shape: { credentialIds: { description?: string } };
+    };
+
+    expect(schema.shape.credentialIds.description).toContain(
+      "every identity the successful POC authenticated as",
     );
+    expect(schema.shape.credentialIds.description).toContain("unauthenticated");
   });
 
   it("blocks a financial-mutation PoC before executing it", async () => {

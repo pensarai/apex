@@ -14,12 +14,12 @@ exports[`standalone tool roster and prompt bytes > approvalGate is unchanged 1`]
   "system": "0d47035bed648f8838f61cc8c88a2b5ba249762e44c8f978ddb1e504e82be3fc",
   "tools": {
     "ask_user_questions": "2e5e5002b171f15f9d649502653b2e790421935f84ec8ce5bc0ae6590c7cfbff",
-    "document_vulnerability": "6be2da6ab8bb6b12b2ad3aa9c94d5d6e3af1ebce316fb5bea01f2aa38b1dfe9e",
-    "execute_command": "3d2a22894af6e6512b52e58a77dafaddbedca0ca16b3f48aef7a06c4e9657def",
-    "http_request": "3073ea7029ab5c57dbc27c96774ddb7565b4cccda44cbd847e3092308e676da4",
+    "document_vulnerability": "6546e1c4240a3edf8a7da19077c0b054eab12f88316c93350518c9fab25addac",
+    "execute_command": "04bdd50f9213c345c034cbe9e8b7dbced1d5aad332a4bf4ebab5915b196849b3",
+    "http_request": "6c79d2f605a32bf45a145a939ed53a4f1c7ae0eaf2a08788dfc4cca6d4da2654",
     "read_file": "6e5c8929578ce9624ba147c66fc526257e09d2578bc2c8c208edbccdf0a6628c",
     "spawn_pentest_agent": "99d6fa556517de08f283afad232b455430c07868217127ae94eda7b262588fbc",
-    "web_search": "a58ff6950ac56b8ef1d9a972fdb992231f6b005af6102478b30e1b65ac329b4c",
+    "web_search": "7d92bca3157f56f0b0b3e18572e228c89850a743367e3c781e2c10ab28a139a3",
   },
 }
 `;
@@ -40,14 +40,14 @@ exports[`standalone tool roster and prompt bytes > codeMode is unchanged 1`] = `
   "system": "c816586afcecba928db331d6c96bac532112d5b69619c1a1260e601585bae2ff",
   "tools": {
     "ask_user_questions": "2e5e5002b171f15f9d649502653b2e790421935f84ec8ce5bc0ae6590c7cfbff",
-    "document_vulnerability": "6be2da6ab8bb6b12b2ad3aa9c94d5d6e3af1ebce316fb5bea01f2aa38b1dfe9e",
+    "document_vulnerability": "6546e1c4240a3edf8a7da19077c0b054eab12f88316c93350518c9fab25addac",
     "exec": "d7b8c14e7ad84731544e7ff72e7b0cababa23251088ad7f988c8f0c9d561968a",
-    "execute_command": "3d2a22894af6e6512b52e58a77dafaddbedca0ca16b3f48aef7a06c4e9657def",
-    "http_request": "3073ea7029ab5c57dbc27c96774ddb7565b4cccda44cbd847e3092308e676da4",
+    "execute_command": "04bdd50f9213c345c034cbe9e8b7dbced1d5aad332a4bf4ebab5915b196849b3",
+    "http_request": "6c79d2f605a32bf45a145a939ed53a4f1c7ae0eaf2a08788dfc4cca6d4da2654",
     "read_file": "6e5c8929578ce9624ba147c66fc526257e09d2578bc2c8c208edbccdf0a6628c",
     "spawn_pentest_agent": "99d6fa556517de08f283afad232b455430c07868217127ae94eda7b262588fbc",
     "wait": "679f19f04583026e9452561d7ffd4b730a6f9414c010aa2a9e4179d0c6e98c2d",
-    "web_search": "a58ff6950ac56b8ef1d9a972fdb992231f6b005af6102478b30e1b65ac329b4c",
+    "web_search": "7d92bca3157f56f0b0b3e18572e228c89850a743367e3c781e2c10ab28a139a3",
   },
 }
 `;
@@ -66,12 +66,12 @@ exports[`standalone tool roster and prompt bytes > direct is unchanged 1`] = `
   "system": "0d47035bed648f8838f61cc8c88a2b5ba249762e44c8f978ddb1e504e82be3fc",
   "tools": {
     "ask_user_questions": "2e5e5002b171f15f9d649502653b2e790421935f84ec8ce5bc0ae6590c7cfbff",
-    "document_vulnerability": "6be2da6ab8bb6b12b2ad3aa9c94d5d6e3af1ebce316fb5bea01f2aa38b1dfe9e",
-    "execute_command": "3d2a22894af6e6512b52e58a77dafaddbedca0ca16b3f48aef7a06c4e9657def",
-    "http_request": "3073ea7029ab5c57dbc27c96774ddb7565b4cccda44cbd847e3092308e676da4",
+    "document_vulnerability": "6546e1c4240a3edf8a7da19077c0b054eab12f88316c93350518c9fab25addac",
+    "execute_command": "04bdd50f9213c345c034cbe9e8b7dbced1d5aad332a4bf4ebab5915b196849b3",
+    "http_request": "6c79d2f605a32bf45a145a939ed53a4f1c7ae0eaf2a08788dfc4cca6d4da2654",
     "read_file": "6e5c8929578ce9624ba147c66fc526257e09d2578bc2c8c208edbccdf0a6628c",
     "spawn_pentest_agent": "99d6fa556517de08f283afad232b455430c07868217127ae94eda7b262588fbc",
-    "web_search": "a58ff6950ac56b8ef1d9a972fdb992231f6b005af6102478b30e1b65ac329b4c",
+    "web_search": "7d92bca3157f56f0b0b3e18572e228c89850a743367e3c781e2c10ab28a139a3",
   },
 }
 `;
@@ -92,12 +92,12 @@ exports[`standalone tool roster and prompt bytes > extraTools is unchanged 1`] =
   "tools": {
     "ask_user_questions": "2e5e5002b171f15f9d649502653b2e790421935f84ec8ce5bc0ae6590c7cfbff",
     "custom_lookup": "e97f7b88156bb1b8a5e85beb387f80528b457993f52b9c65d301fd0b52ba5f04",
-    "document_vulnerability": "6be2da6ab8bb6b12b2ad3aa9c94d5d6e3af1ebce316fb5bea01f2aa38b1dfe9e",
-    "execute_command": "3d2a22894af6e6512b52e58a77dafaddbedca0ca16b3f48aef7a06c4e9657def",
-    "http_request": "3073ea7029ab5c57dbc27c96774ddb7565b4cccda44cbd847e3092308e676da4",
+    "document_vulnerability": "6546e1c4240a3edf8a7da19077c0b054eab12f88316c93350518c9fab25addac",
+    "execute_command": "04bdd50f9213c345c034cbe9e8b7dbced1d5aad332a4bf4ebab5915b196849b3",
+    "http_request": "6c79d2f605a32bf45a145a939ed53a4f1c7ae0eaf2a08788dfc4cca6d4da2654",
     "read_file": "6e5c8929578ce9624ba147c66fc526257e09d2578bc2c8c208edbccdf0a6628c",
     "spawn_pentest_agent": "99d6fa556517de08f283afad232b455430c07868217127ae94eda7b262588fbc",
-    "web_search": "a58ff6950ac56b8ef1d9a972fdb992231f6b005af6102478b30e1b65ac329b4c",
+    "web_search": "7d92bca3157f56f0b0b3e18572e228c89850a743367e3c781e2c10ab28a139a3",
   },
 }
 `;
@@ -112,10 +112,10 @@ exports[`standalone tool roster and prompt bytes > plan is unchanged 1`] = `
   ],
   "system": "0d47035bed648f8838f61cc8c88a2b5ba249762e44c8f978ddb1e504e82be3fc",
   "tools": {
-    "execute_command": "3d2a22894af6e6512b52e58a77dafaddbedca0ca16b3f48aef7a06c4e9657def",
-    "http_request": "3073ea7029ab5c57dbc27c96774ddb7565b4cccda44cbd847e3092308e676da4",
+    "execute_command": "04bdd50f9213c345c034cbe9e8b7dbced1d5aad332a4bf4ebab5915b196849b3",
+    "http_request": "6c79d2f605a32bf45a145a939ed53a4f1c7ae0eaf2a08788dfc4cca6d4da2654",
     "read_file": "6e5c8929578ce9624ba147c66fc526257e09d2578bc2c8c208edbccdf0a6628c",
-    "web_search": "a58ff6950ac56b8ef1d9a972fdb992231f6b005af6102478b30e1b65ac329b4c",
+    "web_search": "7d92bca3157f56f0b0b3e18572e228c89850a743367e3c781e2c10ab28a139a3",
   },
 }
 `;
@@ -131,7 +131,7 @@ exports[`standalone tool roster and prompt bytes > siem triage is unchanged 1`] 
   "tools": {
     "response": "42c2d2c6717e592836e51848f0731ed8c5a3129405722a422978c41e64d83839",
     "search_siem_logs": "b803f4a2b984d7012ef4809ac05c2574a75abdb83ccb308e2c6d3089825cae79",
-    "web_search": "a58ff6950ac56b8ef1d9a972fdb992231f6b005af6102478b30e1b65ac329b4c",
+    "web_search": "7d92bca3157f56f0b0b3e18572e228c89850a743367e3c781e2c10ab28a139a3",
   },
 }
 `;

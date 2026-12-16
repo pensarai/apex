@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { tool } from "ai";
 import { z } from "zod";
-import { applyHeadersToShellCommand } from "../http/targetHeaders";
+import {
+  applyHeadersToShellCommand,
+  SHELL_HEADER_TOOLS,
+} from "../http/targetHeaders";
 import {
   getPromptInjectionLibrary,
   type PromptInjectionLibrary,
@@ -160,7 +163,7 @@ const executeCommandInputSchema = z.object({
     .boolean()
     .optional()
     .describe(
-      "Acknowledge that this command will run WITHOUT the session's configured custom HTTP headers because the tool is unrecognized or the command is pipelined. Defaults to false (fail-closed). Use only when you understand the headers will not be applied.",
+      "Run without the session's custom target headers when they cannot be added (unrecognized tool, pipe or chain).",
     ),
 });
 
@@ -309,97 +312,29 @@ async function resolvePromptInjectionEnv(
 
 export function executeCommand(ctx: ToolContext) {
   return tool({
-    description: `Execute a shell command for penetration testing activities.
+    description: `Run a shell command.
 
-Each call runs in a FRESH shell in your working directory: cd, export,
-and aliases do NOT persist between calls. Chain related
-steps in one command (cd dir && ./run) or use absolute paths. Environment
-activation (virtualenv, exports) must happen in the SAME command that uses
-it, or come from the session's configured environment.
+Each call is a fresh shell in your working directory: cd, exports and aliases do not carry over. Chain steps in one command (cd dir && ./run) or use absolute paths; activate an environment in the same command that uses it.
 
-BACKGROUND SCANS: set background=true for slow commands such as nmap.
-The call returns a jobId, freeing the command lane for other work. Completion
-arrives automatically with output and exit status, including after you finish
-your immediate work. Use command_job to inspect or cancel a job. Do not use
-shell &/nohup for managed jobs. Jobs end on turn cancellation or timeout.
+Time: timeoutSeconds defaults to ${DEFAULT_COMMAND_TIMEOUT_SECONDS}, maximum ${MAX_COMMAND_TIMEOUT_SECONDS} (seconds; larger values such as 30000 are rejected). On timeout you get exit code 124 and the output so far.
 
-LOCAL SERVICES: to start a long-running service, background it WITH
-redirected stdio so the call returns immediately and the service survives as
-a plain process:
-  nohup python server.py > scratchpad/server.log 2>&1 & echo $! > scratchpad/server.pid
-Check later with cat scratchpad/server.log; stop with kill $(cat
-scratchpad/server.pid). There is no shell job table across calls — recorded
-PIDs/files plus explicit lifecycle are how you manage services. Note: a
-command that FAILS (nonzero exit) takes its background children down with it;
-only a successful launcher leaves its redirected service running.
+Slow commands: set background=true. You get a jobId at once and the result arrives by itself when the job ends; inspect or cancel with command_job. Do not add & or nohup to a managed job.
 
-COMMON COMMANDS FOR BLACK BOX TESTING:
+Services that must keep running: start them yourself with redirected output and a saved PID, e.g. \`nohup python server.py > scratchpad/server.log 2>&1 & echo $! > scratchpad/server.pid\`, then read the log and kill $(cat scratchpad/server.pid) later. A launcher that exits non-zero takes its children down with it.
 
-RECONNAISSANCE:
-- nmap -sV -sC <target>              # Service version detection + default scripts
-- nmap -p- <target>                  # Scan all ports
-- dig <domain>                       # DNS lookup
-- whois <domain>                     # Domain registration info
+Output: each stream is kept up to 1 MiB and marked INCOMPLETE beyond that. For large output, redirect to a file and read parts of it (with read_file or grep locally; with bounded execute_command reads such as sed -n '1,200p' when the command ran in a sandbox).
 
-WEB APPLICATION TESTING:
-- curl -i <url>                      # HTTP request with headers
-- curl -X POST -d "data" <url>       # POST request
-- nikto -h <host>                    # Web server scanner
-- gobuster dir -u <url> -w <wordlist> # Directory enumeration
-- ffuf -u <url>/FUZZ -w <wordlist>   # Web fuzzer
+Testing from the shell:
+- Use it for what http_request cannot do: port and service scans, DNS and TLS checks, content discovery and fuzzing, and scripted multi-step exploits. The runtime inventory says which tools are installed; when one is missing, build the equivalent in Python or shell.
+- When the session has custom target headers, they are added automatically to ${SHELL_HEADER_TOOLS.join(", ")}, as long as the command is one of those tools aimed at one in-scope host and is not piped or chained. Other commands sent to an in-scope host are rejected; pass allow_unprotected only when sending without those headers is acceptable.
+- When a scope is configured, every host in the command is checked against it and out-of-scope commands are rejected.
+- Bound every scan and fuzzer's runtime and rate below timeoutSeconds (ffuf -maxtime 55 -rate 50; timeout 55 gobuster ...; nmap --host-timeout), and start narrow (top ports, the default wordlist) before going wide.${
+      ctx.promptInjectionLibrary
+        ? `
 
-SSL/TLS TESTING:
-- openssl s_client -connect <host>:<port>
-- nmap --script ssl-enum-ciphers -p 443 <host>
-
-OUTPUT HANDLING:
-- Use 2>&1 to capture stderr
-- Use timeout command for long-running scans
-- The tool's timeoutSeconds parameter is in SECONDS (default ${DEFAULT_COMMAND_TIMEOUT_SECONDS}, maximum ${MAX_COMMAND_TIMEOUT_SECONDS}); the legacy timeout field takes the same value
-- Good timeoutSeconds examples: 30, 60, 120
-- Values over ${MAX_COMMAND_TIMEOUT_SECONDS} (including millisecond-style values like 30000) are REJECTED, not reinterpreted
-- Each stream captures up to 1 MiB in memory; a verbose process is never
-  killed for output volume — capture keeps draining and reports truncation
-  honestly (capped output is labeled INCOMPLETE). For large evidence, redirect
-  the command's output directly to a file (e.g. \`... > scratchpad/scan.txt 2>&1\`)
-  and read targeted windows of it: with read_file/grep locally, or — when the
-  command ran in the sandbox, where those files live inside the sandbox — via
-  bounded execute_command reads like \`sed -n '1,200p' scratchpad/scan.txt\`.
-- If timeoutSeconds is hit, the partial stdout the command had already
-  produced is still returned (with exit code 124). It is safe to set a
-  conservative timeoutSeconds: you will not lose the bytes a fuzzer printed
-  before the kill.
-
-LONG-RUNNING FUZZERS AND SCANNERS:
-
-Wordlist fuzzers (ffuf, gobuster, dirb, wfuzz, dirsearch) and large nmap
-scans against slow targets routinely take longer than a single tool call
-should. ALWAYS bound them with their OWN internal time budget, set BELOW
-the tool's timeoutSeconds, so the tool exits cleanly with full output and
-you don't have to rely on signal-based truncation.
-
-General rule: set the inner tool's runtime cap at least 5s below the
-execute_command timeoutSeconds, so the tool exits gracefully and flushes
-its results to disk before any signal arrives.
-
-- ffuf: pair with -maxtime <seconds> and a sane -rate.
-  Example: ffuf -u <url>/FUZZ -w <wordlist> -maxtime 55 -rate 50
-  with the tool's timeoutSeconds=60.
-- gobuster: has no -maxtime flag. Wrap with the \`timeout\` coreutils
-  command and tune --timeout / --threads.
-  Example: timeout 55 gobuster dir -u <url> -w <wordlist> --timeout 5s --threads 20
-  with the tool's timeoutSeconds=60.
-- nmap: prefer --host-timeout, --max-rtt-timeout, and -T4 / --min-rate
-  to bound total runtime against slow networks.
-
-PROMPT-INJECTION PAYLOADS:
-- Do not put raw prompt-injection payload text in the command.
-- To run a local harness with a payload, set promptInjection.id to an id from
-  list_prompt_injections and reference "$APEX_PROMPT_INJECTION_FILE" in the
-  command. The tool resolves that variable to the local payload file path only
-  at runtime.
-
-IMPORTANT: Always analyze results and adjust your approach based on findings.`,
+Prompt-injection payloads: never put payload text in the command. Set promptInjection.id (from list_prompt_injections) and reference "$${DEFAULT_PROMPT_INJECTION_FILE_ENV}".`
+        : ""
+    }`,
     inputSchema: executeCommandInputSchema,
     toModelOutput: ({ toolCallId, output }) =>
       toolOutputForModel(ctx, toolCallId, output as ExecuteCommandResult),
@@ -487,7 +422,7 @@ IMPORTANT: Always analyze results and adjust your approach based on findings.`,
             : "the `2>&1` form requires fully literal arguments: expansions, escapes, concatenated words, and braces/brackets are forbidden — double quotes do not neutralize `$` or backslashes, and curl globs `{…}`/`[…]` URLs even when quoted. Remove the redirect or use the http_request tool. ";
         const msg =
           "Command rejected: configured custom HTTP headers cannot be injected because the tool is unrecognized or the command is pipelined or chained. " +
-          "Run a supported HTTP tool (curl, wget, nuclei, ffuf, gobuster, httpx, feroxbuster, dirb, wfuzz, wpscan, sqlmap, nikto) on a single target host. " +
+          `Run a supported HTTP tool (${SHELL_HEADER_TOOLS.join(", ")}) on a single target host. ` +
           redirectGuidance +
           "Otherwise pass allow_unprotected: true to acknowledge headers will NOT be sent.";
         return {

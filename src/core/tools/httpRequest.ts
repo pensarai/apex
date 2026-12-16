@@ -252,40 +252,18 @@ function parseHeaders(raw: string | undefined): Record<string, string> {
 
 export function httpRequest(ctx: ToolContext) {
   return tool({
-    description: `Make HTTP requests with detailed response analysis for web application testing.
+    description: `Send one HTTP request and get the status, headers and body. Use it for precise single requests; use execute_command for volume and scripted sequences.
 
-USAGE GUIDANCE:
-- Always check response headers for security misconfigurations
-- Look for: X-Frame-Options, Content-Security-Policy, Strict-Transport-Security, X-Content-Type-Options, Permissions-Policy, Cross-Origin-Embedder-Policy, Cross-Origin-Opener-Policy (NOTE: X-XSS-Protection is deprecated by all major browsers — do NOT recommend it; recommend Content-Security-Policy instead)
-- Analyze cookies for HttpOnly, Secure, SameSite flags
-- Check for verbose error messages that leak information
-- Test for common web vulnerabilities (SQL injection, XSS, IDOR)
-- Monitor response times for blind injection attacks
-- Test different HTTP methods (GET, POST, PUT, DELETE, PATCH, OPTIONS)
-- A request that creates something persistent on the target (webhook, job, pipeline, account, key, file, setting) leaves it running after the run. Note its identifier from the response, remove it with the same credentials once the proof is captured, and report anything you could not remove in your final response
+What the harness does: the URL is checked against the configured scope; configured target headers and credential headers are added for you; requests are paced when a rate limit is set; requests the destructive-action guard blocks are not sent, and the result says why. Redirects are not followed unless you set followRedirects, so you can inspect Location and Set-Cookie.
 
-CORS TESTING (per Fetch specification browser enforcement rules):
-- Access-Control-Allow-Origin: * with NO credentials flag = any site can read non-authenticated responses. Usually LOW impact unless the response itself contains sensitive data.
-- Access-Control-Allow-Origin: * with Access-Control-Allow-Credentials: true = BROWSERS BLOCK THIS per the Fetch spec. The headers contradict each other. This is a server misconfiguration but NOT exploitable as a credential-stealing CORS bypass. Severity: LOW (misconfiguration only).
-- Reflected Origin + Access-Control-Allow-Credentials: true = ACTUAL HIGH SEVERITY. The server echoes back whatever Origin the attacker sends, allowing any site to make credentialed cross-origin requests. To test: send a request with header "Origin: https://evil.example.com" and check if Access-Control-Allow-Origin in the response reflects that exact value.
-- Access-Control-Allow-Origin: null + Access-Control-Allow-Credentials: true = exploitable from sandboxed iframes (data: URIs, sandboxed frames). Severity: MEDIUM-HIGH.
-- ALWAYS actively test for origin reflection: send an OPTIONS or GET request with "Origin: https://evil.example.com" header and inspect whether Access-Control-Allow-Origin echoes it back. This is the most dangerous CORS pattern.
-- IMPORTANT: CORS is only relevant for endpoints that use cookie-based or token-based authentication. If the endpoint requires NO authentication at all, CORS configuration does not change the risk — the endpoint is directly callable from any client regardless of CORS headers. Do not document CORS misconfigurations on unauthenticated endpoints.
+A request that creates something persistent on the target (webhook, job, pipeline, account, key, file, setting) leaves it running after the run. Note its identifier from the response, remove it with the same credentials once the proof is captured, and report anything you could not remove in your final response
 
-RESPONSES ARE BOUNDED: bodies larger than 5 MiB are capped and marked
-INCOMPLETE — the saved partial file holds only the captured prefix, not the
-full body. For larger evidence, use execute_command to save it inside your
-file workspace (e.g. curl -o file), then page it with read_file byte windows.
-When a sandbox is configured, command execution and native file tools both
-operate there. Retained HTTP artifacts are stored on the Apex host; their
-location is separate from files created by a sandbox command.
+Bodies over 5 MiB are cut and marked INCOMPLETE; the saved partial file holds only the captured prefix. For larger responses, fetch with execute_command into your file workspace (curl -o) and read parts of the file. Saved HTTP artifacts live on the Apex host, not in a sandbox.
 
-COMMON TESTING PATTERNS:
-- Test with/without authentication
-- Try different user agents
-- Check for API endpoints (/api/, /v1/, /graphql)
-- Look for admin panels (/admin, /administrator, /wp-admin)
-- Test for backup files (.bak, .old, ~, .swp)`,
+CORS: test by sending "Origin: https://evil.example.com" and checking whether Access-Control-Allow-Origin echoes it.
+- Reflected origin with Access-Control-Allow-Credentials: true on an authenticated endpoint is the real finding: high. "null" with credentials is medium to high (reachable from sandboxed iframes).
+- A wildcard origin is low; wildcard with credentials is a misconfiguration browsers refuse, also low.
+- On an endpoint with no authentication, CORS changes nothing: do not file it.`,
     inputSchema: httpRequestInputSchema,
     execute: async ({
       url,

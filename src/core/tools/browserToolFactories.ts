@@ -197,18 +197,7 @@ Use this to:
 
 The field is identified by a natural language description.`,
 
-  evaluate: `Execute JavaScript in the browser context to extract information.
-
-CRITICAL for SPA reconnaissance - use this to extract:
-- React Router routes: window.__REACT_ROUTER_VERSION__
-- Next.js data: window.__NEXT_DATA__ (reveals all page routes and API endpoints)
-- Vue Router routes: window.__VUE_ROUTER__?.options?.routes
-- API configuration: window.API_URL, window.API_BASE_URL, window.config
-- Application state: window.__REDUX_STATE__, window.__INITIAL_STATE__
-- All links on page: Array.from(document.querySelectorAll('a')).map(a => a.href)
-- Service worker routes: navigator.serviceWorker?.controller
-
-The JavaScript is executed in the page context and the result is returned.`,
+  evaluate: `Run JavaScript in the page and return the result. Use it for what the page will not show you otherwise: framework data that lists routes and API endpoints (window.__NEXT_DATA__, a router or store on the app root), client-side config and API base URLs, storage and tokens, and every link or form on the page.`,
 
   console: `Get console messages from the browser.
 
