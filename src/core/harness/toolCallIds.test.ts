@@ -1,0 +1,64 @@
+import { tool } from "ai";
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { withToolCallIds } from "./toolCallIds";
+
+type Converter = (call: {
+  toolCallId: string;
+  input: unknown;
+  output: unknown;
+}) => Promise<unknown>;
+
+function modelOutput(entry: unknown, output: unknown) {
+  return (entry as { toModelOutput: Converter }).toModelOutput({
+    toolCallId: "tooluse_abc",
+    input: {},
+    output,
+  });
+}
+
+describe("withToolCallIds", () => {
+  const plain = tool({
+    inputSchema: z.object({}),
+    execute: async () => ({ status: 200 }),
+  });
+
+  it("puts the call id in a JSON result the model reads", async () => {
+    const { plain: wrapped } = withToolCallIds({ plain });
+    await expect(modelOutput(wrapped, { status: 200 })).resolves.toEqual({
+      type: "json",
+      value: { toolCallId: "tooluse_abc", status: 200 },
+    });
+  });
+
+  it("prefixes a text result and keeps the tool's own conversion", async () => {
+    const converted = tool({
+      inputSchema: z.object({}),
+      execute: async () => "raw",
+      toModelOutput: ({ output }) => ({
+        type: "text",
+        value: `converted ${String(output)}`,
+      }),
+    });
+    const { converted: wrapped } = withToolCallIds({ converted });
+    await expect(modelOutput(wrapped, "raw")).resolves.toEqual({
+      type: "text",
+      value: "toolCallId: tooluse_abc\nconverted raw",
+    });
+  });
+
+  it("wraps a non-object JSON value instead of dropping it", async () => {
+    const { plain: wrapped } = withToolCallIds({ plain });
+    await expect(modelOutput(wrapped, [1, 2])).resolves.toEqual({
+      type: "json",
+      value: { toolCallId: "tooluse_abc", result: [1, 2] },
+    });
+  });
+
+  it("leaves tools without execute untouched", () => {
+    const schemaOnly = { inputSchema: z.object({}) };
+    expect(withToolCallIds({ schemaOnly } as never).schemaOnly).toBe(
+      schemaOnly,
+    );
+  });
+});

@@ -12,7 +12,8 @@ vi.mock("../ai/utils", async () => ({
   ...(await vi.importActual<typeof import("../ai/utils")>("../ai/utils")),
   getProviderModel: () => state.model,
 }));
-vi.mock("../tools", () => ({
+vi.mock("../tools", async () => ({
+  pendingMessages: (await import("../tools/backgroundJobs")).pendingMessages,
   createToolsForNames: () => ({}),
   createAllTools: () => ({}),
   EMAIL_TOOL_NAMES_ACTIVE: [],

@@ -691,6 +691,13 @@ describe("native config capabilities", () => {
     ).toBe(output);
   });
 
+  it("citesToolCalls reaches the definition the runtime builds from", () => {
+    expect(
+      definitionOf({ output, citesToolCalls: true }).definition.citesToolCalls,
+    ).toBe(true);
+    expect(definitionOf({ output }).definition.citesToolCalls).toBeUndefined();
+  });
+
   it("omitting limits.steps adds no step cap, and no stop at all when nothing else stops the run", () => {
     expect(definitionOf({ limits: {} }).stops).toBeUndefined();
     expect(definitionOf({ limits: {}, output }).stops).toHaveLength(1);

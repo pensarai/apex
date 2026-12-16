@@ -145,21 +145,40 @@ describe("judgeFinding", () => {
       expect(args?.[key], key).toBe(value);
   });
 
-  it("rejects the finding as unverified when the judge agent fails", async () => {
+  it("leaves the claim inconclusive, not contradicted, when the judge agent fails", async () => {
     mocks.consume.mockRejectedValue(new Error("provider overloaded"));
 
     const result = await judgeFinding(makeInput(), makeContext());
 
+    expect(result).toMatchObject({
+      decision: "inconclusive",
+      unavailableReason: "judge-unavailable",
+    });
+    expect(result.observation).toBeUndefined();
     expect(result.valid).toBe(false);
     expect(result.findingType).toBe("informational");
     expect(result.confidence).toBe(0.4);
-    expect(result.reasoning).toContain("Rejecting");
+    expect(result.reasoning).toContain("nothing contradicted it");
     expect(result.concerns).toEqual(
       expect.arrayContaining([
         expect.stringContaining("infrastructure failed"),
       ]),
     );
     expect(result.error?.message).toBe("provider overloaded");
+  });
+
+  it.each([
+    Object.assign(new Error("The operation was aborted"), {
+      name: "AbortError",
+    }),
+    Object.assign(new Error("signal timed out"), { name: "TimeoutError" }),
+    new Error("Judge step timed out after 120s"),
+  ])("records a judge timeout as inconclusive: $message", (error) => {
+    expect(createJudgeFailureResult(error, "test-model")).toMatchObject({
+      decision: "inconclusive",
+      unavailableReason: "judge-timeout",
+      valid: false,
+    });
   });
 
   it("creates explicit unverified rejection diagnostics", () => {

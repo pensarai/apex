@@ -54,6 +54,8 @@ export interface AgentDefinition<
   /** Structured-output schema, when this agent captures a typed result via the `response` tool. */
   responseSchema?: (opts: TOpts, state: TState) => z.ZodSchema | undefined;
   recoverIncompleteResponse?: boolean;
+  /** Each tool result shows its toolCallId, so the response can cite the calls it rests on. */
+  citesToolCalls?: boolean;
 
   /** Validates response meaning without invoking a separate tool-input repair model. */
   validateResponse?: (
@@ -116,6 +118,11 @@ export interface AgentDefinition<
 
   /** Collector for titles of findings documented by this agent and its workers. */
   documentedFindingTitles?: (opts: TOpts, state: TState) => Set<string>;
+  documentedFindingCheckIds?: (
+    opts: TOpts,
+    state: TState,
+  ) => Set<string> | undefined;
+  findingCheckId?: (opts: TOpts, state: TState) => string | undefined;
 
   /** Overrides the subagent id the harness tags stream events with. */
   subagentId?: (opts: TOpts, state: TState) => string | undefined;

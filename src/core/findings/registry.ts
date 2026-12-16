@@ -173,18 +173,48 @@ export function generateFingerprint(finding: Finding): {
 
   return {
     exactKey: `${endpoint}||${vulnClass}`,
-    appWideKey: stem,
+    // Two targets never share a fix, so a stem only spans endpoints of one target.
+    appWideKey: finding.targetId ? `${finding.targetId}||${stem}` : stem,
   };
+}
+
+/**
+ * Classes whose fix lives in the handler of each affected operation. A shared
+ * title stem on two endpoints is then two causes, not one application setting.
+ */
+const OPERATION_SCOPED_VULN_CLASSES: ReadonlySet<string> = new Set([
+  "sql-injection",
+  "command-injection",
+  "rce",
+  "ssrf",
+  "path-traversal",
+  "idor",
+  "xss",
+  "open-redirect",
+]);
+
+function sharesApplicationWideCause(a: Finding, b: Finding): boolean {
+  return (
+    !OPERATION_SCOPED_VULN_CLASSES.has(classifyFromContent(a)) ||
+    normalizeEndpoint(a.endpoint) === normalizeEndpoint(b.endpoint)
+  );
 }
 
 // ---------------------------------------------------------------------------
 // DuplicateCheck result type
 // ---------------------------------------------------------------------------
 
+/** The registered findings a semantic check compared against, for audit. */
+export interface SemanticCandidateSet {
+  registered: number;
+  shown: readonly Finding[];
+}
+
 export interface DuplicateCheckResult {
   duplicate: boolean;
   matchedFinding?: Finding;
   matchType?: "exact" | "application-wide" | "semantic";
+  candidates?: SemanticCandidateSet;
 }
 
 // ---------------------------------------------------------------------------
@@ -219,17 +249,36 @@ Be conservative: when in doubt, mark as NOT a duplicate. It is better to allow a
 
 const MAX_SEMANTIC_DEDUP_FINDINGS = 25;
 
-function buildSemanticDedupPrompt(
+/**
+ * Picks the findings the model may match: same class or endpoint first, then
+ * most recent. Only these can suppress the new finding, so a related finding
+ * never falls outside the window just because many unrelated ones came later.
+ */
+export function selectSemanticCandidates(
   newFinding: Finding,
   existingFindings: readonly Finding[],
-): string {
-  const capped = existingFindings.slice(-MAX_SEMANTIC_DEDUP_FINDINGS);
-  const offset = existingFindings.length - capped.length;
+): Finding[] {
+  const vulnClass = classifyFromContent(newFinding);
+  const endpoint = normalizeEndpoint(newFinding.endpoint);
+  const relevance = (f: Finding) =>
+    (classifyFromContent(f) === vulnClass ? 2 : 0) +
+    (normalizeEndpoint(f.endpoint) === endpoint ? 1 : 0);
+  return existingFindings
+    .map((finding, order) => ({ finding, order, score: relevance(finding) }))
+    .sort((a, b) => b.score - a.score || b.order - a.order)
+    .slice(0, MAX_SEMANTIC_DEDUP_FINDINGS)
+    .map(({ finding }) => finding);
+}
 
-  const existingList = capped
+function buildSemanticDedupPrompt(
+  newFinding: Finding,
+  candidates: readonly Finding[],
+  registered: number,
+): string {
+  const existingList = candidates
     .map(
       (f, i) =>
-        `${offset + i + 1}. [${f.severity}] "${f.title}" — endpoint: ${f.endpoint}\n   Description: ${f.description.substring(0, 200)}`,
+        `${i + 1}. [${f.severity}] "${f.title}" — endpoint: ${f.endpoint}\n   Description: ${f.description.substring(0, 200)}`,
     )
     .join("\n\n");
 
@@ -239,7 +288,7 @@ Endpoint: ${newFinding.endpoint}
 Severity: ${newFinding.severity}
 Description: ${newFinding.description.substring(0, 300)}
 
-## Existing Findings (${existingFindings.length} total${offset > 0 ? `, showing last ${capped.length}` : ""})
+## Existing Findings (${registered} total${registered > candidates.length ? `, showing the ${candidates.length} most related` : ""})
 ${existingList}
 
 Is the new finding a duplicate of any existing finding?`;
@@ -502,7 +551,7 @@ export class FindingsRegistry implements FindingsRegistryOps {
     }
 
     const appWideMatch = this.appWideKeys.get(appWideKey);
-    if (appWideMatch) {
+    if (appWideMatch && sharesApplicationWideCause(finding, appWideMatch)) {
       return {
         duplicate: true,
         matchedFinding: appWideMatch,
@@ -592,7 +641,7 @@ export class FindingsRegistry implements FindingsRegistryOps {
           log.debug(
             `register: UNIQUE (all tiers passed) "${finding.title}" — registry size=${this.size}`,
           );
-          resolve({ duplicate: false });
+          resolve({ duplicate: false, candidates: semanticResult.candidates });
         }
       });
     });
@@ -610,7 +659,13 @@ export class FindingsRegistry implements FindingsRegistryOps {
       return { duplicate: false };
     }
 
-    const prompt = buildSemanticDedupPrompt(finding, existingFindings);
+    const shown = selectSemanticCandidates(finding, existingFindings);
+    const candidates = { registered: existingFindings.length, shown };
+    const prompt = buildSemanticDedupPrompt(
+      finding,
+      shown,
+      existingFindings.length,
+    );
 
     const result = await generateObjectResponse({
       model: this.model,
@@ -627,18 +682,21 @@ export class FindingsRegistry implements FindingsRegistryOps {
     });
 
     if (result.isDuplicate && result.matchedIndex != null) {
-      const idx = result.matchedIndex - 1; // 1-based to 0-based
-      const matched = existingFindings[idx];
+      const matched = shown[result.matchedIndex - 1];
       if (matched) {
         return {
           duplicate: true,
           matchedFinding: matched,
           matchType: "semantic",
+          candidates,
         };
       }
+      log.warn(
+        `semanticDedup: ignoring match index ${result.matchedIndex} outside the ${shown.length} candidates shown for "${finding.title}"`,
+      );
     }
 
-    return { duplicate: false };
+    return { duplicate: false, candidates };
   }
 
   /**

@@ -49,6 +49,7 @@ vi.mock("zod", () => {
 
 vi.mock("../tools", async () => ({
   BackgroundJobs: (await import("../tools/backgroundJobs")).BackgroundJobs,
+  pendingMessages: (await import("../tools/backgroundJobs")).pendingMessages,
   // The agent constructs via the selective entrypoint; record the tool
   // context there (createAllTools kept for any direct legacy callers).
   createToolsForNames: (

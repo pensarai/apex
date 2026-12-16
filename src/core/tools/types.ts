@@ -129,6 +129,9 @@ export type ToolContext = {
    * `vulnerable` objective cites a real finding.
    */
   documentedFindingTitles?: Set<string>;
+  documentedFindingCheckIds?: Set<string>;
+  /** Trusted host assignment used to attribute a saved finding. */
+  checkId?: string;
 
   /**
    * Shared attack surface registry for cross-agent asset dedup.
@@ -242,6 +245,7 @@ export type ToolContext = {
    * its own session and wires `abortSignal` to disconnect.
    */
   browserSession?: PlaywrightMcpSession;
+  actorHandoff?: AgentHooks["actorHandoff"];
 
   /**
    * X display (e.g. `":11"`) the owning agent's browser runs on. Spawn tools
@@ -262,6 +266,8 @@ export type ToolContext = {
 
   /** Agents `spawn_agent` may run, from the owning agent's config `agents` list. */
   spawnableAgents?: readonly AnyAgentConfig[];
+  /** The user's application context for the owning run; `spawn_agent` passes it to each child that takes `context`. */
+  applicationContext?: string;
 
   /** Cap on this agent's live background children. Unset → the spawn tool's default. */
   subagentConcurrency?: number;

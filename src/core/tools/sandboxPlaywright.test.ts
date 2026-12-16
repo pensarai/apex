@@ -2,6 +2,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createOpaqueActorRef } from "../checks";
+import { deriveSwarmCheck } from "../session/persistence";
 import { createBrowserToolset } from "./browserTools";
 import {
   CAMOUFOX_PINS,
@@ -77,6 +79,58 @@ describe("SandboxBrowserBackend", () => {
   afterEach(() => {
     rmSync(rootPath, { recursive: true, force: true });
     vi.restoreAllMocks();
+  });
+
+  it("blocks different actors across backend instances using the same sandbox", async () => {
+    const { sandbox, commands } = makeFakeSandbox({
+      success: true,
+      url: "https://target.example",
+    });
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const A = createOpaqueActorRef("A");
+    const B = createOpaqueActorRef("B");
+    const backend = (
+      expectedActorRef: string,
+      probe?: NonNullable<ToolContext["actorHandoff"]>["probe"],
+    ) =>
+      SandboxBrowserBackend({
+        ...makeCtx(sandbox, rootPath),
+        actorHandoff: {
+          expectedActorRef,
+          checkKey: deriveSwarmCheck({
+            target: "https://target.example",
+            objectives: ["Test"],
+            checkAssignment: { actorId: expectedActorRef },
+          }),
+          probe,
+        },
+      });
+    expect(await backend(A).navigate("https://target.example")).toMatchObject({
+      success: false,
+      error: "Actor handoff blocked: probe_unavailable",
+    });
+    expect(commands).toHaveLength(0);
+    const first = backend(A, async () => {
+      entered.resolve();
+      await release.promise;
+      return { status: "authenticated", actorRef: A };
+    }).navigate("https://target.example");
+    await entered.promise;
+    try {
+      expect(
+        await backend(B, async () => ({
+          status: "authenticated",
+          actorRef: B,
+        })).navigate("https://target.example"),
+      ).toMatchObject({
+        success: false,
+        error: "Actor handoff blocked: isolation_unavailable",
+      });
+    } finally {
+      release.resolve();
+    }
+    expect(await first).toMatchObject({ success: true });
   });
 
   it.each([

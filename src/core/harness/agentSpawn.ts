@@ -189,6 +189,7 @@ function agentRunContext(
     browserSession: opts.browserSession,
     documentedFindingIds: () => findings?.ids ?? [],
     documentedFindingTitles: new Set<string>(),
+    documentedFindingCheckIds: new Set<string>(),
     spawnedAgents: () => children?.list() ?? [],
     toolCalls: () => calls?.list() ?? [],
   };
@@ -236,6 +237,7 @@ export function nativeAgentDefinition(
     name: config.name,
     role: "worker",
     recoverIncompleteResponse: config.recoverIncompleteResponse,
+    citesToolCalls: config.citesToolCalls,
     createState: (opts) => {
       const findings = opts.eventBus
         ? trackDocumentedFindings(opts.eventBus, opts.subagentId)
@@ -367,6 +369,9 @@ export function nativeAgentDefinition(
     },
     documentedFindingTitles: (_opts, state) =>
       state.run.documentedFindingTitles,
+    documentedFindingCheckIds: (_opts, state) =>
+      state.run.documentedFindingCheckIds,
+    findingCheckId: (_opts, state) => hooks?.findingCheckId?.(input, state.run),
     dispose: (state) => {
       state.findings?.dispose();
       state.children?.dispose();

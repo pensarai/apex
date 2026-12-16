@@ -20,6 +20,7 @@
 
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { ActorHandoffCoordinator, guardActorHandoff } from "../checks";
 import {
   defaultPolicy,
   type ToolPolicy,
@@ -586,6 +587,20 @@ async function checkPolicy(
  * reuse it across calls — matching how `LocalBackends` memoizes its browser
  * session.
  */
+const sandboxActorGuards = new WeakMap<
+  UnifiedSandbox,
+  ActorHandoffCoordinator
+>();
+
+export function sandboxActorHandoffCoordinator(sandbox: UnifiedSandbox) {
+  let guard = sandboxActorGuards.get(sandbox);
+  if (!guard) {
+    guard = new ActorHandoffCoordinator({ hostId: "apex-sandbox-playwright" });
+    sandboxActorGuards.set(sandbox, guard);
+  }
+  return guard;
+}
+
 export function SandboxBrowserBackend(
   ctx: ToolContext,
   policy: ToolPolicy = defaultPolicy,
@@ -608,6 +623,24 @@ export function SandboxBrowserBackend(
   let scriptQueue: Promise<unknown> = Promise.resolve();
 
   function runScript(body: string, timeout = 60): Promise<unknown> {
+    const binding = ctx.actorHandoff;
+    const probe = binding?.probe;
+    if (!binding) return queueScript(body, timeout);
+    return guardActorHandoff(
+      binding,
+      (execute) =>
+        sandboxActorHandoffCoordinator(sandbox).runCheckWithActorGuard({
+          checkKey: binding.checkKey,
+          expectedActorRef: binding.expectedActorRef,
+          probe: probe && (() => probe(sandbox)),
+          execute,
+        }),
+      () => queueScript(body, timeout),
+    );
+  }
+
+  async function queueScript(body: string, timeout: number): Promise<unknown> {
+    await setup();
     const headerPolicy = resolveBrowserHeaderPolicy(
       resolverSessionFromCtx(ctx),
       targetUrl || undefined,
@@ -636,7 +669,6 @@ export function SandboxBrowserBackend(
   async function navigate(url: string): Promise<BrowserNavigateResult> {
     await checkPolicy(policy, ctx, "navigate", { url });
     try {
-      await setup();
       const result = (await runScript(
         `
     await page.goto(${JSON.stringify(url)}, { waitUntil: 'domcontentloaded', timeout: 30000 });
@@ -662,7 +694,6 @@ export function SandboxBrowserBackend(
   }): Promise<BrowserScreenshotResult> {
     await checkPolicy(policy, ctx, "screenshot", o);
     try {
-      await setup();
       const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
       const screenshotFilename = `${o.filename}_${timestamp}.png`;
       const sandboxPath = `${SANDBOX_EVIDENCE_DIR}/${screenshotFilename}`;
@@ -717,7 +748,6 @@ export function SandboxBrowserBackend(
   async function snapshot(): Promise<BrowserSnapshotResult> {
     await checkPolicy(policy, ctx, "snapshot", {});
     try {
-      await setup();
       const result = (await runScript(
         `
     // Build accessibility snapshot via page.evaluate — works on all
@@ -825,7 +855,6 @@ export function SandboxBrowserBackend(
     await checkPolicy(policy, ctx, "click", o);
     const { element, ref } = o;
     try {
-      await setup();
       const result = (await runScript(
         `
     const ref = ${JSON.stringify(ref || "")};
@@ -897,7 +926,6 @@ export function SandboxBrowserBackend(
     await checkPolicy(policy, ctx, "fill", o);
     const { element, ref, value } = o;
     try {
-      await setup();
       const result = (await runScript(
         `
     const ref = ${JSON.stringify(ref || "")};
@@ -968,8 +996,6 @@ export function SandboxBrowserBackend(
     await checkPolicy(policy, ctx, "evaluate", o);
     const { script } = o;
     try {
-      await setup();
-
       const isFunction =
         /^\s*(async\s+)?\(/.test(script) ||
         /^\s*(async\s+)?function\s*\(/.test(script);
@@ -997,7 +1023,6 @@ export function SandboxBrowserBackend(
   async function consoleMessages(): Promise<BrowserConsoleResult> {
     await checkPolicy(policy, ctx, "console", {});
     try {
-      await setup();
       const result = (await runScript(
         `
     const fs = require('fs');
@@ -1025,7 +1050,6 @@ export function SandboxBrowserBackend(
   }): Promise<BrowserCookiesResult> {
     await checkPolicy(policy, ctx, "getCookies", o ?? {});
     try {
-      await setup();
       const result = (await runScript(
         `
     const urls = ${JSON.stringify(o?.urls || [])};

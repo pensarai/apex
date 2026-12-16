@@ -123,6 +123,7 @@ export class AgentRuntime<
         activeTools: definition.activeTools(opts, state),
         responseSchema: definition.responseSchema?.(opts, state),
         recoverIncompleteResponse: definition.recoverIncompleteResponse,
+        citesToolCalls: definition.citesToolCalls,
         validateResponse: definition.validateResponse?.(opts, state),
         runEndingTools: definition.runEndingTools?.(opts, state),
         stopWhen: definition.stopWhen?.(opts, state) ?? opts.stopWhen,
@@ -146,6 +147,11 @@ export class AgentRuntime<
           opts,
           state,
         ),
+        documentedFindingCheckIds: definition.documentedFindingCheckIds?.(
+          opts,
+          state,
+        ),
+        findingCheckId: definition.findingCheckId?.(opts, state),
         subagentId: definition.subagentId?.(opts, state) ?? opts.subagentId,
         subagentName:
           definition.subagentName?.(opts, state) ?? opts.subagentName,

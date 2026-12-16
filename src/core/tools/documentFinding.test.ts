@@ -13,10 +13,13 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { z } from "zod";
 import { scoreFindingWithCVSS } from "../../lib/cvss/scorer";
+import { targetedPentestWorkerConfig } from "../agents/targeted-pentest-worker/config";
 import { CredentialManager } from "../credentials";
 import { AgentEventBus, type AgentEventMap } from "../eventBus";
 import { type FindingJudgeResult, judgeFinding } from "../findings/judge";
+import { nativeAgentDefinition } from "../harness/agentSpawn";
 import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
 import type { Finding } from "../harness/types";
 import { setLogSink } from "../logger/structured";
@@ -118,6 +121,33 @@ type DocumentToolResult = {
     };
   };
 };
+
+type CandidateFields = {
+  decision?: string;
+  verificationInconclusive?: boolean;
+  unavailableReason?: string;
+  candidateId?: string;
+  duplicate?: boolean;
+  matchedFinding?: string;
+  judgeObservation?: string;
+};
+
+function findingFiles(rootPath: string): string[] {
+  return readdirSync(join(rootPath, "findings")).filter((name) =>
+    name.endsWith(".json"),
+  );
+}
+
+function readCandidateFile(rootPath: string, candidateId: string) {
+  return JSON.parse(
+    readFileSync(join(rootPath, "candidates", `${candidateId}.json`), "utf8"),
+  ) as {
+    status: string;
+    findingId?: string;
+    pocPath?: string;
+    attempts: { decision: string; unavailableReason?: string }[];
+  };
+}
 
 function makeDocumentInput() {
   return {
@@ -428,6 +458,7 @@ describe("documentVulnerability judge handling", () => {
 
   it("cleans up the POC and returns judgeRejected when a completed judge rejects", async () => {
     mockedJudgeFinding.mockResolvedValue({
+      decision: "contradicted",
       valid: false,
       findingType: "vulnerability",
       confidence: 0.9,
@@ -472,7 +503,7 @@ describe("documentVulnerability judge handling", () => {
     );
   });
 
-  it("rejects a PoC-backed finding when the judge agent fails", async () => {
+  it("keeps the claim as an unverified candidate when the judge agent fails", async () => {
     mockedJudgeFinding.mockRejectedValue(new Error("provider overloaded"));
 
     const ctx = makeToolContext(rootPath);
@@ -480,15 +511,20 @@ describe("documentVulnerability judge handling", () => {
     const result = (await tool.execute?.(makeDocumentInput(), {
       toolCallId: "test",
       messages: [],
-    })) as DocumentToolResult;
+    })) as DocumentToolResult & CandidateFields;
 
     expect(result.success).toBe(false);
-    expect(result.judgeRejected).toBe(true);
+    expect(result.judgeRejected).toBeUndefined();
+    expect(result).toMatchObject({
+      verificationInconclusive: true,
+      unavailableReason: "judge-unavailable",
+    });
     expect(result.judgeConfidence).toBe(0.4);
     expect(result.judgeConcerns?.[0]).toContain("infrastructure failed");
     expect(existsSync(join(ctx.session.pocsPath, "poc_admin_data.sh"))).toBe(
-      false,
+      true,
     );
+    expect(findingFiles(rootPath)).toEqual([]);
   });
 
   it.each([
@@ -663,6 +699,7 @@ describe("documentVulnerability judge handling", () => {
 
 function makeAcceptedJudgeResult(): FindingJudgeResult {
   return {
+    decision: "confirmed",
     valid: true,
     findingType: "vulnerability",
     confidence: 0.95,
@@ -2463,6 +2500,7 @@ describe("background vulnerability validation", () => {
     >
   >;
   const verdict: FindingJudgeResult = {
+    decision: "contradicted",
     valid: false,
     findingType: "vulnerability",
     confidence: 0.95,
@@ -2642,6 +2680,7 @@ describe("background vulnerability validation", () => {
   it("keeps accepted informational notes out of the issue handoff", async () => {
     mockedJudgeFinding.mockResolvedValue({
       ...verdict,
+      decision: "confirmed",
       valid: true,
       findingType: "informational",
     });
@@ -2663,6 +2702,7 @@ describe("background vulnerability validation", () => {
     ] as const) {
       mockedJudgeFinding.mockResolvedValue({
         ...(findingType === "vulnerability" ? acceptedVerdict : verdict),
+        decision: "confirmed",
         valid: true,
         findingType,
       });
@@ -2676,6 +2716,67 @@ describe("background vulnerability validation", () => {
       expect(jobs.status(receipt.jobId)).toMatchObject({ success: true });
       expect([...documentedFindingTitles]).toEqual(expected);
     }
+  });
+
+  it("attributes a saved finding to the host's check and validates the worker's citation", async () => {
+    mockedJudgeFinding.mockResolvedValue(acceptedVerdict);
+    const ctx = context();
+    const assignment = {
+      target: "https://example.test",
+      objectives: ["Synthetic access check"],
+      checkId: "trusted-check",
+    };
+    const definition = nativeAgentDefinition(
+      targetedPentestWorkerConfig as never,
+      assignment,
+      "",
+    );
+    const opts = { model: "test-model", session: ctx.session } as const;
+    const state = definition.createState?.(opts);
+    if (!state) throw new Error("Worker run state is missing");
+    const validate = definition.validateResponse?.(opts, state);
+    if (!validate) throw new Error("Worker response validator is missing");
+    const answer = (checkId: string) => ({
+      objectiveResults: [
+        {
+          objective: "Synthetic access check",
+          verdict: "vulnerable",
+          checkId,
+          findings: ["Exposed Admin Data"],
+        },
+      ],
+    });
+    expect(validate(answer(assignment.checkId))).toContain("has no finding");
+
+    const modelInput = { ...makeDocumentInput(), checkId: "model-check" };
+    const receipt = await launch(
+      {
+        ...ctx,
+        checkId: definition.findingCheckId?.(opts, state),
+        documentedFindingTitles: definition.documentedFindingTitles?.(
+          opts,
+          state,
+        ),
+        documentedFindingCheckIds: definition.documentedFindingCheckIds?.(
+          opts,
+          state,
+        ),
+      },
+      modelInput,
+    );
+    await jobs.notifications(true, ctx);
+    expect(jobs.status(receipt.jobId)).toMatchObject({
+      success: true,
+      finding: { checkId: assignment.checkId },
+    });
+    const [file] = readdirSync(ctx.session.findingsPath).filter((name) =>
+      name.endsWith(".json"),
+    );
+    expect(
+      JSON.parse(readFileSync(join(ctx.session.findingsPath, file), "utf8")),
+    ).toMatchObject({ checkId: assignment.checkId });
+    expect(validate(answer(assignment.checkId))).toBeUndefined();
+    expect(validate(answer(modelInput.checkId))).toContain("has no finding");
   });
 
   it("does not turn cancelled scoring into an accepted fallback finding", async () => {
@@ -2877,7 +2978,7 @@ describe("background vulnerability validation", () => {
     expect(mockedJudgeFinding).not.toHaveBeenCalled();
   });
 
-  it("preserves synchronous opt-out and rejects explicit background without an owner", async () => {
+  it("preserves synchronous opt-out and validates synchronously without an owner", async () => {
     mockedJudgeFinding.mockResolvedValue(verdict);
     const sync = await documentVulnerability(context()).execute!(
       { ...makeDocumentInput(), background: false },
@@ -2885,16 +2986,31 @@ describe("background vulnerability validation", () => {
     );
     expect(sync).toMatchObject({ judgeRejected: true });
     expect(jobs.hasPending).toBe(false);
-    const unsupported = await documentVulnerability(makeToolContext(rootPath))
+    const ownerless = await documentVulnerability(makeToolContext(rootPath))
       .execute!(
       { ...makeDocumentInput(), background: true },
-      { toolCallId: "unsupported", messages: [] },
+      { toolCallId: "ownerless", messages: [] },
     );
-    expect(unsupported).toMatchObject({
-      success: false,
-      error: expect.stringContaining("local, unrecorded"),
+    expect(ownerless).toMatchObject({ judgeRejected: true });
+    expect(mockedJudgeFinding).toHaveBeenCalledTimes(2);
+  });
+
+  it("offers background only to sessions that can run background jobs", () => {
+    const offered = (tool: ReturnType<typeof documentVulnerability>) => {
+      const schema = tool.inputSchema as unknown as z.ZodObject<z.ZodRawShape>;
+      return {
+        field: "background" in schema.shape,
+        described: (tool.description ?? "").includes("background=false"),
+      };
+    };
+    expect(offered(documentVulnerability(context()))).toEqual({
+      field: true,
+      described: true,
     });
-    expect(mockedJudgeFinding).toHaveBeenCalledOnce();
+    expect(offered(documentVulnerability(makeToolContext(rootPath)))).toEqual({
+      field: false,
+      described: false,
+    });
   });
 });
 
@@ -3052,5 +3168,193 @@ describe("documentVulnerability browser session handoff", () => {
       error: expect.stringContaining("found no browser cookies"),
     });
     expect(mockedJudgeFinding).not.toHaveBeenCalled();
+  });
+});
+
+describe("documentVulnerability verification decisions", () => {
+  let rootPath: string;
+
+  beforeEach(() => {
+    rootPath = mkdtempSync(join(tmpdir(), "apex-document-decision-"));
+    mockedJudgeFinding.mockReset();
+  });
+
+  afterEach(() => {
+    rmSync(rootPath, { recursive: true, force: true });
+  });
+
+  function inconclusive(
+    unavailableReason:
+      | "judge-timeout"
+      | "authentication-lost"
+      | "control-absent",
+  ): FindingJudgeResult {
+    return {
+      decision: "inconclusive",
+      unavailableReason,
+      valid: false,
+      findingType: "vulnerability",
+      confidence: 0.3,
+      reasoning: `Verification stopped: ${unavailableReason}.`,
+      concerns: [],
+      verificationSteps: [],
+      toolEvidence: [],
+      reproducedPoc: false,
+      webResearchUsed: false,
+      limitations: [],
+    };
+  }
+
+  const contradicted: FindingJudgeResult = {
+    decision: "contradicted",
+    observation: '{"error":"forbidden: session required"}',
+    valid: false,
+    findingType: "expected-behavior",
+    confidence: 0.9,
+    reasoning: "The endpoint refused the unauthenticated request.",
+    concerns: ["The endpoint requires a session."],
+    verificationSteps: ["Requested /admin without a session."],
+    toolEvidence: ['{"error":"forbidden: session required"}'],
+    reproducedPoc: false,
+    webResearchUsed: false,
+    limitations: [],
+  };
+
+  async function document(
+    ctx: ReturnType<typeof makeToolContext>,
+    overrides: Partial<ReturnType<typeof makeDocumentInput>> & {
+      candidateId?: string;
+      targetId?: string;
+    } = {},
+  ) {
+    return (await documentVulnerability(ctx).execute?.(
+      { ...makeDocumentInput(), ...overrides },
+      { toolCallId: "test", messages: [] },
+    )) as DocumentToolResult & CandidateFields;
+  }
+
+  it.each([
+    "judge-timeout",
+    "authentication-lost",
+    "control-absent",
+  ] as const)("keeps a %s claim unverified, not rejected", async (reason) => {
+    mockedJudgeFinding.mockResolvedValue(inconclusive(reason));
+    const ctx = makeToolContext(rootPath);
+
+    const result = await document(ctx);
+
+    expect(result).toMatchObject({
+      success: false,
+      verificationInconclusive: true,
+      unavailableReason: reason,
+    });
+    expect(result.judgeRejected).toBeUndefined();
+    expect(findingFiles(rootPath)).toEqual([]);
+    const candidate = readCandidateFile(rootPath, result.candidateId ?? "");
+    expect(candidate).toMatchObject({
+      status: "inconclusive",
+      attempts: [{ decision: "inconclusive", unavailableReason: reason }],
+    });
+    expect(
+      candidate.pocPath && existsSync(join(rootPath, candidate.pocPath)),
+    ).toBe(true);
+  });
+
+  it("rejects a contradicted claim with the observation that contradicted it", async () => {
+    mockedJudgeFinding.mockResolvedValue(contradicted);
+    const ctx = makeToolContext(rootPath);
+
+    const result = await document(ctx);
+
+    expect(result).toMatchObject({
+      success: false,
+      judgeRejected: true,
+      decision: "contradicted",
+      judgeObservation: '{"error":"forbidden: session required"}',
+    });
+    expect(result.verificationInconclusive).toBeUndefined();
+    expect(existsSync(join(rootPath, "candidates"))).toBe(false);
+  });
+
+  it("settles a later verification on the same candidate without a duplicate finding", async () => {
+    const ctx = makeToolContext(rootPath);
+    mockedJudgeFinding.mockResolvedValueOnce(
+      inconclusive("authentication-lost"),
+    );
+    const first = await document(ctx);
+    const candidateId = first.candidateId ?? "";
+    expect(candidateId).toMatch(/^[a-f0-9]{16}$/);
+
+    mockedJudgeFinding.mockResolvedValueOnce(makeAcceptedJudgeResult());
+    const settled = await document(ctx, { candidateId });
+    expect(settled).toMatchObject({
+      success: true,
+      decision: "confirmed",
+      candidateId,
+    });
+    expect(findingFiles(rootPath)).toHaveLength(1);
+    const candidate = readCandidateFile(rootPath, candidateId);
+    expect(candidate.status).toBe("confirmed");
+    expect(candidate.findingId).toBeTruthy();
+    expect(candidate.attempts.map((attempt) => attempt.decision)).toEqual([
+      "inconclusive",
+      "confirmed",
+    ]);
+
+    const again = await document(ctx, { candidateId });
+    expect(again).toMatchObject({
+      success: false,
+      duplicate: true,
+      matchedFinding: candidate.findingId,
+    });
+    expect(mockedJudgeFinding).toHaveBeenCalledTimes(2);
+    expect(findingFiles(rootPath)).toHaveLength(1);
+  });
+
+  it("settles an inconclusive candidate as contradicted on a later verification", async () => {
+    const ctx = makeToolContext(rootPath);
+    mockedJudgeFinding.mockResolvedValueOnce(inconclusive("control-absent"));
+    const first = await document(ctx);
+
+    mockedJudgeFinding.mockResolvedValueOnce(contradicted);
+    const settled = await document(ctx, { candidateId: first.candidateId });
+
+    expect(settled).toMatchObject({
+      judgeRejected: true,
+      decision: "contradicted",
+      candidateId: first.candidateId,
+    });
+    const candidate = readCandidateFile(rootPath, first.candidateId ?? "");
+    expect(candidate.status).toBe("contradicted");
+    expect(candidate.pocPath).toBeUndefined();
+    expect(findingFiles(rootPath)).toEqual([]);
+  });
+
+  it("keeps a confirmed finding when verifying the same claim on another target fails", async () => {
+    const ctx = makeToolContext(rootPath);
+    ctx.session.targets.push("https://example.org");
+    mockedJudgeFinding.mockResolvedValueOnce(makeAcceptedJudgeResult());
+    const confirmed = await document(ctx, { targetId: "https://example.com" });
+    expect(confirmed.success).toBe(true);
+    const [findingFile] = findingFiles(rootPath);
+    const before = readFileSync(
+      join(rootPath, "findings", findingFile),
+      "utf8",
+    );
+
+    mockedJudgeFinding.mockRejectedValueOnce(new Error("judge timed out"));
+    const failed = await document(ctx, {
+      targetId: "https://example.org",
+      endpoint: "https://example.org/admin",
+    });
+
+    expect(failed).toMatchObject({
+      verificationInconclusive: true,
+      unavailableReason: "judge-timeout",
+    });
+    expect(findingFiles(rootPath)).toEqual([findingFile]);
+    expect(readFileSync(join(rootPath, "findings", findingFile), "utf8")).toBe(
+      before,
+    );
   });
 });
