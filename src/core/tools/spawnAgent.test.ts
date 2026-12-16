@@ -139,6 +139,51 @@ describe("spawn_agent", () => {
     ).toBe(false);
   });
 
+  it("gives the model separate guidance for display labels and worker input", async () => {
+    const { tool } = fixture();
+    const json = (await asSchema(tool.inputSchema).jsonSchema) as {
+      properties: Record<string, { description?: string }>;
+    };
+    const name = json.properties.name?.description;
+    expect(name).toContain("3–6 words in sentence case");
+    expect(name).toContain("what is being tested and where");
+    expect(name).toContain("Omit internal IDs");
+    expect(name).toContain("keep them in input if required");
+    expect(json.properties.toolCallDescription?.description).toContain(
+      "Use sentence case and omit internal IDs",
+    );
+  });
+
+  it("passes an objective ID to the worker without adding it to the chip label", async () => {
+    const { tool, spawn } = fixture(undefined, {
+      spawnableAgents: [
+        {
+          ...worker,
+          input: z.object({ target: z.string(), objective: z.string() }),
+        },
+      ],
+    });
+    const input = {
+      target: "https://app.example.test",
+      objective: "obj8 Shared document disclosure",
+    };
+    const parsed = await asSchema(tool.inputSchema).validate?.({
+      agent: "worker",
+      name: "Shared document disclosure",
+      task: "Review document sharing.",
+      input,
+      toolCallDescription: "Delegate shared document disclosure",
+    });
+    if (!parsed?.success) throw new Error("spawn_agent rejected valid input");
+    await tool.execute?.(parsed.value, { toolCallId: "call-1", messages: [] });
+    expect(spawn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        subagentName: "Shared document disclosure",
+        spec: expect.objectContaining({ input }),
+      }),
+    );
+  });
+
   it("is offered only when the caller lists agents", () => {
     const base = { session: { rootPath: "/unused" } } as unknown as ToolContext;
     expect(listToolRegistryNames(base)).not.toContain("spawn_agent");
