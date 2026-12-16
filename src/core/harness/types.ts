@@ -486,6 +486,8 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
   recoverIncompleteResponse?: boolean;
   /** Tools besides `response` whose accepted call ends the run; refused like `response` while messages are queued or background children run. */
   runEndingTools?: readonly string[];
+  /** Each tool result shows its toolCallId, so the response can cite the calls it rests on. */
+  citesToolCalls?: boolean;
 
   /**
    * Skills registry for on-demand skill loading.
