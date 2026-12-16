@@ -40,7 +40,7 @@ The rules that keep getting re-decided, and where the detail lives. Each is enfo
 
 ## Topic files
 
-Rules that apply to one area or one kind of change live in `docs/agents/<topic>.md`, one file per topic, and each file opens with a line saying when it applies. A nested `AGENTS.md` holds only a pointer to its topic file and a checklist of under 15 lines, so the rule loads when an agent edits that directory; the rule itself stays in the topic file. **Before you change an area, open its topic file and follow it.** Nothing loads these files for you: agent tools read instruction files differently and there is no standard, so this index is how you find them. The non-negotiables above stay in this file so they are always loaded; the topic file holds the detail, and this file still applies everywhere. Look a change up by topic or by the paths it touches, and open every file that matches.
+Rules that apply to one area or one kind of change live in `docs/agents/<topic>.md`, one file per topic, and each file opens with a line saying when it applies. Not in nested `AGENTS.md` files. **Before you change an area, open its topic file and follow it.** Nothing loads these files for you: agent tools read instruction files differently and there is no standard, so this index is how you find them. The non-negotiables above stay in this file so they are always loaded; the topic file holds the detail, and this file still applies everywhere. Look a change up by topic or by the paths it touches, and open every file that matches.
 
 **By topic**
 
