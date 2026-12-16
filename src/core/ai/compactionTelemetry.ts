@@ -28,14 +28,14 @@ export interface CompactionContext {
 }
 
 export interface CompactionLayer {
-  method: "truncate" | "snip";
+  method: "clear";
   threshold: number;
   tokensBefore: number;
   tokensAfter: number;
 }
 
 interface ResultEvidence {
-  method: "truncate" | "snip";
+  method: "clear";
   toolCallId: string;
   toolName: string;
   inputChars: number;

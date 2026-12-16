@@ -65,9 +65,15 @@ vi.mock("./utils", async () => {
   };
 });
 
-const { streamResponse, getContextWindow, resolveEffectiveTools } =
-  await import("./ai");
+const {
+  streamResponse,
+  getContextWindow,
+  resolveEffectiveTools,
+  OUTPUT_RESERVE_TOKENS,
+} = await import("./ai");
 const { getMaxOutputTokens } = await import("./models");
+const stepOutputTokens = () =>
+  Math.min(getMaxOutputTokens(MODEL), OUTPUT_RESERVE_TOKENS);
 const { estimateToolsOverheadTokens, fitMessagesToContext } = await import(
   "./contextManagement"
 );
@@ -320,7 +326,7 @@ function catalogFixture() {
   const allOverhead = estimateToolsOverheadTokens(all);
   const activeOverhead = estimateToolsOverheadTokens(effective);
   const contextWindow = getContextWindow(MODEL);
-  const maxOutputTokens = getMaxOutputTokens(MODEL);
+  const maxOutputTokens = stepOutputTokens();
   const budget = (overhead: number) =>
     contextWindow - maxOutputTokens - overhead - 1_000 - 10_000;
   const fullBudget = budget(allOverhead);
@@ -368,7 +374,7 @@ describe("effective toolset budgeting (real catalog, real SDK)", () => {
     const runFit = (tools: ToolSet) =>
       fitMessagesToContext(boundaryMessages(between), {
         contextWindow: getContextWindow(MODEL),
-        maxOutputTokens: getMaxOutputTokens(MODEL),
+        maxOutputTokens: stepOutputTokens(),
         tools,
       });
     expect(runFit(fixture.all).fitsBudget).toBe(false);
@@ -414,12 +420,11 @@ describe("effective toolset budgeting (real catalog, real SDK)", () => {
     expect(state.providerTools).toEqual([]);
   });
 
-  it("recovers from a provider context error using the effective budget, without summarizing", async () => {
+  it("summarizes once a step result fills the effective budget, keeping the selected schemas", async () => {
     // Start between the budgets (fits effective proactively, would overflow
-    // the full catalog). Step 1's tool result is oversized past even the
-    // effective budget, so step 2 is rejected by the provider and the
-    // reactive fit must truncate against the SELECTED schema overhead and
-    // retry with the same 7 schemas.
+    // the full catalog). Step 1's tool result is bounded on arrival, which
+    // still puts history past the summary threshold of the SELECTED schema
+    // budget, so the next step compacts instead of reaching the provider.
     const between = Math.floor((fixture.fullBudget + fixture.activeBudget) / 2);
     const bigResultTool = {
       description: "grows the context past the effective budget",
@@ -449,12 +454,10 @@ describe("effective toolset budgeting (real catalog, real SDK)", () => {
       }),
     );
 
-    expect(state.summaries).toBe(0);
+    expect(state.summaries).toBe(1);
     expect(parts.some((p) => p.type === "error")).toBe(false);
-    expect(state.providerTools).toHaveLength(3);
     expect(state.providerTools[0]).toEqual([...JUDGE_TOOLS]);
-    expect(state.providerTools[2]).toEqual([...JUDGE_TOOLS]);
-    // Layer 1 persisted the oversized tool result for the reactive retry.
+    // The oversized result was saved once, when it was bounded.
     expect(readdirSync(join(fixture.root, "logs", "tool-output"))).toHaveLength(
       1,
     );
@@ -698,7 +701,6 @@ describe("effective toolset advertisement and execution", () => {
 describe("effective toolset reuse across recovery", () => {
   it("passes one effective map reference to the initial and reactive fits", async () => {
     const fixture = catalogFixture();
-    const between = Math.floor((fixture.fullBudget + fixture.activeBudget) / 2);
     const bigResultTool = {
       description: "grows the context past the effective budget",
       inputSchema: z.object({}),
@@ -733,7 +735,7 @@ describe("effective toolset reuse across recovery", () => {
         streamResponse({
           model: MODEL,
           prompt: "fixture",
-          messages: boundaryMessages(between),
+          messages: boundaryMessages(Math.floor(fixture.activeBudget / 2)),
           tools,
           activeTools: [...JUDGE_TOOLS],
           stopWhen: stepCountIs(5),

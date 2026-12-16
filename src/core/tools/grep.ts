@@ -35,8 +35,9 @@ export function grep(ctx: ToolContext) {
     description: `Search file contents using grep.
 
 Runs grep with the given pattern and optional flags. The directory parameter
-also accepts this agent's tool-output: references, which search retained output
-on the Apex host even when command execution uses a remote sandbox. When searching a
+also accepts this agent's tool-output: references from any tool result, which
+search retained output on the Apex host even when command execution uses a
+remote sandbox. When searching a
 directory, -r (recursive) is included automatically unless you explicitly
 provide flags that already contain it.
 

@@ -138,11 +138,12 @@ describe("compaction observability", () => {
     sessionId: "ses_research",
   };
 
-  it("records cascading reductions once, without changing their result", () => {
+  it("records a batch clear once, without changing its result", () => {
     const messages = toolHistory();
     const options = {
-      contextWindow: 400,
-      maxOutputTokens: 0,
+      contextWindow: 200_000,
+      maxOutputTokens: 199_600,
+      resultMaxBytes: 50 * 1024,
       overheadTokens: 0,
       safetyMarginTokens: 0,
       sessionPath: directory,
@@ -169,18 +170,16 @@ describe("compaction observability", () => {
       "apex.compaction.before.estimated_tokens":
         estimateMessageTokens(messages),
       "apex.compaction.after.estimated_tokens": observed.estimatedInputTokens,
-      "apex.compaction.affected_results": 10,
+      // The newest result is unread, so it is never cleared.
+      "apex.compaction.affected_results": 9,
       "apex.compaction.message_budget_tokens": 400,
     });
     const layers = JSON.parse(
       String(spans[0]?.attributes["apex.compaction.layers"]),
     );
-    expect(layers.map((layer: { method: string }) => layer.method)).toContain(
-      "truncate",
-    );
-    expect(layers.map((layer: { method: string }) => layer.method)).toContain(
-      "snip",
-    );
+    expect(layers.map((layer: { method: string }) => layer.method)).toEqual([
+      "clear",
+    ]);
     expect(spans[0]?.attributes["ai.usage.inputTokens"]).toBeUndefined();
   });
 
@@ -201,8 +200,9 @@ describe("compaction observability", () => {
     });
     expect(() =>
       fitMessagesToContext(toolHistory(), {
-        contextWindow: 400,
-        maxOutputTokens: 0,
+        contextWindow: 200_000,
+        maxOutputTokens: 199_600,
+        resultMaxBytes: 50 * 1024,
         overheadTokens: 0,
         safetyMarginTokens: 0,
         sessionPath: directory,
@@ -325,8 +325,9 @@ describe("compaction observability", () => {
     const messages = toolHistory();
     const fitted = runWithAiPayloadCapture(true, () =>
       fitMessagesToContext(messages, {
-        contextWindow: 400,
-        maxOutputTokens: 0,
+        contextWindow: 200_000,
+        maxOutputTokens: 199_600,
+        resultMaxBytes: 50 * 1024,
         overheadTokens: 0,
         safetyMarginTokens: 0,
         sessionPath: directory,
@@ -344,16 +345,16 @@ describe("compaction observability", () => {
     expect(
       JSON.parse(String(attributes["apex.compaction.evidence.after.json"])),
     ).toEqual({ messages: fitted.messages, system: "research system" });
-    expect(attributes["apex.compaction.persistence.written"]).toBe(10);
+    expect(attributes["apex.compaction.persistence.written"]).toBe(9);
     expect(attributes["apex.compaction.persistence.write_failed"]).toBe(0);
     const results = JSON.parse(
       String(attributes["apex.compaction.evidence.results.json"]),
     );
-    expect(results).toHaveLength(10);
+    expect(results).toHaveLength(9);
     expect(results[0]).toMatchObject({
       position: "1:0",
       toolCallId: "c0",
-      method: "snip",
+      method: "clear",
       preservation: "written",
       originalChars: 18_000,
     });
@@ -382,8 +383,9 @@ describe("compaction observability", () => {
     writeFileSync(join(directory, "logs", "tool-output"), "blocked");
     expect(() =>
       fitMessagesToContext(toolHistory(), {
-        contextWindow: 400,
-        maxOutputTokens: 0,
+        contextWindow: 200_000,
+        maxOutputTokens: 199_600,
+        resultMaxBytes: 50 * 1024,
         overheadTokens: 0,
         safetyMarginTokens: 0,
         sessionPath: directory,
@@ -396,59 +398,6 @@ describe("compaction observability", () => {
     );
     expect(attributes["apex.compaction.persistence.written"]).toBe(0);
     expect(attributes["apex.compaction.persistence.write_failed"]).toBe(1);
-  });
-
-  it("does not treat old archive references or snipped outputs as verified files", () => {
-    const options = {
-      contextWindow: 6000,
-      maxOutputTokens: 0,
-      overheadTokens: 0,
-      safetyMarginTokens: 0,
-      sessionPath: directory,
-    };
-    const earlier = fitMessagesToContext(toolHistory(), options);
-    runWithAiPayloadCapture(true, () =>
-      fitMessagesToContext(earlier.messages, {
-        ...options,
-        contextWindow: 400,
-        telemetry: context,
-      }),
-    );
-    const attributes = requireSpan(
-      otel.getFinishedSpans(),
-      "apex.context.compact",
-    ).attributes;
-    const results = JSON.parse(
-      String(attributes["apex.compaction.evidence.results.json"]),
-    );
-    expect(
-      results.every(
-        (result: { preservation: string }) =>
-          result.preservation === "referenced_unverified",
-      ),
-    ).toBe(true);
-    expect(attributes["apex.compaction.persistence.written"]).toBe(0);
-    otel.exporter.reset();
-    runWithAiPayloadCapture(true, () =>
-      fitMessagesToContext(toolHistory(), {
-        ...options,
-        sessionPath: undefined,
-        telemetry: context,
-      }),
-    );
-    const snipped = requireSpan(
-      otel.getFinishedSpans(),
-      "apex.context.compact",
-    );
-    const unsaved = JSON.parse(
-      String(snipped.attributes["apex.compaction.evidence.results.json"]),
-    );
-    expect(
-      unsaved.every(
-        (result: { preservation: string }) =>
-          result.preservation === "not_persisted",
-      ),
-    ).toBe(true);
   });
 
   it("passes tool evidence to the summarizer and links its actual request and response", async () => {
@@ -485,9 +434,6 @@ describe("compaction observability", () => {
     const summary = summarySpan(spans);
     if (!summary) throw new Error("no summarizer model span");
     expect(summary.attributes["ai.prompt.messages"]).toContain(
-      "continue researching",
-    );
-    expect(summary.attributes["ai.prompt.messages"]).toContain(
       "evidence evidence",
     );
     expect(summary.attributes["ai.response.text"]).toBe("A compact summary");
@@ -498,8 +444,11 @@ describe("compaction observability", () => {
       String(compact.attributes["apex.compaction.evidence.after.json"]),
     );
     expect(after.messages[0].content).toContain("A compact summary");
-    // [0] is the summarization call; the resumed agent turn follows it.
-    expect(summaryModel.doStreamCalls[1]?.prompt).toMatchObject([
+    // [0] is the summarization call; the resumed agent turn follows it and
+    // replays the unread step and the message after it verbatim.
+    const resumed = summaryModel.doStreamCalls[1]?.prompt ?? [];
+    expect(JSON.stringify(resumed.slice(2))).toContain("continue researching");
+    expect(resumed.slice(0, 2)).toMatchObject([
       { role: "system", content: after.system },
       {
         role: "user",
@@ -540,10 +489,12 @@ describe("compaction observability", () => {
   it("marks a partial affected-result list instead of claiming complete evidence", () => {
     runWithAiPayloadCapture(true, () =>
       fitMessagesToContext(toolHistory(300), {
-        contextWindow: 30_000,
-        maxOutputTokens: 0,
+        contextWindow: 200_000,
+        maxOutputTokens: 170_000,
+        resultMaxBytes: 50 * 1024,
         overheadTokens: 0,
         safetyMarginTokens: 0,
+        sessionPath: directory,
         telemetry: context,
       }),
     );

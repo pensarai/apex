@@ -4,12 +4,14 @@ import { join } from "node:path";
 import { asSchema, jsonSchema, type ModelMessage, type ToolSet } from "ai";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { TOOL_OUTPUT_MAX_BYTES } from "../tools/toolOutput";
 import {
-  applyToolResultBudget,
   estimateMessageTokens,
   estimateTokens,
   estimateToolsOverheadTokens,
   fitMessagesToContext,
+  prepareToolResults,
+  splitResumeHistory,
   truncateWithMarker,
 } from "./contextManagement";
 
@@ -155,128 +157,355 @@ describe("truncateWithMarker", () => {
   });
 });
 
-describe("applyToolResultBudget", () => {
-  it("never emits a preview larger than maxResultChars at tight thresholds", () => {
-    const sessionPath = mkdtempSync(join(tmpdir(), "tool-budget-"));
-    // Result sized between the smallest cascading thresholds (500 < 1200 < 2000):
-    // the previous fixed 2000-char preview would have captured the entire
-    // text and reported a negative truncation count.
+function resultValues(messages: ModelMessage[]): string[] {
+  return messages.flatMap((message) =>
+    Array.isArray(message.content)
+      ? (message.content as Array<Record<string, unknown>>)
+          .filter((part) => part.type === "tool-result")
+          .map((part) => (part.output as { value: string }).value)
+      : [],
+  );
+}
+
+describe("prepareToolResults", () => {
+  it("keeps the status at the end of an oversized browser_evaluate result and says how to read the rest", () => {
+    const sessionPath = mkdtempSync(join(tmpdir(), "tool-bound-"));
+    const echoed = `fetch("/api/sessions/watch?sessionId=other");\n${"// probe\n".repeat(8_000)}`;
+    const output = JSON.stringify({
+      success: true,
+      script: echoed,
+      result: 'other -> 404 {"error":"No accessible sessions found"}',
+    });
+    const [value] = resultValues(
+      prepareToolResults(
+        makeAssistantWithToolResult("browser_evaluate", output),
+        {
+          maxBytes: TOOL_OUTPUT_MAX_BYTES,
+          sessionPath,
+        },
+      ),
+    );
+    expect(Buffer.byteLength(value!)).toBeLessThanOrEqual(50 * 1024);
+    expect(value).toContain("No accessible sessions found");
+    expect(value).toMatch(
+      /Full output saved as tool-output:[0-9a-f-]{36}\. Read the omitted part with read_file .* or search it with grep before drawing conclusions/,
+    );
+  });
+
+  it("leaves results within the limits untouched", () => {
+    const sessionPath = mkdtempSync(join(tmpdir(), "tool-bound-small-"));
     const msgs = makeAssistantWithToolResult(
       "http_request",
-      "x".repeat(1_200),
-      "tight-threshold",
+      "x".repeat(40_000),
     );
-
-    const result = applyToolResultBudget(msgs, {
-      sessionPath,
-      maxResultChars: 500,
-    });
-
-    const toolMsg = result[1]!;
-    const part = (toolMsg.content as Array<Record<string, unknown>>)[0]!;
-    const value = (part.output as { value: string }).value;
-
-    // Output must be smaller than the original — the whole point of compaction.
-    expect(value.length).toBeLessThan(1_200);
-    // previewSize at maxChars=500 is `max(100, 500/5) = 100`, so 1200 - 100 = 1100.
-    expect(value).toMatch(/truncated 1100 chars/);
-    expect(value).not.toMatch(/truncated -/);
-  });
-
-  it("cascading thresholds progressively reduce already-truncated entries", () => {
-    // Bugbot flagged that a fixed 2000-char preview made the 5K and
-    // 2K cascading thresholds no-ops on entries the 10K pass had
-    // shrunk to ~2080 chars — only the 500 threshold did anything.
-    // Now `previewSize = max(100, maxChars / 5)` scales with the
-    // threshold, so each pass produces a strictly smaller preview.
-    const sessionPath = mkdtempSync(join(tmpdir(), "tool-budget-progressive-"));
-    const msgs = makeAssistantWithToolResult(
-      "execute_command",
-      "y".repeat(50_000),
-      "progressive-id",
-    );
-
-    const persistedIds = new Set<string>();
-    let current = msgs;
-    const lengths: number[] = [];
-    for (const maxResultChars of [10_000, 5_000, 2_000, 500]) {
-      current = applyToolResultBudget(current, {
+    expect(
+      prepareToolResults(msgs, {
+        maxBytes: TOOL_OUTPUT_MAX_BYTES,
         sessionPath,
-        maxResultChars,
-        persistedIds,
-      });
-      const value = (
-        (current[1]?.content as Array<Record<string, unknown>>)[0]?.output as {
-          value: string;
-        }
-      ).value;
-      lengths.push(value.length);
-    }
+      }),
+    ).toBe(msgs);
+  });
+});
 
-    // Each subsequent pass MUST yield a strictly shorter output. Pre-fix
-    // the array would be e.g. [2080, 2080, 2080, 580] — three identical
-    // values means three wasted iterations.
-    for (let i = 1; i < lengths.length; i++) {
-      expect(
-        lengths[i]!,
-        `pass ${i}: ${lengths[i - 1]} → ${lengths[i]} (must shrink)`,
-      ).toBeLessThan(lengths[i - 1]!);
+describe("append-only history", () => {
+  function step(i: number, size: number): ModelMessage[] {
+    return makeAssistantWithToolResult(
+      "http_request",
+      `${i}`.repeat(size),
+      `c${i}`,
+    );
+  }
+
+  it("never changes a message once it has been sent", () => {
+    const sessionPath = mkdtempSync(join(tmpdir(), "append-only-"));
+    const cleared = new Set<string>();
+    const opts = {
+      contextWindow: 60_000,
+      maxOutputTokens: 4_000,
+      overheadTokens: 0,
+      safetyMarginTokens: 0,
+      sessionPath,
+      clearedToolResults: cleared,
+    };
+    let raw: ModelMessage[] = [{ role: "user", content: "start" }];
+    let sent: ModelMessage[] = [];
+    let rewrites = 0;
+    for (let i = 0; i < 40; i++) {
+      // Every few steps a result is over the per-result limit.
+      raw = [...raw, ...step(i, i % 5 === 0 ? 80_000 : 6_000)];
+      const fitted = fitMessagesToContext(raw, opts);
+      expect(fitted.fitsBudget).toBe(true);
+      const prefixChanged =
+        JSON.stringify(fitted.messages.slice(0, sent.length)) !==
+        JSON.stringify(sent);
+      if (prefixChanged) rewrites++;
+      sent = fitted.messages;
     }
+    // Only a batch clear rewrites earlier messages, and batches are rare.
+    expect(cleared.size).toBeGreaterThan(0);
+    expect(rewrites).toBeLessThanOrEqual(Math.ceil(40 / 5));
+    expect(rewrites).toBeGreaterThan(0);
   });
 
-  it("cascading thresholds preserve the ORIGINAL dropped-char count", () => {
-    // Reproduces the metadata-corruption case Bugbot flagged: 50K text
-    // truncated at 10K → ~2080-char preview, then re-truncated at 2K.
-    // Pre-fix the second pass reported "truncated 80 chars" (preview→
-    // smaller-preview delta), hiding the true ~48K of data loss. The
-    // metadata must keep referencing the ORIGINAL length and the file
-    // path written on the FIRST pass.
-    const sessionPath = mkdtempSync(join(tmpdir(), "tool-budget-cascade-"));
-    const original = "x".repeat(50_000);
-    const msgs = makeAssistantWithToolResult(
-      "execute_command",
-      original,
-      "cascade-id",
+  it("does not rewrite anything while history fits", () => {
+    const sessionPath = mkdtempSync(join(tmpdir(), "append-only-fits-"));
+    let raw: ModelMessage[] = [{ role: "user", content: "start" }];
+    let sent: ModelMessage[] = [];
+    for (let i = 0; i < 10; i++) {
+      raw = [...raw, ...step(i, i % 2 ? 80_000 : 2_000)];
+      const fitted = fitMessagesToContext(raw, {
+        contextWindow: 1_000_000,
+        maxOutputTokens: 32_000,
+        sessionPath,
+      });
+      expect(fitted.messages.slice(0, sent.length)).toEqual(sent);
+      sent = fitted.messages;
+    }
+  });
+});
+
+describe("image results", () => {
+  it("leaves an image over the text limit as an image", () => {
+    const sessionPath = mkdtempSync(join(tmpdir(), "tool-bound-image-"));
+    const msgs = [
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "shot",
+            toolName: "computer_screenshot",
+            output: {
+              type: "content",
+              value: [
+                {
+                  type: "media",
+                  data: "A".repeat(200_000),
+                  mediaType: "image/png",
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ] as unknown as ModelMessage[];
+    expect(
+      prepareToolResults(msgs, {
+        maxBytes: TOOL_OUTPUT_MAX_BYTES,
+        sessionPath,
+      }),
+    ).toBe(msgs);
+  });
+});
+
+describe("image token estimate", () => {
+  it("counts a screenshot at its image cost, not its base64 length", () => {
+    const screenshot = [
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "shot",
+            toolName: "computer_use",
+            output: {
+              type: "content",
+              value: [
+                { type: "text", text: "Screenshot taken." },
+                {
+                  type: "image-data",
+                  data: "A".repeat(2_000_000),
+                  mediaType: "image/png",
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ] as unknown as ModelMessage[];
+    expect(estimateMessageTokens(screenshot)).toBeLessThan(2_000);
+  });
+});
+
+describe("image byte budget", () => {
+  function screenshots(count: number): ModelMessage[] {
+    return Array.from({ length: count }, (_, i) => [
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "tool-call",
+            toolCallId: `shot${i}`,
+            toolName: "computer_use",
+            input: {},
+          },
+        ],
+      },
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: `shot${i}`,
+            toolName: "computer_use",
+            output: {
+              type: "content",
+              value: [
+                {
+                  type: "image-data",
+                  data: "A".repeat(2_000_000),
+                  mediaType: "image/png",
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ]).flat() as unknown as ModelMessage[];
+  }
+  const opts = { contextWindow: 200_000, maxOutputTokens: 32_000 };
+
+  it("clears the oldest screenshots in one batch once images pass the request size budget", () => {
+    const cleared = new Set<string>();
+    const fitted = fitMessagesToContext(
+      [{ role: "user", content: "start" }, ...screenshots(12)],
+      { ...opts, clearedToolResults: cleared },
     );
+    expect(fitted.fitsBudget).toBe(true);
+    // 24 MB of images down to under half of the 8 MiB budget; the unread one stays.
+    expect([...cleared]).toEqual([
+      "shot0",
+      "shot1",
+      "shot2",
+      "shot3",
+      "shot4",
+      "shot5",
+      "shot6",
+      "shot7",
+      "shot8",
+      "shot9",
+    ]);
+    const kept = JSON.stringify(fitted.messages).match(/"image-data"/g) ?? [];
+    expect(kept).toHaveLength(2);
+    // A cleared screenshot is not offered back as a text reference.
+    const notice = JSON.stringify(fitted.messages);
+    expect(notice).toContain("can no longer be viewed; take a new screenshot");
+    expect(notice).not.toContain("tool-output:");
+  });
 
-    const persistedIds = new Set<string>();
-    const afterPass1 = applyToolResultBudget(msgs, {
+  it("keeps screenshots within the budget as images", () => {
+    const messages = [
+      { role: "user", content: "start" } as ModelMessage,
+      ...screenshots(3),
+    ];
+    expect(fitMessagesToContext(messages, opts).messages).toBe(messages);
+  });
+});
+
+describe("unread step after compaction", () => {
+  it("replays the unread results even when a notice follows them", () => {
+    const old = makeAssistantWithToolResult(
+      "http_request",
+      "o".repeat(40_000),
+      "old",
+    );
+    const unread = makeAssistantWithToolResult(
+      "http_request",
+      "200 OK",
+      "unread",
+    );
+    const notice: ModelMessage = {
+      role: "user",
+      content: "Background job finished.",
+    };
+    const messages: ModelMessage[] = [
+      { role: "user", content: "start" },
+      ...old,
+      ...unread,
+      notice,
+    ];
+    const split = splitResumeHistory(messages);
+    expect(split.pinned).toEqual([...unread, notice]);
+    expect(split.pinnedToolCallIds).toEqual(["unread"]);
+  });
+
+  it("summarizes the last step when it is most of the history", () => {
+    const messages: ModelMessage[] = [
+      { role: "user", content: "start" },
+      ...makeAssistantWithToolResult("http_request", "n".repeat(40_000), "big"),
+    ];
+    expect(splitResumeHistory(messages).pinned).toEqual([]);
+  });
+});
+
+describe("batch clearing", () => {
+  it("clears at least a quarter of the budget, oldest first, and keeps the unread result", () => {
+    const sessionPath = mkdtempSync(join(tmpdir(), "batch-clear-"));
+    const msgs: ModelMessage[] = [
+      { role: "user", content: "start" },
+      ...Array.from({ length: 10 }, (_, i) =>
+        makeAssistantWithToolResult(
+          "http_request",
+          "o".repeat(8_000),
+          `old${i}`,
+        ),
+      ).flat(),
+      ...makeAssistantWithToolResult(
+        "browser_evaluate",
+        "n".repeat(8_000),
+        "newest",
+      ),
+    ];
+    const opts = {
+      contextWindow: 0,
+      maxOutputTokens: 0,
+      overheadTokens: 0,
+      safetyMarginTokens: 0,
       sessionPath,
-      maxResultChars: 10_000,
-      persistedIds,
+    };
+    // One token over budget.
+    const budget = estimateMessageTokens(msgs) - 1;
+    const cleared = new Set<string>();
+    const fitted = fitMessagesToContext(msgs, {
+      ...opts,
+      contextWindow: budget,
+      clearedToolResults: cleared,
     });
-    const pass1Value = (
-      (afterPass1[1]?.content as Array<Record<string, unknown>>)[0]?.output as {
-        value: string;
-      }
-    ).value;
-    expect(pass1Value).toMatch(/truncated 48000 chars/);
-    const pass1FilePath = pass1Value.match(
-      /full output saved to (.+?)\]$/,
-    )![1]!;
+    expect(fitted.fitsBudget).toBe(true);
+    expect(budget - fitted.estimatedInputTokens).toBeGreaterThanOrEqual(
+      Math.ceil(budget * 0.25) - 1,
+    );
+    expect([...cleared]).toEqual(["old0", "old1", "old2"]);
+    const values = resultValues(fitted.messages);
+    expect(values[0]).toMatch(
+      /^\[Earlier http_request result cleared to free context\. Full output saved as tool-output:/,
+    );
+    expect(values.at(-1)).toBe("n".repeat(8_000));
+  });
 
-    const afterPass2 = applyToolResultBudget(afterPass1, {
+  it("escalates instead of clearing the result the model has not read", () => {
+    const sessionPath = mkdtempSync(join(tmpdir(), "batch-clear-unread-"));
+    const msgs: ModelMessage[] = [
+      { role: "user", content: "start" },
+      ...makeAssistantWithToolResult(
+        "http_request",
+        "n".repeat(40_000),
+        "newest",
+      ),
+    ];
+    const cleared = new Set<string>();
+    const fitted = fitMessagesToContext(msgs, {
+      contextWindow: 200_000,
+      maxOutputTokens: 195_000,
+      resultMaxBytes: TOOL_OUTPUT_MAX_BYTES,
+      overheadTokens: 0,
+      safetyMarginTokens: 0,
       sessionPath,
-      maxResultChars: 2_000,
-      persistedIds,
+      clearedToolResults: cleared,
     });
-    const pass2Value = (
-      (afterPass2[1]?.content as Array<Record<string, unknown>>)[0]?.output as {
-        value: string;
-      }
-    ).value;
-
-    // The headline assertion: dropped-char count references the ORIGINAL
-    // 50K, not the 2080-char preview. Pre-fix this would say `truncated 80
-    // chars` (preview→smaller-preview delta), hiding the real ~48K of
-    // data loss. With `previewSize = max(100, maxChars / 5)` the second
-    // pass produces a 400-char preview, so dropped = 50000 - 400 = 49600.
-    expect(pass2Value).toMatch(/truncated 49600 chars/);
-    // Path must point to the FIRST pass's persisted file, not a fresh one.
-    expect(pass2Value).toContain(pass1FilePath);
-    // Negative-shape assertion: must NOT report the misleading delta-
-    // against-preview count that the metadata-corruption bug produced.
-    expect(pass2Value).not.toMatch(/truncated 80 chars/);
+    expect(fitted.fitsBudget).toBe(false);
+    expect(cleared.size).toBe(0);
+    expect(resultValues(fitted.messages)).toEqual(["n".repeat(40_000)]);
   });
 });
 
@@ -309,7 +538,7 @@ describe("fitMessagesToContext", () => {
     expect(result.fitsBudget).toBe(false);
   });
 
-  it("invokes Layer 1 when a tool result is over the per-result budget", () => {
+  it("bounds a tool result over the per-result limit", () => {
     const sessionPath = mkdtempSync(join(tmpdir(), "fit-ctx-"));
     const msgs = makeAssistantWithToolResult(
       "http_request",

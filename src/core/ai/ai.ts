@@ -62,7 +62,9 @@ import {
   estimateToolsOverheadTokens,
   type FitContextResult,
   fitMessagesToContext,
+  prepareToolResults,
   splitResumeHistory,
+  toolResultMaxBytes,
   truncateWithMarker,
 } from "./contextManagement";
 import { projectFailedToolCalls } from "./failedToolCallHistory";
@@ -714,6 +716,11 @@ class InStreamCompactionRequired extends Error {
 // Retry once after new tool output, then let fitting handle this turn.
 const MAX_PROACTIVE_SUMMARY_FAILURES = 2;
 
+export const OUTPUT_RESERVE_TOKENS = 32_000;
+
+// Summarize once history reaches this share of its budget.
+const SUMMARY_THRESHOLD = 0.8;
+
 function streamOutputTokenLimit(opts: StreamResponseOpts): number {
   const configured = getMaxOutputTokens(
     opts.model,
@@ -757,8 +764,13 @@ function streamOutputTokenLimit(opts: StreamResponseOpts): number {
     !(setting === "default" && capability.defaultEnabled === false)
       ? 2048
       : 1;
-  // Reserve conversation space after fixed overhead, preserving provider thinking minima.
-  return Math.min(configured, Math.max(minimum, Math.floor(usable / 2)));
+  // Reserve like Claude Code's 32K default output; reserving the model's full
+  // 128K starved history on 200K windows. Calls still get the room left over.
+  return Math.min(
+    configured,
+    OUTPUT_RESERVE_TOKENS,
+    Math.max(minimum, Math.floor(usable / 2)),
+  );
 }
 
 function shouldSummarizeBeforeFitting(
@@ -783,9 +795,7 @@ function shouldSummarizeBeforeFitting(
     messages.length > 2 &&
     toolChoice !== "required" &&
     typeof toolChoice !== "object" &&
-    estimatedHistoryTokens >=
-      Math.max(100_000, Math.floor(historyBudget * 0.8)) &&
-    estimatedHistoryTokens <= historyBudget
+    estimatedHistoryTokens >= Math.floor(historyBudget * SUMMARY_THRESHOLD)
   );
 }
 
@@ -1347,6 +1357,8 @@ function wrapStreamWithErrorHandler(
                         ),
                         tools: opts.tools,
                         sessionPath: opts.sessionPath,
+                        clearedToolResults:
+                          opts._compaction?.clearedToolResults,
                         telemetry: {
                           trigger: "context_overflow",
                           model: opts.model,
@@ -1362,7 +1374,7 @@ function wrapStreamWithErrorHandler(
                 messagesContainer.current = fitted.messages;
 
                 // Track depth across the reactive paths so that a failed
-                // Layer 1+2 retry CONTRIBUTES to the Layer 3 budget too.
+                // fitted retry CONTRIBUTES to the Layer 3 budget too.
                 // Without this, a failed retry's increment is "lost" on
                 // fall-through (Layer 3 reads outer `opts._restartDepth`,
                 // not the post-retry value) and recovery can burn close
@@ -1377,7 +1389,7 @@ function wrapStreamWithErrorHandler(
                 ) {
                   if (!silent) {
                     log.warn(
-                      `Context length error — Layer 1+2 reduced to ~${fitted.estimatedInputTokens} tokens, retrying`,
+                      `Context length error — refitted to ~${fitted.estimatedInputTokens} tokens, retrying`,
                     );
                   }
                   try {
@@ -1939,7 +1951,7 @@ export interface StreamResponseOpts {
    */
   _restartDepth?: number;
   /** Shared only by continuations of this stream, never across agents. */
-  _compaction?: { last?: CompactionLink };
+  _compaction?: { last?: CompactionLink; clearedToolResults?: Set<string> };
   _compactionTrigger?: CompactionTrigger;
   _proactiveSummaryMayFit?: boolean;
   _proactiveSummaryFailures?: number;
@@ -2033,6 +2045,7 @@ function streamResponseWithinOperation(
   nativeRecovery?: NativeStreamRecovery,
 ): StreamTextResult<ToolSet, never> {
   const compactionState = opts._compaction ?? {};
+  compactionState.clearedToolResults ??= new Set();
   // One effective tool selection per stream, before any fitting: proactive
   // fit, provider schemas, execution, repair, and every continuation path
   // below spread this same opts object, so they must all see the filtered
@@ -2233,12 +2246,46 @@ function streamResponseWithinOperation(
     authConfig?.ollama,
   );
   const maxOutputTokens = streamOutputTokenLimit(opts);
-  if (
+  const outputCeiling = getMaxOutputTokens(
+    model,
+    authConfig?.customProviders,
+    authConfig?.hoonifyModels,
+    authConfig?.ollama,
+  );
+  // History is budgeted against `maxOutputTokens`; each call may use the room
+  // its actual input leaves, less the thinking budget providers add on top.
+  const outputRoom = (inputTokens: number, system?: string) =>
+    Math.min(
+      outputCeiling,
+      Math.max(
+        maxOutputTokens,
+        contextWindow -
+          Math.min(10_000, Math.floor(maxOutputTokens / 2)) -
+          estimatedOverheadTokens -
+          inputSafetyMarginTokens -
+          (system ? estimateTokens(system) : 0) -
+          inputTokens,
+      ),
+    );
+  const resultMaxBytes = toolResultMaxBytes({
+    contextWindow,
+    maxOutputTokens,
+    overheadTokens: estimatedOverheadTokens,
+    system: systemWithToolPolicy,
+  });
+  const preparedMessages =
     messages &&
+    prepareToolResults(messages, {
+      maxBytes: resultMaxBytes,
+      sessionPath: opts.sessionPath,
+      cleared: compactionState.clearedToolResults,
+    });
+  if (
+    preparedMessages &&
     (!opts.primaryModelOnly || opts.runContextCompaction) &&
     !opts._proactiveSummaryFailures &&
     shouldSummarizeBeforeFitting(
-      messages,
+      preparedMessages,
       contextWindow,
       maxOutputTokens,
       estimatedOverheadTokens,
@@ -2249,7 +2296,7 @@ function streamResponseWithinOperation(
   ) {
     return wrapStreamWithErrorHandler(
       createSummarizationStream(
-        messages,
+        preparedMessages,
         {
           ...opts,
           _compactionTrigger: "proactive",
@@ -2257,7 +2304,7 @@ function streamResponseWithinOperation(
         },
         providerModel,
       ),
-      { current: messages },
+      { current: preparedMessages },
       opts,
       providerModel,
       silent,
@@ -2266,15 +2313,22 @@ function streamResponseWithinOperation(
 
   // Proactive context fit: compact before the call. Reactive recovery
   // below is a safety net for tokenizer drift the estimate doesn't catch.
-  let fittedMessages = messages;
+  let fittedMessages = preparedMessages;
   let proactiveFitFailed = false;
+  let stepOutputTokens = outputRoom(
+    estimateTokens(prompt ?? ""),
+    systemWithToolPolicy,
+  );
   if (messages && messages.length > 0) {
+    // Fit raw history so cleared results save their original output.
     const fitted = fitMessagesToContext(messages, {
       contextWindow,
       maxOutputTokens,
       system: systemWithToolPolicy,
       tools,
       sessionPath: opts.sessionPath,
+      clearedToolResults: compactionState.clearedToolResults,
+      resultMaxBytes,
       telemetry: {
         trigger: "proactive",
         model,
@@ -2286,6 +2340,10 @@ function streamResponseWithinOperation(
     if (fitted.compaction) compactionState.last = fitted.compaction;
     fittedMessages = fitted.messages;
     proactiveFitFailed = !fitted.fitsBudget;
+    stepOutputTokens = outputRoom(
+      fitted.estimatedInputTokens,
+      systemWithToolPolicy,
+    );
     if (fitted.modified && !silent) {
       log.warn(
         `Proactive context fit: compacted messages to ~${fitted.estimatedInputTokens} tokens (fits=${fitted.fitsBudget})`,
@@ -2300,7 +2358,7 @@ function streamResponseWithinOperation(
     completed?: ModelMessage[];
   } = { current: fittedMessages || [] };
 
-  // Layer 1+2 alone can't fit — escalate before sending a doomed request.
+  // Clearing old results alone can't fit — escalate before sending a doomed request.
   // Wrap with the same error handler the streamText path uses, otherwise
   // an overflow inside the summarization call itself escapes uncaught while
   // the equivalent post-streamText path (line ~880) recovers.
@@ -2433,6 +2491,10 @@ function streamResponseWithinOperation(
       model: providerModel,
       middleware: {
         specificationVersion: "v3",
+        transformParams: async ({ type, params }) =>
+          type === "stream"
+            ? { ...params, maxOutputTokens: stepOutputTokens }
+            : params,
         wrapStream: async ({ doStream }) => {
           const pending = doStream();
           let reader:
@@ -2615,12 +2677,17 @@ function streamResponseWithinOperation(
           }
         }
         if (step.stepNumber > 0) {
+          const preparedStep = prepareToolResults(stepMessages, {
+            maxBytes: resultMaxBytes,
+            sessionPath,
+            cleared: compactionState.clearedToolResults,
+          });
           if (
             (!opts.primaryModelOnly || opts.runContextCompaction) &&
             (opts._proactiveSummaryFailures ?? 0) <
               MAX_PROACTIVE_SUMMARY_FAILURES &&
             shouldSummarizeBeforeFitting(
-              stepMessages,
+              preparedStep,
               contextWindow,
               maxOutputTokens,
               estimatedOverheadTokens,
@@ -2629,10 +2696,10 @@ function streamResponseWithinOperation(
               toolChoice,
             )
           ) {
-            messagesContainer.current = stepMessages;
+            messagesContainer.current = preparedStep;
             throw new InStreamCompactionRequired({
-              messages: stepMessages,
-              estimatedInputTokens: estimateMessageTokens(stepMessages),
+              messages: preparedStep,
+              estimatedInputTokens: estimateMessageTokens(preparedStep),
               modified: false,
               fitsBudget: true,
             });
@@ -2644,6 +2711,8 @@ function streamResponseWithinOperation(
             tools,
             overheadTokens: estimatedOverheadTokens,
             sessionPath,
+            clearedToolResults: compactionState.clearedToolResults,
+            resultMaxBytes,
             safetyMarginTokens: inputSafetyMarginTokens,
             telemetry: {
               trigger: "proactive",
@@ -2655,6 +2724,10 @@ function streamResponseWithinOperation(
           });
           if (fitted.compaction) compactionState.last = fitted.compaction;
           stepMessages = fitted.messages;
+          stepOutputTokens = outputRoom(
+            fitted.estimatedInputTokens,
+            effectiveSystem,
+          );
           if (!fitted.fitsBudget) {
             messagesContainer.current = stepMessages;
             throw new InStreamCompactionRequired(fitted);
@@ -2829,7 +2902,7 @@ function streamResponseWithinOperation(
               () =>
                 generateText({
                   model: providerModel,
-                  maxOutputTokens,
+                  maxOutputTokens: stepOutputTokens,
                   providerOptions: {
                     ...repairProviderOptions,
                     // Durable runtime: tool-call repair fires only when a

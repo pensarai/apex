@@ -53,9 +53,9 @@ export function readFile(ctx: ToolContext) {
   return tool({
     description: `Read the contents of a file from the filesystem. This tool only works on files, NOT directories. To list directory contents, use the list_files tool instead.
 
-Read tool-output: references returned by execute_command or grep to inspect saved
-output. These references address only this agent's retained output, including
-when commands run in a remote sandbox.
+Read tool-output: references from any tool result to inspect saved output that
+was truncated. These references address only this agent's retained output,
+including when commands run in a remote sandbox.
 
 You can read the entire file or specify a line range using startLine / endLine
 (both 1-based, inclusive). If only startLine is given, reads from that line to
