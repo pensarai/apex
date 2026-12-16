@@ -52,12 +52,13 @@ function getFlag(flag: string, argv: string[]): string | undefined {
   return idx !== -1 && idx + 1 < argv.length ? argv[idx + 1] : undefined;
 }
 
-// An optional flag that, when present, needs a value: null means it was given bare.
+// An optional flag given at most once, as `flag value` or `flag=value`: null means bare, empty or repeated.
 function optionValue(flag: string, argv: string[]): string | undefined | null {
-  const inline = argv.find((arg) => arg.startsWith(`${flag}=`));
-  if (inline !== undefined) return inline.slice(flag.length + 1) || null;
-  if (!argv.includes(flag)) return undefined;
-  const value = getFlag(flag, argv);
+  const uses = argv.filter((arg) => arg === flag || arg.startsWith(`${flag}=`));
+  if (uses.length === 0) return undefined;
+  if (uses.length > 1) return null;
+  const value =
+    uses[0] === flag ? getFlag(flag, argv) : uses[0]?.slice(flag.length + 1);
   return value && !value.startsWith("-") ? value : null;
 }
 

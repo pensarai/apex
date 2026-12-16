@@ -165,6 +165,12 @@ describe("pensar issues CLI", () => {
 
   it.each([
     ["retest", "VULN-000123", "--remediation-id="],
+    [
+      "retest",
+      "VULN-000123",
+      "--remediation-id=44444444-4444-4444-8444-444444444444",
+      "--remediation-id",
+    ],
     ["retest", "VULN-000123", "--remediation-id"],
     [
       "link-pr",
