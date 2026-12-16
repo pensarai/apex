@@ -17,12 +17,14 @@ import {
 
 describe("Bedrock catalog ids", () => {
   it("lists Opus 5.5 for the Pensar gateway", () => {
-    expect(getModelInfo("pensar:anthropic.claude-opus-5-5")).toMatchObject({
+    const id = "pensar:anthropic.claude-opus-5-5";
+    expect(getModelInfo(id)).toMatchObject({
       name: "Claude Opus 5.5",
       provider: "pensar",
       contextLength: 1_000_000,
       inputModalities: ["text", "image"],
     });
+    expect(modelSupportsToolResultImages(id)).toBe(false);
   });
 
   it.each([

@@ -16,6 +16,7 @@ export const PENSAR_MODELS: ModelInfo[] = [
     provider: "pensar",
     contextLength: 1000000,
     inputModalities: ["text", "image"],
+    toolResultModalities: ["text"],
   },
   {
     id: "pensar:anthropic.claude-opus-4-8",
