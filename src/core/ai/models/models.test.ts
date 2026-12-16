@@ -165,6 +165,37 @@ describe("getMaxOutputTokens", () => {
     });
   });
 
+  it("registers the Bedrock frontier models with their documented limits", () => {
+    for (const [id, name] of [
+      ["us.anthropic.claude-opus-5", "Claude Opus 5 (US)"],
+      ["global.anthropic.claude-sonnet-5-5", "Claude Sonnet 5.5 (Global)"],
+      ["us.moonshotai.kimi-k3.1", "Moonshot AI Kimi K3.1 (US)"],
+    ] as const) {
+      expect(getModelInfo(id)).toMatchObject({
+        name,
+        provider: "bedrock",
+        contextLength: 1_000_000,
+      });
+    }
+    expect(getMaxOutputTokens("us.anthropic.claude-opus-5")).toBe(128_000);
+    expect(getMaxOutputTokens("us.moonshotai.kimi-k3.1")).toBe(131_072);
+    for (const id of [
+      "us.openai.gpt-6.3-astra",
+      "global.openai.gpt-6-astra",
+      "us.openai.gpt-6.2-sol",
+      "global.openai.gpt-6.1-terra",
+    ]) {
+      expect(getModelInfo(id)).toMatchObject({
+        provider: "bedrock",
+        contextLength: 1_050_000,
+        toolResultModalities: ["text"],
+      });
+      expect(getMaxOutputTokens(id)).toBe(
+        id.includes("gpt-6.3-astra") ? 130_000 : 128_000,
+      );
+    }
+  });
+
   it("pins latest-tier Claude (4.6 + 4.7 + 4.8) to 128K output", () => {
     // These ship the 128K window; they MUST not fall through to the
     // generic `claude-opus-4-` / `claude-sonnet-4-` catch-alls (32K/64K)

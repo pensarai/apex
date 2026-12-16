@@ -179,9 +179,14 @@ function lookupOutputBudgetByPattern(modelId: string): number {
   // overflow class this PR closes. Defaults below come from each family's
   // documented max output; the per-model `contextLength` clamp in
   // `getMaxOutputTokens` handles legacy small-window variants.
+  if (/^(?:us|global)\.openai\.gpt-6\.3-astra$/.test(modelId)) {
+    return 130_000;
+  }
   if (
     modelId.includes("gpt-5") ||
-    /^(?:openai\/|concentrate:|mantle:openai\.)?gpt-6[.-]/.test(modelId)
+    /^(?:openai\/|concentrate:|mantle:openai\.|(?:us|global)\.openai\.)?gpt-6[.-]/.test(
+      modelId,
+    )
   ) {
     return 128_000;
   }
