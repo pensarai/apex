@@ -28,6 +28,7 @@ describe("parseCommandArgs", () => {
     [["a", "--id", "--json"], "--id needs a value"],
     [["a", "--id", "--other=1"], "--id needs a value"],
     [["--id", "--", "a"], "--id needs a value"],
+    [["--id", "--other=line one\nline two"], "--id needs a value"],
     [["a", "--id", "-j"], "--id needs a value"],
     [["a", "--json=1"], "--json takes no value"],
     [["a", "--other"], "unknown option --other"],

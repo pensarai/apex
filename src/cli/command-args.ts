@@ -49,7 +49,8 @@ export function parseCommandArgs<const O extends OptionSpecs>(
     } else if (
       !token.value ||
       // A flag, `-x` or `--` after `--flag` means its value is missing; text such as `- item` or `-1` is a value.
-      (!token.inlineValue && /^(--([A-Za-z].*)?|-[A-Za-z])$/.test(token.value))
+      (!token.inlineValue &&
+        /^(?:--(?:[A-Za-z]|$)|-[A-Za-z]$)/.test(token.value))
     ) {
       fail(`${flag} needs a value`);
     }
