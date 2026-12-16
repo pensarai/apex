@@ -230,6 +230,19 @@ describe("pendingMessages", () => {
     expect(waits).toEqual([true]);
   });
 
+  it("forwards the final-step flag to the job source", async () => {
+    const finals: (boolean | undefined)[] = [];
+    const read = pendingMessages(
+      async () => [],
+      async (_wait, finalStep) => {
+        finals.push(finalStep);
+        return [];
+      },
+    );
+    await read?.(false, true);
+    expect(finals).toEqual([true]);
+  });
+
   it("works with notices alone", async () => {
     expect(
       await pendingMessages(async () => [notice], undefined)?.(true),
