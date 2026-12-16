@@ -551,19 +551,10 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
 
   /**
    * Pre-constructed Playwright MCP browser session to use for this agent
-   * instead of constructing a fresh one. Used by `spawn_pentest_agent` to
-   * hand a worker a freshly-cloned-and-seeded session — fresh Chromium,
-   * own MCP child-process, but pre-loaded with a snapshot of the
-   * orchestrator's cookies + per-origin localStorage so the worker is
-   * already authenticated for the same origins the orchestrator was.
-   *
-   * The agent does NOT share this session with any other agent at runtime
-   * — each agent owns its own isolated Chromium and a sub-agent's
-   * browser-side mutations (navigations, `localStorage.setItem`,
-   * `browser_evaluate` calls, alerts, etc.) never leak back into the
-   * caller's browser. Lifecycle of an externally-supplied session belongs
-   * to whoever supplied it (e.g. `spawn_pentest_agent` disconnects the
-   * worker session on completion).
+   * instead of constructing a fresh one. `spawn_pentest_agent` passes the
+   * orchestrator's own live session, so the worker shares its cookies,
+   * storage and pages, and whatever the worker changes stays in that
+   * browser. Whoever supplied the session owns its disconnect.
    */
   browserSession?: PlaywrightMcpSession;
 
@@ -683,11 +674,9 @@ export interface SpecializedAgentInput extends AgentHooks {
 
   /**
    * Pre-constructed Playwright MCP browser session for this sub-agent —
-   * typically a freshly-cloned-and-seeded session built by
-   * `spawn_pentest_agent` so the worker inherits the orchestrator's
-   * cookies + localStorage but operates against its OWN isolated Chromium
-   * (so its browser mutations don't leak back to the orchestrator or to
-   * sibling workers). Forwarded to the underlying
+   * typically the orchestrator's own live session, passed by
+   * `spawn_pentest_agent` so the worker shares its cookies, storage and
+   * pages. Forwarded to the underlying
    * {@link OffensiveSecurityAgentInput}.
    */
   browserSession?: PlaywrightMcpSession;

@@ -384,6 +384,7 @@ CRITICAL RULES — READ BEFORE CALLING:
 - When the POC sends a URL as data (SSRF, open redirect, webhook), use pocType "http" with pocRequests. Script POCs are scanned for URLs, and every URL found in a script counts as a host it requests
 - POC must exit 0 on success (vulnerability confirmed), non-zero on failure
 - POC must print clear evidence of exploitation to stdout
+- Bash POCs run on macOS and BusyBox as well as Linux: stay POSIX (no grep -P, bc, or GNU-only flags)
 - Fill the materiality checklist with the concrete exploit path, material security impact, affected non-public asset or abuse path, and why common false-positive traps do not apply
 - When a finding spans multiple System members, populate attackPath with every hop in order; do not leave the chain only in the description or evidence
 - When the assessment lists selected targets, set targetId to the one that owns the affected component, copied exactly
@@ -600,6 +601,15 @@ async function runDocumentVulnerability(
           message: `Duplicate finding (${quickCheck.matchType}): already documented as "${matchTitle}". Skipping.`,
         };
       }
+    }
+
+    const portabilityErrors = pocPortabilityErrors(poc.pocContent, poc.pocType);
+    if (portabilityErrors.length > 0) {
+      return {
+        success: false,
+        portabilityFailed: true,
+        message: `POC was not run: ${portabilityErrors.join(" ")} Revise pocContent.`,
+      };
     }
 
     // Phase 1: Write & execute POC
@@ -1370,61 +1380,95 @@ export function validatePocPortability(
   content: string,
   pocType: PocType,
 ): string[] {
-  const warnings: string[] = [];
+  return [
+    ...pocPortabilityErrors(content, pocType),
+    ...pocPortabilityAdvisories(content, pocType),
+  ];
+}
 
-  // Only validate shell scripts (bash) for now
-  // Python and JavaScript have their own portable runtimes
-  if (pocType !== "bash") {
-    return warnings;
+const GREP_SHORT_OPTIONS_WITH_OPERAND = "efABCmdD";
+const GREP_LONG_OPTIONS_WITH_OPERAND =
+  /^--(regexp|file|after-context|before-context|context|max-count|devices|directories|include|exclude|exclude-dir|exclude-from|label|color|colour|binary-files)$/;
+
+/** True when a grep command sets -P; an option's operand (`grep -e -P`) is a pattern, not a flag. */
+function grepUsesPerlRegex(code: string): boolean {
+  for (const [, args] of code.matchAll(/\bgrep\b([^|;&\n]*)/g)) {
+    const tokens = args.split(/\s+/).filter(Boolean);
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i];
+      if (token === "--") break;
+      if (token === "--perl-regexp") return true;
+      if (GREP_LONG_OPTIONS_WITH_OPERAND.test(token)) i++;
+      if (!/^-[a-zA-Z0-9]+$/.test(token)) continue;
+      for (let j = 1; j < token.length; j++) {
+        if (token[j] === "P") return true;
+        if (GREP_SHORT_OPTIONS_WITH_OPERAND.includes(token[j])) {
+          if (j === token.length - 1) i++;
+          break;
+        }
+      }
+    }
   }
+  return false;
+}
 
-  // Check for grep -P or grep -oP (Perl regex - not portable)
-  // Match -P anywhere after grep (e.g., -P, -oP, -Po, grep -i -P, etc.)
-  if (
-    /grep\s+.*?-[a-zA-Z]*P[a-zA-Z]*\b/.test(content) ||
-    /grep\s+.*?--perl-regexp\b/.test(content)
-  ) {
-    warnings.push(
+/**
+ * Non-portable commands that reject a bash PoC before it runs. Heredocs,
+ * quoted strings and comments are dropped first so only command words and their flags match;
+ * a command hidden inside quotes is missed rather than wrongly rejected.
+ */
+export function pocPortabilityErrors(
+  content: string,
+  pocType: PocType,
+): string[] {
+  if (pocType !== "bash") return [];
+  const code = content
+    .replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2\b/g, "")
+    .replace(/'[^']*'|"[^"]*"/g, '""')
+    .replace(/(^|\s)#.*$/gm, "$1");
+  const errors: string[] = [];
+
+  if (grepUsesPerlRegex(code)) {
+    errors.push(
       "Non-portable: grep -P or grep -oP (Perl regex) detected. Use grep -E (extended regex) or grep -o instead for macOS/BusyBox compatibility.",
     );
   }
 
-  // Check for bare bc usage (not installed in sandbox)
-  // Match bc as a standalone command (piped, standalone, or in command substitution)
   if (
-    /(\|\s*bc\b|^\s*bc\b|\$\(\s*bc\b|`\s*bc\b)/m.test(content) &&
-    !/which\s+bc|command\s+-v\s+bc/.test(content)
+    /(\|\s*bc\b|^\s*bc\b|\$\(\s*bc\b|`\s*bc\b)/m.test(code) &&
+    !/which\s+bc|command\s+-v\s+bc/.test(code)
   ) {
-    warnings.push(
+    errors.push(
       "Non-portable: bc command detected but not installed in sandbox. Use $(( )) shell arithmetic, awk, or python3 -c instead.",
     );
   }
 
-  // Check for GNU stat with -c flag (with word boundary to avoid matching netstat, vmstat, etc.)
-  if (/\bstat\s+-c/.test(content)) {
-    warnings.push(
-      "Non-portable: stat -c is GNU-specific. Use stat -f on BSD/macOS or portable alternatives.",
+  if (/(^|[|;&(`]|\s)stat\s+-c/m.test(code)) {
+    errors.push(
+      "Non-portable: stat -c is GNU-specific. Use wc -c for a size or ls -l for other fields.",
     );
   }
 
-  // Check for GNU date with --rfc-3339 or similar (with word boundary to avoid matching update, etc.)
-  if (/\bdate\s+--[a-z]/.test(content)) {
-    warnings.push(
-      "Non-portable: GNU date long options (--rfc-3339, etc.) may not work on BSD/macOS. Use date with standard format strings instead.",
+  if (/(^|[|;&(`]|\s)date\s+--[a-z]/m.test(code)) {
+    errors.push(
+      "Non-portable: GNU date long options (--rfc-3339, etc.) may not work on BSD/macOS. Use date with standard format strings instead (date -u +%Y-%m-%dT%H:%M:%SZ).",
     );
   }
 
-  // Check for seq without command check
+  return errors;
+}
+
+function pocPortabilityAdvisories(content: string, pocType: PocType): string[] {
+  if (pocType !== "bash") return [];
   if (
     /\bseq\b/.test(content) &&
     !/which\s+seq|command\s+-v\s+seq/.test(content)
   ) {
-    warnings.push(
+    return [
       "Potentially non-portable: seq may not be available. Consider using for i in $(seq ...) with a fallback or brace expansion {1..N}.",
-    );
+    ];
   }
-
-  return warnings;
+  return [];
 }
 
 function preparePoc(input: {
@@ -1439,7 +1483,10 @@ function preparePoc(input: {
   let pocContent = input.pocContent.trim();
 
   // Validate portability before preparing the script
-  const portabilityWarnings = validatePocPortability(pocContent, input.pocType);
+  const portabilityWarnings = pocPortabilityAdvisories(
+    pocContent,
+    input.pocType,
+  );
   if (portabilityWarnings.length > 0) {
     log.warn(
       `PoC portability warnings for ${filename}: ${portabilityWarnings.join("; ")}`,
