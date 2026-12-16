@@ -11,13 +11,14 @@ A change to what an agent sees or does goes through a primitive it runs on (its 
 
 Apply this only to a diff that changes what an agent sees or does: a prompt or task builder; `AgentConfig`, `AgentLimits`, `AgentHooks` or `AgentRunContext`; the compaction prompt or context fitting (`src/core/ai/`); a tool or skill; `TOOL_REGISTRY`; `agentSpawn.ts`, `agentRunner.ts` or `subagentSpawner.ts`; a workflow or run helper that runs an agent. If the diff is only CLI, TUI, persistence, infra or tests, report nothing.
 
-## The five tests
+## The tests
 
 1. **Named primitive.** Does the PR body have a `Primitive:` line (or answer the template question)? If not, report one finding asking for it, and nothing else until it is answered.
 2. **One agent, one type, one incident.** A new field, hook, run-context value, branch, buffer or helper that only one agent, one data type (findings, credentials, one tool's output) or one incident could use. Test: could a second, unrelated agent use it unchanged? A branch on an agent's name, type or role counts.
 3. **Parallel path.** A second way to deliver what an existing primitive delivers: a per-agent context assembler next to the registry tools, a per-agent redaction next to the sink scrub, a flow-level deadline next to `limits.timeMinutes`, a tool gate next to `activeTools`, a second construction path next to `createAgentFromConfig`. Test: delete the new code; can a config change on the existing path do the same?
 4. **Guard or override of the model.** A pattern check on tool input or output that enforces an instruction the prompt gives; state re-injected after compaction; a rewritten tool result; a prompt edited with `.replace` after it is built. Platform security boundaries (scope enforcement, egress, JWT scope, redaction at the sink) are not guards: do not flag them.
 5. **Harness state from the transcript.** A tracker, counter, phase or resume state derived by parsing messages, tool calls or summaries. The harness and the run's recorded events own that state; the transcript is what the model saw.
+6. **Prior art.** A PR that adds a harness capability, or changes how context, tools, subagents, compaction, resume, caching or approvals work, says how OpenAI Codex CLI, OpenCode and Claude Code handle it and where it differs. If it doesn't, ask for that.
 
 ## Reporting
 

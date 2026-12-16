@@ -22,6 +22,7 @@ Any change to what an agent does, whether a fix, a new capability or an improvem
    - **For a fix, read the run first.** Open the trace, the tool calls and results, and any compaction summaries for the failing run before deciding what is wrong. A symptom that looks like bad agent logic often comes from context management: a tool result truncated while fitting the context, or a summary that dropped unfinished work.
    - **For new work, check whether an existing primitive already expresses it** before adding anything: a prompt change, a tool another agent already has, a skill, or an existing config field or hook.
    - **List what exists before writing code:** the agent's prompt and task builder, the compaction prompt, context fitting, `TOOL_REGISTRY`, the skills in [`builtins.ts`](../../src/core/skills/builtins.ts), every `AgentConfig`, `AgentLimits` and `AgentHooks` field and, in Console, the host settings and the durable hook builder. If one of these can carry the change, it is a config or prompt edit. That edit is usually smaller than the special case; it only looks bigger because it touches shared code.
+   - **Check how established harnesses do it** before you design a new harness capability or change how context, tools, subagents, compaction, resume, caching or approvals work: the source or docs of OpenAI Codex CLI, OpenCode and Claude Code. Prefer their shape unless there is a stated reason not to, and say in the PR what they do and where we differ.
 2. **Name the primitive that has to change:**
    - the agent's prompt: too long, unclear, or missing the instruction
    - the compaction prompt ([`compactionPrompts.ts`](../../src/core/ai/compactionPrompts.ts)): what a summary keeps, and how it marks unresolved work
@@ -66,10 +67,11 @@ For example, an agent lost unverified results after compaction. The tempting fix
 
 If an agent needs behavior the config cannot express, add it to the harness as a general capability:
 
-1. Add an optional field to `AgentConfig`, `AgentLimits` or `AgentHooks` in [`agentConfig.ts`](../../src/core/registry/agentConfig.ts), or a field on `AgentRunContext` when hooks need a new per-run fact.
-2. Honor it in one place: `nativeAgentDefinition` / `resolveAgentSpawn` in [`agentSpawn.ts`](../../src/core/harness/agentSpawn.ts), or `createAgentFromConfig` in [`agentRunner.ts`](../../src/core/harness/agentRunner.ts).
-3. Test it in the harness suites ([`agentSpawn.test.ts`](../../src/core/harness/agentSpawn.test.ts), "native config capabilities"), not only through the agent that asked for it.
-4. Use it from the agent's config.
+1. Look at how OpenAI Codex CLI, OpenCode and Claude Code handle the same need, in their source or docs. Prefer their shape unless there is a stated reason not to; the PR says what they do and where we differ.
+2. Add an optional field to `AgentConfig`, `AgentLimits` or `AgentHooks` in [`agentConfig.ts`](../../src/core/registry/agentConfig.ts), or a field on `AgentRunContext` when hooks need a new per-run fact.
+3. Honor it in one place: `nativeAgentDefinition` / `resolveAgentSpawn` in [`agentSpawn.ts`](../../src/core/harness/agentSpawn.ts), or `createAgentFromConfig` in [`agentRunner.ts`](../../src/core/harness/agentRunner.ts).
+4. Test it in the harness suites ([`agentSpawn.test.ts`](../../src/core/harness/agentSpawn.test.ts), "native config capabilities"), not only through the agent that asked for it.
+5. Use it from the agent's config.
 
 The existing hooks are the pattern; none of them knows which agent it serves:
 
