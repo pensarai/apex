@@ -9,6 +9,12 @@ import type {
   RecoveryRecord,
 } from "./runRecoveryStore";
 import type { RunRecord } from "./runStore";
+import {
+  reconcileToolOperation,
+  type ToolEffectReceipt,
+  toolInputDigest,
+  unsettledToolOperationReason,
+} from "./runToolReconcile";
 import type { RecordedToolOperation } from "./runToolStore";
 
 /** Canonical head as returned by the checkpoint store's getContext. */
@@ -27,6 +33,9 @@ export interface RecoveryPlanInput {
   approvals: RecordedApproval[];
   retries: RecordedRetry[];
   recoveries: RecoveryRecord[];
+  /** Host receipts for interrupted operations, keyed by operationId. */
+  receipts?: ReadonlyMap<string, ToolEffectReceipt>;
+  readRetryBudget?: number;
 }
 
 export type RecoveryPlan =
@@ -209,11 +218,50 @@ export function planRunRecovery(input: RecoveryPlanInput): RecoveryPlan {
     approvalsByToolCall.set(approval.toolCallId, approval);
   }
 
-  for (const op of operations) {
-    if (op.state !== "settled") {
-      blockers.push(
-        `tool operation ${op.toolCallId} (${op.toolName}) is ${op.state}; its outcome is not provably settled`,
+  // Reads an earlier recovery already dropped stay dropped; repeats of the
+  // same read input count against its retry budget across recoveries.
+  const droppedReads = new Set<string>();
+  const repeatsByDigest = new Map<string, number>();
+  for (const recovery of input.recoveries) {
+    for (const read of recovery.input.reconstruction.repeatedReadCalls ?? []) {
+      droppedReads.add(read.toolCallId);
+      repeatsByDigest.set(
+        read.inputDigest,
+        (repeatsByDigest.get(read.inputDigest) ?? 0) + 1,
       );
+    }
+  }
+  const repeatedReadCalls: NonNullable<
+    RecoveryReconstructionSummary["repeatedReadCalls"]
+  > = [];
+  const receiptSettledToolCalls: NonNullable<
+    RecoveryReconstructionSummary["receiptSettledToolCalls"]
+  > = [];
+  const receiptOutputs = new Map<string, ToolResultPart["output"]>();
+
+  for (const op of operations) {
+    if (op.state !== "settled" && !droppedReads.has(op.toolCallId)) {
+      const inputDigest = toolInputDigest(op.toolName, op.input);
+      const outcome = reconcileToolOperation(op, {
+        receipt: input.receipts?.get(op.operationId),
+        priorRepeats: repeatsByDigest.get(inputDigest) ?? 0,
+        retryBudget: input.readRetryBudget,
+      });
+      if (outcome.decision === "pause") {
+        blockers.push(outcome.reason);
+      } else if (outcome.decision === "committed") {
+        receiptOutputs.set(op.toolCallId, outcome.output);
+        receiptSettledToolCalls.push({
+          toolCallId: op.toolCallId,
+          operationId: op.operationId,
+        });
+      } else if (outcome.decision === "repeat") {
+        if (atHead(op.context)) {
+          repeatedReadCalls.push({ toolCallId: op.toolCallId, inputDigest });
+        } else {
+          blockers.push(unsettledToolOperationReason(op));
+        }
+      }
     }
     if (op.toolName === "execute_command") {
       blockers.push(
@@ -351,7 +399,11 @@ export function planRunRecovery(input: RecoveryPlanInput): RecoveryPlan {
   // The exchange to reconstruct: settled operations and denials whose
   // effects were never committed into the head context. Operations below
   // the current revision are already reflected — never backfill twice.
-  const currentOps = operations.filter(
+  const effectiveOps = operations.map((op): RecordedToolOperation => {
+    const output = receiptOutputs.get(op.toolCallId);
+    return output === undefined ? op : { ...op, state: "settled", output };
+  });
+  const currentOps = effectiveOps.filter(
     (op) =>
       op.state === "settled" &&
       op.output !== undefined &&
@@ -466,14 +518,19 @@ export function planRunRecovery(input: RecoveryPlanInput): RecoveryPlan {
       }
     }
     messages.push({ role: "user", content: RECOVERY_NOTE });
-  } else if (restartedModelAttempts.length > 0) {
+  } else if (
+    restartedModelAttempts.length > 0 ||
+    repeatedReadCalls.length > 0
+  ) {
     // A restart-only recovery still discarded uncommitted output; the note
     // must never be limited to reconstructed exchanges.
     messages.push({ role: "user", content: RECOVERY_NOTE });
   }
 
   const discardedUncommitted =
-    reconstructionNeeded || restartedModelAttempts.length > 0;
+    reconstructionNeeded ||
+    restartedModelAttempts.length > 0 ||
+    repeatedReadCalls.length > 0;
 
   return {
     ok: true,
@@ -484,6 +541,8 @@ export function planRunRecovery(input: RecoveryPlanInput): RecoveryPlan {
       restartedModelAttempts,
       deniedToolCalls,
       discardedUncommitted,
+      ...(repeatedReadCalls.length > 0 && { repeatedReadCalls }),
+      ...(receiptSettledToolCalls.length > 0 && { receiptSettledToolCalls }),
     },
   };
 }

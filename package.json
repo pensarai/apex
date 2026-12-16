@@ -469,6 +469,11 @@
       "import": "./build/lib/core/checks/fixtures/scope.js",
       "types": "./build/lib/core/checks/fixtures/scope.d.ts"
     },
+    "./test-fixtures/shared-service-outage": {
+      "default": "./build/lib/core/runtime/testfixtures/sharedServiceOutage.js",
+      "import": "./build/lib/core/runtime/testfixtures/sharedServiceOutage.js",
+      "types": "./build/lib/core/runtime/testfixtures/sharedServiceOutage.d.ts"
+    },
     "./test-fixtures/verdict-evidence": {
       "default": "./build/lib/core/checks/fixtures/verdictEvidence.js",
       "import": "./build/lib/core/checks/fixtures/verdictEvidence.js",

@@ -1,6 +1,12 @@
 import type { ToolResultPart } from "ai";
 import { RunPersistenceError } from "./persistenceError";
 import { RunControlInterruption } from "./runControlStore";
+import {
+  reconcileToolOperation,
+  type ToolEffectReceipts,
+  UnsettledToolOperationError,
+  unsettledToolOperationReason,
+} from "./runToolReconcile";
 import type {
   RecordedToolInput,
   RecordedToolPolicy,
@@ -41,6 +47,8 @@ export interface RunToolRecorderOptions {
   beforeTool?: (
     input: Omit<RecordedToolInput, "policy">,
   ) => Promise<ToolResultPart["output"] | undefined>;
+  /** Host receipts consulted before an interrupted effectful call is repeated. */
+  receipts?: ToolEffectReceipts;
   /** Collects evidence references to commit alongside a settled output. */
   collectEvidence: () => Promise<{
     rootPath: string;
@@ -151,7 +159,7 @@ export function createRunToolRecorder(
     return enqueue(() =>
       store
         .startToolOperation(runId, executionAttemptId, recorded)
-        .then((result) => {
+        .then(async (result) => {
           if (result.created) return { kind: "execute" as const };
           const prior = result.operation;
           if (prior.state === "settled") {
@@ -165,10 +173,26 @@ export function createRunToolRecorder(
               output: structuredClone(prior.output),
             };
           }
-          // started or outcome_unknown: the prior dispatch's effect is not
-          // provably repeatable — block, even for read_only tools.
-          throw new Error(
-            `Tool operation ${prior.toolCallId} is ${prior.state}; refusing re-execution`,
+          // In-process re-dispatch has no durable retry budget, so even a
+          // read pauses here; recovery planning owns read retries.
+          const receipt =
+            options.receipts && prior.policy !== "read_only"
+              ? await options.receipts.lookup(runId, prior.operationId)
+              : null;
+          const outcome = reconcileToolOperation(prior, {
+            receipt,
+            retryBudget: 0,
+          });
+          if (outcome.decision === "committed") {
+            return {
+              kind: "reuse" as const,
+              output: structuredClone(outcome.output),
+            };
+          }
+          throw new UnsettledToolOperationError(
+            receipt && outcome.decision === "pause"
+              ? outcome.reason
+              : unsettledToolOperationReason(prior),
           );
         }),
     );
