@@ -13,6 +13,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { z } from "zod";
 import { scoreFindingWithCVSS } from "../../lib/cvss/scorer";
 import { targetedPentestWorkerConfig } from "../agents/targeted-pentest-worker/config";
 import { CredentialManager } from "../credentials";
@@ -2922,7 +2923,7 @@ describe("background vulnerability validation", () => {
     expect(mockedJudgeFinding).not.toHaveBeenCalled();
   });
 
-  it("preserves synchronous opt-out and rejects explicit background without an owner", async () => {
+  it("preserves synchronous opt-out and validates synchronously without an owner", async () => {
     mockedJudgeFinding.mockResolvedValue(verdict);
     const sync = await documentVulnerability(context()).execute!(
       { ...makeDocumentInput(), background: false },
@@ -2930,16 +2931,31 @@ describe("background vulnerability validation", () => {
     );
     expect(sync).toMatchObject({ judgeRejected: true });
     expect(jobs.hasPending).toBe(false);
-    const unsupported = await documentVulnerability(makeToolContext(rootPath))
+    const ownerless = await documentVulnerability(makeToolContext(rootPath))
       .execute!(
       { ...makeDocumentInput(), background: true },
-      { toolCallId: "unsupported", messages: [] },
+      { toolCallId: "ownerless", messages: [] },
     );
-    expect(unsupported).toMatchObject({
-      success: false,
-      error: expect.stringContaining("local, unrecorded"),
+    expect(ownerless).toMatchObject({ judgeRejected: true });
+    expect(mockedJudgeFinding).toHaveBeenCalledTimes(2);
+  });
+
+  it("offers background only to sessions that can run background jobs", () => {
+    const offered = (tool: ReturnType<typeof documentVulnerability>) => {
+      const schema = tool.inputSchema as unknown as z.ZodObject<z.ZodRawShape>;
+      return {
+        field: "background" in schema.shape,
+        described: (tool.description ?? "").includes("background=false"),
+      };
+    };
+    expect(offered(documentVulnerability(context()))).toEqual({
+      field: true,
+      described: true,
     });
-    expect(mockedJudgeFinding).toHaveBeenCalledOnce();
+    expect(offered(documentVulnerability(makeToolContext(rootPath)))).toEqual({
+      field: false,
+      described: false,
+    });
   });
 });
 

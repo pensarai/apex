@@ -67,7 +67,7 @@ export const documentVulnerabilityInputSchema = z.object({
     .boolean()
     .nullish()
     .describe(
-      "Run validation as a managed background job. Defaults to true in local unrecorded sessions: returns a jobId immediately and delivers the final verdict automatically. Set false to wait synchronously.",
+      "Run validation as a managed background job. Defaults to true: returns a jobId immediately and delivers the final verdict automatically. Set false to wait synchronously.",
     ),
   title: z.string().describe("Finding title"),
   description: z.string().describe("Detailed description of the finding"),
@@ -465,13 +465,22 @@ function slugify(str: string, maxLen: number): string {
     .substring(0, maxLen);
 }
 
+const BACKGROUND_VALIDATION_GUIDANCE = `In this session, validation runs in the background by default. The initial jobId is only a receipt, not a confirmed finding. Continue independent work; the final acceptance, rejection, or failure is delivered automatically to you. Do not poll or finalize your response before receiving the verdict. Set background=false to wait synchronously.
+
+`;
+
+// Sessions that cannot run background jobs must not see the option at all:
+// offering it and then rejecting it sends models into retry loops.
+const documentVulnerabilitySyncInputSchema =
+  documentVulnerabilityInputSchema.omit({ background: true });
+
 export function documentVulnerability(ctx: ToolContext) {
+  const backgroundSupported =
+    Boolean(ctx.backgroundJobs) && !ctx.sandbox && !ctx.backends;
   return tool({
     description: `Document a CONFIRMED security vulnerability by providing your proof-of-concept script and finding details.
 
-In local unrecorded sessions, validation runs in the background by default. The initial jobId is only a receipt, not a confirmed finding. Continue independent work; the final acceptance, rejection, or failure is delivered automatically to you. Do not poll or finalize your response before receiving the verdict. Set background=false to wait synchronously. Other sessions remain synchronous unless background=true is explicitly requested (unsupported there).
-
-This tool handles the full vulnerability documentation lifecycle:
+${backgroundSupported ? BACKGROUND_VALIDATION_GUIDANCE : ""}This tool handles the full vulnerability documentation lifecycle:
 1. Creates and executes your POC script (bash, python, or javascript), or the HTTP requests you give in pocRequests
 2. If the POC is syntactically invalid or fails (exit != 0), returns the failure output so you can revise pocContent and retry
 3. Validates the finding with an automated judge to ensure the POC genuinely demonstrates the claimed vulnerability
@@ -494,22 +503,14 @@ CRITICAL RULES — READ BEFORE CALLING:
 - The pre-run syntax check covers only the submitted POC script itself. If your POC generates and runs other executables, declare them via generatedExecutableArtifacts so their emitted bytes are checked too; data files are never checked
 - Do NOT use this for: positive observations, informational notes, testing limitations, or anything that is not an exploitable security vulnerability
 - If you could not exploit a vulnerability, do NOT call this tool — mention it in your final response summary instead`,
-    inputSchema: documentVulnerabilityInputSchema,
+    inputSchema: (backgroundSupported
+      ? documentVulnerabilityInputSchema
+      : documentVulnerabilitySyncInputSchema) as typeof documentVulnerabilityInputSchema,
     execute: async (input, { toolCallId }) => {
       if (
-        input.background === true &&
-        (!ctx.backgroundJobs || ctx.sandbox || ctx.backends)
-      )
-        return {
-          success: false,
-          error:
-            "Background vulnerability validation is available only in local, unrecorded sessions.",
-        };
-      if (
         input.background === false ||
-        !ctx.backgroundJobs ||
-        ctx.sandbox ||
-        ctx.backends
+        !backgroundSupported ||
+        !ctx.backgroundJobs
       )
         return runDocumentVulnerability(ctx, input, toolCallId);
       try {
