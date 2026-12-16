@@ -248,6 +248,12 @@ describe("buildPatchingPrompt context sources", () => {
 });
 
 describe("buildSystemPrompt remediation output", () => {
+  it("asks for a step-by-step guide when no source-code patch can fix the finding", () => {
+    expect(buildSystemPrompt()).toContain(
+      "When no source-code patch can fix the finding, the instructions in details are a step-by-step remediation guide",
+    );
+  });
+
   it("asks for a category, permanence and self-check", () => {
     const system = buildSystemPrompt();
     expect(system).toContain("# Remediation Categories");
