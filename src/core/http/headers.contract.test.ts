@@ -1169,14 +1169,104 @@ describe("applyHeadersToShellCommand", () => {
       "curl https://example.com/api#section 2>&1",
       "curl -d '# literal' https://example.com/api 2>&1",
       'curl -d "# literal" https://example.com/api 2>&1',
-      "curl https://example.com/api 2>&1 # unmatched ' comment",
-      'curl https://example.com/api 2>&1 # unmatched " comment',
     ]) {
       const result = applyHeadersToShellCommand(cmd, session, ["example.com"]);
       expect(result.status).toBe("injected");
       expect(result.command).toContain('-H "X-API-Key: abc"');
       expect(result.command).toContain(cmd.slice("curl".length));
     }
+    for (const [cmd, comment] of [
+      [
+        "curl https://example.com/api 2>&1 # unmatched ' comment",
+        "# unmatched ' comment",
+      ],
+      [
+        'curl https://example.com/api 2>&1 # unmatched " comment',
+        '# unmatched " comment',
+      ],
+    ] as const) {
+      const result = applyHeadersToShellCommand(cmd, session, ["example.com"]);
+      expect(result.status).toBe("injected");
+      expect(result.command).toContain('-H "X-API-Key: abc"');
+      expect(result.command).toContain(`--max-redirs 0 ${comment}`);
+    }
+  });
+
+  it("places curl and wget redirect guards before trailing comments, end-of-options, and after env wrappers", () => {
+    const session = makeSession({
+      config: { headers: { Authorization: "Bearer secret" } },
+    });
+
+    const wgetComment = applyHeadersToShellCommand(
+      "wget https://example.com/api # fetch",
+      session,
+      ["example.com"],
+    );
+    expect(wgetComment.status).toBe("injected");
+    expect(wgetComment.command).toBe(
+      'wget --header="Authorization: Bearer secret" https://example.com/api --max-redirect=0 # fetch',
+    );
+
+    const curlComment = applyHeadersToShellCommand(
+      "curl -L --max-redirs 5 https://example.com/api # follow",
+      session,
+      ["example.com"],
+    );
+    expect(curlComment.status).toBe("injected");
+    expect(curlComment.command).toBe(
+      'curl -H "Authorization: Bearer secret" -L --max-redirs 5 https://example.com/api --max-redirs 0 # follow',
+    );
+
+    const curlEndOfOpts = applyHeadersToShellCommand(
+      "curl -L -- https://example.com/api",
+      session,
+      ["example.com"],
+    );
+    expect(curlEndOfOpts.status).toBe("injected");
+    expect(curlEndOfOpts.command).toBe(
+      'curl -H "Authorization: Bearer secret" -L --max-redirs 0 -- https://example.com/api',
+    );
+
+    const wgetEndOfOpts = applyHeadersToShellCommand(
+      "wget -- https://example.com/api # note",
+      session,
+      ["example.com"],
+    );
+    expect(wgetEndOfOpts.status).toBe("injected");
+    expect(wgetEndOfOpts.command).toBe(
+      'wget --header="Authorization: Bearer secret" --max-redirect=0 -- https://example.com/api # note',
+    );
+
+    const envWrapped = applyHeadersToShellCommand(
+      "env FOO=curl curl https://example.com/api",
+      session,
+      ["example.com"],
+    );
+    expect(envWrapped.status).toBe("injected");
+    expect(envWrapped.command).toBe(
+      'env FOO=curl curl -H "Authorization: Bearer secret" https://example.com/api --max-redirs 0',
+    );
+
+    const leadingBlankLine = applyHeadersToShellCommand(
+      "\nwget https://example.com/api",
+      session,
+      ["example.com"],
+    );
+    expect(leadingBlankLine.status).toBe("injected");
+    expect(leadingBlankLine.command).toBe(
+      '\nwget --header="Authorization: Bearer secret" https://example.com/api --max-redirect=0',
+    );
+
+    const windowsHashArg = applyHeadersToShellCommand(
+      "curl -d #topic https://example.com/api",
+      session,
+      ["example.com"],
+      "windows",
+    );
+    expect(windowsHashArg.status).toBe("injected");
+    expect(windowsHashArg.command).toBe(
+      'curl -H "Authorization: Bearer secret" -d #topic https://example.com/api --max-redirs 0',
+    );
   });
 
   it("does not treat non-shell whitespace before a hash as a comment boundary", () => {
