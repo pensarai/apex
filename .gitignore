@@ -64,9 +64,11 @@ sst-env.d.ts
 !.agents/skills/create-skill/
 !.agents/skills/code-comments/
 !.agents/skills/pr/
+!.agents/skills/harness-composability/
 .claude/skills/*
 !.claude/skills/.gitkeep
 !.claude/skills/create-skill
 !.claude/skills/code-comments
 !.claude/skills/pr
+!.claude/skills/harness-composability
 .claude/settings.local.json

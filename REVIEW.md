@@ -43,7 +43,7 @@ Open the topic file for each area the diff touches ([by topic and by path](AGENT
 
 - A new feature or architectural change aligns with the [product decision records](decisions/index.md). One that contradicts a record is a finding.
 - A new `index.ts` is a module barrel that passes the two-question test, cross-module imports go through it, and a new kept barrel adds its entry to `biome.jsonc` ([barrel files](AGENTS.md#barrel-files)).
-- A change to what an agent does goes through the primitives it runs on and the PR names the one it changed; code written for one agent, one data type or one incident is a finding ([agents are configuration](AGENTS.md#non-negotiables), [changing what an agent does](docs/agents/agent-harness.md#changing-what-an-agent-does)).
+- A change to what an agent does goes through the primitives it runs on and the PR names the one it changed; code written for one agent, one data type or one incident, a second path beside an existing primitive, or harness state rebuilt from the model's transcript is a finding ([agents are configuration](AGENTS.md#non-negotiables), [changing what an agent does](docs/agents/agent-harness.md#changing-what-an-agent-does)).
 - The model is called only for judgment calls. Routing, retries and deterministic transforms are code ([working principles](AGENTS.md#working-principles)).
 - Finite sets are typed unions or enums, not free-form strings. A removed feature takes all its code paths with it ([code hygiene](AGENTS.md#code-hygiene)).
 

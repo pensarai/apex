@@ -39,7 +39,7 @@ The rules that keep getting re-decided, and where the detail lives. Each is enfo
 
 ## Topic files
 
-Rules that apply to one area or one kind of change live in `docs/agents/<topic>.md`, one file per topic, and each file opens with a line saying when it applies. Not in nested `AGENTS.md` files. **Before you change an area, open its topic file and follow it.** Nothing loads these files for you: agent tools read instruction files differently and there is no standard, so this index is how you find them. The non-negotiables above stay in this file so they are always loaded; the topic file holds the detail, and this file still applies everywhere. Look a change up by topic or by the paths it touches, and open every file that matches.
+Rules that apply to one area or one kind of change live in `docs/agents/<topic>.md`, one file per topic, and each file opens with a line saying when it applies. A nested `AGENTS.md` holds only a pointer to its topic file and a checklist of under 15 lines, so the rule loads when an agent edits that directory; the rule itself stays in the topic file. **Before you change an area, open its topic file and follow it.** Nothing loads these files for you: agent tools read instruction files differently and there is no standard, so this index is how you find them. The non-negotiables above stay in this file so they are always loaded; the topic file holds the detail, and this file still applies everywhere. Look a change up by topic or by the paths it touches, and open every file that matches.
 
 **By topic**
 
@@ -81,7 +81,7 @@ Bias to caution over speed on non-trivial work. Use judgment on trivial tasks.
 
 **Rule of three.** First time, just write it. Second time, hold your nose and repeat. Third time, extract. Two similar things aren't enough signal to know what the right abstraction is.
 
-**Surgical changes.** Touch only what you must. Don't "improve" adjacent code, comments, or formatting. Don't refactor what isn't broken. Match existing style.
+**Surgical changes.** Touch only what you must. Don't "improve" adjacent code, comments, or formatting. Don't refactor what isn't broken. Match existing style. Surgical means the smallest change at the right layer: for an agent, that is the primitive it runs on, not the call site that noticed the problem.
 
 **Separate refactoring from feature work.** A change is either "make existing code better" or "add new behavior" — not both. If you need to refactor to land a feature cleanly, ship the refactor first.
 

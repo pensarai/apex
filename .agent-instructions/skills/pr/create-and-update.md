@@ -56,6 +56,8 @@ No linked issue
 
 Omit **Changes** when the summary is sufficient. Validation must describe commands and behavior actually verified; do not mark planned work as completed. Add screenshots or terminal captures only when they materially help review and contain no sensitive data.
 
+If the diff touches `src/core/{agents,harness,registry,tools,skills,ai}/`, the body carries a `Primitive: <primitive> — <what>` line naming the primitive the change goes through, or `Primitive: none — <reason>`. If you cannot name one, stop and ask before opening the PR: the change is probably a special case.
+
 For stacked work, prepend the exact stack block from `stacks.md`.
 
 ## Create
