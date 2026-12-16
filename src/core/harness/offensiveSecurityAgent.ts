@@ -757,6 +757,7 @@ export class OffensiveSecurityAgent<TResult = void> {
     let tools: ToolSet = extraTools
       ? { ...builtinTools, ...extraTools }
       : { ...builtinTools };
+    if (input.wrapTools) tools = input.wrapTools(tools);
 
     // Only approved calls may reach the execution journal.
     if (input.toolExecutionRecorder) {
@@ -879,7 +880,13 @@ export class OffensiveSecurityAgent<TResult = void> {
       const { direct, nested } = resolveCodeModeToolPresentation({
         activeTools: selectedNames,
         extraTools: Object.keys(input.extraTools ?? {}),
-        directTools: input.directTools,
+        // exec cells call tools without the approval request, so held tools stay direct.
+        directTools: [
+          ...(input.directTools ?? []),
+          ...selectedNames.filter(
+            (name) => canonicalTools[name]?.needsApproval,
+          ),
+        ],
         nestedTools: input.nestedTools,
       });
       const invoker = new CanonicalCapabilityInvoker({

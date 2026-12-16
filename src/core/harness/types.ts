@@ -301,6 +301,12 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
    */
   extraTools?: ToolSet;
 
+  /**
+   * Rewrites the merged built-in and extra tools before any harness wrapping,
+   * e.g. so the host can hold built-in tools for its own approval.
+   */
+  wrapTools?: (tools: ToolSet) => ToolSet;
+
   /** Existing conversation history (for resumption / multi-turn) */
   messages?: Array<ModelMessage>;
 
