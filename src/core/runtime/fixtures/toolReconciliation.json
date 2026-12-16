@@ -1,0 +1,677 @@
+{
+  "readRetryBudget": 2,
+  "rows": [
+    {
+      "state": "started",
+      "policy": "read_only",
+      "receipt": "none",
+      "readRepeats": "under_budget",
+      "decision": "repeat"
+    },
+    {
+      "state": "started",
+      "policy": "read_only",
+      "receipt": "none",
+      "readRepeats": "at_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "started",
+      "policy": "read_only",
+      "receipt": "matching",
+      "readRepeats": "under_budget",
+      "decision": "committed"
+    },
+    {
+      "state": "started",
+      "policy": "read_only",
+      "receipt": "matching",
+      "readRepeats": "at_budget",
+      "decision": "committed"
+    },
+    {
+      "state": "started",
+      "policy": "read_only",
+      "receipt": "other_operation",
+      "readRepeats": "under_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "started",
+      "policy": "read_only",
+      "receipt": "other_operation",
+      "readRepeats": "at_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "started",
+      "policy": "read_only",
+      "receipt": "other_input",
+      "readRepeats": "under_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "started",
+      "policy": "read_only",
+      "receipt": "other_input",
+      "readRepeats": "at_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "started",
+      "policy": "external_effect",
+      "receipt": "none",
+      "readRepeats": "under_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "started",
+      "policy": "external_effect",
+      "receipt": "none",
+      "readRepeats": "at_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "started",
+      "policy": "external_effect",
+      "receipt": "matching",
+      "readRepeats": "under_budget",
+      "decision": "committed"
+    },
+    {
+      "state": "started",
+      "policy": "external_effect",
+      "receipt": "matching",
+      "readRepeats": "at_budget",
+      "decision": "committed"
+    },
+    {
+      "state": "started",
+      "policy": "external_effect",
+      "receipt": "other_operation",
+      "readRepeats": "under_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "started",
+      "policy": "external_effect",
+      "receipt": "other_operation",
+      "readRepeats": "at_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "started",
+      "policy": "external_effect",
+      "receipt": "other_input",
+      "readRepeats": "under_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "started",
+      "policy": "external_effect",
+      "receipt": "other_input",
+      "readRepeats": "at_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "started",
+      "policy": "local_mutation",
+      "receipt": "none",
+      "readRepeats": "under_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "started",
+      "policy": "local_mutation",
+      "receipt": "none",
+      "readRepeats": "at_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "started",
+      "policy": "local_mutation",
+      "receipt": "matching",
+      "readRepeats": "under_budget",
+      "decision": "committed"
+    },
+    {
+      "state": "started",
+      "policy": "local_mutation",
+      "receipt": "matching",
+      "readRepeats": "at_budget",
+      "decision": "committed"
+    },
+    {
+      "state": "started",
+      "policy": "local_mutation",
+      "receipt": "other_operation",
+      "readRepeats": "under_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "started",
+      "policy": "local_mutation",
+      "receipt": "other_operation",
+      "readRepeats": "at_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "started",
+      "policy": "local_mutation",
+      "receipt": "other_input",
+      "readRepeats": "under_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "started",
+      "policy": "local_mutation",
+      "receipt": "other_input",
+      "readRepeats": "at_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "started",
+      "policy": "shell_state",
+      "receipt": "none",
+      "readRepeats": "under_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "started",
+      "policy": "shell_state",
+      "receipt": "none",
+      "readRepeats": "at_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "started",
+      "policy": "shell_state",
+      "receipt": "matching",
+      "readRepeats": "under_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "started",
+      "policy": "shell_state",
+      "receipt": "matching",
+      "readRepeats": "at_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "started",
+      "policy": "shell_state",
+      "receipt": "other_operation",
+      "readRepeats": "under_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "started",
+      "policy": "shell_state",
+      "receipt": "other_operation",
+      "readRepeats": "at_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "started",
+      "policy": "shell_state",
+      "receipt": "other_input",
+      "readRepeats": "under_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "started",
+      "policy": "shell_state",
+      "receipt": "other_input",
+      "readRepeats": "at_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "read_only",
+      "receipt": "none",
+      "readRepeats": "under_budget",
+      "decision": "repeat"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "read_only",
+      "receipt": "none",
+      "readRepeats": "at_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "read_only",
+      "receipt": "matching",
+      "readRepeats": "under_budget",
+      "decision": "committed"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "read_only",
+      "receipt": "matching",
+      "readRepeats": "at_budget",
+      "decision": "committed"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "read_only",
+      "receipt": "other_operation",
+      "readRepeats": "under_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "read_only",
+      "receipt": "other_operation",
+      "readRepeats": "at_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "read_only",
+      "receipt": "other_input",
+      "readRepeats": "under_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "read_only",
+      "receipt": "other_input",
+      "readRepeats": "at_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "external_effect",
+      "receipt": "none",
+      "readRepeats": "under_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "external_effect",
+      "receipt": "none",
+      "readRepeats": "at_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "external_effect",
+      "receipt": "matching",
+      "readRepeats": "under_budget",
+      "decision": "committed"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "external_effect",
+      "receipt": "matching",
+      "readRepeats": "at_budget",
+      "decision": "committed"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "external_effect",
+      "receipt": "other_operation",
+      "readRepeats": "under_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "external_effect",
+      "receipt": "other_operation",
+      "readRepeats": "at_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "external_effect",
+      "receipt": "other_input",
+      "readRepeats": "under_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "external_effect",
+      "receipt": "other_input",
+      "readRepeats": "at_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "local_mutation",
+      "receipt": "none",
+      "readRepeats": "under_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "local_mutation",
+      "receipt": "none",
+      "readRepeats": "at_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "local_mutation",
+      "receipt": "matching",
+      "readRepeats": "under_budget",
+      "decision": "committed"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "local_mutation",
+      "receipt": "matching",
+      "readRepeats": "at_budget",
+      "decision": "committed"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "local_mutation",
+      "receipt": "other_operation",
+      "readRepeats": "under_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "local_mutation",
+      "receipt": "other_operation",
+      "readRepeats": "at_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "local_mutation",
+      "receipt": "other_input",
+      "readRepeats": "under_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "local_mutation",
+      "receipt": "other_input",
+      "readRepeats": "at_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "shell_state",
+      "receipt": "none",
+      "readRepeats": "under_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "shell_state",
+      "receipt": "none",
+      "readRepeats": "at_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "shell_state",
+      "receipt": "matching",
+      "readRepeats": "under_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "shell_state",
+      "receipt": "matching",
+      "readRepeats": "at_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "shell_state",
+      "receipt": "other_operation",
+      "readRepeats": "under_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "shell_state",
+      "receipt": "other_operation",
+      "readRepeats": "at_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "shell_state",
+      "receipt": "other_input",
+      "readRepeats": "under_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "outcome_unknown",
+      "policy": "shell_state",
+      "receipt": "other_input",
+      "readRepeats": "at_budget",
+      "decision": "pause"
+    },
+    {
+      "state": "settled",
+      "policy": "read_only",
+      "receipt": "none",
+      "readRepeats": "under_budget",
+      "decision": "reuse"
+    },
+    {
+      "state": "settled",
+      "policy": "read_only",
+      "receipt": "none",
+      "readRepeats": "at_budget",
+      "decision": "reuse"
+    },
+    {
+      "state": "settled",
+      "policy": "read_only",
+      "receipt": "matching",
+      "readRepeats": "under_budget",
+      "decision": "reuse"
+    },
+    {
+      "state": "settled",
+      "policy": "read_only",
+      "receipt": "matching",
+      "readRepeats": "at_budget",
+      "decision": "reuse"
+    },
+    {
+      "state": "settled",
+      "policy": "read_only",
+      "receipt": "other_operation",
+      "readRepeats": "under_budget",
+      "decision": "reuse"
+    },
+    {
+      "state": "settled",
+      "policy": "read_only",
+      "receipt": "other_operation",
+      "readRepeats": "at_budget",
+      "decision": "reuse"
+    },
+    {
+      "state": "settled",
+      "policy": "read_only",
+      "receipt": "other_input",
+      "readRepeats": "under_budget",
+      "decision": "reuse"
+    },
+    {
+      "state": "settled",
+      "policy": "read_only",
+      "receipt": "other_input",
+      "readRepeats": "at_budget",
+      "decision": "reuse"
+    },
+    {
+      "state": "settled",
+      "policy": "external_effect",
+      "receipt": "none",
+      "readRepeats": "under_budget",
+      "decision": "reuse"
+    },
+    {
+      "state": "settled",
+      "policy": "external_effect",
+      "receipt": "none",
+      "readRepeats": "at_budget",
+      "decision": "reuse"
+    },
+    {
+      "state": "settled",
+      "policy": "external_effect",
+      "receipt": "matching",
+      "readRepeats": "under_budget",
+      "decision": "reuse"
+    },
+    {
+      "state": "settled",
+      "policy": "external_effect",
+      "receipt": "matching",
+      "readRepeats": "at_budget",
+      "decision": "reuse"
+    },
+    {
+      "state": "settled",
+      "policy": "external_effect",
+      "receipt": "other_operation",
+      "readRepeats": "under_budget",
+      "decision": "reuse"
+    },
+    {
+      "state": "settled",
+      "policy": "external_effect",
+      "receipt": "other_operation",
+      "readRepeats": "at_budget",
+      "decision": "reuse"
+    },
+    {
+      "state": "settled",
+      "policy": "external_effect",
+      "receipt": "other_input",
+      "readRepeats": "under_budget",
+      "decision": "reuse"
+    },
+    {
+      "state": "settled",
+      "policy": "external_effect",
+      "receipt": "other_input",
+      "readRepeats": "at_budget",
+      "decision": "reuse"
+    },
+    {
+      "state": "settled",
+      "policy": "local_mutation",
+      "receipt": "none",
+      "readRepeats": "under_budget",
+      "decision": "reuse"
+    },
+    {
+      "state": "settled",
+      "policy": "local_mutation",
+      "receipt": "none",
+      "readRepeats": "at_budget",
+      "decision": "reuse"
+    },
+    {
+      "state": "settled",
+      "policy": "local_mutation",
+      "receipt": "matching",
+      "readRepeats": "under_budget",
+      "decision": "reuse"
+    },
+    {
+      "state": "settled",
+      "policy": "local_mutation",
+      "receipt": "matching",
+      "readRepeats": "at_budget",
+      "decision": "reuse"
+    },
+    {
+      "state": "settled",
+      "policy": "local_mutation",
+      "receipt": "other_operation",
+      "readRepeats": "under_budget",
+      "decision": "reuse"
+    },
+    {
+      "state": "settled",
+      "policy": "local_mutation",
+      "receipt": "other_operation",
+      "readRepeats": "at_budget",
+      "decision": "reuse"
+    },
+    {
+      "state": "settled",
+      "policy": "local_mutation",
+      "receipt": "other_input",
+      "readRepeats": "under_budget",
+      "decision": "reuse"
+    },
+    {
+      "state": "settled",
+      "policy": "local_mutation",
+      "receipt": "other_input",
+      "readRepeats": "at_budget",
+      "decision": "reuse"
+    },
+    {
+      "state": "settled",
+      "policy": "shell_state",
+      "receipt": "none",
+      "readRepeats": "under_budget",
+      "decision": "reuse"
+    },
+    {
+      "state": "settled",
+      "policy": "shell_state",
+      "receipt": "none",
+      "readRepeats": "at_budget",
+      "decision": "reuse"
+    },
+    {
+      "state": "settled",
+      "policy": "shell_state",
+      "receipt": "matching",
+      "readRepeats": "under_budget",
+      "decision": "reuse"
+    },
+    {
+      "state": "settled",
+      "policy": "shell_state",
+      "receipt": "matching",
+      "readRepeats": "at_budget",
+      "decision": "reuse"
+    },
+    {
+      "state": "settled",
+      "policy": "shell_state",
+      "receipt": "other_operation",
+      "readRepeats": "under_budget",
+      "decision": "reuse"
+    },
+    {
+      "state": "settled",
+      "policy": "shell_state",
+      "receipt": "other_operation",
+      "readRepeats": "at_budget",
+      "decision": "reuse"
+    },
+    {
+      "state": "settled",
+      "policy": "shell_state",
+      "receipt": "other_input",
+      "readRepeats": "under_budget",
+      "decision": "reuse"
+    },
+    {
+      "state": "settled",
+      "policy": "shell_state",
+      "receipt": "other_input",
+      "readRepeats": "at_budget",
+      "decision": "reuse"
+    }
+  ]
+}
