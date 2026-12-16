@@ -346,6 +346,7 @@ async function executeRecordedRun(
               allowedHosts: spec.scope.allowedHosts,
               allowedPorts: spec.scope.allowedPorts,
               strictScope: spec.scope.strictScope,
+              allowObservedHosts: spec.scope.allowObservedHosts,
             },
             allowDestructiveActions: spec.scope.allowDestructiveActions,
             allowRateLimitTesting: spec.scope.allowRateLimitTesting,

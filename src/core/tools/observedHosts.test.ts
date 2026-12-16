@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
+import { targetFetch } from "../http/targetHeaders";
 import type { SessionInfo } from "../session";
 import type {
   ObservedRequest,
@@ -10,7 +11,11 @@ import type {
 } from "./backends/types";
 import { withObservedHosts } from "./browserObservedHosts";
 import { buildHttpPocScript } from "./httpPoc";
-import { readObservedHosts, recordObservedRequests } from "./observedHosts";
+import {
+  isObservedUrlReachable,
+  readObservedHosts,
+  recordObservedRequests,
+} from "./observedHosts";
 import { parseObservedRequestsResult } from "./playwrightMcp";
 import {
   assertCommandInScope,
@@ -126,6 +131,37 @@ describe("observed hosts", () => {
     expect(() => assertCommandInScope(`curl ${url}`, ctx)).toThrow(
       ScopeViolationError,
     );
+  });
+
+  it("decides the same at the request guard and the strict transport", async () => {
+    const ctx = makeCtx();
+    const scope = resolverSessionFromCtx(ctx);
+    const sameDomain = "https://api.example.com/v1/users";
+    const thirdParty = "https://api.example.org/v1/rows";
+    observe(ctx, [
+      { url: sameDomain, pageUrl: PAGE },
+      { url: thirdParty, pageUrl: PAGE },
+    ]);
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => new Response("ok"));
+    const transport = (url: string) =>
+      targetFetch(scope, url, undefined, (hopUrl) =>
+        isObservedUrlReachable(hopUrl, ctx, scope, "request"),
+      );
+
+    expect(() => assertRequestInScope(sameDomain, ctx)).not.toThrow();
+    await expect(transport(sameDomain)).resolves.toBeDefined();
+
+    expect(() => assertRequestInScope(thirdParty, ctx)).toThrow(
+      ScopeViolationError,
+    );
+    await expect(transport(thirdParty)).rejects.toThrow("Scope violation");
+    await expect(targetFetch(scope, sameDomain)).rejects.toThrow(
+      "Scope violation",
+    );
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    fetchSpy.mockRestore();
   });
 
   it("does not treat a non-target allowed host's domain as the target's", () => {

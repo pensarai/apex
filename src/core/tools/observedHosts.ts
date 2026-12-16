@@ -2,7 +2,12 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getDomain } from "tldts";
 import { parseTargetUrl } from "../../util/url";
-import { isUrlInSessionScope, type TargetScope } from "../http/targetScope";
+import {
+  getSessionAllowedPorts,
+  getUrlPort,
+  isUrlInSessionScope,
+  type TargetScope,
+} from "../http/targetScope";
 import type { ObservedRequest } from "./backends/types";
 import type { ToolContext } from "./types";
 
@@ -84,4 +89,22 @@ export function isObservedHostReachable(
   const host = normalizeHost(hostname);
   if (!readObservedHosts(ctx).includes(host)) return false;
   return use === "poc" || sharesTargetDomain(host, scope);
+}
+
+/** {@link isObservedHostReachable} for a URL, on a port the scope allows. */
+export function isObservedUrlReachable(
+  url: string,
+  ctx: ToolContext,
+  scope: TargetScope,
+  use: ScopeUse,
+): boolean {
+  const parsed = parseTargetUrl(url);
+  if (!parsed || !isObservedHostReachable(parsed.hostname, ctx, scope, use)) {
+    return false;
+  }
+  const allowedPorts = getSessionAllowedPorts(scope);
+  const port = getUrlPort(url);
+  return (
+    allowedPorts.length === 0 || (port !== null && allowedPorts.includes(port))
+  );
 }

@@ -31,6 +31,7 @@ import {
 import { globImpl } from "../globImpl";
 import { grepImpl } from "../grepImpl";
 import { listFilesImpl } from "../listFilesImpl";
+import { isObservedUrlReachable } from "../observedHosts";
 import { createPlaywrightBrowserBackend } from "../playwrightMcp";
 import { readFileImpl } from "../readFileImpl";
 import { SandboxBrowserBackend } from "../sandboxPlaywright";
@@ -669,8 +670,9 @@ async function fetchTargetWithRedirects(
   const redirectChain = [initialRequest.url];
 
   for (let redirectCount = 0; ; redirectCount++) {
+    const scope = resolverSessionFromCtx(ctx);
     const { response } = await targetFetch(
-      resolverSessionFromCtx(ctx),
+      scope,
       request.url,
       {
         method: request.method ?? "GET",
@@ -679,6 +681,7 @@ async function fetchTargetWithRedirects(
         redirect: "manual",
         signal,
       },
+      (hopUrl) => isObservedUrlReachable(hopUrl, ctx, scope, "request"),
     );
     if (!request.followRedirects || !REDIRECT_STATUSES.has(response.status)) {
       return { response, url: request.url, redirected, redirectChain };
