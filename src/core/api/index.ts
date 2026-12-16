@@ -148,6 +148,8 @@ export type {
   LinkPullRequestResult,
   ListAgentLogsResult,
   ListTargetLogsResult,
+  PentestStatus,
+  PentestTargetStatus,
   PentestTargetSummary,
   PullRequestSummary,
   RetestIssueResult,

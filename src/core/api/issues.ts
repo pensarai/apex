@@ -10,10 +10,29 @@ import { apiRequest } from "./apiClient";
 
 // ── Types ────────────────────────────────────────────────────────────
 
+export type PentestStatus =
+  | "queued"
+  | "running"
+  | "paused"
+  | "completed"
+  | "incomplete"
+  | "failed";
+
+export type PentestTargetStatus =
+  | "queued"
+  | "inProgress"
+  | "retrying"
+  | "paused"
+  | "resuming"
+  | "completed"
+  | "incomplete"
+  | "error";
+
 export interface ScanSummary {
   id: string;
   label: string;
-  status: string;
+  status: PentestStatus;
+  failureCode?: string;
   scanType?: string;
   branch?: string;
   startedAt?: string;
@@ -301,7 +320,8 @@ export interface PentestTargetSummary {
   url: string | null;
   applicationId: string;
   applicationName: string;
-  status: string;
+  status: PentestTargetStatus;
+  failureCode?: string;
   attempt: number;
   startedAt?: string;
   completedAt?: string;
