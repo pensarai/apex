@@ -692,6 +692,24 @@ export async function createIssueComment(
 }
 
 /**
+ * The `remediationId` option of a call that otherwise uses the issue's current
+ * version. Absent selects that default; an empty id is refused instead, so a
+ * missing value never silently becomes the current version.
+ */
+function remediationIdOption(options?: {
+  remediationId?: string;
+}): string | undefined {
+  const id = options?.remediationId;
+  if (id === undefined) return undefined;
+  if (!id.trim()) {
+    throw new Error(
+      "remediationId is empty: name a remediation version, or omit remediationId to use the current one",
+    );
+  }
+  return id;
+}
+
+/**
  * Queue a retest. `remediationId` names the remediation version you deployed:
  * Pensar records it as applied, and a passing retest verifies that version.
  */
@@ -699,12 +717,11 @@ export async function retestIssue(
   issueId: string,
   options?: { remediationId?: string },
 ): Promise<RetestIssueResult> {
+  const remediationId = remediationIdOption(options);
   return apiRequest<RetestIssueResult>(
     "POST",
     `/issues/${issueId}/retest`,
-    options?.remediationId
-      ? { remediationId: options.remediationId }
-      : undefined,
+    remediationId ? { remediationId } : undefined,
   );
 }
 
@@ -719,12 +736,11 @@ export async function linkPullRequest(
   url: string,
   options?: { remediationId?: string },
 ): Promise<LinkPullRequestResult> {
+  const remediationId = remediationIdOption(options);
   return apiRequest<LinkPullRequestResult>(
     "POST",
     `/issues/${issueId}/pull-requests`,
-    options?.remediationId
-      ? { url, remediationId: options.remediationId }
-      : { url },
+    remediationId ? { url, remediationId } : { url },
   );
 }
 
@@ -792,8 +808,9 @@ export async function getRemediationHandoff(
   issueId: string,
   options?: { remediationId?: string },
 ): Promise<RemediationHandoff> {
-  const query = options?.remediationId
-    ? `?${new URLSearchParams({ remediationId: options.remediationId })}`
+  const remediationId = remediationIdOption(options);
+  const query = remediationId
+    ? `?${new URLSearchParams({ remediationId })}`
     : "";
   return apiRequest<RemediationHandoff>(
     "GET",
@@ -802,8 +819,10 @@ export async function getRemediationHandoff(
 }
 
 /**
- * Save `patch` (a complete `git diff`) as the issue's next version, attributed
- * to you. Refused with 409 when `remediationId` is no longer current, and with
+ * Save `patch` as the issue's next version, attributed to you: a unified diff
+ * covering every file the version changes, new ones included, as
+ * `git -c core.quotePath=false diff --cached HEAD --no-renames` prints it once
+ * they are staged. Refused with 409 when `remediationId` is no longer current, and with
  * 403 for a workspace API key.
  */
 export async function refineRemediation(

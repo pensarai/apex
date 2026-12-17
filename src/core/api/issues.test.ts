@@ -100,6 +100,28 @@ describe("linkPullRequest", () => {
   });
 });
 
+describe("an explicitly empty remediationId", () => {
+  beforeEach(() => apiRequest.mockReset());
+
+  it.each([
+    "",
+    "  ",
+  ])("is refused by retest, PR link and handoff, sending nothing (%j)", async (remediationId) => {
+    const calls = [
+      () => retestIssue(ISSUE_ID, { remediationId }),
+      () =>
+        linkPullRequest(ISSUE_ID, "https://github.com/acme/app/pull/42", {
+          remediationId,
+        }),
+      () => getRemediationHandoff(ISSUE_ID, { remediationId }),
+    ];
+    for (const call of calls) {
+      await expect(call()).rejects.toThrow(/remediationId is empty/);
+    }
+    expect(apiRequest).not.toHaveBeenCalled();
+  });
+});
+
 describe("remediations API", () => {
   beforeEach(() => apiRequest.mockReset());
 

@@ -1,9 +1,10 @@
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { REFINE_PATCH_COMMAND } from "./refine-patch";
 
 const CLI = join(import.meta.dirname, "remediations.ts");
 const ISSUE = "VULN-000123";
@@ -225,6 +226,37 @@ describe("pensar remediations CLI", () => {
     expect(status).toBe(0);
     expect(stdout).toContain("pensar remediations — Read, request and refine");
     expect(stderr).toBe("");
+  });
+
+  it("gives the same refine workflow as the docs: stage every file, then diff the index", () => {
+    const docs = readFileSync(
+      join(import.meta.dirname, "../../fern/docs/cli/remediations.mdx"),
+      "utf8",
+    );
+    const { stdout } = runRemediations(["--help"]);
+    for (const text of [stdout, docs]) {
+      expect(text).toContain("git add ");
+      expect(text).toContain(REFINE_PATCH_COMMAND);
+      expect(text).toContain("new ones included");
+      // Every git diff they give is the shared command; the only other mention warns off a plain one.
+      const diffs = (text.match(/git (?:-c \S+ )?diff[^\n`|\\]*/g) ?? []).map(
+        (d) => d.trim(),
+      );
+      expect(
+        diffs.filter((d) => d !== "git diff" && d !== REFINE_PATCH_COMMAND),
+      ).toEqual([]);
+    }
+  });
+
+  it("refuses a blank --remediation-id on handoff instead of handing off the current version", () => {
+    const { status, stderr } = runRemediations([
+      "handoff",
+      ISSUE,
+      "--remediation-id",
+      " ",
+    ]);
+    expect(status).toBe(1);
+    expect(stderr).toContain("remediationId is empty");
   });
 
   it("fails on an unknown subcommand", () => {

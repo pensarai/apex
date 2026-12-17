@@ -82,20 +82,28 @@ The API refuses a refinement with a 409 when `<remediationId>` is no longer the 
 
 ## Examples
 
+Hand the current version to a coding agent:
+
 ```bash
-# Hand the current version to a coding agent
 pensar remediations handoff VULN-000123 | jq -r .prompt
+```
 
-# Apply the current patch locally
-pensar remediations get --issue VULN-000123 | jq -r .patch | git apply
+Refine the current version yourself, then link and verify the new one. Run it as one script, from a clean checkout at the version's `baseSha`. It applies the patch once, and stops at the first failure: if a newer version is saved after it reads the current one, the refine fails with a 409 and nothing is linked or retested.
 
-# Refine the current version: read its patch and id from one response, so a
-# newer version saved meanwhile makes the refine fail with a 409
+```bash
+set -euo pipefail
+
+# Read the current version's patch and id from one response
 current=$(pensar remediations get --issue VULN-000123)
 current_id=$(printf '%s\n' "$current" | jq -r .id)
+
+# Apply its patch to the working tree and the index
 printf '%s\n' "$current" | jq -r .patch | git apply --index
+
 # ...edit the files, then stage every file the version should change, new ones included
 git add src/routes/search.ts src/lib/escape-html.ts
+
+# Save the staged diff as the next version
 refined=$(git -c core.quotePath=false diff --cached HEAD --no-renames \
   | pensar remediations refine "$current_id" --patch-file - | jq -r .id)
 

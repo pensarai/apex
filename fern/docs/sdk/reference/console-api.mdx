@@ -86,7 +86,9 @@ An issue's patch, kept as numbered versions. See [`pensar remediations`](/apex/c
 | `getCurrentRemediation(issueId)` | `Remediation` | The issue's current version |
 | `getRemediationHandoff(issueId, options?)` | `RemediationHandoff` | The coding-agent prompt for the current version, or the one `remediationId` names |
 | `requestRemediation(issueId)` | `RequestRemediationResult` | Queue Pensar's patching agent for a new version |
-| `refineRemediation(remediationId, patch)` | `RefinedRemediation` | Save your own patch as the next version; 409 when the version is no longer current, 403 for an API key |
+| `refineRemediation(remediationId, patch)` | `RefinedRemediation` | Save your own patch as the next version: the staged diff of every file it changes, as `git -c core.quotePath=false diff --cached HEAD --no-renames` prints it; 409 when the version is no longer current, 403 for an API key |
+
+`retestIssue`, `linkPullRequest` and `getRemediationHandoff` throw before sending anything when `remediationId` is given but empty; leave it out to use the current version.
 
 ## Agent logs
 

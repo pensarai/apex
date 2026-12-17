@@ -27,6 +27,7 @@ import {
 } from "../core/api";
 import { parseCommandArgs, UsageError } from "./command-args";
 import { markCommandFailed } from "./command-exit";
+import { REFINE_PATCH_COMMAND } from "./refine-patch";
 
 function showHelp(): void {
   console.log(`pensar remediations — Read, request and refine remediations via the Pensar API
@@ -58,9 +59,16 @@ Handoff options:
 
 Refine options:
   --patch-file <file|->   The complete patch that replaces this version, as
-                          \`git -c core.quotePath=false diff --no-renames\`
-                          prints it, as UTF-8 text; - reads stdin
-                          (required)
+                          UTF-8 text; - reads stdin (required)
+
+The patch covers every file the version should change. Stage those files,
+new ones included, and pass the diff of the index:
+
+  git add <file>...
+  ${REFINE_PATCH_COMMAND} \\
+    | pensar remediations refine <remediationId> --patch-file -
+
+A plain \`git diff\` leaves out files Git does not track yet.
 
 Refine is refused when the version is no longer current, and needs a user
 login: a workspace API key has no author to attribute the version to.
