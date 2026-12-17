@@ -12,6 +12,7 @@ import { scopedLogger } from "../../util/lazyLogger";
 import { isMantleResponsesModelId } from "../mantle";
 import { StreamTelemetry, wallNow } from "../streamTelemetry";
 import { buildStreamingFetchSignal } from "../utils";
+import { readErrorResponseBody } from "./errorResponseBody";
 import { convertToBedrockFormat } from "./pensarFormatters";
 import { parseResponsesSSE } from "./pensarResponsesStream";
 import { signGatewayRequest } from "./pensarSigning";
@@ -307,19 +308,10 @@ export function createPensarModel(
       );
 
       if (!response.ok) {
-        let errorBody = "";
-        let bodyReadError: unknown;
-        try {
-          errorBody = await response.text();
-        } catch (error) {
-          if (options.abortSignal?.aborted) {
-            throw options.abortSignal.reason ?? error;
-          }
-          if (error instanceof Error && error.name === "AbortError") {
-            throw error;
-          }
-          bodyReadError = error;
-        }
+        const { body: errorBody, cause } = await readErrorResponseBody(
+          response,
+          fetchSignal,
+        );
         let data: unknown;
         try {
           data = JSON.parse(errorBody);
@@ -350,10 +342,7 @@ export function createPensarModel(
             ? `Insufficient Pensar credits: ${errorMessage}. Top up at https://console.pensar.dev`
             : `Pensar streaming error (${response.status}): ${errorMessage}`;
         throw Object.assign(
-          new Error(
-            message,
-            bodyReadError !== undefined ? { cause: bodyReadError } : undefined,
-          ),
+          new Error(message, cause !== undefined ? { cause } : undefined),
           {
             statusCode: response.status,
             data,
