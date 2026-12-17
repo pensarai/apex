@@ -54,6 +54,10 @@ export {
   getRecentModels,
   MAX_RECENT_MODELS,
 } from "./model-history";
+export {
+  type ModelFallbackOptions,
+  withModelFallback,
+} from "./modelFallback";
 export type {
   AgentToolProtocol,
   AgentToolProtocolPreference,

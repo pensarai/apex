@@ -86,6 +86,7 @@ import {
   type InferenceRecorder,
   runWithInferenceRecorder,
 } from "./inference-attempt";
+import { withModelFallback } from "./modelFallback";
 import { ModelStreamDrainError } from "./modelStreamDrain";
 import {
   type ClaudeThinkingEffort,
@@ -95,6 +96,7 @@ import {
 } from "./models";
 import {
   currentNativeRolloutOperationKind,
+  type NativeRolloutModelContext,
   runWithNativeRolloutOperation,
   withNativeRolloutEvidenceModel,
 } from "./native-rollout-evidence";
@@ -103,7 +105,6 @@ import { OPENAI_PRO_TIMEOUT_MS } from "./providers/openai-pro-fetch";
 import { PENSAR_SPEND_LIMIT_ERROR_CODE } from "./providers/pensar";
 import {
   buildModelReasoningOptions,
-  carryReasoningSetting,
   getReasoningCapabilities,
   type ReasoningInput,
   type ReasoningProviderOptions,
@@ -554,9 +555,10 @@ export async function reportCallInStep(
 export async function reportStreamCallInStep(
   opts: StreamResponseOpts,
   call: Parameters<typeof reportCallInStep>[1],
+  model: AIModel = opts.model,
 ): Promise<void> {
   try {
-    await reportCallInStep(opts.model, call, opts.usageRecorder);
+    await reportCallInStep(model, call, opts.usageRecorder);
   } catch (error) {
     const internal = opts as InternalStreamResponseOpts;
     internal[STREAM_SETTLEMENT] ??= {};
@@ -565,25 +567,20 @@ export async function reportStreamCallInStep(
   }
 }
 
+interface FinishedCall {
+  usage: LanguageModelUsage;
+  providerMetadata?: ProviderMetadata;
+  response?: { id?: string; modelId?: string };
+}
 /**
  * Runs one single-step `generateText` and reports its usage through `report`,
  * also when its output fails schema validation and the call throws.
  */
 async function withCallUsage<T>(
-  run: (
-    onStepFinish: (step: {
-      usage: LanguageModelUsage;
-      providerMetadata?: ProviderMetadata;
-      response?: { id: string };
-    }) => void,
-  ) => Promise<T>,
-  report: (call: {
-    usage: LanguageModelUsage;
-    providerMetadata?: ProviderMetadata;
-    response?: { id: string };
-  }) => Promise<void>,
+  run: (onStepFinish: (step: FinishedCall) => void) => Promise<T>,
+  report: (call: FinishedCall) => Promise<void>,
 ): Promise<T> {
-  let finished: Parameters<typeof report>[0] | undefined;
+  let finished: FinishedCall | undefined;
   const reportFinished = async () => {
     if (finished) await report(finished);
   };
@@ -639,7 +636,7 @@ export function getContextWindow(
   return getModelInfo(modelId).contextLength ?? 200_000;
 }
 
-function checkIfRateLimitError(error: unknown): boolean {
+export function checkIfRateLimitError(error: unknown): boolean {
   const errObj =
     typeof error === "object" && error !== null
       ? (error as Record<string, unknown>)
@@ -664,8 +661,6 @@ function checkIfRateLimitError(error: unknown): boolean {
       return false;
     }
     if (checkIfRateLimitError(lastError)) return true;
-    // A final failing status decides: an earlier 429 does not make a later 403 a rate limit.
-    if (failedStatus(lastError) !== undefined) return false;
     if (APICallError.isInstance(lastError) && !lastError.isRetryable)
       return false;
     return error.errors.some(checkIfRateLimitError);
@@ -719,114 +714,6 @@ function checkIfRateLimitError(error: unknown): boolean {
     errorString.includes("too many") ||
     errorString.includes("request rate")
   );
-}
-
-/** Rate-limit retries on the primary model before a call moves to its fallback. */
-const FALLBACK_AFTER_RATE_LIMIT_RETRIES = 2;
-
-interface FallbackCapable extends ReasoningInput {
-  model: AIModel;
-  fallbackModel?: AIModel;
-  authConfig?: AIAuthConfig;
-  sessionId?: string;
-}
-
-function shouldSwitchToFallback(
-  opts: FallbackCapable,
-  rateLimitRetries: number,
-): boolean {
-  return (
-    opts.fallbackModel !== undefined &&
-    rateLimitRetries >= FALLBACK_AFTER_RATE_LIMIT_RETRIES
-  );
-}
-
-/** Moves a call onto its fallback for good: clearing `fallbackModel` means there is no second switch. */
-function withFallbackModel<T extends FallbackCapable>(opts: T): T {
-  const model = opts.fallbackModel ?? opts.model;
-  const customProviders = opts.authConfig?.customProviders;
-  return {
-    ...opts,
-    model,
-    fallbackModel: undefined,
-    reasoning: carryReasoningSetting(
-      model,
-      resolveReasoningSetting(opts.model, { ...opts, customProviders }),
-      customProviders,
-    ),
-  };
-}
-
-function errorStatusCode(error: unknown): number | undefined {
-  if (RetryError.isInstance(error)) return errorStatusCode(error.lastError);
-  if (typeof error !== "object" || error === null) return undefined;
-  const { statusCode, $metadata } = error as {
-    statusCode?: unknown;
-    $metadata?: { httpStatusCode?: unknown };
-  };
-  if (typeof statusCode === "number") return statusCode;
-  return typeof $metadata?.httpStatusCode === "number"
-    ? $metadata.httpStatusCode
-    : undefined;
-}
-
-/** A provider error inside an HTTP 200 body carries 200; only a failing status can decide. */
-function failedStatus(error: unknown): number | undefined {
-  const status = errorStatusCode(error);
-  return status !== undefined && status >= 400 ? status : undefined;
-}
-
-function logModelFallback(opts: FallbackCapable, error: unknown): void {
-  log.warn("Model rate limited; switching to its fallback model", {
-    workspaceId: opts.authConfig?.workspaceId,
-    sessionId: opts.sessionId,
-    primaryModel: opts.model,
-    fallbackModel: opts.fallbackModel,
-    status: errorStatusCode(error),
-    error: error instanceof Error ? error.message : String(error),
-  });
-}
-
-/**
- * History as another model may see it. What is bound to the model that wrote
- * it goes: reasoning parts, provider options (cache breakpoints, signatures)
- * and the system message generated for its cache breakpoint, which the next
- * entry rebuilds for the new model.
- */
-function historyForAnotherModel(
-  messages: ModelMessage[],
-  generatedSystem: string | undefined,
-): ModelMessage[] {
-  const [first, ...rest] = messages;
-  const history =
-    first?.role === "system" && first.content === generatedSystem
-      ? rest
-      : messages;
-  return history.flatMap((message): ModelMessage[] => {
-    const { providerOptions: _bound, ...plain } = message;
-    if (typeof plain.content === "string") return [plain as ModelMessage];
-    const content = plain.content
-      .filter((part) => part.type !== "reasoning")
-      .map((part) => {
-        if (!("providerOptions" in part)) return part;
-        const { providerOptions: _partBound, ...unbound } = part;
-        return unbound;
-      });
-    if (content.length === 0 && plain.content.length > 0) return [];
-    return [{ ...plain, content } as ModelMessage];
-  });
-}
-
-function onFallbackModel(opts: StreamResponseOpts): StreamResponseOpts {
-  const switched = withFallbackModel(opts);
-  if (switched.model === opts.model || !opts.messages) return switched;
-  return {
-    ...switched,
-    messages: historyForAnotherModel(
-      opts.messages,
-      applySequentialToolCallPolicy(opts.system, opts.tools, opts.model),
-    ),
-  };
 }
 
 // Injected into the system prompt for models that mis-parse parallel tool
@@ -1887,71 +1774,46 @@ function wrapStreamWithErrorHandler(
                 return;
               }
 
-              // Rate limits share one budget across the stream and its compaction.
-              const retryRateLimited = async function* (
-                rateLimitError: unknown,
-                history: ModelMessage[],
-              ): AsyncGenerator<TextStreamPart<ToolSet>, boolean> {
-                if (!checkIfRateLimitError(rateLimitError)) return false;
+              if (
+                !isCtxError &&
+                checkIfRateLimitError(error) &&
+                budget.rateLimit < MAX_RATE_LIMIT_RETRIES
+              ) {
+                const nextRetryCount = ++budget.rateLimit;
+                const backoffMs = Math.min(
+                  1000 * 2 ** (nextRetryCount - 1),
+                  30000,
+                );
+                const delayMs = Math.floor(
+                  (backoffMs / 2) * (1 + Math.random()),
+                );
                 const recorder = getInferenceRecorder(opts);
-                if (
-                  !budget.onFallback &&
-                  shouldSwitchToFallback(opts, budget.rateLimit)
-                ) {
-                  await recorder?.retry({
-                    authority: "stream-rate-limit",
-                    count: budget.rateLimit + 1,
-                    maxRetries: MAX_RATE_LIMIT_RETRIES,
-                    delayMs: 0,
-                    fallbackModel: opts.fallbackModel,
-                  });
-                  logModelFallback(opts, rateLimitError);
-                  // The fallback gets the full rate-limit budget of its own.
-                  budget.rateLimit = 0;
-                  budget.onFallback = true;
-                } else if (budget.rateLimit < MAX_RATE_LIMIT_RETRIES) {
-                  const nextRetryCount = ++budget.rateLimit;
-                  const backoffMs = Math.min(
-                    1000 * 2 ** (nextRetryCount - 1),
-                    30000,
-                  );
-                  const delayMs = Math.floor(
-                    (backoffMs / 2) * (1 + Math.random()),
-                  );
-                  await recorder?.retry({
-                    authority: "stream-rate-limit",
-                    count: nextRetryCount,
-                    maxRetries: MAX_RATE_LIMIT_RETRIES,
-                    delayMs,
-                  });
+                await recorder?.retry({
+                  authority: "stream-rate-limit",
+                  count: nextRetryCount,
+                  maxRetries: MAX_RATE_LIMIT_RETRIES,
+                  delayMs,
+                });
 
-                  if (!silent) {
-                    log.warn(
-                      `Rate limit error (attempt ${nextRetryCount}/${MAX_RATE_LIMIT_RETRIES}), waiting ${delayMs}ms: ${rateLimitError instanceof Error ? rateLimitError.message : String(rateLimitError)}`,
-                    );
-                  }
+                if (!silent) {
+                  log.warn(
+                    `Rate limit error (attempt ${nextRetryCount}/${MAX_RATE_LIMIT_RETRIES}), waiting ${delayMs}ms: ${errorMessage}`,
+                  );
+                }
 
-                  await delay(delayMs, undefined, {
-                    signal: opts.abortSignal,
-                  });
-                  if (opts.abortSignal?.aborted) {
-                    throw (
-                      opts.abortSignal.reason ??
-                      new DOMException(
-                        "The operation was aborted.",
-                        "AbortError",
-                      )
-                    );
-                  }
-                } else {
-                  return false;
+                await delay(delayMs, undefined, { signal: opts.abortSignal });
+                if (opts.abortSignal?.aborted) {
+                  throw (
+                    opts.abortSignal.reason ??
+                    new DOMException("The operation was aborted.", "AbortError")
+                  );
                 }
 
                 const retriedStream = streamResponse({
                   ...opts,
                   messages:
-                    history.length > 0
-                      ? normalizeResumeMessages(history)
+                    messagesContainer.current.length > 0
+                      ? normalizeResumeMessages(messagesContainer.current)
                       : undefined,
                 });
 
@@ -1960,18 +1822,10 @@ function wrapStreamWithErrorHandler(
                 for await (const chunk of retriedStream.fullStream) {
                   yield chunk;
                 }
-                return true;
-              };
-
-              if (
-                !isCtxError &&
-                (yield* retryRateLimited(error, messagesContainer.current))
-              )
                 return;
+              }
 
               if (isCtxError) {
-                // The stream's own history: `response.messages` below holds only generated turns.
-                const streamHistory = messagesContainer.current;
                 let currentMessages: ModelMessage[] =
                   error instanceof InStreamCompactionRequired
                     ? error.fitted.messages
@@ -2142,23 +1996,14 @@ function wrapStreamWithErrorHandler(
                     summarizeError instanceof ContextLengthExhaustedError ||
                     (summarizeError instanceof Error &&
                       summarizeError.name === "AbortError") ||
-                    opts.abortSignal?.aborted
+                    opts.abortSignal?.aborted ||
+                    !(
+                      checkIfContextLengthError(summarizeError) ||
+                      summarizeError instanceof CompactionRejectedError
+                    )
                   ) {
                     throw summarizeError;
                   }
-                  const summaryOverflowed =
-                    checkIfContextLengthError(summarizeError) ||
-                    summarizeError instanceof CompactionRejectedError;
-                  // Without a fallback a throttled summary fails as it always has.
-                  const sharesFallbackBudget =
-                    opts.fallbackModel !== undefined || budget.onFallback;
-                  if (
-                    !summaryOverflowed &&
-                    sharesFallbackBudget &&
-                    (yield* retryRateLimited(summarizeError, streamHistory))
-                  )
-                    return;
-                  if (!summaryOverflowed) throw summarizeError;
                   if (!silent) {
                     const sumMsg =
                       summarizeError instanceof Error
@@ -2556,11 +2401,7 @@ export interface StreamResponseOpts {
   harness?: AgentHarness;
   /** Disables model repair and general recovery; compaction requires explicit admission. */
   primaryModelOnly?: boolean;
-  /**
-   * Model this stream moves to, for the rest of the stream, once `model` is
-   * still rate limited or overloaded after two retries. Unset keeps retrying
-   * `model` alone.
-   */
+  /** Serves this stream's calls once `model` is still rate limited or overloaded after two retries. */
   fallbackModel?: AIModel;
   runContextCompaction?: <T>(work: () => Promise<T>) => Promise<T>;
   /** Session-local working state restored after compaction. */
@@ -2688,7 +2529,6 @@ function finishDiagnostics(
 const NATIVE_STREAM_RECOVERY = Symbol("native-stream-recovery");
 
 interface NativeStreamRecovery {
-  modelId: AIModel;
   model: ReturnType<typeof getProviderModel>;
   run<T>(fn: () => T): T;
 }
@@ -2700,8 +2540,6 @@ interface StreamRetryBudget {
   rateLimit: number;
   idleResume: number;
   emptyFinish: number;
-  /** Set once the stream has moved to its fallback model; every re-entry, from any wrapper, then runs on it. */
-  onFallback?: boolean;
 }
 
 /** Steps completed by every re-entry of one logical stream, so stop conditions span restarts. */
@@ -2806,6 +2644,47 @@ function isWaitingForPendingMessages(opts: StreamResponseOpts): boolean {
   );
 }
 
+/** The provider model for `model`, re-sent to `fallbackModel` while `model` stays rate limited. */
+function servingProviderModel(
+  model: AIModel,
+  opts: ReasoningInput & {
+    fallbackModel?: AIModel;
+    authConfig?: AIAuthConfig;
+    sessionId?: string;
+  },
+  operationKind: NativeRolloutModelContext["operationKind"],
+): LanguageModelV3 {
+  const providerModel = (id: AIModel) =>
+    withNativeRolloutEvidenceModel(
+      withModelCallDiagnostics(getProviderModel(id, opts.authConfig)),
+      { requestedModelId: id, operationKind, sessionId: opts.sessionId },
+    );
+  const { fallbackModel } = opts;
+  if (fallbackModel === undefined) return providerModel(model);
+  return withModelFallback(providerModel(model), {
+    reasoning: opts.reasoning,
+    enableThinking: opts.enableThinking,
+    thinkingEffort: opts.thinkingEffort,
+    openAIReasoningEffort: opts.openAIReasoningEffort,
+    primaryModel: model,
+    fallbackModel,
+    createFallbackLanguageModel: () => providerModel(fallbackModel),
+    authConfig: opts.authConfig,
+    sessionId: opts.sessionId,
+  });
+}
+
+/** Usage is recorded against the model that served the call. */
+export function servingModel(
+  model: AIModel,
+  fallbackModel: AIModel | undefined,
+  response: { modelId?: string } | undefined,
+): AIModel {
+  return fallbackModel !== undefined && response?.modelId === fallbackModel
+    ? fallbackModel
+    : model;
+}
+
 export function streamResponse(
   opts: StreamResponseOpts,
 ): StreamTextResult<ToolSet, never> {
@@ -2853,8 +2732,6 @@ function streamResponseWithinOperation(
     idleResume: 0,
     emptyFinish: 0,
   };
-  if (retryBudgetOf(opts).onFallback && opts.fallbackModel !== undefined)
-    opts = onFallbackModel(opts);
   const streamSteps: StepResult<ToolSet>[] =
     (opts as InternalStreamResponseOpts)[STREAM_STEPS] ?? [];
   (opts as InternalStreamResponseOpts)[STREAM_STEPS] = streamSteps;
@@ -3014,20 +2891,11 @@ function streamResponseWithinOperation(
       pendingStepWrites.delete(write);
     }
   };
-  const reusableModel =
-    nativeRecovery?.modelId === model ? nativeRecovery.model : undefined;
   const providerModel =
-    reusableModel ??
+    nativeRecovery?.model ??
     (() => {
       const baseProviderModel = withSummaryResponseIds(
-        withNativeRolloutEvidenceModel(
-          withModelCallDiagnostics(getProviderModel(model, authConfig)),
-          {
-            requestedModelId: model,
-            operationKind: "agent.stream",
-            sessionId,
-          },
-        ),
+        servingProviderModel(model, opts, "agent.stream"),
       );
       return languageModelMiddleware
         ? wrapLanguageModel({
@@ -3372,6 +3240,7 @@ function streamResponseWithinOperation(
           const ownedReader = reader;
           const deferredParts: LanguageModelV3StreamPart[] = [];
           let hasContent = false;
+          let responseModelId: string | undefined;
           const usageSink = resolveUsageSink(usageRecorder);
           return {
             ...source,
@@ -3390,6 +3259,9 @@ function streamResponseWithinOperation(
                     }
                     const part = next.value;
                     upstream.resetIdleTimer?.();
+                    if (part.type === "response-metadata" && part.modelId) {
+                      responseModelId = part.modelId;
+                    }
                     if (part.type === "finish") {
                       const usage = normalizeProviderUsage(part);
                       const errorFinish = part.finishReason.unified === "error";
@@ -3436,7 +3308,13 @@ function streamResponseWithinOperation(
                       upstream.providerFinished = !errorFinish || hasUsage;
                       try {
                         if (upstream.providerFinished) {
-                          const receipt = emitUsage(model, usage, usageSink, {
+                          const receipt = emitUsage(
+                            servingModel(model, opts.fallbackModel, {
+                              modelId: responseModelId,
+                            }),
+                            usage,
+                            usageSink,
+                            {
                             startedAt,
                             includeEmpty:
                               !!(
@@ -3931,22 +3809,26 @@ function streamResponseWithinOperation(
               async ({
                 usage: repairUsage,
                 providerMetadata: repairProviderMetadata,
-                response,
+                response: repairResponse,
               }) => {
                 const startedAt = repairAttempts.startedAt();
-                const repairResponseId = response?.id || newAttemptId();
+                const repairResponseId = repairResponse?.id || newAttemptId();
                 try {
-                  await reportStreamCallInStep(opts, {
-                    usage: repairUsage,
-                    providerMetadata: repairProviderMetadata,
-                    startedAt,
-                    slot: claimCallInStep(`repair:${toolCall.toolCallId}`, {
-                      id: repairResponseId,
-                      kind: "repair",
-                      step: repairStep,
-                      usageKey: `repair:${JSON.stringify([toolCall.toolCallId, repairResponseId])}`,
-                    }),
-                  });
+                  await reportStreamCallInStep(
+                    opts,
+                    {
+                      usage: repairUsage,
+                      providerMetadata: repairProviderMetadata,
+                      startedAt,
+                      slot: claimCallInStep(`repair:${toolCall.toolCallId}`, {
+                        id: repairResponseId,
+                        kind: "repair",
+                        step: repairStep,
+                        usageKey: `repair:${JSON.stringify([toolCall.toolCallId, repairResponseId])}`,
+                      }),
+                    },
+                    servingModel(model, opts.fallbackModel, repairResponse),
+                  );
                 } catch (error) {
                   stepFailure ??= { error };
                   throw error;
@@ -4039,11 +3921,7 @@ function streamResponseWithinOperation(
       },
       onFinish,
     };
-    let recovery =
-      nativeRecovery &&
-      (reusableModel
-        ? nativeRecovery
-        : { ...nativeRecovery, modelId: model, model: providerModel });
+    let recovery = nativeRecovery;
     const response = recovery
       ? streamText(responseOptions)
       : runWithNativeRolloutOperation(
@@ -4051,7 +3929,6 @@ function streamResponseWithinOperation(
           () => {
             const operation = new AsyncResource("apex.native-stream-recovery");
             recovery = {
-              modelId: model,
               model: providerModel,
               run: (fn) => operation.runInAsyncScope(fn),
             };
@@ -4156,7 +4033,7 @@ export interface GenerateObjectOpts<T extends z.ZodType> {
   sessionId?: string;
   /** Stable operation id; defaults to `apex.structured.generate`. */
   operation?: AiTelemetryOperation;
-  /** Model this call moves to once `model` is still rate limited or overloaded after two retries. */
+  /** Serves the call once `model` is still rate limited or overloaded after two retries. */
   fallbackModel?: AIModel;
 }
 
@@ -4172,53 +4049,44 @@ export async function generateObjectResponse<T extends z.ZodType>(
 }
 
 async function generateObjectResponseWithinRecorder<T extends z.ZodType>(
-  callOpts: GenerateObjectOpts<T>,
+  opts: GenerateObjectOpts<T>,
 ): Promise<z.infer<T>> {
   const {
+    model,
     schema,
     prompt,
     system,
     maxTokens,
     temperature,
     openAIReasoningEffort,
+    reasoning,
     authConfig,
     abortSignal,
     onTokenUsage,
     languageModelMiddleware,
     usageRecorder,
     sessionId,
-  } = callOpts;
-  let opts = callOpts;
+  } = opts;
 
-  const modelCall = ({ model, reasoning }: GenerateObjectOpts<T>) => {
-    const baseProviderModel = withNativeRolloutEvidenceModel(
-      withModelCallDiagnostics(getProviderModel(model, authConfig)),
-      {
-        requestedModelId: model,
-        operationKind: nativeRolloutOperation(opts.operation),
-        sessionId,
-      },
-    );
-    return {
-      model,
-      reasoning,
-      providerModel: languageModelMiddleware
-        ? wrapLanguageModel({
-            model: baseProviderModel,
-            middleware: languageModelMiddleware,
-          })
-        : baseProviderModel,
-      reasoningProviderOptions: buildReasoningProviderOptions(model, {
-        openAIReasoningEffort,
-        reasoning,
-        customProviders: authConfig?.customProviders,
-        maxOutputTokens: maxTokens,
-      }),
-      openRouterProviderOptions:
-        buildOpenRouterStructuredProviderOptions(model),
-    };
-  };
-  let call = modelCall(opts);
+  const baseProviderModel = servingProviderModel(
+    model,
+    opts,
+    nativeRolloutOperation(opts.operation),
+  );
+  const providerModel = languageModelMiddleware
+    ? wrapLanguageModel({
+        model: baseProviderModel,
+        middleware: languageModelMiddleware,
+      })
+    : baseProviderModel;
+  const reasoningProviderOptions = buildReasoningProviderOptions(model, {
+    openAIReasoningEffort,
+    reasoning,
+    customProviders: authConfig?.customProviders,
+    maxOutputTokens: maxTokens,
+  });
+  const openRouterProviderOptions =
+    buildOpenRouterStructuredProviderOptions(model);
 
   return runWithNativeRolloutOperation(
     {
@@ -4233,13 +4101,6 @@ async function generateObjectResponseWithinRecorder<T extends z.ZodType>(
         attempt <= MAX_OBJECT_RATE_LIMIT_RETRIES;
         attempt++
       ) {
-        const {
-          model,
-          reasoning,
-          providerModel,
-          reasoningProviderOptions,
-          openRouterProviderOptions,
-        } = call;
         try {
           // maxRetries: 0 makes this call its only provider attempt.
           const startedAt = new Date();
@@ -4272,7 +4133,7 @@ async function generateObjectResponseWithinRecorder<T extends z.ZodType>(
               }),
             async (call) => {
               await emitUsage(
-                model,
+                servingModel(model, opts.fallbackModel, call.response),
                 normalizeStepUsage(call),
                 resolveUsageSink(usageRecorder),
                 { startedAt },
@@ -4306,25 +4167,6 @@ async function generateObjectResponseWithinRecorder<T extends z.ZodType>(
             throw new ContextLengthError(
               `Prompt exceeds model context window: ${msg}`,
             );
-          }
-
-          if (
-            checkIfRateLimitError(error) &&
-            shouldSwitchToFallback(opts, attempt)
-          ) {
-            await getInferenceRecorder(opts)?.retry({
-              authority: "object-rate-limit",
-              count: attempt + 1,
-              maxRetries: MAX_OBJECT_RATE_LIMIT_RETRIES,
-              delayMs: 0,
-              fallbackModel: opts.fallbackModel,
-            });
-            logModelFallback(opts, error);
-            opts = withFallbackModel(opts);
-            call = modelCall(opts);
-            // The fallback gets the full rate-limit budget of its own.
-            attempt = -1;
-            continue;
           }
 
           if (

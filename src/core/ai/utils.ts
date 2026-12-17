@@ -47,6 +47,7 @@ import {
   reportStreamCallInStep,
   resumeMessagesWithPinned,
   type StreamResponseOpts,
+  servingModel,
   streamResponse,
   trackAttemptStart,
 } from "./ai";
@@ -936,8 +937,9 @@ async function summarizeConversation(
         slot: claimCallInStep("summary", {
           id: responseId,
           kind: "summary",
-          usageKey: `summary:${JSON.stringify([opts.model, responseId])}`,
+          usageKey: `summary:${JSON.stringify([servingModel(opts.model, opts.fallbackModel, response), responseId])}`,
         }),
+        modelId: response.modelId,
       };
     } catch (error) {
       throw streamError ?? error;
@@ -967,7 +969,11 @@ async function summarizeConversation(
     const startedAt = attempt.startedAt
       ? new Date(attempt.startedAt)
       : undefined;
-    await reportStreamCallInStep(opts, { ...attempt, usage, startedAt });
+    await reportStreamCallInStep(
+      opts,
+      { ...attempt, usage, startedAt },
+      servingModel(opts.model, opts.fallbackModel, attempt),
+    );
     // An auxiliary usage event has no transcript; keep the large source history out of callbacks.
     await opts.onStepFinish?.({
       text: "",
@@ -991,7 +997,7 @@ async function summarizeConversation(
       response: {
         id: "summarization",
         timestamp: startedAt,
-        modelId: "",
+        modelId: attempt.modelId,
         messages: [],
       },
       providerMetadata,
@@ -1333,6 +1339,7 @@ export function createSummarizationStream(
     finishReason: field("finishReason"),
     warnings: field("warnings"),
     response: field("response"),
+    steps: field("steps"),
     files: field("files"),
     sources: field("sources"),
     staticToolCalls: field("staticToolCalls"),
