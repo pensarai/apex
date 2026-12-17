@@ -14,6 +14,7 @@ import {
   descendantsForClose,
   killProcesses,
   killProcessesAfterClose,
+  processStarts,
   processTree,
 } from "./processes";
 
@@ -43,6 +44,8 @@ export interface McpConnectionOptions {
   /** Redacted from stderr and warnings. */
   secretValues?: string[];
   closeTimeoutMs?: number;
+  /** Called once the client closes, whether the server went away or `close` ran. */
+  onClose?: () => void;
 }
 
 /** One MCP client and the server it talks to, stdio child or HTTP session. */
@@ -132,6 +135,7 @@ export function openMcpConnection(
   };
   client.onclose = () => {
     conn.alive = false;
+    options.onClose?.();
   };
 
   if (transport instanceof StreamableHTTPClientTransport) {
@@ -184,10 +188,11 @@ async function closeConnection(
   // Listed first: a launcher that exits during the close orphans its children.
   const deadline = Date.now() + timeoutMs;
   const tree = await descendantsForClose(conn.child, timeoutMs);
+  const starts = processStarts(tree);
   await endSession(conn, name, secretValues, deadline);
   // Always runs: closing aborts a session request the server never answered.
   await settleBy(conn.client.close(), deadline);
-  await killProcessesAfterClose(conn.child, tree, timeoutMs);
+  await killProcessesAfterClose(conn.child, tree, timeoutMs, starts);
 }
 
 /** Waits for `promise` until `deadline` at the latest, ignoring how it settles. */

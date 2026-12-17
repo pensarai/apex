@@ -16,10 +16,16 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
+import { unlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import {
+  type McpConnection,
+  type McpTransportConfig,
+  openMcpConnection,
+} from "../mcpConnectors";
 import type {
   ObservedRequest,
   ObservingBrowserBackend,
@@ -115,6 +121,7 @@ export interface BrowserConsoleResult {
 
 const MCP_CONNECT_TIMEOUT_MS = 30_000;
 const MCP_TOOL_CALL_TIMEOUT_MS = 60_000;
+const MCP_CLOSE_TIMEOUT_MS = 5_000;
 
 /**
  * Transform a user-provided script into a function expression for Playwright's browser_evaluate.
@@ -270,75 +277,6 @@ function withTimeout<T>(
 }
 
 /**
- * Collect every descendant PID of `rootPid` by walking `/proc` parent links
- * (Linux only). Returns `[]` on platforms without `/proc` (e.g. macOS dev),
- * where the process-group SIGKILL path is relied on instead.
- *
- * Used to reap the Chromium browser tree a Playwright MCP `node` child
- * launches. `StdioClientTransport` does not spawn that `node` as a
- * process-group leader, so `process.kill(-pid)` fails and only the `node`
- * dies — orphaning Chromium (reparented to init) and leaking ~0.5GB per
- * completed endpoint until the sandbox OOMs. Enumerating descendants lets us
- * SIGKILL the browser explicitly. Must be called BEFORE the parent is killed:
- * once it dies its children reparent to init and are no longer reachable via
- * its pid.
- */
-/** `/proc/<pid>/stat` starttime (field 22) — used to refuse PID-reuse kills. */
-function readProcStartTime(pid: number): number | null {
-  try {
-    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-    const afterComm = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-    const starttime = Number(afterComm[19]);
-    return Number.isFinite(starttime) ? starttime : null;
-  } catch {
-    return null;
-  }
-}
-
-export function collectDescendantPids(rootPid: number): number[] {
-  let entries: string[];
-  try {
-    entries = readdirSync("/proc");
-  } catch {
-    return [];
-  }
-
-  const childrenByPpid = new Map<number, number[]>();
-  for (const name of entries) {
-    if (!/^\d+$/.test(name)) continue;
-    const pid = Number(name);
-    let ppid: number;
-    try {
-      // /proc/<pid>/stat: "pid (comm) state ppid ...". comm can contain spaces
-      // and parens, so parse the ppid from after the final ')'.
-      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-      const afterComm = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-      ppid = Number(afterComm[1]);
-    } catch {
-      continue; // process exited between readdir and read
-    }
-    if (!Number.isFinite(ppid)) continue;
-    const list = childrenByPpid.get(ppid);
-    if (list) list.push(pid);
-    else childrenByPpid.set(ppid, [pid]);
-  }
-
-  const descendants: number[] = [];
-  const seen = new Set<number>([rootPid]);
-  const stack = [rootPid];
-  while (stack.length > 0) {
-    const pid = stack.pop()!;
-    for (const child of childrenByPpid.get(pid) ?? []) {
-      if (seen.has(child)) continue;
-      seen.add(child);
-      descendants.push(child);
-      stack.push(child);
-    }
-  }
-  return descendants;
-}
-
-/**
  * Per-launch UUID inherited by the node child, Camoufox, and its content
  * processes. Lets teardown find the tree by identity rather than ancestry,
  * which breaks the moment the node dies and its browser reparents to init.
@@ -440,6 +378,13 @@ export function setViewportSize(viewportSize: string | undefined): void {
 
 export type BrowserEngine = "camoufox" | "chrome";
 
+/** One start of the Playwright MCP server and the browser it drives. */
+interface Launch {
+  launchId: string;
+  configPath?: string;
+  connection?: McpConnection;
+}
+
 export interface PlaywrightMcpSessionOptions {
   readonly headless?: boolean;
   readonly userAgent?: string | null;
@@ -467,16 +412,16 @@ export interface PlaywrightMcpSessionOptions {
  * Create one per agent so concurrent agents never collide on the same
  * browser context.
  *
- * Incorporates all robustness features: connection timeouts, force-kill
- * of stuck processes, dead-transport detection, and per-call abort
- * signal + timeout support.
+ * Runs on the shared MCP connection, which bounds connect and close and
+ * kills the server's process tree; adds the launch-marker sweep for a
+ * browser orphaned by a dead server, and per-call abort + timeout.
  */
 export class PlaywrightMcpSession {
-  private mcpClient: Client | null = null;
-  private mcpTransport: StdioClientTransport | null = null;
-  private mcpProcess: import("child_process").ChildProcess | null = null;
-  private connectionPromise: Promise<Client> | null = null;
-  private disconnecting = false;
+  /** The connected browser; null until the first call and after it goes away. */
+  private launch: Launch | null = null;
+  /** The launch still connecting, if any. */
+  private starting: Launch | null = null;
+  private connecting: Promise<Client> | null = null;
   private readonly headless: boolean;
   private readonly userAgent: string | undefined;
   private readonly viewportSize: string | undefined;
@@ -484,15 +429,8 @@ export class PlaywrightMcpSession {
   /** X display for the spawned browser; overrides `process.env.DISPLAY`. */
   private readonly display: string | undefined;
   readonly engine: BrowserEngine;
-  /** Temp config file written for MCP launch — deleted on disconnect. */
-  private mcpConfigPath: string | null = null;
   /** Cached Camoufox launch options — resolved once, reused on reconnect. */
   private cachedCamouOptions: CamoufoxLaunchOptions | null = null;
-  /**
-   * Deliberately NOT cleared by `resetState()` — `disconnect()` resets before
-   * it kills, so clearing there would blind the sweep. A new launch overwrites.
-   */
-  private currentLaunchId: string | null = null;
 
   /**
    * Each option is three-state: `undefined` → module default, value → use it,
@@ -550,103 +488,40 @@ export class PlaywrightMcpSession {
   }
 
   /**
-   * Immediately reset all instance state and schedule best-effort cleanup
-   * of the temp MCP config file (if one exists). The file unlink is async
-   * but fire-and-forget so this method stays non-blocking.
+   * Closes the launch's MCP server through the shared connection, which kills
+   * its process tree, then reaps anything still carrying the launch's marker:
+   * a browser orphaned when the server died is no longer its descendant.
+   * Only ever touches this launch's processes, so a stale launch can't kill a
+   * newer one.
    */
-  private resetState(): void {
-    this.cleanupConfigFile();
-    this.mcpClient = null;
-    this.mcpTransport = null;
-    this.mcpProcess = null;
-    this.connectionPromise = null;
-    this.disconnecting = false;
-  }
-
-  /** Best-effort async unlink of the current temp config file. */
-  private cleanupConfigFile(): void {
-    const configPath = this.mcpConfigPath;
-    if (!configPath) return;
-    this.mcpConfigPath = null;
-    void (async () => {
-      try {
-        const fsp = await import("fs/promises");
-        await fsp.unlink(configPath);
-      } catch {
-        // already-deleted or inaccessible — fine
-      }
-    })();
-  }
-
-  /**
-   * Force-kill the MCP child process. Sends SIGKILL directly — no graceful
-   * shutdown, no waiting. Used during disconnect and error recovery so the
-   * agent is never blocked on a hung Playwright process.
-   */
-  private forceKillProcess(
-    proc: import("child_process").ChildProcess | null = this.mcpProcess,
-    // Bind the sweep to a specific launch. `onclose` passes its own generation
-    // so a relaunch that has already overwritten `currentLaunchId` can never
-    // have its fresh browser killed by the previous generation's teardown.
-    launchId: string | null = this.currentLaunchId,
-  ): void {
-    // Was an early `return`, which skipped the sweep below in exactly the case
-    // that needs it — a node that already exited.
-    if (proc && proc.exitCode === null) {
-      // Snapshot descendants BEFORE the node dies; afterwards they reparent to
-      // init. The group-kill misses them because the node isn't a group leader.
-      const rootPid = proc.pid ?? null;
-      const descendants = rootPid != null ? collectDescendantPids(rootPid) : [];
-      // Snapshot starttimes before kill so we refuse PID-reuse kills after reparent.
-      const descendantStarts = new Map<number, number | null>();
-      for (const pid of descendants) {
-        descendantStarts.set(pid, readProcStartTime(pid));
-      }
-
-      try {
-        if (rootPid != null) {
-          try {
-            process.kill(-rootPid, "SIGKILL");
-          } catch {
-            proc.kill("SIGKILL");
-          }
-        } else {
-          proc.kill("SIGKILL");
-        }
-      } catch {
-        // Already dead — fine
-      }
-
-      for (const pid of descendants) {
-        // An unverifiable starttime can't rule out PID reuse, so decline the
-        // kill; the marker sweep below covers anything skipped here.
-        const expected = descendantStarts.get(pid);
-        const now = readProcStartTime(pid);
-        if (expected == null || now == null || now !== expected) continue;
-        try {
-          process.kill(pid, "SIGKILL");
-        } catch {
-          // Already gone — fine
-        }
-      }
-    }
-
-    this.reapLaunchedProcesses(launchId);
-  }
-
-  /**
-   * SIGKILL anything still carrying the given launch's marker. Idempotent, and
-   * can only ever target processes this session launched.
-   */
-  private reapLaunchedProcesses(launchId: string | null): void {
-    if (!launchId) return;
-    for (const pid of collectPidsByEnvMarker(BROWSER_LAUNCH_ENV, launchId)) {
+  private async shutDown(launch: Launch): Promise<void> {
+    await launch.connection?.close();
+    for (const pid of collectPidsByEnvMarker(
+      BROWSER_LAUNCH_ENV,
+      launch.launchId,
+    )) {
       try {
         process.kill(pid, "SIGKILL");
       } catch {
         // Already gone — fine
       }
     }
+    if (launch.configPath) await unlink(launch.configPath).catch(() => {});
+  }
+
+  /** The server went away on its own: drop it so the next call relaunches. */
+  private onServerClosed(launch: Launch): void {
+    if (this.launch !== launch) return;
+    this.launch = null;
+    void this.shutDown(launch);
+  }
+
+  /** Abandons a launch still connecting, e.g. after it timed out. */
+  private abandonStart(): void {
+    const starting = this.starting;
+    this.starting = null;
+    this.connecting = null;
+    if (starting) void this.shutDown(starting);
   }
 
   private async buildMcpLaunch(launchId: string): Promise<{
@@ -739,163 +614,94 @@ export class PlaywrightMcpSession {
 
   /**
    * Initialize or return existing MCP client connection for this session.
-   * Handles race conditions when multiple tools within the same agent
-   * try to connect simultaneously. Detects dead transports and
-   * auto-reconnects.
+   * Concurrent callers share one launch; a server that went away is
+   * relaunched.
    */
   async initialize(): Promise<Client> {
-    if (this.mcpClient) {
-      if ((this.mcpClient as unknown as { transport?: unknown }).transport) {
-        return this.mcpClient;
-      }
-      this.forceKillProcess();
-      this.resetState();
+    const current = this.launch;
+    if (current?.connection?.alive) return current.connection.client;
+    if (current) {
+      this.launch = null;
+      void this.shutDown(current);
     }
-
-    if (this.connectionPromise) {
-      return this.connectionPromise;
+    if (!this.connecting) {
+      const connecting = this.start().finally(() => {
+        if (this.connecting === connecting) this.connecting = null;
+      });
+      this.connecting = connecting;
     }
+    return this.connecting;
+  }
 
-    this.connectionPromise = (async () => {
-      try {
-        const require_ = createRequire(import.meta.url);
-        const mcpPkgJsonPath = require_.resolve("@playwright/mcp/package.json");
-        const cliPath = join(dirname(mcpPkgJsonPath), "cli.js");
+  private async start(): Promise<Client> {
+    const launch: Launch = { launchId: randomUUID() };
+    this.starting = launch;
+    const abandoned = () => this.starting !== launch;
+    try {
+      const server = await this.prepareLaunch(launch);
+      if (abandoned()) throw new Error("Browser session disconnected");
+      const connection = openMcpConnection(server, {
+        name: "playwright",
+        closeTimeoutMs: MCP_CLOSE_TIMEOUT_MS,
+        onClose: () => this.onServerClosed(launch),
+      });
+      launch.connection = connection;
+      await connection.connect(MCP_CONNECT_TIMEOUT_MS);
+      await this.installHeaderRoute(connection.client);
+      if (abandoned()) throw new Error("Browser session disconnected");
+      this.starting = null;
+      this.launch = launch;
+      return connection.client;
+    } catch (error) {
+      if (!abandoned()) this.starting = null;
+      await this.shutDown(launch);
+      throw error;
+    }
+  }
 
-        const args = [cliPath, "--isolated"];
+  /** Writes the launch's Playwright MCP config and returns how to start the server. */
+  private async prepareLaunch(launch: Launch): Promise<McpTransportConfig> {
+    const require_ = createRequire(import.meta.url);
+    const mcpPkgJsonPath = require_.resolve("@playwright/mcp/package.json");
+    const cliPath = join(dirname(mcpPkgJsonPath), "cli.js");
 
-        const os = await import("node:os");
-        const fsp = await import("node:fs/promises");
-        const launchId = randomUUID();
-        this.currentLaunchId = launchId;
-
-        const { cfg, env } = await this.buildMcpLaunch(launchId);
-        this.mcpConfigPath = join(
-          os.tmpdir(),
-          `pensar-mcp-${process.pid}-${Date.now()}.json`,
-        );
-        await fsp.writeFile(this.mcpConfigPath, JSON.stringify(cfg), {
-          encoding: "utf-8",
-          mode: 0o600,
-        });
-        args.push("--config", this.mcpConfigPath);
-
-        const transport = new StdioClientTransport({
-          command: "node",
-          args,
-          stderr: "pipe",
-          env,
-        });
-
-        const client = new Client({
-          name: "apex-browser-agent",
-          version: "1.0.0",
-        });
-
-        // Hook into transport to capture the child process reference
-        const origStart = transport.start.bind(transport);
-        transport.start = async () => {
-          await origStart();
-          this.mcpProcess =
-            (
-              transport as unknown as {
-                _process?: import("child_process").ChildProcess;
-              }
-            )._process ?? null;
-        };
-
-        await withTimeout(
-          client.connect(transport),
-          MCP_CONNECT_TIMEOUT_MS,
-          "MCP client connection timed out",
-        );
-        await this.installHeaderRoute(client);
-
-        this.mcpClient = client;
-        this.mcpTransport = transport;
-
-        client.onclose = () => {
-          if (this.mcpClient === client) {
-            // Must run before resetState() nulls the handle. This path used to
-            // drop it without killing anything, stranding one Camoufox each time.
-            this.forceKillProcess(this.mcpProcess, launchId);
-            this.resetState();
-          }
-        };
-
-        return client;
-      } catch (error) {
-        this.forceKillProcess();
-        this.resetState();
-        throw error;
-      }
-    })();
-
-    return this.connectionPromise;
+    const { cfg, env } = await this.buildMcpLaunch(launch.launchId);
+    launch.configPath = join(
+      tmpdir(),
+      `pensar-mcp-${process.pid}-${Date.now()}.json`,
+    );
+    await writeFile(launch.configPath, JSON.stringify(cfg), {
+      encoding: "utf-8",
+      mode: 0o600,
+    });
+    return {
+      transport: "stdio",
+      command: "node",
+      args: [cliPath, "--isolated", "--config", launch.configPath],
+      env,
+    };
   }
 
   /**
    * Disconnect and cleanup this session's MCP client and browser.
    *
-   * Designed to NEVER hang: resets state synchronously, then kills
-   * the transport and process. Does NOT call browser_close (which
+   * Never hangs: the shared connection gives the server a bounded graceful
+   * close, then kills its process tree. Does NOT call browser_close (which
    * could block for 60 s if the server is hung).
    */
   async disconnect(): Promise<void> {
-    if (this.disconnecting) return;
-    this.disconnecting = true;
-
-    const transport = this.mcpTransport;
-    const client = this.mcpClient;
-    // Capture the child BEFORE resetState() nulls it — otherwise the kill
-    // below is a no-op (the original bug).
-    const proc = this.mcpProcess;
-
-    this.resetState();
-    this.disconnecting = true; // re-set because resetState clears it
-
-    // SIGKILL the MCP child FIRST. Previously this ran *after* the awaited
-    // client/transport.close() calls AND read the already-nulled
-    // this.mcpProcess, so it never actually killed anything: disconnect relied
-    // entirely on close() to end the child. When the Playwright MCP child is
-    // wedged, transport.close() blocks indefinitely — so disconnect() (and any
-    // caller awaiting it, e.g. the agent's consume() teardown) hung forever,
-    // stranding an endpoint that had already finished its run. Killing the
-    // child up front makes the stdio transport observe EOF so close() resolves
-    // promptly, and guarantees disconnect() honors its "never hangs" contract.
-    this.forceKillProcess(proc);
-
-    // Graceful close is best-effort cleanup and must never block the caller —
-    // bound it so a stuck client/transport can't re-introduce the hang.
-    const CLOSE_TIMEOUT_MS = 5_000;
-    let closeTimer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([
-      (async () => {
-        try {
-          await client?.close();
-        } catch {
-          // Ignore — may already be closed
-        }
-        try {
-          await transport?.close();
-        } catch {
-          // Ignore — may already be closed
-        }
-      })(),
-      new Promise<void>((resolve) => {
-        closeTimer = setTimeout(resolve, CLOSE_TIMEOUT_MS);
-      }),
-    ]);
-    if (closeTimer) clearTimeout(closeTimer);
-
-    this.cleanupConfigFile();
-
-    this.disconnecting = false;
+    const launches = [this.launch, this.starting].filter(
+      (launch): launch is Launch => launch !== null,
+    );
+    this.launch = null;
+    this.starting = null;
+    this.connecting = null;
+    await Promise.all(launches.map((launch) => this.shutDown(launch)));
   }
 
   /** Check if this session's client is currently connected. */
   isConnected(): boolean {
-    return this.mcpClient !== null;
+    return this.launch !== null;
   }
 
   /**
@@ -981,7 +787,7 @@ export class PlaywrightMcpSession {
    * Each call is guarded by:
    * 1. The SDK's native abort signal (properly cancels the request)
    * 2. An outer timeout (in case the SDK's cancellation gets stuck)
-   * 3. Auto-reconnection on transport errors
+   * 3. A relaunch on the next call once the server has gone away
    */
   async callTool(
     toolName: string,
@@ -1000,8 +806,7 @@ export class PlaywrightMcpSession {
         "MCP client initialization timed out",
       );
     } catch (error) {
-      this.forceKillProcess();
-      this.resetState();
+      this.abandonStart();
       throw error;
     }
 
@@ -1057,20 +862,6 @@ export class PlaywrightMcpSession {
       }
 
       return result;
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      const isConnectionDead =
-        msg.includes("Not connected") ||
-        msg.includes("Connection closed") ||
-        msg.includes("EPIPE") ||
-        msg.includes("write after end");
-
-      if (isConnectionDead && this.mcpClient === client) {
-        this.forceKillProcess();
-        this.resetState();
-      }
-
-      throw error;
     } finally {
       clearTimeout(timeoutTimer);
       abortCleanup?.();
