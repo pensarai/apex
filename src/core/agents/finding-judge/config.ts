@@ -67,6 +67,7 @@ export function validateGroundedAnswer(
   answer: JudgeAnswer,
   records: readonly VerifierToolRecord[],
   submittedArtifacts: readonly string[],
+  pocPath?: string,
 ): string | undefined {
   const invalid = validateJudgeAnswer(answer);
   if (
@@ -80,9 +81,19 @@ export function validateGroundedAnswer(
     answer.evidenceIds ?? [],
     records,
     submittedArtifacts,
+    pocPath,
   );
   if (settledBy.length > 0) return undefined;
   return "None of the calls in evidenceIds returned your observation verbatim. Copy observation exactly from one cited call's output: one contiguous excerpt of at least one full line, not a summary and not fragments joined from different lines or calls. Cite that call, or set decision to inconclusive.";
+}
+
+function submittedArtifacts(finding: FindingJudgeInput): string[] {
+  return [
+    finding.pocScript,
+    finding.pocOutput.stdout,
+    finding.pocOutput.stderr,
+    finding.claim.evidence,
+  ];
 }
 
 const FindingJudgeConfigInputSchema = z.object({
@@ -161,9 +172,12 @@ export const findingJudgeConfig = defineAgentConfig<
     },
     validateResponse: (input, answer, run) => {
       const judgeRun = requireRun(run);
-      const feedback = validateGroundedAnswer(answer, judgeRun.toolRecords, [
-        input.finding.pocScript,
-      ]);
+      const feedback = validateGroundedAnswer(
+        answer,
+        judgeRun.toolRecords,
+        submittedArtifacts(input.finding),
+        input.finding.pocPath,
+      );
       if (!feedback || validateJudgeAnswer(answer)) return feedback;
       if (
         judgeRun.groundingRejections >= MAX_GROUNDING_REJECTIONS ||
@@ -178,12 +192,7 @@ export const findingJudgeConfig = defineAgentConfig<
       groundJudgeDecision(
         normalizeJudgeResult(answer),
         requireRun(run).toolRecords,
-        [
-          input.finding.pocScript,
-          input.finding.pocOutput.stdout,
-          input.finding.pocOutput.stderr,
-          input.finding.claim.evidence,
-        ],
+        submittedArtifacts(input.finding),
         input.finding.pocPath,
         requireRun(run).session,
       ),

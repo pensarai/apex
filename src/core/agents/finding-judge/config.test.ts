@@ -143,6 +143,7 @@ describe("validateGroundedAnswer", () => {
   const records = [
     {
       toolCallId: "fetch",
+      toolName: "http_request",
       input: { url: "https://example.com/admin" },
       output: {
         status: 200,
