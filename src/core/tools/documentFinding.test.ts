@@ -449,7 +449,6 @@ describe("documentVulnerability judge handling", () => {
   it("cleans up the POC and returns judgeRejected when a completed judge rejects", async () => {
     mockedJudgeFinding.mockResolvedValue({
       decision: "contradicted",
-      valid: false,
       findingType: "vulnerability",
       confidence: 0.9,
       reasoning: "The PoC prints static text and does not prove exploitation.",
@@ -523,7 +522,7 @@ describe("documentVulnerability judge handling", () => {
       impact:
         "An authenticated user can take over sessions without knowing their IDs.",
       status: "partial",
-      valid: true,
+      decision: "confirmed",
       effect:
         "A caller wrote and read its own test data; no other session was affected.",
       prerequisites: ["Authenticated account", "Known session ID"],
@@ -533,7 +532,7 @@ describe("documentVulnerability judge handling", () => {
       impact:
         "The server returning the client's state compromises the client's session.",
       status: "not-demonstrated",
-      valid: false,
+      decision: "contradicted",
       effect: "Only expected authorization-server behavior was observed.",
       prerequisites: ["Authorization request includes client state"],
     },
@@ -542,21 +541,21 @@ describe("documentVulnerability judge handling", () => {
       impact:
         "The server returning the client's state compromises the client's session.",
       status: "not-demonstrated",
-      valid: true,
+      decision: "confirmed",
       effect: "",
       prerequisites: [],
     },
-  ] as const)("rejects $title (valid: $valid) and reports assessed details", async ({
+  ] as const)("rejects $title ($decision) and reports assessed details", async ({
     title,
     impact,
     status,
-    valid,
+    decision,
     effect,
     prerequisites,
   }) => {
     mockedJudgeFinding.mockResolvedValue({
       ...makeAcceptedJudgeResult(),
-      valid,
+      decision,
       impactAssessment: { status, effect, prerequisites: [...prerequisites] },
     });
     mockedScoreFindingWithCVSS.mockClear();
@@ -570,7 +569,7 @@ describe("documentVulnerability judge handling", () => {
     expect(result).toMatchObject({ success: false, judgeRejected: true });
     expect(result.judgeReasoning).toBe(
       [
-        valid
+        decision === "confirmed"
           ? `The evidence does not establish the claimed security impact. ${makeAcceptedJudgeResult().reasoning}`
           : makeAcceptedJudgeResult().reasoning,
         ...(effect ? [`Observed effect: ${effect}`] : []),
@@ -690,7 +689,6 @@ describe("documentVulnerability judge handling", () => {
 function makeAcceptedJudgeResult(): FindingJudgeResult {
   return {
     decision: "confirmed",
-    valid: true,
     findingType: "vulnerability",
     confidence: 0.95,
     reasoning: "Reproduced the PoC and confirmed the data exposure.",
@@ -1351,7 +1349,7 @@ describe("documentVulnerability writes through ctx.backends.fs", () => {
     if (outcome === "rejected")
       mockedJudgeFinding.mockResolvedValue({
         ...makeAcceptedJudgeResult(),
-        valid: false,
+        decision: "contradicted",
       });
     if (outcome === "duplicate")
       ctx.findingsRegistry = {
@@ -2446,7 +2444,6 @@ describe("background vulnerability validation", () => {
   >;
   const verdict: FindingJudgeResult = {
     decision: "contradicted",
-    valid: false,
     findingType: "vulnerability",
     confidence: 0.95,
     reasoning: "The evidence does not establish the claimed impact.",
@@ -2562,7 +2559,6 @@ describe("background vulnerability validation", () => {
         finding: expect.objectContaining({
           title: makeDocumentInput().title,
           judge: expect.objectContaining({
-            valid: true,
             findingType: "vulnerability",
           }),
         }),
@@ -2622,11 +2618,10 @@ describe("background vulnerability validation", () => {
     expect(onDocumented).not.toHaveBeenCalled();
   });
 
-  it("keeps accepted informational notes out of the issue handoff", async () => {
+  it("does not publish a confirmed informational note", async () => {
     mockedJudgeFinding.mockResolvedValue({
       ...verdict,
       decision: "confirmed",
-      valid: true,
       findingType: "informational",
     });
     const ctx = context();
@@ -2634,9 +2629,10 @@ describe("background vulnerability validation", () => {
     await jobs.notifications(true, ctx);
 
     expect(jobs.status(receipt.jobId)).toMatchObject({
-      success: true,
+      success: false,
       status: "completed",
     });
+    expect(readdirSync(ctx.session.findingsPath)).toEqual([]);
     expect(onDocumented).not.toHaveBeenCalled();
   });
 
@@ -2648,7 +2644,6 @@ describe("background vulnerability validation", () => {
       mockedJudgeFinding.mockResolvedValue({
         ...(findingType === "vulnerability" ? acceptedVerdict : verdict),
         decision: "confirmed",
-        valid: true,
         findingType,
       });
       const documentedFindingTitles = new Set<string>();
@@ -2658,7 +2653,9 @@ describe("background vulnerability validation", () => {
         title: " Collected title ",
       });
       await jobs.notifications(true, ctx);
-      expect(jobs.status(receipt.jobId)).toMatchObject({ success: true });
+      expect(jobs.status(receipt.jobId)).toMatchObject({
+        success: findingType === "vulnerability",
+      });
       expect([...documentedFindingTitles]).toEqual(expected);
     }
   });
@@ -3137,7 +3134,6 @@ describe("documentVulnerability verification decisions", () => {
     return {
       decision: "inconclusive",
       unavailableReason,
-      valid: false,
       findingType: "vulnerability",
       confidence: 0.3,
       reasoning: `Verification stopped: ${unavailableReason}.`,
@@ -3153,7 +3149,6 @@ describe("documentVulnerability verification decisions", () => {
   const contradicted: FindingJudgeResult = {
     decision: "contradicted",
     observation: '{"error":"forbidden: session required"}',
-    valid: false,
     findingType: "expected-behavior",
     confidence: 0.9,
     reasoning: "The endpoint refused the unauthenticated request.",

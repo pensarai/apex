@@ -275,7 +275,6 @@ describe("background verdict agent lifecycle", () => {
             () =>
               release!({
                 decision: "contradicted",
-                valid: false,
                 findingType: "vulnerability",
                 confidence: 0.9,
                 reasoning: "Impact not demonstrated",

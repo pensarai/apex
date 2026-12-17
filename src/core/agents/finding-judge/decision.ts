@@ -8,7 +8,7 @@ import {
 } from "../../findings/verification";
 import type { FindingJudgeResult } from "./types";
 
-/** A judge answer as the model gave it, as grounded, or as journaled before decisions existed. */
+/** A judge answer as the model gave it, as grounded, or as journaled before the decision contract (legacy `valid` only). */
 export type JudgeAnswer = Omit<
   FindingJudgeResult,
   "decision" | "observation" | "unavailableReason" | "error"
@@ -16,6 +16,7 @@ export type JudgeAnswer = Omit<
   decision?: VerificationDecision;
   observation?: string;
   unavailableReason?: string;
+  valid?: boolean;
 };
 
 function unavailableReason(
@@ -37,7 +38,6 @@ export function normalizeJudgeResult(result: JudgeAnswer): FindingJudgeResult {
     ...(decision === "inconclusive"
       ? { unavailableReason: unavailableReason(result.unavailableReason) }
       : {}),
-    valid: result.valid && decision === "confirmed",
     findingType: result.findingType,
     confidence: result.confidence,
     reasoning: result.reasoning,
@@ -73,7 +73,6 @@ export function groundJudgeDecision(
     ...rest,
     decision: "inconclusive",
     unavailableReason: "observation-not-independent",
-    valid: false,
     limitations: [
       ...(result.limitations ?? []),
       `The judge decided ${result.decision}, but its cited observation is not in output its own tools returned, so the decision was not independent.`,
