@@ -436,6 +436,34 @@ export function estimateMessageTokens(messages: ModelMessage[]): number {
   return Math.ceil(chars / 4);
 }
 
+/** A tool result cleared to free context, and the text the model was sent instead. */
+export interface ClearedToolResult {
+  toolCallId: string;
+  value: string;
+}
+
+/** The replacement text of each newly cleared id, as `messages` now carries it. */
+function clearedValues(
+  messages: ModelMessage[],
+  ids: readonly string[],
+): ClearedToolResult[] {
+  const wanted = new Set(ids);
+  return messages.flatMap((message) =>
+    Array.isArray(message.content)
+      ? (message.content as unknown[]).flatMap((part) => {
+          if (!isClearable(part)) return [];
+          const toolCallId = part.toolCallId as string;
+          const output = part.output as { type?: string; value?: unknown };
+          return wanted.has(toolCallId) &&
+            output?.type === "text" &&
+            typeof output.value === "string"
+            ? [{ toolCallId, value: output.value }]
+            : [];
+        })
+      : [],
+  );
+}
+
 export interface FitContextResult {
   messages: ModelMessage[];
   /** Token estimate of `messages` (excludes system + overhead). */
@@ -463,6 +491,8 @@ export interface FitContextOpts {
   sessionPath?: string;
   /** Tool call ids already cleared; a new batch is added in place. Pass the same set every step. */
   clearedToolResults?: Set<string>;
+  /** Told each newly cleared result and the text that replaces it, so a resumed run can replay the same decision. */
+  onCleared?: (cleared: ClearedToolResult[]) => void;
   /** Per-result bound; defaults to {@link toolResultMaxBytes} of these options. */
   resultMaxBytes?: number;
   telemetry?: CompactionContext;
@@ -502,6 +532,7 @@ export function fitMessagesToContext(
       sessionPath: opts.sessionPath,
       cleared,
     });
+    opts.onCleared?.(clearedValues(current, mediaBatch));
   }
   let estimate = estimateMessageTokens(current);
   if (messagesBudget > 0 && estimate <= messagesBudget) {
@@ -561,6 +592,7 @@ export function fitMessagesToContext(
       cleared,
       telemetry,
     });
+    opts.onCleared?.(clearedValues(current, batch));
     const before = estimate;
     estimate = estimateMessageTokens(current);
     telemetry?.layer({

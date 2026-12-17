@@ -52,7 +52,7 @@ export const reconWorkerConfig = defineAgentConfig<
   prompt: {
     build: (input, run) => {
       if (input.goal === undefined) throw new Error("recon-worker has no goal");
-      const { session, credentialsText } = requireRun(run);
+      const { session, credentialReferences } = requireRun(run);
       return {
         system: RECON_WORKER_SYSTEM_PROMPT,
         task: buildReconWorkerPrompt(
@@ -60,7 +60,7 @@ export const reconWorkerConfig = defineAgentConfig<
           input.target,
           input.codebasePath,
           buildCredentialsBlock(
-            credentialsText,
+            credentialReferences ?? [],
             session.config?.authenticationInstructions,
           ),
         ),

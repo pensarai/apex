@@ -2,26 +2,23 @@ import type { ToolName } from "../tools";
 
 /**
  * Tool rosters shared by the generalized attack-surface agent and its
- * `recon-worker` sub-agents. Both get the same primitive toolset — browser,
- * shell, HTTP, code navigation, web search, repo cloning and app
- * documentation — so a worker spawned for a scoped goal has the same reach as
- * its parent. The orchestrator additionally gets the spawn + report tools; a
- * worker omits them so it cannot recursively fan out or finalize the run.
+ * `recon-worker` sub-agents. Recon is analysis, so the roster reads source,
+ * the connected context and what an unauthenticated visitor sees: no form
+ * filling, clicking, in-page scripts, desktop control or inboxes, which are
+ * how an agent signs in and changes state. That testing is the pentest's job.
+ * The orchestrator additionally gets the spawn + report tools; a worker omits
+ * them so it cannot recursively fan out or finalize the run.
  */
 
 /** Primitive toolset shared by the orchestrator and every recon worker. */
 export const RECON_WORKER_TOOLS: ToolName[] = [
-  // Browser automation for SPAs, JS-heavy apps, and auth flows.
+  // Passive browser reads for SPAs and JS-heavy apps.
   "browser_navigate",
   "browser_snapshot",
   "browser_screenshot",
-  "computer_use",
-  "browser_click",
-  "browser_fill",
-  "browser_evaluate",
   "browser_console",
   "browser_get_cookies",
-  // Shell + HTTP probing.
+  // Shell for unpacking and reading source, HTTP for reachability checks.
   "execute_command",
   "command_job",
   "http_request",
@@ -41,13 +38,6 @@ export const RECON_WORKER_TOOLS: ToolName[] = [
   "document_control",
   "document_threat",
   "update_record",
-  // Email / SMS (filtered out by the base class when none are configured).
-  "email_list_inboxes",
-  "email_list_messages",
-  "email_search_messages",
-  "email_get_message",
-  "send_email",
-  "sms_list_messages",
   // Offered only when the host supplies skills.
   "read_skill",
 ];

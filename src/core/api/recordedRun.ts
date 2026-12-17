@@ -149,7 +149,14 @@ export async function resumeRecordedAgent(
         throw new Error("Recovery attempt changed; inspect the run again");
       }
       const { spec } = record;
-      if (!["running", "paused", "failed"].includes(record.status)) {
+      // A message waiting on a finished run continues it, whoever ended it.
+      const continuing =
+        ["completed", "failed", "cancelled"].includes(record.status) &&
+        (await store.listMessages?.(runId))?.some((m) => !m.deliveredAt);
+      if (
+        !continuing &&
+        !["running", "paused", "failed"].includes(record.status)
+      ) {
         throw new Error(`Run status ${record.status} cannot be recovered`);
       }
       if (input.abortSignal?.aborted) throw new Error("Resume was aborted");
@@ -185,7 +192,7 @@ export async function resumeRecordedAgent(
         store.listRecoveries(runId),
       ]);
       if (!context) throw new Error("Canonical context checkpoint is missing");
-      if (!control || control.intent === "stop")
+      if (!control || (control.intent === "stop" && !continuing))
         throw new Error("Control is missing or stop was requested");
       if (!evidence || !enrollment)
         throw new Error("Evidence inventory or recovery enrollment is missing");
@@ -221,6 +228,7 @@ export async function resumeRecordedAgent(
         approvals,
         retries,
         recoveries,
+        continuation: continuing,
       });
       if (!plan.ok) throw new RunRecoveryBlockedError(plan.blockers);
       const restored = restoreRunContext({
@@ -228,12 +236,18 @@ export async function resumeRecordedAgent(
         session,
         context: { ...context, messages: plan.messages },
       });
-      continuation = { session, context, ...restored };
+      continuation = {
+        session,
+        context,
+        ...restored,
+        ...(continuing && { systemPrompt: restored.effectiveSystem }),
+      };
       await store.claimRecovery(runId, {
         expectedAttemptId: record.attemptId,
         expectedContext: { epoch: context.epoch, revision: context.revision },
         expectedControlRevision: control.revision,
         reconstruction: plan.reconstruction,
+        ...(continuing && { continuation: true as const }),
       });
       const claimed = await store.get(runId);
       if (!claimed) throw new Error("Claimed run is missing");
@@ -255,6 +269,8 @@ interface RecordedContinuation {
   context: RecoveryPlanContext;
   messages: RecoveryPlanContext["messages"];
   baseSystem: string;
+  /** Set when a message resumes a finished run: it is sent the system prompt it was, as is. */
+  systemPrompt?: string;
 }
 
 async function executeRecordedRun(
@@ -354,6 +370,7 @@ async function executeRecordedRun(
               allowedHosts: spec.scope.allowedHosts,
               allowedPorts: spec.scope.allowedPorts,
               strictScope: spec.scope.strictScope,
+              allowObservedHosts: spec.scope.allowObservedHosts,
             },
             allowDestructiveActions: spec.scope.allowDestructiveActions,
             allowRateLimitTesting: spec.scope.allowRateLimitTesting,
@@ -484,6 +501,7 @@ async function executeRecordedRun(
             ? {
                 system: continuation.baseSystem,
                 messages: continuation.messages,
+                systemPrompt: continuation.systemPrompt,
               }
             : spec.system
               ? { system: spec.system }

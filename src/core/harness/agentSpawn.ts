@@ -28,6 +28,7 @@ import { RESPONSE_TOOL_NAME } from "../tools/response";
 import type { AgentDefinition } from "./defineAgent";
 import {
   type DocumentedFindings,
+  recordedFindingTitles,
   type SpawnedAgents,
   trackDocumentedFindings,
   trackSpawnedAgents,
@@ -176,6 +177,11 @@ function agentRunContext(
       (
         opts.credentialManager ?? opts.session.credentialManager
       )?.formatForPrompt() || undefined,
+    credentialReferences:
+      opts.credentialReferences ??
+      (
+        opts.credentialManager ?? opts.session.credentialManager
+      )?.listReferences(),
     extraToolNames: Object.keys(opts.extraTools ?? {}),
     environmentVariableNames: opts.environmentVariables
       ? Object.keys(opts.environmentVariables)
@@ -188,7 +194,9 @@ function agentRunContext(
     findingsRegistry: opts.findingsRegistry,
     browserSession: opts.browserSession,
     documentedFindingIds: () => findings?.ids ?? [],
-    documentedFindingTitles: new Set<string>(),
+    documentedFindingTitles: new Set(
+      recordedFindingTitles(opts.recordedEvents ?? [], opts.subagentId),
+    ),
     spawnedAgents: () => children?.list() ?? [],
     toolCalls: () => calls?.list() ?? [],
   };
@@ -237,15 +245,17 @@ export function nativeAgentDefinition(
     role: "worker",
     recoverIncompleteResponse: config.recoverIncompleteResponse,
     createState: (opts) => {
+      // A continued run replays its earlier events, which a compaction of its messages does not touch.
+      const recorded = opts.recordedEvents;
       const findings = opts.eventBus
-        ? trackDocumentedFindings(opts.eventBus, opts.subagentId)
+        ? trackDocumentedFindings(opts.eventBus, opts.subagentId, recorded)
         : undefined;
       const children =
         opts.eventBus && config.agents?.length
-          ? trackSpawnedAgents(opts.eventBus, opts.subagentId)
+          ? trackSpawnedAgents(opts.eventBus, opts.subagentId, recorded)
           : undefined;
       const calls = opts.eventBus
-        ? trackToolCalls(opts.eventBus, opts.subagentId)
+        ? trackToolCalls(opts.eventBus, opts.subagentId, recorded)
         : undefined;
       try {
         const base = agentRunContext(
