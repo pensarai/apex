@@ -1300,8 +1300,8 @@ async function runDocumentVulnerability(
         decision: judgeResult.decision,
         unavailableReason,
         candidateId,
-        title: input.title,
-        endpoint: input.endpoint,
+        title: redactSecretValues(input.title, ctx.secretValues),
+        endpoint: redactSecretValues(input.endpoint, ctx.secretValues),
         ...(input.vulnerabilityClass
           ? { vulnerabilityClass: input.vulnerabilityClass }
           : {}),
