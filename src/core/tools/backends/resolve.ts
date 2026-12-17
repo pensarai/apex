@@ -89,6 +89,9 @@ export async function appendArtifactSummary(
   if (ctx.backends) {
     const fs = resolveArtifactFs(ctx);
     const existing = await fs.readRaw(path);
+    // A durable replay re-appends the same entry; keep one.
+    if (existing.success && existing.content.includes(entry))
+      return { success: true, error: "", path };
     return fs.write(
       path,
       (existing.success ? existing.content : header) + entry,
