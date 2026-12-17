@@ -31,9 +31,12 @@ export interface FindingJudgeRun extends AgentRunContext {
   toolRecords: VerifierToolRecord[];
   /** Ungrounded answers sent back for a re-quote; capped so a judge that can't quote ends inconclusive. */
   groundingRejections: number;
+  /** Steps finished so far, so a re-quote is only asked for while a step remains to answer it. */
+  stepsTaken: number;
 }
 
 const MAX_GROUNDING_REJECTIONS = 1;
+const JUDGE_STEP_LIMIT = 60;
 
 function requireRun(run: FindingJudgeRun | undefined): FindingJudgeRun {
   if (!run) throw new Error("finding-judge needs its run context");
@@ -130,7 +133,7 @@ export const findingJudgeConfig = defineAgentConfig<
   output: FindingJudgeOutputSchema,
   reportError: false,
   citesToolCalls: true,
-  limits: { steps: 60 },
+  limits: { steps: JUDGE_STEP_LIMIT },
   prompt: {
     build: (input, run) => {
       if (!run) throw new Error("finding-judge needs its run context");
@@ -149,8 +152,10 @@ export const findingJudgeConfig = defineAgentConfig<
       ...run,
       toolRecords: [],
       groundingRejections: 0,
+      stepsTaken: 0,
     }),
     onStepFinish: (_input, run, next) => async (step) => {
+      run.stepsTaken += 1;
       run.toolRecords.push(...verifierToolRecords(step));
       await next?.(step);
     },
@@ -160,7 +165,10 @@ export const findingJudgeConfig = defineAgentConfig<
         input.finding.pocScript,
       ]);
       if (!feedback || validateJudgeAnswer(answer)) return feedback;
-      if (judgeRun.groundingRejections >= MAX_GROUNDING_REJECTIONS)
+      if (
+        judgeRun.groundingRejections >= MAX_GROUNDING_REJECTIONS ||
+        judgeRun.stepsTaken + 1 >= JUDGE_STEP_LIMIT
+      )
         return undefined;
       judgeRun.groundingRejections += 1;
       return feedback;
