@@ -1,4 +1,5 @@
 import type { StepResult, ToolSet } from "ai";
+import { RESPONSE_TOOL_NAME } from "../tools/response";
 
 export const VERIFICATION_DECISIONS = [
   "confirmed",
@@ -33,10 +34,13 @@ export const MIN_OBSERVATION_CHARS = 12;
 export function verifierToolRecords(
   step: Pick<StepResult<ToolSet>, "toolResults">,
 ): VerifierToolRecord[] {
-  return step.toolResults.map((result) => ({
-    input: result.input,
-    output: result.output,
-  }));
+  // The verifier's own answer (accepted or rejected) restates its claim; it is never evidence.
+  return step.toolResults
+    .filter((result) => result.toolName !== RESPONSE_TOOL_NAME)
+    .map((result) => ({
+      input: result.input,
+      output: result.output,
+    }));
 }
 
 function normalize(text: string): string {
