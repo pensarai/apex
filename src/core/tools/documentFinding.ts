@@ -346,6 +346,7 @@ export interface FindingCandidate {
   vulnerabilityClass?: string;
   pocPath?: string;
   findingId?: string;
+  duplicateOf?: string;
   attempts: CandidateAttempt[];
 }
 
@@ -679,6 +680,16 @@ async function runDocumentVulnerability(
       savedCandidate?.target === candidateTarget ? savedCandidate : undefined;
     const candidateId =
       candidate?.candidateId ?? candidateIdFor(candidateTarget, input);
+    if (candidate?.duplicateOf) {
+      return {
+        success: false,
+        duplicate: true,
+        decision: "confirmed",
+        candidateId,
+        matchedFinding: candidate.duplicateOf,
+        message: `Candidate ${candidateId} duplicates existing finding "${candidate.duplicateOf}". Skipping.`,
+      };
+    }
     if (candidate?.findingId) {
       return {
         success: false,
@@ -688,6 +699,16 @@ async function runDocumentVulnerability(
         message: `Candidate ${candidateId} is already confirmed as finding ${candidate.findingId}. Skipping.`,
       };
     }
+
+    const settleDuplicate = async (matchTitle: string) => {
+      if (!candidate) return {};
+      await writeCandidate(ctx, {
+        ...candidate,
+        status: "confirmed",
+        duplicateOf: matchTitle,
+      });
+      return { candidateId, decision: "confirmed" as const };
+    };
 
     // Early dedup check — avoid POC execution + LLM calls for known vulns
     const materializedEvidence = formatMateriality(input);
@@ -715,6 +736,7 @@ async function runDocumentVulnerability(
           duplicate: true,
           matchType: quickCheck.matchType,
           matchedFinding: matchTitle,
+          ...(await settleDuplicate(matchTitle)),
           message: `Duplicate finding (${quickCheck.matchType}): already documented as "${matchTitle}". Skipping.`,
         };
       }
@@ -1150,6 +1172,7 @@ async function runDocumentVulnerability(
           duplicate: true,
           matchType: check.matchType,
           matchedFinding: matchTitle,
+          ...(await settleDuplicate(matchTitle)),
           message: `Duplicate finding (${check.matchType}): already documented as "${matchTitle}". Skipping.`,
         };
       }
