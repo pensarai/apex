@@ -82,6 +82,30 @@ describe("withToolCallIds", () => {
     ).rejects.toThrow("toolCallId: tooluse_abc\nconnection refused");
   });
 
+  it("passes a streaming tool's iterable through, so the SDK still runs it", async () => {
+    async function* stream() {
+      yield "partial";
+      yield "done";
+    }
+    const streaming = tool({
+      inputSchema: z.object({}),
+      execute: () => stream(),
+    });
+    const { streaming: wrapped } = withToolCallIds({ streaming });
+    const result = (
+      wrapped as unknown as {
+        execute: (input: unknown, options: unknown) => unknown;
+      }
+    ).execute({}, { toolCallId: "tooluse_abc", messages: [] });
+    expect(typeof (result as AsyncIterable<string>)[Symbol.asyncIterator]).toBe(
+      "function",
+    );
+    const chunks: string[] = [];
+    for await (const chunk of result as AsyncIterable<string>)
+      chunks.push(chunk);
+    expect(chunks).toEqual(["partial", "done"]);
+  });
+
   it("runs a citing agent's tools directly, since code-mode results carry no citable ID", () => {
     expect(citingToolProtocol(true, "schema-code")).toBe("direct");
     expect(citingToolProtocol(true, undefined)).toBe("direct");

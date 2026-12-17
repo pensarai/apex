@@ -17,6 +17,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { then?: unknown }).then === "function"
+  );
+}
+
 function withId(toolCallId: string, output: ModelOutput): ModelOutput {
   const label = `toolCallId: ${toolCallId}`;
   switch (output.type) {
@@ -57,15 +65,26 @@ export function withToolCallIds(tools: ToolSet): ToolSet {
         {
           ...tool,
           // A thrown failure reaches the model without toModelOutput, so label it here.
-          execute: async (input: unknown, options: { toolCallId: string }) => {
-            try {
-              return await execute.call(tool, input, options);
-            } catch (error) {
+          // A streaming tool returns an iterable, which is passed through untouched.
+          execute: (input: unknown, options: { toolCallId: string }) => {
+            const label = (error: unknown) => {
               if (error instanceof Error) {
                 error.message = `toolCallId: ${options.toolCallId}\n${error.message}`;
               }
-              throw error;
+              return error;
+            };
+            let result: unknown;
+            try {
+              result = execute.call(tool, input, options);
+            } catch (error) {
+              throw label(error);
             }
+            if (isPromiseLike(result)) {
+              return Promise.resolve(result).catch((error: unknown) => {
+                throw label(error);
+              });
+            }
+            return result;
           },
           toModelOutput: async (call: {
             toolCallId: string;
