@@ -17,6 +17,7 @@ import {
   type FindingJudgeResult,
   normalizeJudgeResult,
 } from "../findings/judge";
+import type { DuplicateCheckResult } from "../findings/registry";
 import type {
   VerificationDecision,
   VerificationUnavailableReason,
@@ -708,12 +709,16 @@ async function runDocumentVulnerability(
       };
     }
 
-    const settleDuplicate = async (matchTitle: string) => {
-      if (!candidate) return {};
+    const settleDuplicate = async ({
+      matchedFinding,
+    }: DuplicateCheckResult) => {
+      if (!candidate || matchedFinding?.targetId !== candidate.target)
+        return {};
+      ctx.abortSignal?.throwIfAborted();
       await writeCandidate(ctx, {
         ...candidate,
         status: "confirmed",
-        duplicateOf: matchTitle,
+        duplicateOf: matchedFinding.title,
       });
       return { candidateId, decision: "confirmed" as const };
     };
@@ -744,7 +749,7 @@ async function runDocumentVulnerability(
           duplicate: true,
           matchType: quickCheck.matchType,
           matchedFinding: matchTitle,
-          ...(await settleDuplicate(matchTitle)),
+          ...(await settleDuplicate(quickCheck)),
           message: `Duplicate finding (${quickCheck.matchType}): already documented as "${matchTitle}". Skipping.`,
         };
       }
@@ -1201,7 +1206,7 @@ async function runDocumentVulnerability(
           duplicate: true,
           matchType: check.matchType,
           matchedFinding: matchTitle,
-          ...(await settleDuplicate(matchTitle)),
+          ...(await settleDuplicate(check)),
           message: `Duplicate finding (${check.matchType}): already documented as "${matchTitle}". Skipping.`,
         };
       }
