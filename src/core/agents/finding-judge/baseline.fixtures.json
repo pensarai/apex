@@ -9,8 +9,8 @@
       "confidence": 0.9
     },
     "baseline": {
-      "decision": "confirmed",
-      "observation": "Snapshot A: retention enforcement disabled",
+      "decision": "inconclusive",
+      "unavailableReason": "observation-not-independent",
       "confidence": 0.9
     },
     "usage": {
