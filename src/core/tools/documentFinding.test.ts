@@ -3234,6 +3234,27 @@ describe("documentVulnerability verification decisions", () => {
     expect(existsSync(join(rootPath, "candidates"))).toBe(false);
   });
 
+  it("preserves a candidate's saved PoC when a same-name retry fails", async () => {
+    const ctx = makeToolContext(rootPath);
+    mockedJudgeFinding.mockResolvedValueOnce(inconclusive("control-absent"));
+    const first = await document(ctx);
+    const candidateId = first.candidateId ?? "";
+    const candidate = readCandidateFile(rootPath, candidateId);
+    const pocPath = candidate.pocPath ?? "";
+    const saved = readFileSync(pocPath, "utf8");
+    const files = readdirSync(ctx.session.pocsPath);
+
+    const retry = await document(ctx, {
+      candidateId,
+      pocContent: 'echo "retry failed"\nexit 1',
+    });
+
+    expect(retry).toMatchObject({ success: false, pocFailed: true });
+    expect(readCandidateFile(rootPath, candidateId)).toEqual(candidate);
+    expect(readFileSync(pocPath, "utf8")).toBe(saved);
+    expect(readdirSync(ctx.session.pocsPath)).toEqual(files);
+  });
+
   it("settles a later verification on the same candidate without a duplicate finding", async () => {
     const ctx = makeToolContext(rootPath);
     mockedJudgeFinding.mockResolvedValueOnce(
