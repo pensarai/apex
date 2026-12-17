@@ -3380,6 +3380,24 @@ describe("documentVulnerability verification decisions", () => {
     ]);
   });
 
+  it("appends verification history when a repeat submission derives the same candidate ID", async () => {
+    const ctx = makeToolContext(rootPath);
+    mockedJudgeFinding
+      .mockResolvedValueOnce(inconclusive("control-absent"))
+      .mockResolvedValueOnce(inconclusive("authentication-lost"));
+
+    const first = await document(ctx);
+    const second = await document(ctx);
+
+    expect(second.candidateId).toBe(first.candidateId);
+    expect(
+      readCandidateFile(rootPath, first.candidateId ?? "").attempts,
+    ).toMatchObject([
+      { decision: "inconclusive", unavailableReason: "control-absent" },
+      { decision: "inconclusive", unavailableReason: "authentication-lost" },
+    ]);
+  });
+
   it("starts a new candidate instead of changing one owned by another target", async () => {
     const ctx = makeToolContext(rootPath);
     mockedJudgeFinding.mockResolvedValue(inconclusive("control-absent"));

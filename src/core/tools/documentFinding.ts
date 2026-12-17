@@ -675,20 +675,27 @@ async function runDocumentVulnerability(
   let candidateKept = false;
   let attemptedPocFilename: string | undefined;
   try {
-    const savedCandidate = input.candidateId
-      ? await readCandidate(ctx, input.candidateId)
-      : undefined;
-    if (input.candidateId && !savedCandidate) {
+    const derivedCandidateId = candidateIdFor(candidateTarget, input);
+    const requestedCandidate = await readCandidate(
+      ctx,
+      input.candidateId ?? derivedCandidateId,
+    );
+    if (input.candidateId && !requestedCandidate) {
       return {
         success: false,
         error: `Unknown candidateId ${input.candidateId}`,
         message: `No unverified candidate ${input.candidateId} exists. Use the candidateId a previous inconclusive verification returned, or omit it.`,
       };
     }
+    const savedCandidate =
+      input.candidateId &&
+      input.candidateId !== derivedCandidateId &&
+      requestedCandidate?.target !== candidateTarget
+        ? await readCandidate(ctx, derivedCandidateId)
+        : requestedCandidate;
     const candidate =
       savedCandidate?.target === candidateTarget ? savedCandidate : undefined;
-    const candidateId =
-      candidate?.candidateId ?? candidateIdFor(candidateTarget, input);
+    const candidateId = candidate?.candidateId ?? derivedCandidateId;
     if (candidate?.duplicateOf) {
       return {
         success: false,
@@ -768,7 +775,7 @@ async function runDocumentVulnerability(
     onProgress?.("Running proof of concept…");
     let preparedPoc = preparePoc(
       poc,
-      savedCandidate ? randomUUID() : undefined,
+      requestedCandidate || savedCandidate ? randomUUID() : undefined,
     );
     let written = await writePoc(ctx, preparedPoc);
     if (
