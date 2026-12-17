@@ -605,8 +605,9 @@ async function runDocumentVulnerability(
     };
   }
   const credentialIds = credentialIdsCheck.credentialIds;
-  const candidateTarget =
-    input.targetId ?? ctx.target ?? session.targets[0] ?? "";
+  const targetKey = (targetId?: string) =>
+    targetId ?? ctx.target ?? session.targets[0] ?? "";
+  const candidateTarget = targetKey(input.targetId);
 
   let pocEnv: Record<string, string> | undefined;
   let pocSecrets: string[] | undefined;
@@ -719,7 +720,13 @@ async function runDocumentVulnerability(
     const settleDuplicate = async ({
       matchedFinding,
     }: DuplicateCheckResult) => {
-      if (!candidate || matchedFinding?.targetId !== candidate.target)
+      if (
+        !candidate ||
+        !matchedFinding ||
+        (matchedFinding.targetId === undefined &&
+          session.targets.length !== 1) ||
+        targetKey(matchedFinding.targetId) !== candidate.target
+      )
         return {};
       ctx.abortSignal?.throwIfAborted();
       await writeCandidate(ctx, {
