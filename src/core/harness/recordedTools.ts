@@ -24,7 +24,7 @@ const STREAMING_OUTPUT_REJECTED =
   "Streaming tool output is not supported in recorded runs; the journal settles one final result per call";
 
 /** Mirrors the SDK's default conversion exactly (createToolModelOutput). */
-function defaultModelOutput(output: unknown): SettledOutput {
+export function defaultModelOutput(output: unknown): SettledOutput {
   if (typeof output === "string") return { type: "text", value: output };
   // toJSONValue(undefined) === null; anything else passes through as JSON.
   const value = (output === undefined ? null : output) as JsonValue;
