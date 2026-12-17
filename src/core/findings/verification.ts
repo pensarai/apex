@@ -26,8 +26,9 @@ export const VERIFICATION_UNAVAILABLE_REASONS = [
 export type VerificationUnavailableReason =
   (typeof VERIFICATION_UNAVAILABLE_REASONS)[number];
 
-/** One tool call the verifier itself made: what it sent and what came back. */
+/** One tool call the verifier itself made: its ID, what it sent and what came back. */
 export interface VerifierToolRecord {
+  toolCallId: string;
   toolName: string;
   input: unknown;
   output: unknown;
@@ -42,6 +43,7 @@ export function verifierToolRecords(
   return step.toolResults
     .filter((result) => result.toolName !== RESPONSE_TOOL_NAME)
     .map((result) => ({
+      toolCallId: result.toolCallId,
       toolName: result.toolName,
       input: result.input,
       output: result.output,
@@ -220,56 +222,36 @@ function isIndependentSource(
 }
 
 /**
- * Checks that the verifier observed the quote independently. HTTP observations
- * come from status, body, or one exact non-transport header line. Grounding is
- * necessary, but does not establish that the quote supports the claim.
+ * Settles a verdict only from cited observations. HTTP observations come from
+ * status, body, or one exact non-transport header line. Grounding is necessary,
+ * but does not establish that the quote supports the verdict.
  */
-export function isIndependentObservation(
+export function settlingEvidence(
+  decision: "confirmed" | "contradicted",
   observation: string,
+  evidenceIds: readonly string[],
   records: readonly VerifierToolRecord[],
   submittedArtifacts: readonly string[],
   pocPath?: string,
   session?: SessionInfo,
-): boolean {
+): string[] {
   const quote = normalize(observation);
-  if (!quote) return false;
-  const matchesSubmittedEvidence = appearsIn(
-    quote,
-    submittedArtifacts.flatMap((artifact) => artifact.split(/\r?\n/)),
-  );
-  if (
+  if (!quote) return [];
+  const matchesSubmittedEvidence =
+    decision === "confirmed" &&
     appearsIn(
       quote,
-      records.map((record) => record.input),
-    )
-  )
-    return false;
-  return records.some(
-    (record) =>
+      submittedArtifacts.flatMap((artifact) => artifact.split(/\r?\n/)),
+    );
+  return evidenceIds.filter((id) => {
+    const record = records.find((candidate) => candidate.toolCallId === id);
+    return (
+      record !== undefined &&
       (!matchesSubmittedEvidence || isDirectTargetObservation(record)) &&
-      isIndependentSource(record, pocPath, session, quote) &&
-      matchesObservation(record, observation, quote),
-  );
-}
-
-/**
- * Whether `observation` was returned by a verifier tool, rather than merely
- * appearing in the submitted PoC or the verifier's own input.
- */
-export function isGroundedContradiction(
-  observation: string,
-  records: readonly VerifierToolRecord[],
-): boolean {
-  const quote = normalize(observation);
-  if (!quote) return false;
-  if (
-    appearsIn(
-      quote,
-      records.map((record) => record.input),
-    )
-  )
-    return false;
-  return records.some((record) =>
-    matchesObservation(record, observation, quote),
-  );
+      (decision !== "confirmed" ||
+        isIndependentSource(record, pocPath, session, quote)) &&
+      !appearsIn(quote, [record.input]) &&
+      matchesObservation(record, observation, quote)
+    );
+  });
 }
