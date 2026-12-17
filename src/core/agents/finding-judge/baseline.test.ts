@@ -24,6 +24,7 @@ function toolCall(toolCallId: string, toolName: string, input: object) {
 
 async function replay(fixture: Fixture, interrupt = false) {
   const rootPath = mkdtempSync(join(tmpdir(), "judge-baseline-"));
+  const sessionRoot = join(rootPath, "session");
   const modelCalls = vi.fn();
   const read = vi.fn(async (path: string) => {
     expect(path).toBe(fixture.record.input.path);
@@ -110,15 +111,15 @@ async function replay(fixture: Fixture, interrupt = false) {
         model: "claude-haiku-4-5",
         session: {
           id: fixture.id,
-          rootPath,
+          rootPath: sessionRoot,
           targets: [],
-          config: {},
+          config: { agentCwd: rootPath },
           version: "fixture",
           time: { created: 0, updated: 0 },
-          logsPath: join(rootPath, "logs"),
-          findingsPath: join(rootPath, "findings"),
-          pocsPath: join(rootPath, "pocs"),
-          scratchpadPath: join(rootPath, "scratchpad"),
+          logsPath: join(sessionRoot, "logs"),
+          findingsPath: join(sessionRoot, "findings"),
+          pocsPath: join(sessionRoot, "pocs"),
+          scratchpadPath: join(sessionRoot, "scratchpad"),
         } satisfies SessionInfo,
         abortSignal: abort.signal,
         backends: {
