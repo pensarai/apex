@@ -314,11 +314,7 @@ async function writeReplayable(
   if (created.success) return created;
   const existing = await fs.readRaw(path);
   if (!existing.success || !owns(existing.content)) return created;
-  const rewritten = await fs.write(path, content, {
-    ...options,
-    mode: "overwrite",
-  });
-  return { ...rewritten, replayed: true };
+  return { success: true, error: "", path, replayed: true };
 }
 
 function sameFindingReport(existing: string, sessionId: string, title: string) {
@@ -488,6 +484,26 @@ async function writeCandidate(
         ...candidate,
         title: redactSecretValues(candidate.title, secretValues),
         endpoint: redactSecretValues(candidate.endpoint, secretValues),
+        ...(candidate.vulnerabilityClass
+          ? {
+              vulnerabilityClass: redactSecretValues(
+                candidate.vulnerabilityClass,
+                secretValues,
+              ),
+            }
+          : {}),
+        attempts: candidate.attempts.map((attempt) => ({
+          ...attempt,
+          reasoning: redactSecretValues(attempt.reasoning, secretValues),
+          ...(attempt.observation
+            ? {
+                observation: redactSecretValues(
+                  attempt.observation,
+                  secretValues,
+                ),
+              }
+            : {}),
+        })),
       },
       null,
       2,
@@ -892,13 +908,13 @@ async function runDocumentVulnerability(
     onProgress?.("Running proof of concept…");
     const redactedPoc = {
       ...poc,
+      pocName: redactSecretValues(poc.pocName, ctx.secretValues),
       pocDescription: redactSecretValues(poc.pocDescription, ctx.secretValues),
     };
     let preparedPoc = preparePoc(
       redactedPoc,
-      requestedCandidate || savedCandidate
-        ? (durableAttemptId ?? randomUUID())
-        : undefined,
+      durableAttemptId ??
+        (requestedCandidate || savedCandidate ? randomUUID() : undefined),
     );
     let written = await writePoc(ctx, preparedPoc, replayable);
     if (
@@ -909,8 +925,8 @@ async function runDocumentVulnerability(
         )
       ).success
     ) {
-      preparedPoc = preparePoc(redactedPoc, durableAttemptId ?? randomUUID());
-      written = await writePoc(ctx, preparedPoc, replayable);
+      preparedPoc = preparePoc(redactedPoc, randomUUID());
+      written = await writePoc(ctx, preparedPoc, false);
     }
     if (!written.success) {
       throw new Error(

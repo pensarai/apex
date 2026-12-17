@@ -1543,7 +1543,13 @@ describe("documentVulnerability writes through ctx.backends.fs", () => {
       { toolCallId: "remote", messages: [] },
     );
     expect(result).toMatchObject({ success: true });
-    expect(writes).toContain(`${artifactsRoot}/pocs/poc_admin_data.sh`);
+    expect(
+      writes.some((path) =>
+        new RegExp(
+          `^${artifactsRoot}/pocs/poc_admin_data-[0-9a-f]{64}\\.sh$`,
+        ).test(path),
+      ),
+    ).toBe(true);
     expect(
       writes.some(
         (path) =>
@@ -1569,9 +1575,11 @@ describe("documentVulnerability writes through ctx.backends.fs", () => {
 
     expect(result.success).toBe(true);
 
-    const pocPath = join(ctx.session.pocsPath, "poc_admin_data.sh");
     const writtenPaths = writeSpy.mock.calls.map((c) => c[0]);
-    expect(writtenPaths).toContain(pocPath);
+    const pocPath =
+      writtenPaths.find((p) => /poc_admin_data-[0-9a-f]{64}\.sh$/.test(p)) ??
+      "";
+    expect(pocPath.startsWith(ctx.session.pocsPath)).toBe(true);
     expect(writtenPaths.some((p) => p.endsWith(".json"))).toBe(true);
     expect(writtenPaths.some((p) => p.endsWith(".md"))).toBe(true);
 
@@ -1863,9 +1871,13 @@ describe("documentVulnerability native syntax checks", () => {
     )) as DocumentToolResult;
 
     expect(result).toMatchObject({ success: true });
-    const staged = join(ctx.session.pocsPath, "poc_admin_data.sh");
-    const check = run.mock.calls.find((c) => c[0] === `bash -n '${staged}'`);
-    const executed = run.mock.calls.find((c) => c[0] === `bash '${staged}'`);
+    const durablePoc = /poc_admin_data-[0-9a-f]{64}\.sh'$/;
+    const check = run.mock.calls.find(
+      (c) => c[0].startsWith("bash -n '") && durablePoc.test(c[0]),
+    );
+    const executed = run.mock.calls.find(
+      (c) => c[0].startsWith("bash '") && durablePoc.test(c[0]),
+    );
     expect(check?.[1]).toMatchObject({
       envVars: { PATH: "/custom/bin", APEX_ENV_MARKER: "configured" },
     });
@@ -3542,7 +3554,7 @@ describe("documentVulnerability verification decisions", () => {
         : LocalBackends(base).fs.write(path, content, options),
     );
 
-    expect(await document(ctx, { candidateId: id })).toMatchObject({
+    expect(await document(ctx, { candidateId: id }, "retry")).toMatchObject({
       success: false,
       error: "sidecar unavailable",
     });
@@ -3626,15 +3638,28 @@ describe("documentVulnerability verification decisions", () => {
       ...makeToolContext(rootPath),
       secretValues: ["synthetic-secret-value"],
     };
-    mockedJudgeFinding.mockResolvedValue(inconclusive("control-absent"));
+    mockedJudgeFinding.mockResolvedValue({
+      ...inconclusive("control-absent"),
+      reasoning: "Saw synthetic-secret-value in the response.",
+      observation: "token=synthetic-secret-value",
+    });
     const result = await document(ctx, {
       title: "Finding synthetic-secret-value",
       endpoint: "/example?token=synthetic-secret-value",
+      pocName: "leak_synthetic-secret-value",
+      vulnerabilityClass: "class synthetic-secret-value",
       pocDescription: "Description synthetic-secret-value",
-    });
+    } as Parameters<typeof document>[1]);
     expect(result).toMatchObject({ verificationInconclusive: true });
-    const candidate = readCandidateFile(rootPath, result.candidateId ?? "");
-    expect(JSON.stringify(candidate)).not.toContain("synthetic-secret-value");
+    expect(result.pocPath).not.toContain("synthetic-secret-value");
+    const candidatePath = join(
+      rootPath,
+      "candidates",
+      `${result.candidateId}.json`,
+    );
+    expect(readFileSync(candidatePath, "utf8")).not.toContain(
+      "synthetic-secret-value",
+    );
     const script = join(rootPath, result.pocPath ?? "");
     expect(readFileSync(script, "utf8")).not.toContain(
       "synthetic-secret-value",
@@ -3854,6 +3879,41 @@ describe("documentVulnerability verification decisions", () => {
 
     expect(second).toMatchObject({ judgeRejected: true });
     expect(existsSync(firstPoc)).toBe(true);
+  });
+
+  it("keeps the committed report and a user edit when a durable call replays", async () => {
+    const base = makeToolContext(rootPath);
+    const ctx = { ...base, backends: LocalBackends(base) };
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+    const first = await document(ctx, {}, "replayed-call");
+    const md = first.filepath ?? "";
+    const edited = `${readFileSync(md, "utf8")}\nReviewer note.\n`;
+    writeFileSync(md, edited);
+
+    const replay = await document(ctx, {}, "replayed-call");
+
+    expect(replay).toMatchObject({ success: true, filepath: md });
+    expect(readFileSync(md, "utf8")).toBe(edited);
+  });
+
+  it("keeps a committed report when a durable replay fails partway", async () => {
+    const base = makeToolContext(rootPath);
+    const local = LocalBackends(base);
+    const ctx = { ...base, backends: local };
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+    const first = await document(ctx, {}, "replayed-call");
+    const before = readdirSync(join(rootPath, "findings")).sort();
+    const write = local.fs.write.bind(local.fs);
+    vi.spyOn(local.fs, "write").mockImplementation((path, content, options) =>
+      path.endsWith("findings-summary.md")
+        ? Promise.reject(new Error("summary unavailable"))
+        : write(path, content, options),
+    );
+
+    await document(ctx, {}, "replayed-call");
+
+    expect(existsSync(first.filepath ?? "")).toBe(true);
+    expect(readdirSync(join(rootPath, "findings")).sort()).toEqual(before);
   });
 
   it("never overwrites another finding's file at a replayed call's report path", async () => {
