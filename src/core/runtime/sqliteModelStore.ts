@@ -56,7 +56,6 @@ const RetryDecisionSchema = z
     count: z.number().int().positive(),
     maxRetries: z.number().int().nonnegative(),
     delayMs: z.number().int().nonnegative().max(86_400_000),
-    fallbackModel: z.string().min(1).optional(),
   })
   .strict()
   .refine((value) => value.count <= value.maxRetries);

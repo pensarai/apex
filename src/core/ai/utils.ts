@@ -758,18 +758,26 @@ async function summarizeConversation(
     });
     try {
       // Awaited together so no rejection goes unobserved.
-      const [text, usage, finishReason, providerMetadata, toolCalls] =
+      const [text, usage, finishReason, providerMetadata, toolCalls, response] =
         await Promise.all([
           result.text,
           result.usage,
           result.finishReason,
           result.providerMetadata,
           result.toolCalls,
+          result.response,
         ]);
       // An error part still resolves these, with partial output; rethrowing keeps
       // the real provider failure instead of the generic rejection below.
       if (streamError !== undefined) throw streamError;
-      return { text, usage, finishReason, providerMetadata, toolCalls };
+      return {
+        text,
+        usage,
+        finishReason,
+        providerMetadata,
+        toolCalls,
+        modelId: response.modelId,
+      };
     } catch (error) {
       throw streamError ?? error;
     }
@@ -814,7 +822,7 @@ async function summarizeConversation(
       response: {
         id: "summarization",
         timestamp: new Date(),
-        modelId: "",
+        modelId: attempt.modelId,
         messages: [],
       },
       providerMetadata,
@@ -1129,6 +1137,7 @@ export function createSummarizationStream(
     finishReason: field("finishReason"),
     warnings: field("warnings"),
     response: field("response"),
+    steps: field("steps"),
     files: field("files"),
     sources: field("sources"),
     staticToolCalls: field("staticToolCalls"),
