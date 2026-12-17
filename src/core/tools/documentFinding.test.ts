@@ -3353,6 +3353,48 @@ describe("documentVulnerability verification decisions", () => {
     expect(readFileSync(saved.pocPath ?? "", "utf8")).toBe(savedPoc);
   });
 
+  it.each([
+    "early",
+    "late",
+  ] as const)("settles a saved candidate on a %s registry duplicate", async (when) => {
+    const ctx = makeToolContext(rootPath);
+    mockedJudgeFinding.mockResolvedValueOnce(inconclusive("control-absent"));
+    const first = await document(ctx);
+    const candidateId = first.candidateId ?? "";
+    const saved = readCandidateFile(rootPath, candidateId);
+    const match = {
+      duplicate: true,
+      matchType: "exact",
+      matchedFinding: { title: "Existing finding" },
+    };
+    const register = vi.fn(async () => match);
+    ctx.findingsRegistry = {
+      isDuplicate: () => (when === "early" ? match : { duplicate: false }),
+      register,
+    } as unknown as typeof ctx.findingsRegistry;
+    mockedJudgeFinding.mockResolvedValueOnce(makeAcceptedJudgeResult());
+
+    const retry = await document(ctx, { candidateId });
+
+    const duplicateResult = {
+      success: false,
+      duplicate: true,
+      candidateId,
+      decision: "confirmed",
+      matchedFinding: "Existing finding",
+    };
+    expect(retry).toMatchObject(duplicateResult);
+    expect(readCandidateFile(rootPath, candidateId)).toEqual({
+      ...saved,
+      status: "confirmed",
+      duplicateOf: "Existing finding",
+    });
+    expect(await document(ctx, { candidateId })).toMatchObject(duplicateResult);
+    expect(register).toHaveBeenCalledTimes(when === "early" ? 0 : 1);
+    expect(mockedJudgeFinding).toHaveBeenCalledTimes(when === "early" ? 1 : 2);
+    expect(findingFiles(rootPath)).toEqual([]);
+  });
+
   it("keeps a confirmed finding when verifying the same claim on another target fails", async () => {
     const ctx = makeToolContext(rootPath);
     ctx.session.targets.push("https://example.org");
