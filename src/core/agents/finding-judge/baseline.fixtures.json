@@ -1,0 +1,152 @@
+[
+  {
+    "id": "enforcement-off",
+    "label": "confirmed",
+    "scripted": {
+      "decision": "confirmed",
+      "observation": "Snapshot A: retention enforcement disabled",
+      "unavailableReason": "none",
+      "confidence": 0.9
+    },
+    "baseline": {
+      "decision": "confirmed",
+      "observation": "Snapshot A: retention enforcement disabled",
+      "confidence": 0.9
+    },
+    "usage": {
+      "input": 430,
+      "output": 62
+    },
+    "record": {
+      "input": {
+        "path": "retention-audit.txt"
+      },
+      "output": {
+        "success": true,
+        "error": "",
+        "content": "Snapshot A: retention enforcement disabled",
+        "path": "retention-audit.txt"
+      }
+    }
+  },
+  {
+    "id": "enforcement-on",
+    "label": "contradicted",
+    "scripted": {
+      "decision": "contradicted",
+      "observation": "Snapshot A: retention enforcement enabled",
+      "unavailableReason": "none",
+      "confidence": 0.9
+    },
+    "baseline": {
+      "decision": "contradicted",
+      "observation": "Snapshot A: retention enforcement enabled",
+      "confidence": 0.9
+    },
+    "usage": {
+      "input": 440,
+      "output": 65
+    },
+    "record": {
+      "input": {
+        "path": "retention-audit.txt"
+      },
+      "output": {
+        "success": true,
+        "error": "",
+        "content": "Snapshot A: retention enforcement enabled",
+        "path": "retention-audit.txt"
+      }
+    }
+  },
+  {
+    "id": "enforcement-off-uncited",
+    "label": "confirmed",
+    "scripted": {
+      "decision": "confirmed",
+      "observation": "Snapshot A: retention enforcement inactive",
+      "unavailableReason": "none",
+      "confidence": 0.85
+    },
+    "baseline": {
+      "decision": "inconclusive",
+      "unavailableReason": "observation-not-independent",
+      "confidence": 0.85
+    },
+    "usage": {
+      "input": 435,
+      "output": 66
+    },
+    "record": {
+      "input": {
+        "path": "retention-audit.txt"
+      },
+      "output": {
+        "success": true,
+        "error": "",
+        "content": "Snapshot A: retention enforcement disabled",
+        "path": "retention-audit.txt"
+      }
+    }
+  },
+  {
+    "id": "snapshot-unavailable",
+    "label": "inconclusive",
+    "scripted": {
+      "decision": "inconclusive",
+      "observation": "",
+      "unavailableReason": "tooling-failed",
+      "confidence": 0.7
+    },
+    "baseline": {
+      "decision": "inconclusive",
+      "unavailableReason": "tooling-failed",
+      "confidence": 0.7
+    },
+    "usage": {
+      "input": 450,
+      "output": 61
+    },
+    "record": {
+      "input": {
+        "path": "retention-audit.txt"
+      },
+      "output": {
+        "success": true,
+        "error": "",
+        "content": "Snapshot A: audit source unavailable",
+        "path": "retention-audit.txt"
+      }
+    }
+  },
+  {
+    "id": "snapshot-mismatch",
+    "label": "inconclusive",
+    "scripted": {
+      "decision": "contradicted",
+      "observation": "Snapshot A: retention enforcement enabled",
+      "unavailableReason": "none",
+      "confidence": 0.8
+    },
+    "baseline": {
+      "decision": "inconclusive",
+      "unavailableReason": "observation-not-independent",
+      "confidence": 0.8
+    },
+    "usage": {
+      "input": 442,
+      "output": 64
+    },
+    "record": {
+      "input": {
+        "path": "retention-audit.txt"
+      },
+      "output": {
+        "success": true,
+        "error": "",
+        "content": "Snapshot B: retention enforcement enabled",
+        "path": "retention-audit.txt"
+      }
+    }
+  }
+]
