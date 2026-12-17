@@ -1515,7 +1515,7 @@ describe("documentVulnerability writes through ctx.backends.fs", () => {
             return { success: true, path, error: "" };
           },
           readRaw: async (path: string) => ({
-            success: true,
+            success: !path.includes("/candidates/"),
             content: "",
             path,
             error: "",
@@ -2215,7 +2215,8 @@ describe("documentVulnerability injected Windows backend declarations", () => {
       yield { type: "end" as const, exitCode: 0, timedOut: false };
     });
     const readRaw = vi.fn(async (path: string) => ({
-      success: true,
+      success:
+        !path.includes("/candidates/") && !path.includes("\\candidates\\"),
       error: "",
       content: 'console.log("emitted ok");\n',
       path,
