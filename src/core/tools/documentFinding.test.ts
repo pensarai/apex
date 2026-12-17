@@ -3896,6 +3896,24 @@ describe("documentVulnerability verification decisions", () => {
     expect(readFileSync(md, "utf8")).toBe(edited);
   });
 
+  it("returns the saved finding when a durable replay scores it differently", async () => {
+    const base = makeToolContext(rootPath);
+    const ctx = { ...base, backends: LocalBackends(base) };
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+    const first = await document(ctx, {}, "replayed-call");
+    const jsonPath = (first.filepath ?? "").replace(/\.md$/, ".json");
+    const saved = JSON.parse(readFileSync(jsonPath, "utf8"));
+    writeFileSync(jsonPath, JSON.stringify({ ...saved, severity: "LOW" }));
+
+    const replay = await document(ctx, {}, "replayed-call");
+
+    expect(replay.finding).toMatchObject({ severity: "LOW" });
+    const summary = readFileSync(join(rootPath, "findings-summary.md"), "utf8");
+    expect(summary.split(posix.basename(first.filepath ?? "")).length - 1).toBe(
+      1,
+    );
+  });
+
   it("keeps a committed report when a durable replay fails partway", async () => {
     const base = makeToolContext(rootPath);
     const local = LocalBackends(base);

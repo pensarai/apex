@@ -1416,6 +1416,7 @@ async function runDocumentVulnerability(
         limitations: judgeResult.limitations,
       },
     };
+    let reportedFinding = findingWithMeta;
 
     const findingId = `${reportDatePrefix}${slugify(sanitizedTitle, 50)}-${reportSuffix}`;
     const jsonFilename = `${findingId}.json`;
@@ -1435,8 +1436,11 @@ async function runDocumentVulnerability(
       if (!jsonWrite.success) {
         throw new Error(jsonWrite.error || `Failed to write ${jsonPath}`);
       }
-      if (!jsonWrite.replayed)
-        ownedArtifacts.set(jsonPath, { content: jsonContent });
+      if (jsonWrite.replayed) {
+        const saved = await resolveArtifactFs(ctx).readRaw(jsonPath);
+        if (saved.success)
+          reportedFinding = JSON.parse(saved.content) as typeof findingWithMeta;
+      } else ownedArtifacts.set(jsonPath, { content: jsonContent });
 
       const cvssSection = cvssWarning
         ? `## CVSS 4.0 Assessment
@@ -1539,7 +1543,8 @@ ${finding.references ? `## References\n\n${finding.references}` : ""}
       }
       if (!mdWrite.replayed) ownedArtifacts.set(mdPath, { content: markdown });
 
-      if (isVulnerability) {
+      // A replay already recorded this report in the summary.
+      if (isVulnerability && !jsonWrite.replayed) {
         const summaryPath = artifactPath(
           ctx,
           artifactsRoot(ctx),
@@ -1603,7 +1608,7 @@ ${finding.references ? `## References\n\n${finding.references}` : ""}
       success: true,
       decision: judgeResult.decision,
       ...(candidate ? { candidateId } : {}),
-      finding: findingWithMeta,
+      finding: reportedFinding,
       filepath: mdPath,
       message: candidateUpdateWarning
         ? `${resultMessage}. ${candidateUpdateWarning}`
