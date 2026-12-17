@@ -89,6 +89,36 @@ function observationOutput(record: VerifierToolRecord): unknown {
   return [response?.status, response?.body];
 }
 
+const TRANSPORT_HEADERS = new Set([
+  "content-type",
+  "content-length",
+  "date",
+  "connection",
+  "transfer-encoding",
+  "keep-alive",
+]);
+
+function matchesObservation(
+  record: VerifierToolRecord,
+  observation: string,
+  quote: string,
+): boolean {
+  if (
+    quote.length >= MIN_OBSERVATION_CHARS &&
+    appearsIn(quote, [observationOutput(record)])
+  )
+    return true;
+  if (record.toolName !== "http_request") return false;
+  const header = /^([^:\s]+): ([^\r\n]*)$/u.exec(observation);
+  if (!header || header[0] !== observation) return false;
+  const name = header[1].toLowerCase();
+  if (TRANSPORT_HEADERS.has(name)) return false;
+  const response = record.output as { headers?: Record<string, string> } | null;
+  return Object.entries(response?.headers ?? {}).some(
+    ([key, value]) => key.toLowerCase() === name && value === header[2],
+  );
+}
+
 function sessionPaths(session: SessionInfo | undefined, command: boolean) {
   const root = session?.rootPath;
   const cwd =
@@ -190,8 +220,9 @@ function isIndependentSource(
 }
 
 /**
- * Checks that the verifier observed the quote independently. This is necessary
- * for confirmation, but does not establish that the quote supports the claim.
+ * Checks that the verifier observed the quote independently. HTTP observations
+ * come from status, body, or one exact non-transport header line. Grounding is
+ * necessary, but does not establish that the quote supports the claim.
  */
 export function isIndependentObservation(
   observation: string,
@@ -201,7 +232,7 @@ export function isIndependentObservation(
   session?: SessionInfo,
 ): boolean {
   const quote = normalize(observation);
-  if (quote.length < MIN_OBSERVATION_CHARS) return false;
+  if (!quote) return false;
   const matchesSubmittedEvidence = appearsIn(
     quote,
     submittedArtifacts.flatMap((artifact) => artifact.split(/\r?\n/)),
@@ -213,15 +244,11 @@ export function isIndependentObservation(
     )
   )
     return false;
-  return appearsIn(
-    quote,
-    records
-      .filter(
-        (record) =>
-          (!matchesSubmittedEvidence || isDirectTargetObservation(record)) &&
-          isIndependentSource(record, pocPath, session, quote),
-      )
-      .map(observationOutput),
+  return records.some(
+    (record) =>
+      (!matchesSubmittedEvidence || isDirectTargetObservation(record)) &&
+      isIndependentSource(record, pocPath, session, quote) &&
+      matchesObservation(record, observation, quote),
   );
 }
 
@@ -234,7 +261,7 @@ export function isGroundedContradiction(
   records: readonly VerifierToolRecord[],
 ): boolean {
   const quote = normalize(observation);
-  if (quote.length < MIN_OBSERVATION_CHARS) return false;
+  if (!quote) return false;
   if (
     appearsIn(
       quote,
@@ -242,5 +269,7 @@ export function isGroundedContradiction(
     )
   )
     return false;
-  return appearsIn(quote, records.map(observationOutput));
+  return records.some((record) =>
+    matchesObservation(record, observation, quote),
+  );
 }

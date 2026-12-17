@@ -31,7 +31,15 @@ beforeEach(async () => {
   mkdirSync(join(rootPath, "pocs"), { recursive: true });
   server = createServer((req, res) => {
     const exposed = req.url === "/api/admin/export" && !patched;
-    res.writeHead(exposed ? 200 : 403, { "content-type": "application/json" });
+    res.writeHead(exposed ? 200 : 403, {
+      "content-type": "application/json",
+      ...(exposed
+        ? {
+            "access-control-allow-origin": "*",
+            "x-test-header": "synthetic  header value",
+          }
+        : {}),
+    });
     res.end(exposed ? LEAK : DENIED);
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -197,11 +205,45 @@ describe("finding judge grounds its decision in its own tool output", () => {
     expect(result.observation).toBeUndefined();
   });
 
-  it("does not confirm the patched twin from a response header", async () => {
+  it.each([
+    "application/json",
+    "content-type: application/json",
+  ])("does not confirm the patched twin from transport header quote %s", async (observation) => {
     patched = true;
     const result = await judge((toolOutput) => {
       expect(toolOutput).toContain("application/json");
-      return { ...confirmLeak(), observation: "application/json" };
+      return { ...confirmLeak(), observation };
+    });
+    expect(result).toMatchObject({
+      decision: "inconclusive",
+      unavailableReason: "observation-not-independent",
+    });
+  });
+
+  it.each([
+    "access-control-allow-origin: *",
+    "Access-Control-Allow-Origin: *",
+  ])("confirms a CORS claim with the full response header %s", async (observation) => {
+    const finding = input();
+    finding.claim.title = "Wildcard CORS response header";
+    finding.claim.description = "The response allows all origins.";
+    finding.claim.evidence = observation;
+    const result = await judge((toolOutput) => {
+      expect(toolOutput).toContain("access-control-allow-origin");
+      return { ...confirmLeak(), observation };
+    }, finding);
+    expect(result).toMatchObject({ decision: "confirmed", observation });
+  });
+
+  it.each([
+    "synthetic  header value",
+    "x-test-header: synthetic header value",
+    "x-test-header: synthetic  header",
+    "x-test-header: synthetic  header value\nother-header: value",
+  ])("does not ground a header quote that is not one exact line: %s", async (observation) => {
+    const result = await judge((toolOutput) => {
+      expect(toolOutput).toContain("synthetic  header value");
+      return { ...confirmLeak(), observation };
     });
     expect(result).toMatchObject({
       decision: "inconclusive",
