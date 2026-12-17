@@ -74,7 +74,7 @@ export function groundJudgeDecision(
           submittedArtifacts,
           pocPath,
         )
-      : isGroundedContradiction(observation, records, submittedArtifacts));
+      : isGroundedContradiction(observation, records));
   if (grounded) return result;
   const { observation: _ungrounded, ...rest } = result;
   return {
