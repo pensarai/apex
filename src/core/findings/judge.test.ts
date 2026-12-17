@@ -85,7 +85,7 @@ describe("judgeFinding", () => {
 
     const result = await judgeFinding(makeInput(), makeContext());
 
-    expect(result.valid).toBe(true);
+    expect(result.decision).toBe("confirmed");
     expect(result.confidence).toBe(0.92);
     expect(result.verificationSteps).toEqual(["Reran the POC."]);
     expect(result.impactAssessment).toMatchObject({
@@ -155,7 +155,6 @@ describe("judgeFinding", () => {
       unavailableReason: "judge-unavailable",
     });
     expect(result.observation).toBeUndefined();
-    expect(result.valid).toBe(false);
     expect(result.findingType).toBe("informational");
     expect(result.confidence).toBe(0.4);
     expect(result.reasoning).toContain("nothing contradicted it");
@@ -177,7 +176,6 @@ describe("judgeFinding", () => {
     expect(createJudgeFailureResult(error, "test-model")).toMatchObject({
       decision: "inconclusive",
       unavailableReason: "judge-timeout",
-      valid: false,
     });
   });
 
@@ -187,7 +185,7 @@ describe("judgeFinding", () => {
       "test-model",
     );
 
-    expect(result.valid).toBe(false);
+    expect(result.decision).toBe("inconclusive");
     expect(result.confidence).toBeLessThan(0.5);
     expect(result.error?.message).toContain("[status=429]");
     expect(result.limitations?.[0]).toContain("No independent judge");
