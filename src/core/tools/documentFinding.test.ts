@@ -3487,6 +3487,31 @@ describe("documentVulnerability verification decisions", () => {
     expect(readdirSync(ctx.session.pocsPath).sort()).toEqual(files);
   });
 
+  it("returns the saved report when updating the candidate fails", async () => {
+    const base = makeToolContext(rootPath);
+    const local = LocalBackends(base);
+    const originalWrite = local.fs.write;
+    const ctx = { ...base, backends: local };
+    mockedJudgeFinding.mockResolvedValue(inconclusive("control-absent"));
+    const first = await document(ctx);
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+    vi.spyOn(local.fs, "write").mockImplementation((path, content, options) =>
+      path.endsWith(`/candidates/${first.candidateId}.json`)
+        ? Promise.resolve({
+            success: false,
+            error: "metadata unavailable",
+            path,
+          })
+        : originalWrite(path, content, options),
+    );
+    const result = await document(ctx, { candidateId: first.candidateId });
+    expect(result).toMatchObject({
+      success: true,
+      candidateUpdateWarning: expect.stringContaining("candidate record"),
+    });
+    expect(existsSync(result.filepath ?? "")).toBe(true);
+  });
+
   it("keeps a user edit to a superseded candidate PoC", async () => {
     const ctx = makeToolContext(rootPath);
     mockedJudgeFinding.mockResolvedValue(inconclusive("control-absent"));

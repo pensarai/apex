@@ -1463,12 +1463,19 @@ ${finding.references ? `## References\n\n${finding.references}` : ""}
     }
 
     findingPersisted = true;
+    let candidateUpdateWarning: string | undefined;
     if (candidate) {
-      await writeCandidate(
-        ctx,
-        settledCandidate("confirmed", findingId),
-        candidate,
-      );
+      try {
+        await writeCandidate(
+          ctx,
+          settledCandidate("confirmed", findingId),
+          candidate,
+        );
+      } catch (error) {
+        candidateUpdateWarning =
+          "The report was saved, but the candidate record could not be updated.";
+        log.warn(candidateUpdateWarning, { candidateId, error });
+      }
     }
     if (isVulnerability) ctx.documentedFindingTitles?.add(finding.title.trim());
     const typeTag = isVulnerability
@@ -1484,7 +1491,10 @@ ${finding.references ? `## References\n\n${finding.references}` : ""}
       ...(candidate ? { candidateId } : {}),
       finding: findingWithMeta,
       filepath: mdPath,
-      message: resultMessage,
+      message: candidateUpdateWarning
+        ? `${resultMessage}. ${candidateUpdateWarning}`
+        : resultMessage,
+      ...(candidateUpdateWarning ? { candidateUpdateWarning } : {}),
       syntaxCheck: pocResult.syntaxCheck,
       ...(generatedArtifactChecks.length > 0
         ? { generatedArtifactChecks }
