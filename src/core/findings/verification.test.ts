@@ -133,11 +133,16 @@ describe("verifierToolRecords", () => {
           input: { observation: leak },
           output: "rejected",
         },
-        { toolName: "http_request", input: { url: "u" }, output: leak },
+        {
+          toolName: "http_request",
+          toolCallId: "fetch",
+          input: { url: "u" },
+          output: leak,
+        },
       ],
     } as unknown as Parameters<typeof verifierToolRecords>[0];
     expect(verifierToolRecords(step)).toEqual([
-      { input: { url: "u" }, output: leak },
+      { toolCallId: "fetch", input: { url: "u" }, output: leak },
     ]);
   });
 });
