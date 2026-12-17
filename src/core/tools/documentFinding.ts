@@ -404,7 +404,15 @@ async function readCandidate(
   const fs = resolveArtifactFs(ctx);
   const path = candidatePath(ctx, candidateId);
   const read = await fs.readRaw(path);
-  if (read.success) return JSON.parse(read.content) as FindingCandidate;
+  if (read.success) {
+    const candidate = JSON.parse(read.content) as FindingCandidate | null;
+    if (candidate?.candidateId !== candidateId) {
+      throw new Error(
+        "Stored candidate ID does not match the requested record",
+      );
+    }
+    return candidate;
+  }
   if (read.notFound) return undefined;
 
   const paths = isRealSandbox(ctx) ? posix : win32;
