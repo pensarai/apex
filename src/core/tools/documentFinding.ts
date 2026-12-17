@@ -1142,7 +1142,7 @@ async function runDocumentVulnerability(
     ctx.abortSignal?.throwIfAborted();
 
     // Write sidecar only after judge acceptance (avoid wasted I/O on rejection)
-    await writePocOutputSidecar(
+    const savedPocOutput = await writePocOutputSidecar(
       ctx,
       filename,
       stdout || "",
@@ -1155,11 +1155,13 @@ async function runDocumentVulnerability(
     // Build structured evidence file links
     const evidenceFiles: EvidenceFileEntry[] = [];
 
-    evidenceFiles.push({
-      path: `pocs/${filename}.output.json`,
-      type: "poc-output",
-      description: `POC execution output for ${filename}`,
-    });
+    if (savedPocOutput) {
+      evidenceFiles.push({
+        path: `pocs/${filename}.output.json`,
+        type: "poc-output",
+        description: `POC execution output for ${filename}`,
+      });
+    }
 
     // Phase 3: CVSS 4.0 scoring
     const timestamp = new Date().toISOString();
@@ -1883,7 +1885,7 @@ async function writePocOutputSidecar(
   description: string,
   onWritten: (path: string, content: string) => void,
   required = false,
-): Promise<void> {
+): Promise<boolean> {
   const outputPath = artifactPath(
     ctx,
     pocsRoot(ctx),
@@ -1907,15 +1909,16 @@ async function writePocOutputSidecar(
   });
   if (result.success) {
     onWritten(outputPath, content);
-  } else {
-    if (required) {
-      throw new Error(result.error || "Failed to write PoC output sidecar");
-    }
-    log.warn("Failed to write PoC output sidecar", {
-      error: result.error,
-      filename,
-    });
+    return true;
   }
+  if (required) {
+    throw new Error(result.error || "Failed to write PoC output sidecar");
+  }
+  log.warn("Failed to write PoC output sidecar", {
+    error: result.error,
+    filename,
+  });
+  return false;
 }
 
 /** Executes the prepared PoC through the resolved command transport. */
