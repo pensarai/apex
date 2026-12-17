@@ -873,6 +873,7 @@ async function runDocumentVulnerability(
         }),
       );
     } catch (err) {
+      ctx.abortSignal?.throwIfAborted();
       judgeResult = createJudgeFailureResult(err, ctx.model);
       log.warn("Agentic validation failed", {
         model: judgeResult.error?.model,
@@ -880,6 +881,8 @@ async function runDocumentVulnerability(
         message: judgeResult.error?.message,
       });
     }
+
+    ctx.abortSignal?.throwIfAborted();
 
     const settledCandidate = (
       status: VerificationDecision,
@@ -900,7 +903,6 @@ async function runDocumentVulnerability(
 
     if (judgeResult.decision === "inconclusive") {
       // Keep the PoC and its output so a later verification can settle this claim.
-      candidateKept = true;
       await writePocOutputSidecar(
         ctx,
         filename,
@@ -909,7 +911,9 @@ async function runDocumentVulnerability(
         exitCode ?? 0,
         input.pocDescription,
       );
+      ctx.abortSignal?.throwIfAborted();
       await writeCandidate(ctx, settledCandidate("inconclusive"));
+      candidateKept = true;
       const unavailableReason = judgeResult.unavailableReason;
       return {
         success: false,
@@ -1373,7 +1377,11 @@ ${finding.references ? `## References\n\n${finding.references}` : ""}
       message: `Failed to document finding: ${errorMsg}`,
     };
   } finally {
-    if (jobId && !findingPersisted && !candidateKept) {
+    if (
+      (jobId || ctx.abortSignal?.aborted) &&
+      !findingPersisted &&
+      !candidateKept
+    ) {
       // Cancellation stops validation, but must not abort removal of its owned artifacts.
       const cleanupCtx = { ...ctx, abortSignal: undefined };
       for (const reportPath of reportPaths)
