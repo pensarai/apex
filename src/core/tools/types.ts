@@ -97,6 +97,7 @@ export type ToolContext = {
 
   /** AI model — needed by tools that delegate to sub-agents */
   model?: AIModel;
+  fallbackModel?: AIModel;
   toolProtocol?: AgentToolProtocolPreference;
   /** Effective tool roster inherited by scoped recon workers. */
   activeToolNames?: readonly string[];

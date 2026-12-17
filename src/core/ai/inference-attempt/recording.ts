@@ -18,6 +18,8 @@ export interface ModelRetryDecision {
   count: number;
   maxRetries: number;
   delayMs: number;
+  /** Set when this retry moves the call to its fallback model instead of waiting. */
+  fallbackModel?: string;
 }
 
 export interface InferenceRecorder {

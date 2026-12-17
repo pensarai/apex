@@ -285,6 +285,8 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
 
   /** AI model identifier */
   model: AIModel;
+  /** Model the run moves to, for the rest of the run, when `model` stays rate limited or overloaded; inherited by spawned agents. */
+  fallbackModel?: AIModel;
 
   /**
    * Operating mode that controls which tools are available.
@@ -667,6 +669,7 @@ export type CommandCancelHandle = {
 export interface SpecializedAgentInput extends AgentHooks {
   /** AI model to drive the agent */
   model: AIModel;
+  fallbackModel?: AIModel;
 
   /** Session providing paths for findings, POCs, logs, etc. */
   session: SessionInfo;

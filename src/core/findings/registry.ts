@@ -329,6 +329,7 @@ Which findings share a common root cause? Return groups using 0-based indices.`;
 export interface FindingsRegistryOptions {
   /** AI model for Tier 3 semantic dedup. When omitted, Tier 3 is skipped. */
   model?: AIModel;
+  fallbackModel?: AIModel;
   reasoning?: ReasoningSetting;
   /** Per-provider API key overrides for the model. */
   authConfig?: AIAuthConfig;
@@ -380,6 +381,7 @@ export class FindingsRegistry implements FindingsRegistryOps {
   private findings: Finding[] = [];
 
   private model?: AIModel;
+  private fallbackModel?: AIModel;
   private reasoning?: ReasoningSetting;
   private authConfig?: AIAuthConfig;
   private abortSignal?: AbortSignal;
@@ -395,6 +397,7 @@ export class FindingsRegistry implements FindingsRegistryOps {
 
   constructor(opts?: FindingsRegistryOptions) {
     this.model = opts?.model;
+    this.fallbackModel = opts?.fallbackModel;
     this.reasoning = opts?.reasoning;
     this.authConfig = opts?.authConfig;
     this.abortSignal = opts?.abortSignal;
@@ -614,6 +617,7 @@ export class FindingsRegistry implements FindingsRegistryOps {
 
     const result = await generateObjectResponse({
       model: this.model,
+      fallbackModel: this.fallbackModel,
       reasoning: this.reasoning,
       schema: SemanticDedupResultSchema,
       prompt,
@@ -688,6 +692,7 @@ export class FindingsRegistry implements FindingsRegistryOps {
     try {
       result = await generateObjectResponse({
         model: this.model,
+        fallbackModel: this.fallbackModel,
         reasoning: this.reasoning,
         schema: RootCauseGroupResultSchema,
         prompt,

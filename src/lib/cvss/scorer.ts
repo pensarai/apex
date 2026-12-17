@@ -60,6 +60,7 @@ export interface CVSSScorerResult {
 
 /** Per-run model-call hooks forwarded to the scorer's structured-output call. */
 export interface CVSSScorerHooks {
+  fallbackModel?: AIModel;
   reasoning?: ReasoningSetting;
   languageModelMiddleware?: LanguageModelMiddleware | LanguageModelMiddleware[];
   usageRecorder?: UsageRecorder;
@@ -387,6 +388,7 @@ export async function scoreFindingWithCVSS(
   // Generate structured CVSS metrics using AI
   const assessment = await generateObjectResponse({
     model,
+    fallbackModel: hooks?.fallbackModel,
     reasoning: hooks?.reasoning,
     schema: CVSSMetricsOutputSchema,
     prompt,

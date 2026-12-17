@@ -31,6 +31,7 @@ export interface ThreatModelWorkflowInput {
 
   /** AI model (defaults to claude-sonnet-4-5) */
   model?: AIModel;
+  fallbackModel?: AIModel;
   reasoning?: import("../ai").ReasoningSetting;
 
   /** Optional existing session to reuse — auto-created if omitted */
@@ -96,6 +97,7 @@ Working directory: ${input.codebasePath}`;
     system,
     prompt,
     model,
+    fallbackModel: input.fallbackModel,
     reasoning: input.reasoning,
     session,
     activeTools: [...HEADLESS_TOOL_NAMES, ...SKILL_TOOL_NAMES] as string[],
