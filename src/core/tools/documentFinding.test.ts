@@ -3252,6 +3252,27 @@ describe("documentVulnerability verification decisions", () => {
     expect(readdirSync(ctx.session.pocsPath)).toEqual(files);
   });
 
+  it.each([
+    "throws",
+    "returns",
+  ] as const)("does not save a candidate and cleans up when a cancelled judge %s", async (behavior) => {
+    const ctx = makeToolContext(rootPath);
+    const controller = new AbortController();
+    ctx.abortSignal = controller.signal;
+    mockedJudgeFinding.mockImplementationOnce(async () => {
+      controller.abort(new DOMException("Judge cancelled", "AbortError"));
+      if (behavior === "throws") throw controller.signal.reason;
+      return inconclusive("judge-timeout");
+    });
+
+    const result = await document(ctx);
+
+    expect(result).toMatchObject({ success: false, error: "Judge cancelled" });
+    expect(result.candidateId).toBeUndefined();
+    expect(existsSync(join(rootPath, "candidates"))).toBe(false);
+    expect(readdirSync(ctx.session.pocsPath)).toEqual([]);
+  });
+
   it("settles a later verification on the same candidate without a duplicate finding", async () => {
     const ctx = makeToolContext(rootPath);
     mockedJudgeFinding.mockResolvedValueOnce(
