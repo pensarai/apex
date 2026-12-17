@@ -298,6 +298,37 @@ async function writeArtifact(
   return resolveArtifactFs(ctx).write(path, content, options);
 }
 
+/**
+ * Writes a call-unique artifact so a durable replay can rewrite it, but never
+ * replaces a file at that path that `owns` does not recognise as this call's.
+ */
+async function writeReplayable(
+  ctx: ToolContext,
+  path: string,
+  content: string,
+  owns: (existing: string) => boolean,
+  options: Omit<WriteOpts, "mode"> = {},
+): Promise<WriteResult> {
+  const fs = resolveArtifactFs(ctx);
+  const created = await fs.write(path, content, { ...options, mode: "create" });
+  if (created.success) return created;
+  const existing = await fs.readRaw(path);
+  if (!existing.success || !owns(existing.content)) return created;
+  return fs.write(path, content, { ...options, mode: "overwrite" });
+}
+
+function sameFindingReport(existing: string, sessionId: string, title: string) {
+  try {
+    const parsed = JSON.parse(existing) as {
+      sessionId?: string;
+      title?: string;
+    };
+    return parsed.sessionId === sessionId && parsed.title === title;
+  } catch {
+    return false;
+  }
+}
+
 function artifactPath(ctx: ToolContext, ...parts: string[]): string {
   return isRealSandbox(ctx) ? posix.join(...parts) : join(...parts);
 }
@@ -362,7 +393,6 @@ export interface FindingCandidate {
   endpoint: string;
   vulnerabilityClass?: string;
   pocPath?: string;
-  pocArtifactHashes?: Record<string, string>;
   findingId?: string;
   duplicateOf?: string;
   attempts: CandidateAttempt[];
@@ -461,23 +491,6 @@ async function writeCandidate(
     previous ? { mode: "overwrite" } : { mode: "create", expected: null },
   );
   if (!write.success) throw new Error(write.error || `Failed to write ${path}`);
-  const oldPoc = previous?.pocPath;
-  if (oldPoc && oldPoc !== candidate.pocPath) {
-    const filename = /^pocs\/(poc_[\w-]*\.(?:sh|py|js))$/.exec(oldPoc)?.[1];
-    if (filename) {
-      const cleanupCtx = { ...ctx, abortSignal: undefined };
-      const fs = resolveArtifactFs(cleanupCtx);
-      for (const name of [filename, `${filename}.output.json`]) {
-        const path = artifactPath(ctx, pocsRoot(ctx), name);
-        await deleteArtifact(
-          cleanupCtx,
-          path,
-          previous?.pocArtifactHashes?.[name],
-          fs,
-        );
-      }
-    }
-  }
 }
 
 function artifactHash(content: string): string {
@@ -748,6 +761,9 @@ async function runDocumentVulnerability(
     ctx.backends && toolCallId
       ? artifactHash(JSON.stringify([session.id, ctx.subagentId, toolCallId]))
       : undefined;
+  // A durable replay re-runs this call after its writes may have landed, so its
+  // call-unique paths are overwritten rather than exclusively created.
+  const replayable = durableAttemptId !== undefined;
   const reportSuffix = jobId ?? durableAttemptId ?? randomUUID();
   let findingPersisted = false;
   let candidateKept = false;
@@ -880,7 +896,7 @@ async function runDocumentVulnerability(
         ? (durableAttemptId ?? randomUUID())
         : undefined,
     );
-    let written = await writePoc(ctx, preparedPoc);
+    let written = await writePoc(ctx, preparedPoc, replayable);
     if (
       !written.success &&
       (
@@ -890,7 +906,7 @@ async function runDocumentVulnerability(
       ).success
     ) {
       preparedPoc = preparePoc(redactedPoc, durableAttemptId ?? randomUUID());
-      written = await writePoc(ctx, preparedPoc);
+      written = await writePoc(ctx, preparedPoc, replayable);
     }
     if (!written.success) {
       throw new Error(
@@ -1060,19 +1076,7 @@ async function runDocumentVulnerability(
       ...(input.vulnerabilityClass
         ? { vulnerabilityClass: input.vulnerabilityClass }
         : {}),
-      ...(status === "inconclusive"
-        ? {
-            pocPath,
-            pocArtifactHashes: Object.fromEntries(
-              [...ownedArtifacts]
-                .filter(([, artifact]) => !artifact.staged)
-                .map(([path, artifact]) => [
-                  (isRealSandbox(ctx) ? posix : win32).basename(path),
-                  artifactHash(artifact.content),
-                ]),
-            ),
-          }
-        : {}),
+      ...(status === "inconclusive" ? { pocPath } : {}),
       ...(findingId ? { findingId } : {}),
       attempts: [...(candidate?.attempts ?? []), candidateAttempt(judgeResult)],
     });
@@ -1088,6 +1092,7 @@ async function runDocumentVulnerability(
         input.pocDescription,
         (path, content) => ownedArtifacts.set(path, { content }),
         true,
+        replayable,
       );
       ctx.abortSignal?.throwIfAborted();
       await writeCandidate(ctx, settledCandidate("inconclusive"), candidate);
@@ -1174,6 +1179,8 @@ async function runDocumentVulnerability(
       exitCode ?? 0,
       input.pocDescription,
       (path, content) => ownedArtifacts.set(path, { content }),
+      false,
+      replayable,
     );
 
     // Build structured evidence file links
@@ -1203,11 +1210,11 @@ async function runDocumentVulnerability(
     if (materializedEvidence.length > EVIDENCE_FILE_THRESHOLD) {
       const evidenceFilename = `${reportDatePrefix}${slugify(sanitizedTitle, 40)}-${reportSuffix}-evidence.txt`;
       const evidenceFilePath = artifactPath(ctx, outputDir, evidenceFilename);
-      const evidenceWrite = await writeArtifact(
+      const evidenceWrite = await writeReplayable(
         ctx,
         evidenceFilePath,
         materializedEvidence,
-        { mode: "create", expected: null },
+        (existing) => existing === materializedEvidence,
       );
       if (!evidenceWrite.success) {
         throw new Error(
@@ -1393,10 +1400,13 @@ async function runDocumentVulnerability(
 
     try {
       const jsonContent = JSON.stringify(findingWithMeta, null, 2);
-      const jsonWrite = await writeArtifact(ctx, jsonPath, jsonContent, {
-        mode: "create",
-        expected: null,
-      });
+      const jsonWrite = await writeReplayable(
+        ctx,
+        jsonPath,
+        jsonContent,
+        (existing) =>
+          sameFindingReport(existing, session.id, findingWithMeta.title),
+      );
       if (!jsonWrite.success) {
         throw new Error(jsonWrite.error || `Failed to write ${jsonPath}`);
       }
@@ -1491,10 +1501,13 @@ ${finding.references ? `## References\n\n${finding.references}` : ""}
 *This finding was automatically documented by the Pensar penetration testing agent.*
 `;
 
-      const mdWrite = await writeArtifact(ctx, mdPath, markdown, {
-        mode: "create",
-        expected: null,
-      });
+      const mdHeading = markdown.split("\n", 1)[0];
+      const mdWrite = await writeReplayable(
+        ctx,
+        mdPath,
+        markdown,
+        (existing) => existing.split("\n", 1)[0] === mdHeading,
+      );
       if (!mdWrite.success) {
         throw new Error(mdWrite.error || `Failed to write ${mdPath}`);
       }
@@ -1583,7 +1596,10 @@ ${finding.references ? `## References\n\n${finding.references}` : ""}
       message: `Failed to document finding: ${errorMsg}`,
     };
   } finally {
-    // Cancellation stops validation, but must not abort removal of its owned artifacts.
+    // Removes only this call's own files when it neither published nor kept a
+    // candidate, even after cancellation. Files a saved candidate references are
+    // kept for the whole run: Console's sandbox teardown removes them, and local
+    // runs keep them with the session.
     const cleanupCtx = { ...ctx, abortSignal: undefined };
     for (const [path, { content, staged }] of ownedArtifacts) {
       if (staged || (!findingPersisted && !candidateKept)) {
@@ -1742,19 +1758,28 @@ async function executePoc(
 // Helpers
 // ---------------------------------------------------------------------------
 
+/** A replayed PoC differs from the original only in its generated `Created:` header line. */
+function withoutCreatedLine(content: string): string {
+  return content.replace(/^(?:#|\/\/) Created: .*$/m, "");
+}
+
 function writePoc(
   ctx: ToolContext,
   { filename, pocContent }: ReturnType<typeof preparePoc>,
+  replayable: boolean,
 ): Promise<WriteResult> {
-  return writeArtifact(
-    ctx,
-    artifactPath(ctx, pocsRoot(ctx), filename),
-    pocContent,
-    {
-      mode: "create",
-      ...(!isRealSandbox(ctx) ? { permissions: 0o755 } : {}),
-    },
-  );
+  const path = artifactPath(ctx, pocsRoot(ctx), filename);
+  const permissions = !isRealSandbox(ctx) ? { permissions: 0o755 } : {};
+  return replayable
+    ? writeReplayable(
+        ctx,
+        path,
+        pocContent,
+        (existing) =>
+          withoutCreatedLine(existing) === withoutCreatedLine(pocContent),
+        permissions,
+      )
+    : writeArtifact(ctx, path, pocContent, { mode: "create", ...permissions });
 }
 
 function sanitizeFilename(str: string): string {
@@ -1918,6 +1943,7 @@ async function writePocOutputSidecar(
   description: string,
   onWritten: (path: string, content: string) => void,
   required = false,
+  replayable = false,
 ): Promise<boolean> {
   const outputPath = artifactPath(
     ctx,
@@ -1937,9 +1963,17 @@ async function writePocOutputSidecar(
     null,
     2,
   );
-  const result = await writeArtifact(ctx, outputPath, content, {
-    mode: "create",
-  });
+  const result = replayable
+    ? await writeReplayable(ctx, outputPath, content, (existing) => {
+        try {
+          return (
+            (JSON.parse(existing) as { pocFile?: string }).pocFile === filename
+          );
+        } catch {
+          return false;
+        }
+      })
+    : await writeArtifact(ctx, outputPath, content, { mode: "create" });
   if (result.success) {
     onWritten(outputPath, content);
     return true;
