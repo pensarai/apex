@@ -312,7 +312,8 @@ export interface LinkPullRequestResult {
 
 export interface FixSummary {
   id: string;
-  filePath: string;
+  /** Null when the fix row has no file path recorded. */
+  filePath: string | null;
   /** Null for a patch written before remediation versions were recorded. */
   remediationId: string | null;
   version: number | null;
@@ -320,8 +321,8 @@ export interface FixSummary {
 }
 
 export interface FixDetail extends FixSummary {
-  diff: string;
-  explanation: string;
+  diff: string | null;
+  explanation: string | null;
   issueId: string;
 }
 

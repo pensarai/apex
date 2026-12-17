@@ -4,16 +4,24 @@ const apiRequest = vi.hoisted(() => vi.fn());
 
 vi.mock("./apiClient", () => ({ apiRequest }));
 
-import type { IssueDetail, IssueSummary } from "./issues";
+import type {
+  FixDetail,
+  FixSummary,
+  IssueDetail,
+  IssueSummary,
+  Remediation,
+} from "./issues";
 import {
   dispatchPentest,
   getCurrentRemediation,
+  getFix,
   getIssue,
   getIssueEvidence,
   getPentestReportDownload,
   getRemediation,
   getRemediationHandoff,
   linkPullRequest,
+  listFixes,
   listIssueRetests,
   listIssues,
   listPentestReports,
@@ -139,6 +147,70 @@ describe("remediations API", () => {
       `/remediations/${REMEDIATION_ID}/refinements`,
       { patch },
     );
+  });
+});
+
+// Console's REST contract allows null filePath, diff and explanation on a fix
+// and on a remediation's files; these typed fixtures fail `tsc` if the SDK
+// narrows any of them back to string.
+describe("nullable fix and remediation file fields", () => {
+  beforeEach(() => apiRequest.mockReset());
+
+  const FIX_ID = "55555555-5555-4555-8555-555555555555";
+
+  it("returns fixes whose filePath, diff and explanation are null", async () => {
+    const summary: FixSummary = {
+      id: FIX_ID,
+      filePath: null,
+      remediationId: null,
+      version: null,
+      category: null,
+    };
+    const detail: FixDetail = {
+      ...summary,
+      diff: null,
+      explanation: null,
+      issueId: ISSUE_ID,
+    };
+    apiRequest.mockResolvedValueOnce([summary]).mockResolvedValueOnce(detail);
+
+    const [listed] = await listFixes(ISSUE_ID);
+    const fix = await getFix(FIX_ID);
+
+    expect(listed?.filePath).toBeNull();
+    expect(fix).toMatchObject({
+      filePath: null,
+      diff: null,
+      explanation: null,
+    });
+  });
+
+  it("returns a remediation whose file has null filePath, diff and explanation", async () => {
+    const remediation: Remediation = {
+      id: REMEDIATION_ID,
+      issueId: ISSUE_ID,
+      version: 1,
+      previousVersionId: null,
+      category: "source_code",
+      isCurrent: true,
+      origin: "patching",
+      createdBy: null,
+      createdAt: "2026-12-17T00:00:00.000Z",
+      files: [{ fixId: FIX_ID, filePath: null, diff: null, explanation: null }],
+      patch: "",
+      baseSha: null,
+      selfCheck: null,
+      pullRequestTitle: null,
+      pullRequestBody: null,
+      prompt: "Fix VULN-000123",
+    };
+    apiRequest.mockResolvedValue(remediation);
+
+    const { files } = await getRemediation(REMEDIATION_ID);
+
+    expect(files).toEqual([
+      { fixId: FIX_ID, filePath: null, diff: null, explanation: null },
+    ]);
   });
 });
 

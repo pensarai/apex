@@ -76,7 +76,7 @@ Queues Pensar's patching agent to generate a new version, replacing the current 
 pensar remediations refine <remediationId> --patch-file <file|->
 ```
 
-Saves your own patch as the issue's next version, attributed to you, and returns it: its `id` is the new version's, which is the one to link and retest. The patch replaces the whole version: a unified diff with `diff --git` headers, as `git -c core.quotePath=false diff --no-renames` prints it, in UTF-8. `-` reads it from stdin. A patch that is not valid UTF-8 is refused before anything is sent.
+Saves your own patch as the issue's next version, attributed to you, and returns it: its `id` is the new version's, which is the one to link and retest. The patch replaces the whole version: a unified diff with `diff --git` headers, in UTF-8, covering every file the version should change. Stage those files, new ones included, and take the diff of the index, as `git -c core.quotePath=false diff --cached HEAD --no-renames` prints it; a plain `git diff` leaves out files Git does not track yet. `-` reads it from stdin. A patch that is not valid UTF-8 is refused before anything is sent.
 
 The API refuses a refinement with a 409 when `<remediationId>` is no longer the current version, so you never overwrite a newer one, and with a 403 for a workspace API key, which has no user to attribute the version to.
 
@@ -89,10 +89,15 @@ pensar remediations handoff VULN-000123 | jq -r .prompt
 # Apply the current patch locally
 pensar remediations get --issue VULN-000123 | jq -r .patch | git apply
 
-# Save your edited patch as the next version, keeping the new version's id
-current=$(pensar remediations get --issue VULN-000123 | jq -r .id)
-refined=$(git -c core.quotePath=false diff --no-renames \
-  | pensar remediations refine "$current" --patch-file - | jq -r .id)
+# Refine the current version: read its patch and id from one response, so a
+# newer version saved meanwhile makes the refine fail with a 409
+current=$(pensar remediations get --issue VULN-000123)
+current_id=$(printf '%s\n' "$current" | jq -r .id)
+printf '%s\n' "$current" | jq -r .patch | git apply --index
+# ...edit the files, then stage every file the version should change, new ones included
+git add src/routes/search.ts src/lib/escape-html.ts
+refined=$(git -c core.quotePath=false diff --cached HEAD --no-renames \
+  | pensar remediations refine "$current_id" --patch-file - | jq -r .id)
 
 # Link the pull request to the new version and, once deployed, verify it
 pensar issues link-pr VULN-000123 --url https://github.com/acme/api/pull/42 \
