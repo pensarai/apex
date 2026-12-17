@@ -3371,12 +3371,11 @@ describe("documentVulnerability verification decisions", () => {
         return result;
       },
     );
-    const { fs: _unused, ...backend } = local;
     const ctx = {
       ...base,
       abortSignal: controller.signal,
       backends: {
-        ...backend,
+        ...local,
         fs: { ...local.fs, delete: LocalBackends(base).fs.delete },
       },
     };
@@ -3458,6 +3457,34 @@ describe("documentVulnerability verification decisions", () => {
     });
     expect(readCandidateFile(rootPath, id)).toEqual(saved);
     expect(readdirSync(ctx.session.pocsPath).sort()).toEqual(previousFiles);
+  });
+
+  it("removes the replacement PoC when foreground candidate metadata fails", async () => {
+    const base = makeToolContext(rootPath);
+    const local = LocalBackends(base);
+    const originalWrite = local.fs.write;
+    const ctx = { ...base, backends: local };
+    mockedJudgeFinding.mockResolvedValue(inconclusive("control-absent"));
+    const first = await document(ctx);
+    const id = first.candidateId ?? "";
+    const saved = readCandidateFile(rootPath, id);
+    const files = readdirSync(ctx.session.pocsPath).sort();
+    vi.spyOn(local.fs, "write").mockImplementation((path, content, options) =>
+      path.endsWith(`/candidates/${id}.json`)
+        ? Promise.resolve({
+            success: false,
+            error: "metadata unavailable",
+            path,
+          })
+        : originalWrite(path, content, options),
+    );
+
+    expect(await document(ctx, { candidateId: id })).toMatchObject({
+      success: false,
+      error: "metadata unavailable",
+    });
+    expect(readCandidateFile(rootPath, id)).toEqual(saved);
+    expect(readdirSync(ctx.session.pocsPath).sort()).toEqual(files);
   });
 
   it("appends verification history when a repeat submission derives the same candidate ID", async () => {
