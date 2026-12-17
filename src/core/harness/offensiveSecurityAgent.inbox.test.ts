@@ -20,10 +20,13 @@ vi.mock("../ai/utils", async () => ({
   getProviderModel: () => state.model,
 }));
 
-const roots: string[] = [];
-afterEach(() => {
-  for (const root of roots.splice(0))
-    rmSync(root, { recursive: true, force: true });
+const fixtures: { rootPath: string; agent?: OffensiveSecurityAgent<void> }[] =
+  [];
+afterEach(async () => {
+  const finished = fixtures.splice(0);
+  await Promise.all(finished.map(({ agent }) => agent?.drained));
+  for (const { rootPath } of finished)
+    rmSync(rootPath, { recursive: true, force: true });
 });
 const usage = {
   inputTokens: { total: 100, noCache: 100, cacheRead: 0, cacheWrite: 0 },
@@ -69,10 +72,11 @@ function command(id: string, command: string, background = false) {
 }
 function makeAgent(extra: Partial<OffensiveSecurityAgentInput<void>> = {}) {
   const rootPath = mkdtempSync(join(tmpdir(), "apex-inbox-agent-"));
-  roots.push(rootPath);
+  const fixture: (typeof fixtures)[number] = { rootPath };
+  fixtures.push(fixture);
   for (const dir of ["pocs", "findings", "logs"])
     mkdirSync(join(rootPath, dir));
-  return new OffensiveSecurityAgent({
+  fixture.agent = new OffensiveSecurityAgent({
     prompt: "Work the target",
     model: "claude-haiku-4-5",
     toolProtocol: "direct",
@@ -89,6 +93,7 @@ function makeAgent(extra: Partial<OffensiveSecurityAgentInput<void>> = {}) {
     },
     ...extra,
   } as OffensiveSecurityAgentInput<void>);
+  return fixture.agent;
 }
 
 class FakeInbox implements AgentInbox {
