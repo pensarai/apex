@@ -10,6 +10,7 @@ import {
 } from "../agents/pentest/core";
 import type { streamResponse } from "../ai";
 import { AgentEventBus, type AgentEventMap } from "../eventBus";
+import { inboxFor } from "../harness/inProcessInbox";
 import type { SubagentSpawner } from "../harness/subagentSpawner";
 import {
   type SuppliedContext,
@@ -195,13 +196,14 @@ describe.each(PATHS)("supplied context on %s", (_name, start) => {
     });
   });
 
-  it("refuses malformed context before the run starts", () => {
+  it("refuses malformed context before the run registers anything", () => {
+    const rejected = { ...session(), id: "ses_rejected" };
     expect(() =>
       start({
         target: "https://app.example.test",
         objectives: ["x"],
         model: "fixture-model",
-        session: session(),
+        session: rejected,
         suppliedContext: {
           status: "supplied",
           revision: "has spaces",
@@ -209,5 +211,6 @@ describe.each(PATHS)("supplied context on %s", (_name, start) => {
         },
       }),
     ).toThrow("Invalid supplied context");
+    expect(inboxFor(rejected.id)).toBeUndefined();
   });
 });
