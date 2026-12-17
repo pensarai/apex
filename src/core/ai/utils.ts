@@ -924,6 +924,8 @@ async function summarizeConversation(
     kind: "summary",
     summary: summaryWithTasks,
     pinnedToolCallIds,
+    prompt: enhancedPrompt,
+    replayedLatestUser: latestUser !== undefined,
   });
 
   // Successful proactive compaction resets the error-recovery depth.

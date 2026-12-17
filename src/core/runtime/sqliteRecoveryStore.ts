@@ -115,6 +115,7 @@ const ClaimInputSchema = z
       .strict(),
     expectedControlRevision: z.number().int().nonnegative(),
     reconstruction: ReconstructionSchema,
+    continuation: z.literal(true).optional(),
   })
   .strict();
 
@@ -152,6 +153,8 @@ export function createSqliteRecoveryStore(input: {
   getRun(runId: string): RunRecord | undefined;
   getContextReference(runId: string): ContextReference | null;
   readControl(runId: string): RunControlRecord | undefined;
+  /** Synchronous: whether an undelivered message waits for the run. */
+  hasWaitingMessage(runId: string): boolean;
   databasePath: string;
   /** True only for attempts freshly admitted through this store instance. */
   isFreshAdmission(runId: string): boolean;
@@ -297,7 +300,10 @@ export function createSqliteRecoveryStore(input: {
         if (run.attemptId !== claim.expectedAttemptId) {
           throw new Error("Execution attempt does not own this run");
         }
-        if (!["running", "paused", "failed"].includes(run.status)) {
+        if (
+          !claim.continuation &&
+          !["running", "paused", "failed"].includes(run.status)
+        ) {
           throw new Error(`Run status ${run.status} cannot be recovered`);
         }
         const context = input.getContextReference(runId);
@@ -323,8 +329,13 @@ export function createSqliteRecoveryStore(input: {
         if (control.revision !== claim.expectedControlRevision) {
           throw new Error("Control revision conflict");
         }
-        if (control.intent === "stop") {
+        if (control.intent === "stop" && !claim.continuation) {
           throw new Error("Run stop was requested; recovery is refused");
+        }
+        if (claim.continuation && !input.hasWaitingMessage(runId)) {
+          throw new Error(
+            "The message that would continue this run was removed; nothing to resume",
+          );
         }
         // Recheck inside the transaction: the async preflight (filesystem
         // capture) may cross the absolute deadline after the gate check.
@@ -381,8 +392,8 @@ export function createSqliteRecoveryStore(input: {
           JSON.stringify({
             ...control,
             executionAttemptId: newAttemptId,
-            // Pause clears to run for the recovering attempt; stop was
-            // already refused above.
+            // Pause clears to run for the recovering attempt; stop clears
+            // only for a continuation, and was refused above otherwise.
             intent: "run",
             revision: control.revision + 1,
             updatedAt: now,

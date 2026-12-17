@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import type { InboundMessage } from "../../harness/inbox";
 import { inboxFor } from "../../harness/inProcessInbox";
+import { DEFAULT_SUBAGENT_CONCURRENCY } from "../../harness/subagentSpawner";
 import { readAgentManifest } from "../../session/persistence";
 import type {
   Coverage,
@@ -14,10 +16,13 @@ import type {
 import { ownedToolOutputFile } from "../toolOutput";
 import type { ToolContext } from "../types";
 
-type Ctx = Pick<ToolContext, "session" | "subagentId"> & {
+type Ctx = Pick<
+  ToolContext,
+  "session" | "subagentId" | "subagentConcurrency" | "abortSignal"
+> & {
   subagentSpawner?: Pick<
     ToolContext["subagentSpawner"],
-    "liveChildren" | "startedChildren"
+    "liveChildren" | "startedChildren" | "continue"
   >;
 };
 
@@ -276,9 +281,12 @@ export function createLocalSessionBackend(ctx: Ctx): SessionBackend {
     const entry = readAgentManifest(ctx.session).find(
       (e) => (e.sessionId ?? e.id) === node.id,
     );
+    const ended = ctx.subagentSpawner
+      ?.startedChildren?.(ids.root)
+      .find((c) => c.childId === node.id)?.ended?.outcome;
     const status: SessionRef["status"] = live
       ? "running"
-      : entry?.status === "failed"
+      : ended === "failed" || ended === "stopped" || entry?.status === "failed"
         ? "error"
         : entry?.status === "running"
           ? "paused"
@@ -526,20 +534,19 @@ export function createLocalSessionBackend(ctx: Ctx): SessionBackend {
             "Your parent is waiting for your result and cannot answer until you finish; put the question in your final answer.",
         };
       const inbox = isChild || isParent ? inboxFor(sessionId) : undefined;
-      if (!inbox) {
-        if (load().get(sessionId)?.parentId === ids.caller)
-          return { refused: `Session ${sessionId} is not running.` };
+      const ownChild =
+        isChild || load().get(sessionId)?.parentId === ids.caller;
+      if (!inbox && !ownChild)
         throw new Error(
           `Session ${sessionId} not found; message "parent" or a session id you started`,
         );
-      }
       if (!isParent && kind === "question")
         return {
           refused:
             "Only your parent answers a question. To ask an agent you started, send it as a message; its answer comes with its result.",
         };
       const messageId = `msg_${randomUUID()}`;
-      inbox.push({
+      const message: InboundMessage = {
         id: messageId,
         text,
         createdAt: new Date().toISOString(),
@@ -549,7 +556,20 @@ export function createLocalSessionBackend(ctx: Ctx): SessionBackend {
           relation: isParent ? "child" : "parent",
         },
         ...(kind === "question" && { kind }),
-      });
+      };
+      if (!inbox) {
+        const spawner = ctx.subagentSpawner;
+        if (!spawner?.continue)
+          return {
+            refused: `Session ${sessionId} is not running, and this host cannot continue it.`,
+          };
+        const sent = await spawner.continue(ids.caller, sessionId, message, {
+          concurrency: ctx.subagentConcurrency ?? DEFAULT_SUBAGENT_CONCURRENCY,
+          abortSignal: ctx.abortSignal,
+        });
+        return "refused" in sent ? sent : { messageId, ...sent };
+      }
+      inbox.push(message);
       if (isParent && kind === "question") inboxFor(ids.caller)?.expectAnswer();
       return { messageId };
     },

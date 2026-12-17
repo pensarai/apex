@@ -2,11 +2,7 @@ import { tool } from "ai";
 import { z } from "zod";
 import { getModelSettings } from "../ai";
 import { FindingsRegistry } from "../findings/registry";
-import {
-  AgentSpawnError,
-  isChildDeadlineResult,
-  resolveAgentSpawn,
-} from "../harness/agentSpawn";
+import { AgentSpawnError, resolveAgentSpawn } from "../harness/agentSpawn";
 import { inheritRuntime } from "../harness/inheritRuntime";
 import {
   childDepth,
@@ -14,25 +10,18 @@ import {
   SubagentDepthError,
 } from "../harness/subagentDepth";
 import {
+  completionMessage,
+  DEFAULT_SUBAGENT_CONCURRENCY,
+  holdStartSlot,
   type SpawnOptions,
   StoppedByParentError,
+  spawnedAgentResult,
+  startingChildren,
 } from "../harness/subagentSpawner";
 import type { AnyAgentConfig } from "../registry/agentConfig";
 import { assertUrlInScope, ScopeViolationError } from "./scopeGuard";
 import { workerInheritsGrpc } from "./spawnPentestAgent";
 import type { ToolContext } from "./types";
-
-const DEFAULT_SUBAGENT_CONCURRENCY = 4;
-const MAX_COMPLETION_CHARS = 20_000;
-/** Background starts in flight per parent, not yet in its spawner's live children. */
-const startingByParent = new Map<string, number>();
-
-// Only the free-text output is clipped; the structured result stays whole so its ids can be cited.
-function clipOutput<T extends object>(payload: T): T {
-  return "output" in payload && typeof payload.output === "string"
-    ? { ...payload, output: payload.output.slice(0, MAX_COMPLETION_CHARS) }
-    : payload;
-}
 
 // A field with no JSON Schema form, such as an in-process adapter, shows as any value.
 const JSON_SCHEMA_OPTIONS = { io: "input", unrepresentable: "any" } as const;
@@ -72,15 +61,6 @@ function describeAgent(config: AnyAgentConfig): string {
   return `- ${config.name}: ${config.description}${input}`;
 }
 
-/** A host that resolves a user-stopped blocking child rather than rejecting it returns `{ status: "stopped" }`. */
-function isStoppedResult(value: unknown): value is { status: "stopped" } {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    (value as { status?: unknown }).status === "stopped"
-  );
-}
-
 /** What a background child's completion message carries. */
 type Completion = { success: boolean };
 
@@ -106,37 +86,35 @@ export async function startInBackground<TResult>(
   if (
     (ctx.subagentSpawner.liveChildren?.(parentId).filter((c) => !c.blocking)
       .length ?? 0) +
-      (startingByParent.get(parentId) ?? 0) >=
+      startingChildren(parentId) >=
     cap
   ) {
     return {
       error: `Concurrent subagent limit reached (${cap}). Do not retry; wait for a completion message.`,
     };
   }
-  if (!ctx.subagentSpawner.start) {
+  const spawner = ctx.subagentSpawner;
+  if (!spawner.start) {
     return {
       error:
         "This host cannot run subagents in the background. Run the agent with wait: true.",
     };
   }
-  startingByParent.set(parentId, (startingByParent.get(parentId) ?? 0) + 1);
+  const start = spawner.start.bind(spawner);
   try {
-    const { childId, result } = await ctx.subagentSpawner.start(options);
+    const { childId, result } = await holdStartSlot(parentId, () =>
+      start(options),
+    );
     const notify = (payload: Completion, stopped = false) =>
-      ctx.inbox?.push?.({
-        id: `${childId}:completion`,
-        origin: "subagent-completed",
-        from: { sessionId: childId, name },
-        outcome: stopped
-          ? "stopped"
-          : isChildDeadlineResult(payload)
-            ? "stopped-for-time"
-            : payload.success
-              ? "completed"
-              : "failed",
-        text: JSON.stringify(clipOutput(payload)),
-        createdAt: new Date().toISOString(),
-      });
+      ctx.inbox?.push?.(
+        completionMessage({
+          childId,
+          name,
+          generation: 0,
+          payload,
+          stopped,
+        }),
+      );
     result.then(
       (value) => notify(finish(value)),
       (error) => notify(fail(error), error instanceof StoppedByParentError),
@@ -144,10 +122,6 @@ export async function startInBackground<TResult>(
     return { subagentId: childId };
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) };
-  } finally {
-    const left = (startingByParent.get(parentId) ?? 1) - 1;
-    if (left) startingByParent.set(parentId, left);
-    else startingByParent.delete(parentId);
   }
 }
 
@@ -256,19 +230,16 @@ ${agents.map(describeAgent).join("\n")}`,
       const parentId = ctx.subagentId ?? ctx.session.id;
       let subagentId = "";
       let output = "";
-      const finish = (result: unknown) =>
-        isChildDeadlineResult(result)
-          ? { success: false, subagentId, ...result }
-          : isStoppedResult(result)
-            ? { success: false, stopped: true, subagentId, output, ...result }
-            : { success: true, agent, subagentId, output, result };
-      const fail = (error: unknown) => ({
-        success: false,
-        agent,
-        subagentId,
-        output,
-        error: error instanceof Error ? error.message : String(error),
-      });
+      const finish = (value: unknown) =>
+        spawnedAgentResult(agent, subagentId, output, {
+          status: "fulfilled",
+          value,
+        });
+      const fail = (reason: unknown) =>
+        spawnedAgentResult(agent, subagentId, output, {
+          status: "rejected",
+          reason,
+        });
       const spawnOptions: SpawnOptions<unknown> = {
         spec: { type: "agent", agent, task, input },
         runtime: {
@@ -280,6 +251,7 @@ ${agents.map(describeAgent).join("\n")}`,
           ...inheritRuntime(ctx),
           callbacks: ctx.callbacks,
           credentialManager: ctx.credentialManager,
+          credentialReferences: ctx.credentialReferences,
           environmentVariables: ctx.environmentVariables,
           secretValues: ctx.secretValues,
           display: ctx.display,
@@ -340,8 +312,6 @@ ${agents.map(describeAgent).join("\n")}`,
         return finish(await ctx.subagentSpawner.spawn(spawnOptions));
       } catch (error) {
         if (signal?.aborted) throw error;
-        if (error instanceof StoppedByParentError)
-          return { ...fail(error), stopped: true };
         return fail(error);
       }
     },

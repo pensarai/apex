@@ -1,4 +1,5 @@
 import type { AgentEventBus, AgentEventMap } from "../eventBus";
+import { type RecordedEvent, replayThenSubscribe } from "./recordedEvents";
 
 const DOCUMENT_TOOL = "document_vulnerability";
 
@@ -26,12 +27,14 @@ export function documentedFindingId(result: unknown): string | undefined {
  * Records the findings one agent documents, from successful
  * `document_vulnerability` results on its bus. Direct and code-mode calls
  * both emit `tool-result`; results from the agent's own children are skipped
- * when `subagentId` is given.
+ * when `subagentId` is given. `recorded` replays a continued run's earlier
+ * events through the same handler.
  * @public Consumed by Console's durable subagent runtime.
  */
 export function trackDocumentedFindings(
   bus: AgentEventBus,
   subagentId?: string,
+  recorded: readonly RecordedEvent[] = [],
 ): DocumentedFindings {
   const ids: string[] = [];
   const onResult = (event: AgentEventMap["tool-result"]) => {
@@ -42,21 +45,63 @@ export function trackDocumentedFindings(
     const id = documentedFindingId(event.result);
     if (id && !ids.includes(id)) ids.push(id);
   };
-  bus.on("tool-result", onResult);
-  return {
-    ids,
-    dispose: () => bus.off("tool-result", onResult),
-  };
+  const dispose = replayThenSubscribe(
+    bus,
+    { "tool-result": onResult },
+    recorded,
+  );
+  return { ids, dispose };
 }
 
 const SPAWN_TOOL = "spawn_agent";
+
+/**
+ * The finding titles an agent's earlier executions documented, as the tools
+ * that record them live added them: a vulnerability `document_vulnerability`
+ * saved, and the findings a `spawn_pentest_agent` worker documented.
+ */
+export function recordedFindingTitles(
+  recorded: readonly RecordedEvent[],
+  subagentId?: string,
+): string[] {
+  const titles: string[] = [];
+  for (const { event, payload } of recorded) {
+    if (event !== "tool-result") continue;
+    if (subagentId && payload.subagentId && payload.subagentId !== subagentId)
+      continue;
+    const result = payload.result as {
+      success?: unknown;
+      finding?: { title?: unknown; judge?: { findingType?: unknown } };
+      findingTitles?: unknown;
+    } | null;
+    if (result?.success !== true) continue;
+    if (
+      payload.toolName === DOCUMENT_TOOL &&
+      result.finding?.judge?.findingType === "vulnerability" &&
+      typeof result.finding.title === "string"
+    )
+      titles.push(result.finding.title.trim());
+    if (
+      payload.toolName === "spawn_pentest_agent" &&
+      Array.isArray(result.findingTitles)
+    )
+      titles.push(
+        ...result.findingTitles.filter(
+          (title): title is string => typeof title === "string",
+        ),
+      );
+  }
+  return titles;
+}
 
 /** A child an agent ran with `spawn_agent`, as the agent's bus reported it. */
 export interface SpawnedAgentResult {
   subagentId: string;
   agent: string;
-  /** The `spawn_agent` tool result the parent received. */
+  /** The child's best result: its latest, unless that failed or stopped after an earlier one succeeded. */
   result: Readonly<Record<string, unknown>>;
+  /** Every result the parent received for the child, oldest first: the start, then one per execution. */
+  results: readonly Readonly<Record<string, unknown>>[];
   /** The `input` the parent passed to `spawn_agent`: what the child was assigned. */
   input: unknown;
   /** Findings the child itself documented, from its own events. */
@@ -73,21 +118,59 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+/** A finished result that succeeded; a background start's acknowledgement is not one. */
+function succeeded(result: Readonly<Record<string, unknown>>): boolean {
+  return result.success === true && result.status !== "running";
+}
+
 /**
  * Records the children one agent ran by name and the findings each documented,
  * so a hook can check what the agent claims about them against what happened.
+ * `recorded` replays a continued run's earlier events through the same handlers.
  * @public Consumed by Console's durable subagent runtime.
  */
 export function trackSpawnedAgents(
   bus: AgentEventBus,
   subagentId?: string,
+  recorded: readonly RecordedEvent[] = [],
 ): SpawnedAgents {
   const spawned = new Map<
     string,
-    { agent: string; result: Record<string, unknown>; input: unknown }
+    {
+      agent: string;
+      result: Record<string, unknown>;
+      results: Record<string, unknown>[];
+      input: unknown;
+    }
   >();
   const documented = new Map<string, string[]>();
   const inputs = new Map<string, unknown>();
+  const record = (result: unknown, input: unknown) => {
+    if (!isRecord(result)) return;
+    const { subagentId: childId, agent } = result;
+    if (typeof childId !== "string" || !childId || typeof agent !== "string") {
+      return;
+    }
+    const prior = spawned.get(childId);
+    // A later failure or stop does not undo a result that already succeeded.
+    const best =
+      prior && succeeded(prior.result) && !succeeded(result)
+        ? prior.result
+        : result;
+    spawned.set(childId, {
+      agent,
+      result: best,
+      results: [...(prior?.results ?? []), result],
+      input: prior ? prior.input : input,
+    });
+  };
+  // A background child's completion carries the payload a blocking spawn_agent returns.
+  const completed = (childId: string, payload: unknown) => {
+    const started = spawned.get(childId);
+    if (started && isRecord(payload) && payload.subagentId === childId) {
+      record({ agent: started.agent, ...payload }, started.input);
+    }
+  };
   const onCall = (event: AgentEventMap["tool-call-complete"]) => {
     const own = !event.subagentId || event.subagentId === subagentId;
     if (event.toolName !== SPAWN_TOOL || !own || !isRecord(event.args)) return;
@@ -106,15 +189,6 @@ export function trackSpawnedAgents(
     if (event.toolName !== SPAWN_TOOL || !own) return;
     record(event.result, inputs.get(event.toolCallId));
   };
-  const record = (result: unknown, input: unknown) => {
-    if (!isRecord(result)) return;
-    const { subagentId: childId, agent } = result;
-    if (typeof childId !== "string" || !childId || typeof agent !== "string") {
-      return;
-    }
-    spawned.set(childId, { agent, result, input });
-  };
-  // A background child's completion carries the payload a blocking spawn_agent returns.
   const onDelivered = (event: AgentEventMap["message-delivered"]) => {
     const own = !event.subagentId || event.subagentId === subagentId;
     const { message } = event;
@@ -125,31 +199,27 @@ export function trackSpawnedAgents(
     } catch {
       return;
     }
-    const started = spawned.get(message.from.sessionId);
-    if (
-      started &&
-      isRecord(payload) &&
-      payload.subagentId === message.from.sessionId
-    ) {
-      record(payload, started.input);
-    }
+    completed(message.from.sessionId, payload);
   };
-  bus.on("tool-call-complete", onCall);
-  bus.on("tool-result", onResult);
-  bus.on("message-delivered", onDelivered);
+  const dispose = replayThenSubscribe(
+    bus,
+    {
+      "tool-call-complete": onCall,
+      "tool-result": onResult,
+      "message-delivered": onDelivered,
+    },
+    recorded,
+  );
   return {
     list: () =>
-      [...spawned].map(([childId, { agent, result, input }]) => ({
+      [...spawned].map(([childId, { agent, result, results, input }]) => ({
         subagentId: childId,
         agent,
         result,
+        results,
         input,
         findingIds: documented.get(childId) ?? [],
       })),
-    dispose: () => {
-      bus.off("tool-call-complete", onCall);
-      bus.off("tool-result", onResult);
-      bus.off("message-delivered", onDelivered);
-    },
+    dispose,
   };
 }

@@ -36,6 +36,8 @@ export interface RecoveryPlanInput {
   /** Host receipts for interrupted operations, keyed by operationId. */
   receipts?: ReadonlyMap<string, ToolEffectReceipt>;
   readRetryBudget?: number;
+  /** A message resumes a finished run: it reads its saved history and that message, nothing more. */
+  continuation?: boolean;
 }
 
 export type RecoveryPlan =
@@ -517,10 +519,11 @@ export function planRunRecovery(input: RecoveryPlanInput): RecoveryPlan {
         }
       }
     }
-    messages.push({ role: "user", content: RECOVERY_NOTE });
+    if (!input.continuation)
+      messages.push({ role: "user", content: RECOVERY_NOTE });
   } else if (
-    restartedModelAttempts.length > 0 ||
-    repeatedReadCalls.length > 0
+    (restartedModelAttempts.length > 0 || repeatedReadCalls.length > 0) &&
+    !input.continuation
   ) {
     // A restart-only recovery still discarded uncommitted output; the note
     // must never be limited to reconstructed exchanges.

@@ -2,7 +2,6 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RunClosedError } from "../core/runtime/runControlStore";
 
 const runRecordedAgent = vi.hoisted(() => vi.fn());
 const serveLocalRunWorker = vi.hoisted(() => vi.fn());
@@ -558,6 +557,10 @@ describe("show --control", () => {
 });
 
 describe("message, queue, send-now, edit and remove", () => {
+  beforeEach(() => {
+    store.get.mockResolvedValue({ status: "running" });
+  });
+
   it("queues a message by default and steers on request", async () => {
     store.sendMessage.mockResolvedValue({ id: "m1", delivery: "queue" });
     await runAgentRunsCommand(["message", "run-1", "check the login form"]);
@@ -573,22 +576,74 @@ describe("message, queue, send-now, edit and remove", () => {
     expect(store.close).toHaveBeenCalledTimes(2);
   });
 
-  it("refuses a message to an ended run with one line and a failing exit code, not a crash", async () => {
-    store.sendMessage.mockRejectedValue(
-      new RunClosedError("Run is terminal; it cannot take messages or stops"),
-    );
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    try {
-      await runAgentRunsCommand(["message", "run-1", "too late"]);
-      expect(errorSpy).toHaveBeenCalledExactlyOnceWith(
-        "Error: Run is terminal; it cannot take messages or stops",
-      );
-      expect(process.exitCode).toBe(1);
-      expect(store.close).toHaveBeenCalledTimes(1);
-    } finally {
-      errorSpy.mockRestore();
-      process.exitCode = undefined;
+  it("does not resume a run that is still running or paused", async () => {
+    store.sendMessage.mockResolvedValue({ id: "m1", delivery: "queue" });
+    for (const status of ["running", "paused", "admitted"]) {
+      store.get.mockResolvedValue({ status });
+      await runAgentRunsCommand(["message", "run-1", "hi"]);
     }
+    expect(resumeRecordedAgent).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "completed",
+    "failed",
+    "cancelled",
+  ])("a message to a %s run resumes it here with the message waiting", async (status) => {
+    store.get.mockResolvedValue({ status });
+    store.sendMessage.mockResolvedValue({ id: "m1", delivery: "queue" });
+    resumeRecordedAgent.mockResolvedValue({
+      started: true,
+      record: { status: "completed" },
+    });
+    await runAgentRunsCommand(["message", "run-1", "one more check"]);
+    expect(store.sendMessage).toHaveBeenCalledWith("run-1", {
+      text: "one more check",
+      delivery: "queue",
+    });
+    expect(resumeRecordedAgent).toHaveBeenCalledTimes(1);
+    expect(resumeRecordedAgent.mock.calls[0][0]).toMatchObject({
+      runId: "run-1",
+      store,
+    });
+    expect(store.sendMessage.mock.invocationCallOrder[0]).toBeLessThan(
+      resumeRecordedAgent.mock.invocationCallOrder[0],
+    );
+    expect(output()).toContain('"started": true');
+  });
+
+  it("send-now on a finished run promotes the message, then resumes", async () => {
+    store.get.mockResolvedValue({ status: "completed" });
+    store.promoteMessage.mockResolvedValue({ id: "m2", delivery: "steer" });
+    resumeRecordedAgent.mockResolvedValue({
+      started: true,
+      record: { status: "completed" },
+    });
+    await runAgentRunsCommand(["send-now", "run-1", "m2"]);
+    expect(store.promoteMessage).toHaveBeenCalledWith("run-1", "m2");
+    expect(resumeRecordedAgent).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a finished run that cannot resume, keeping the message for a later try", async () => {
+    store.get.mockResolvedValue({ status: "completed" });
+    store.sendMessage.mockResolvedValue({ id: "m1", delivery: "queue" });
+    resumeRecordedAgent.mockRejectedValue(
+      new RunRecoveryBlockedError(["Run deadline has expired"]),
+    );
+    await expect(
+      runAgentRunsCommand(["message", "run-1", "hi"]),
+    ).rejects.toThrow("Run deadline has expired");
+    expect(output()).toContain('"blocked": true');
+    expect(store.cancelMessage).not.toHaveBeenCalled();
+    expect(store.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a message to a run that does not exist", async () => {
+    store.get.mockResolvedValue(null);
+    await expect(
+      runAgentRunsCommand(["message", "run-404", "hi"]),
+    ).rejects.toThrow("Run not found: run-404");
+    expect(store.sendMessage).not.toHaveBeenCalled();
   });
 
   it("still throws an unexpected store failure", async () => {

@@ -186,10 +186,21 @@ export type AgentEventMap = {
     summary: string;
     /** Approved/denied calls replayed verbatim after the reset. */
     pinnedToolCallIds: string[];
+    /** The user message sent in place of the dropped history; absent from compactions recorded before it was kept. */
+    prompt?: string;
+    /** Whether the restart resent the latest user message after the prompt; absent from compactions recorded before it was kept. */
+    replayedLatestUser?: boolean;
     subagentId?: string;
     sessionId?: string;
     messageId?: string;
     partId?: string;
+  };
+  /** Tool results cleared to free context from this step on, with the text the model was sent in their place. */
+  "tool-results-cleared": {
+    results: { toolCallId: string; value: string }[];
+    subagentId?: string;
+    sessionId?: string;
+    messageId?: string;
   };
   "background-job": BackgroundJobState;
   "background-finding-documented": {
@@ -201,6 +212,15 @@ export type AgentEventMap = {
     };
   };
   "command-output": { data: string; subagentId?: string };
+  /** A fresh run's first user turn and system prompt, exactly as the model receives them; a continued run has none. */
+  "run-prompt": {
+    text: string;
+    system: string;
+    subagentId?: string;
+    sessionId?: string;
+    messageId?: string;
+    partId?: string;
+  };
   /** The loop handed an inbound message to the model. */
   "message-delivered": {
     message: import("./harness/inbox").InboundMessage;
@@ -251,9 +271,11 @@ const CHILD_BUS_FORWARD_POLICY: {
   "subagent-complete": "forward",
   "step-finish": "forward",
   "context-compacted": "forward",
+  "tool-results-cleared": "forward",
   "background-job": "forward",
   "background-finding-documented": "forward",
   "command-output": "forward",
+  "run-prompt": "forward",
   "message-delivered": "forward",
   error: "forward",
   "trace-record": "forward",

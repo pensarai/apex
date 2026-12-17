@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
+import { reconWorkerConfig } from "../agents/recon-worker/config";
+import { nativeAgentDefinition } from "../harness/agentSpawn";
 import type { SpawnOptions } from "../harness/subagentSpawner";
 import { StoppedByParentError } from "../harness/subagentSpawner";
+import type { SpecializedAgentInput } from "../harness/types";
 import { spawnReconAgent } from "./spawnReconAgent";
 import type { ToolContext } from "./types";
 
@@ -269,5 +272,61 @@ describe("recon worker depth", () => {
       message: expect.stringContaining("spawn_recon_agent rejected"),
     });
     expect(spawnBatch).not.toHaveBeenCalled();
+  });
+});
+
+describe("recon worker credentials", () => {
+  it("hands the lead's credential references to each worker, which shows their roles without a credential manager", async () => {
+    const references = [
+      {
+        id: "c1",
+        type: "username-password" as const,
+        role: "billing admin",
+        googleSignIn: true,
+      },
+    ];
+    const spawnBatch = vi.fn(async () => [
+      { status: "fulfilled", value: "done" },
+    ]);
+    const session = {
+      id: "parent",
+      rootPath: "/unused",
+      targets: ["https://console.example.test"],
+    };
+    const tool = spawnReconAgent({
+      model: "test-model",
+      session,
+      credentialReferences: references,
+      subagentSpawner: { spawnBatch },
+    } as unknown as ToolContext);
+    await tool.execute?.(
+      {
+        tasks: [{ name: "billing", goal: "Map billing access" }],
+        toolCallDescription: "Map billing",
+      },
+      { toolCallId: "call", messages: [] },
+    );
+    const [[[options]]] = spawnBatch.mock.calls as unknown as [
+      [[SpawnOptions<unknown>]],
+    ];
+    expect(options.runtime.credentialReferences).toEqual(references);
+
+    const worker = nativeAgentDefinition(
+      reconWorkerConfig,
+      { goal: "Map billing access" },
+      "",
+    );
+    const input = {
+      ...options.runtime,
+      session,
+    } as unknown as SpecializedAgentInput;
+    const state = worker.createState?.(input);
+    const { build } = reconWorkerConfig.prompt as {
+      build: (input: object, run: unknown) => { task?: string };
+    };
+    const prompt = build({ goal: "Map billing access" }, state?.run);
+    expect(prompt?.task).toContain(
+      "- Role: billing admin; Type: username-password; Sign-in: Sign in with Google",
+    );
   });
 });

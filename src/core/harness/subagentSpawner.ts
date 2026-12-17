@@ -1,5 +1,6 @@
 import type {
   LanguageModelMiddleware,
+  ModelMessage,
   StopCondition,
   StreamTextOnStepFinishCallback,
   ToolSet,
@@ -23,7 +24,7 @@ import {
   type ConnectorToolSelection,
   selectConnectorTools,
 } from "../connectors";
-import type { CredentialManager } from "../credentials";
+import type { CredentialManager, CredentialReference } from "../credentials";
 import { AgentEventBus } from "../eventBus";
 import type { AttackSurfaceRegistry } from "../findings/attackSurfaceRegistry";
 import type { FindingJudgeInput } from "../findings/judge";
@@ -32,6 +33,12 @@ import { createLogger } from "../logger/structured";
 import type { AnyAgentConfig } from "../registry/agentConfig";
 import type { Registry } from "../registry/registry";
 import type { SessionInfo } from "../session";
+import {
+  loadSubagentEvents,
+  loadSubagentMessages,
+  loadSubagentSystemPrompt,
+  saveSubagentSystemPrompt,
+} from "../session/persistence";
 import type { SkillsRegistry } from "../skills/registry";
 import type { PlaywrightMcpSession, UnifiedSandbox } from "../tools";
 import type { CallbackBackend, ToolBackends } from "../tools/backends/types";
@@ -46,6 +53,8 @@ import {
   type WorkflowSeams,
 } from "../workflows/seams";
 import {
+  AgentSpawnError,
+  type ChildDeadlineResult,
   DEFAULT_DEADLINE_TIMINGS,
   type DeadlineTimings,
   DeadlineWatch,
@@ -53,8 +62,12 @@ import {
   type ResolvedAgentSpawn,
   resolveNamedAgent,
 } from "./agentSpawn";
+import type { InboundMessage, SubagentOutcome } from "./inbox";
 import { inheritRuntime } from "./inheritRuntime";
+import { type InProcessInbox, inboxFor } from "./inProcessInbox";
+import { closeDanglingToolCalls } from "./interruptedStepMessages";
 import type { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
+import type { RecordedEvent } from "./recordedEvents";
 import type { SubagentDepth } from "./subagentDepth";
 import type {
   AgentHooks,
@@ -212,6 +225,7 @@ export interface SpawnRuntime {
   /** The run's callback domain reader, inherited so workers can read callbacks. */
   callbacks?: CallbackBackend;
   credentialManager?: CredentialManager;
+  credentialReferences?: CredentialReference[];
   display?: string;
   enableThinking?: boolean;
   thinkingEffort?: ThinkingEffort | null;
@@ -315,8 +329,63 @@ export interface SpawnHandle<TResult = unknown> {
   result: Promise<TResult>;
 }
 
+/** How many background children a parent may run at once, unless its run sets `subagentConcurrency`. */
+export const DEFAULT_SUBAGENT_CONCURRENCY = 4;
+
 /** How long a stop waits for the child to unwind before reporting it as still stopping. */
 export const STOP_CONFIRM_TIMEOUT_MS = 20_000;
+
+/** How long a continuation waits for the previous execution to finish saving its history. */
+const PREVIOUS_RUN_SAVE_MS = 20_000;
+
+const startingByParent = new Map<string, number>();
+
+/** Background children of a parent that are starting and not yet live. */
+export function startingChildren(parentId: string): number {
+  return startingByParent.get(parentId) ?? 0;
+}
+
+/** Holds one of the parent's background slots while a child starts, so parallel starts count each other. */
+export async function holdStartSlot<T>(
+  parentId: string,
+  start: () => Promise<T>,
+): Promise<T> {
+  startingByParent.set(parentId, startingChildren(parentId) + 1);
+  try {
+    return await start();
+  } finally {
+    const left = startingChildren(parentId) - 1;
+    if (left) startingByParent.set(parentId, left);
+    else startingByParent.delete(parentId);
+  }
+}
+
+/** Whether `promise` settles within `ms`; false as soon as `signal` aborts. */
+async function settlesWithin(
+  promise: Promise<void>,
+  ms: number,
+  signal: AbortSignal | undefined,
+): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  try {
+    return await Promise.race([
+      promise.then(
+        () => !signal?.aborted,
+        () => !signal?.aborted,
+      ),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), ms);
+        onAbort = () => resolve(false);
+        if (signal?.aborted) onAbort();
+        else signal?.addEventListener("abort", onAbort, { once: true });
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    if (onAbort) signal?.removeEventListener("abort", onAbort);
+  }
+}
 
 export type StopOutcome =
   | { status: "stopped" }
@@ -333,7 +402,18 @@ export interface LiveChild {
   parentId: string;
   /** Started by a blocking spawn: its parent is waiting on the result, so no completion message follows. */
   blocking?: boolean;
+  /** How its latest execution ended; unset while it runs. */
+  ended?: ChildEnd;
 }
+
+export interface ChildEnd {
+  outcome: SubagentOutcome;
+  stoppedBy?: "parent" | "user";
+}
+
+export type ContinueOutcome =
+  | { continued: boolean; generation: number }
+  | { refused: string };
 
 /**
  * The one seam through which every sub-agent is spawned. The in-process
@@ -362,6 +442,20 @@ export interface SubagentSpawner {
 
   /** Aborts `parentId`'s live children, or only `childId`, and returns them; hosts whose children end with the parent's workflow omit it. */
   cancelLive?(parentId: string, childId?: string): readonly LiveChild[];
+
+  /**
+   * Delivers `message` to a child `parentId` started. A finished child runs again from its saved
+   * history, with the message as its first input, and reports to the parent's inbox as a
+   * background child does; a child already starting again gets the message as an inbox message.
+   * A host without it cannot continue children.
+   */
+  continue?(
+    parentId: string,
+    childId: string,
+    message: InboundMessage,
+    /** `abortSignal` is the caller's run: a continuation it starts ends with it. */
+    opts: { concurrency: number; abortSignal?: AbortSignal },
+  ): Promise<ContinueOutcome>;
 
   /** Stops one child of `parentId` and waits, up to {@link STOP_CONFIRM_TIMEOUT_MS}, for it to unwind. */
   stop?(
@@ -545,6 +639,8 @@ interface AgentHandle<TResult> {
   run: () => Promise<TResult>;
   /** Background stream drain, when the child exposes one. */
   drained?: () => Promise<void>;
+  /** After the drain: whether the child's last save of its history failed. */
+  saveFailed?: () => boolean;
 }
 
 type SubagentRunner<T extends SubagentType> = (
@@ -780,10 +876,14 @@ async function runNativeChild(
   agents: Registry<AnyAgentConfig>,
   ctx: ChildRuntime,
   spawner: SubagentSpawner,
+  history?: ChildHistory,
 ): Promise<AgentHandle<unknown>> {
   const { createAgentFromConfig } = await import("./agentRunner");
   const agent = createAgentFromConfig(resolved.config, resolved.input, {
     task: resolved.task,
+    messages: history?.messages,
+    systemPrompt: history?.systemPrompt,
+    recordedEvents: history?.recordedEvents,
     agents,
     findingPolicy: ctx.findingPolicy,
     ...getModelSettings(ctx),
@@ -796,6 +896,7 @@ async function runNativeChild(
     ...inheritRuntime(ctx),
     callbacks: ctx.callbacks,
     credentialManager: ctx.credentialManager,
+    credentialReferences: ctx.credentialReferences,
     environmentVariables: ctx.environmentVariables,
     secretValues: ctx.secretValues,
     display: ctx.display,
@@ -811,7 +912,11 @@ async function runNativeChild(
     // The child's own spawns resolve in the registry its agent list came from.
     subagentSpawner: spawner,
   });
-  return { run: () => agent.consume(), drained: () => agent.drained };
+  return {
+    run: () => agent.consume(),
+    drained: () => agent.drained,
+    saveFailed: () => agent.historySaveFailed,
+  };
 }
 
 function drainBounded(
@@ -847,6 +952,13 @@ class InProcessSubagentSpawner implements SubagentSpawner {
     string,
     { child: LiveChild; rootSessionId: string }
   >();
+  /** What started each child whose parent is still running, so it can be continued. */
+  private readonly saved = new Map<string, SavedChild>();
+  /** Children starting again, with the messages that reached them before their inbox exists. */
+  private readonly continuing = new Map<
+    string,
+    { inbound: InboundMessage[]; outcome: Promise<ContinueOutcome> }
+  >();
 
   constructor(
     private readonly ids: SessionIdFactory = randomSessionIdFactory,
@@ -873,36 +985,75 @@ class InProcessSubagentSpawner implements SubagentSpawner {
   private async track<TResult>(
     opts: SpawnOptions<TResult>,
     blocking: boolean,
-  ): Promise<SpawnHandle<TResult>> {
+    history?: ChildHistory,
+  ): Promise<
+    SpawnHandle<TResult> & {
+      drained: () => Promise<void>;
+      saveFailed: () => boolean;
+    }
+  > {
     const stop = new AbortController();
     const { abortSignal } = opts.runtime;
-    const handle = await this.begin({
-      ...opts,
-      runtime: {
-        ...opts.runtime,
-        abortSignal: abortSignal
-          ? AbortSignal.any([abortSignal, stop.signal])
-          : stop.signal,
+    const handle = await this.begin(
+      {
+        ...opts,
+        runtime: {
+          ...opts.runtime,
+          abortSignal: abortSignal
+            ? AbortSignal.any([abortSignal, stop.signal])
+            : stop.signal,
+        },
       },
-    });
+      history,
+    );
     const key = handle.childId;
+    const parentId =
+      opts.parentSessionId ?? opts.parentSubagentId ?? opts.runtime.session.id;
+    // Only a parent with an inbox can continue a child, and its finalization forgets them.
+    const saved = this.saved.get(key);
+    if (history && saved) {
+      saved.drained = handle.drained;
+      saved.saveFailed = handle.saveFailed;
+    } else if (!history && inboxFor(parentId))
+      this.saved.set(key, {
+        opts: opts as SpawnOptions<unknown>,
+        generation: 0,
+        drained: handle.drained,
+        saveFailed: handle.saveFailed,
+      });
     const child: LiveChild = {
       childId: key,
       name: opts.subagentName,
       startedAt: new Date().toISOString(),
-      parentId:
-        opts.parentSessionId ??
-        opts.parentSubagentId ??
-        opts.runtime.session.id,
+      parentId,
       ...(blocking && { blocking }),
     };
     this.live.set(key, { child, stop });
     this.started.set(key, { child, rootSessionId: opts.runtime.session.id });
-    const release = () => {
+    const release = (ended: ChildEnd) => {
       this.live.delete(key);
       this.unwound.delete(key);
+      this.started.set(key, {
+        child: { ...child, ended },
+        rootSessionId: opts.runtime.session.id,
+      });
     };
-    handle.result.then(release, release);
+    handle.result.then(
+      (value) =>
+        release({
+          outcome: isChildDeadlineResult(value)
+            ? "stopped-for-time"
+            : opts.resolveStatus?.(value) === "failed"
+              ? "failed"
+              : "completed",
+        }),
+      (error) =>
+        release(
+          error instanceof StoppedByParentError
+            ? { outcome: "stopped", stoppedBy: error.stoppedBy }
+            : { outcome: "failed" },
+        ),
+    );
     this.unwound.set(
       key,
       handle.result.then(
@@ -926,6 +1077,10 @@ class InProcessSubagentSpawner implements SubagentSpawner {
   }
 
   cancelLive(parentId: string, childId?: string): readonly LiveChild[] {
+    // Called without a child when the parent finishes: its children can no longer be continued.
+    if (childId === undefined)
+      for (const [id, { child }] of this.started)
+        if (child.parentId === parentId) this.saved.delete(id);
     const cancelled = this.liveChildren(parentId).filter(
       (child) => childId === undefined || child.childId === childId,
     );
@@ -938,6 +1093,152 @@ class InProcessSubagentSpawner implements SubagentSpawner {
             : new Error("Its parent agent finished"),
         );
     return cancelled;
+  }
+
+  async continue(
+    parentId: string,
+    childId: string,
+    message: InboundMessage,
+    {
+      concurrency,
+      abortSignal,
+    }: { concurrency: number; abortSignal?: AbortSignal },
+  ): Promise<ContinueOutcome> {
+    const saved = this.saved.get(childId);
+    const started = this.started.get(childId);
+    if (!saved || started?.child.parentId !== parentId)
+      return {
+        refused: `Session ${childId} was not started by this run, so it cannot be continued here.`,
+      };
+    const pending = this.continuing.get(childId);
+    if (pending) {
+      pending.inbound.push(message);
+      const outcome = await pending.outcome;
+      return "refused" in outcome
+        ? outcome
+        : { continued: false, generation: outcome.generation };
+    }
+    const { ended } = started.child;
+    if (!ended)
+      return {
+        refused: `Session ${childId} is still starting; message it again after your next step.`,
+      };
+    const parentInbox = inboxFor(parentId);
+    if (!parentInbox)
+      return {
+        refused:
+          "This run has no inbox to deliver a continued agent's report to.",
+      };
+    const busy = this.liveChildren(parentId).filter((c) => !c.blocking);
+    if (busy.length + startingChildren(parentId) >= concurrency)
+      return {
+        refused: `Concurrent subagent limit reached (${concurrency}). Do not retry; wait for a completion message.`,
+      };
+    const inbound = [message];
+    const outcome = holdStartSlot(parentId, () =>
+      this.restart(childId, saved, inbound, parentInbox, abortSignal),
+    );
+    this.continuing.set(childId, { inbound, outcome });
+    return outcome;
+  }
+
+  private async restart(
+    childId: string,
+    saved: SavedChild,
+    inbound: InboundMessage[],
+    parentInbox: InProcessInbox,
+    parentSignal: AbortSignal | undefined,
+  ): Promise<ContinueOutcome> {
+    const { opts } = saved;
+    const agent = opts.spec.type === "agent" ? opts.spec.agent : opts.spec.type;
+    // The previous execution can return its answer before it has saved its last step.
+    const previousSaved = await settlesWithin(
+      saved.drained(),
+      PREVIOUS_RUN_SAVE_MS,
+      parentSignal,
+    );
+    // Its parent was stopped, or finished and forgot it, while it waited.
+    if (parentSignal?.aborted || this.saved.get(childId) !== saved) {
+      this.continuing.delete(childId);
+      return {
+        refused: `Session ${childId} was not continued: this run is stopping.`,
+      };
+    }
+    if (!previousSaved) {
+      this.continuing.delete(childId);
+      return {
+        refused: `Session ${childId} is still saving its previous run; message it again after your next step.`,
+      };
+    }
+    // Never continue from a history that is missing, unreadable or behind: the child would restart without it.
+    const messages = saved.saveFailed()
+      ? []
+      : loadSubagentMessages(opts.runtime.session, childId);
+    const recordedEvents = loadSubagentEvents(opts.runtime.session, childId);
+    if (messages.length === 0 || !recordedEvents) {
+      this.continuing.delete(childId);
+      return {
+        refused: `Session ${childId} cannot be continued: its saved history could not be read or its last save failed. Start a new agent for this work.`,
+      };
+    }
+    saved.generation++;
+    const { generation } = saved;
+    let output = "";
+    let handle: SpawnHandle<unknown>;
+    try {
+      handle = await this.track(
+        {
+          ...opts,
+          subagentId: childId,
+          // The first run's hooks and signal belonged to that run; this one ends with its caller.
+          onConsumed: undefined,
+          onError: undefined,
+          runtime: { ...opts.runtime, abortSignal: parentSignal },
+          beforeConsume: (bus) => {
+            opts.beforeConsume?.(bus);
+            bus.on("text-delta", (delta) => {
+              if (!delta.subagentId || delta.subagentId === childId)
+                output += delta.text;
+            });
+          },
+        },
+        false,
+        {
+          generation,
+          inbound,
+          messages: closeDanglingToolCalls(messages),
+          recordedEvents,
+          systemPrompt: loadSubagentSystemPrompt(opts.runtime.session, childId),
+        },
+      );
+    } catch (error) {
+      this.continuing.delete(childId);
+      if (!(error instanceof AgentSpawnError)) throw error;
+      return { refused: `${agent} could not be continued: ${error.message}` };
+    }
+    const report = (settled: PromiseSettledResult<unknown>) => {
+      const payload = spawnedAgentResult(agent, childId, output, settled);
+      parentInbox.push(
+        completionMessage({
+          childId,
+          name: opts.subagentName ?? agent,
+          generation,
+          payload:
+            settled.status === "fulfilled" &&
+            opts.resolveStatus?.(settled.value) === "failed"
+              ? { ...payload, success: false }
+              : payload,
+          stopped:
+            settled.status === "rejected" &&
+            settled.reason instanceof StoppedByParentError,
+        }),
+      );
+    };
+    handle.result.then(
+      (value) => report({ status: "fulfilled", value }),
+      (reason) => report({ status: "rejected", reason }),
+    );
+    return { continued: true, generation };
   }
 
   async stop(
@@ -974,7 +1275,17 @@ class InProcessSubagentSpawner implements SubagentSpawner {
 
   private async begin<TResult>(
     opts: SpawnOptions<TResult>,
-  ): Promise<SpawnHandle<TResult>> {
+    history?: ChildHistory,
+  ): Promise<
+    SpawnHandle<TResult> & {
+      drained: () => Promise<void>;
+      saveFailed: () => boolean;
+    }
+  > {
+    if (history && opts.spec.type !== "agent")
+      throw new AgentSpawnError(
+        "Only an agent spawned by name can be continued.",
+      );
     const agents =
       opts.spec.type === "agent" ? await this.agentRegistry() : undefined;
     // Resolved before any lifecycle event, so a bad spawn never shows a child.
@@ -996,17 +1307,19 @@ class InProcessSubagentSpawner implements SubagentSpawner {
       ...(parentSessionId !== undefined ? { parentSessionId } : {}),
     };
 
-    opts.parentBus?.emit("subagent-spawn", {
-      ...lifecycleBase,
-      ...(opts.parentToolCallId !== undefined
-        ? { parentToolCallId: opts.parentToolCallId }
-        : {}),
-      name: opts.subagentName,
-      input: opts.lifecycleInput,
-    });
+    // A continued child keeps the reference its first spawn gave it.
+    if (!history)
+      opts.parentBus?.emit("subagent-spawn", {
+        ...lifecycleBase,
+        ...(opts.parentToolCallId !== undefined
+          ? { parentToolCallId: opts.parentToolCallId }
+          : {}),
+        name: opts.subagentName,
+        input: opts.lifecycleInput,
+      });
 
+    let handle: AgentHandle<unknown> | undefined;
     const result = (async (): Promise<TResult> => {
-      let handle: AgentHandle<unknown> | undefined;
       let deadline: DeadlineWatch | undefined;
       let connectorTools = opts.runtime.connectorTools;
       try {
@@ -1020,6 +1333,15 @@ class InProcessSubagentSpawner implements SubagentSpawner {
         );
         const childBus = new AgentEventBus();
         AgentEventBus.attachChild(childBus, opts.parentBus, childId);
+        // Kept beside its messages, so a continuation is sent the same system prompt.
+        childBus.on("run-prompt", (event) => {
+          if (event.subagentId === childId)
+            saveSubagentSystemPrompt(
+              opts.runtime.session,
+              childId,
+              event.system,
+            );
+        });
 
         let childRuntime: ChildRuntime = {
           ...opts.runtime,
@@ -1061,7 +1383,13 @@ class InProcessSubagentSpawner implements SubagentSpawner {
                 subagentName: opts.subagentName,
               }),
             };
-          handle = await runNativeChild(named, agents, childRuntime, this);
+          handle = await runNativeChild(
+            named,
+            agents,
+            childRuntime,
+            this,
+            history,
+          );
         } else {
           // Replay only: a typed spec journaled before spawn-by-name; delete 14 days after this ships.
           const typed = opts.spec as LegacySubagentSpec;
@@ -1079,6 +1407,15 @@ class InProcessSubagentSpawner implements SubagentSpawner {
           handle = await runner(spec, childRuntime);
         }
 
+        if (history) {
+          const inbox = inboxFor(childId);
+          if (!inbox)
+            throw new Error(
+              `A continued agent ${childId} has no inbox for its first message`,
+            );
+          for (const message of history.inbound.splice(0)) inbox.push(message);
+          this.continuing.delete(childId);
+        }
         opts.beforeConsume?.(childBus);
 
         const run = handle.run;
@@ -1111,6 +1448,7 @@ class InProcessSubagentSpawner implements SubagentSpawner {
         });
         return result;
       } catch (error) {
+        if (history) this.continuing.delete(childId);
         try {
           await opts.onError?.(error);
           if (opts.drainGraceMs != null) {
@@ -1136,7 +1474,12 @@ class InProcessSubagentSpawner implements SubagentSpawner {
         }
       }
     })();
-    return { childId, result };
+    return {
+      childId,
+      result,
+      drained: () => handle?.drained?.() ?? Promise.resolve(),
+      saveFailed: () => handle?.saveFailed?.() ?? false,
+    };
   }
 
   spawnMany<TItem, TResult>(
@@ -1155,7 +1498,7 @@ class InProcessSubagentSpawner implements SubagentSpawner {
 
 /** The abort reason of a child stopped by its parent with stop_agent, or by a user. */
 export class StoppedByParentError extends Error {
-  constructor(stoppedBy: "parent" | "user" = "parent") {
+  constructor(readonly stoppedBy: "parent" | "user" = "parent") {
     super(
       stoppedBy === "user"
         ? "Stopped by a user"
@@ -1163,6 +1506,119 @@ export class StoppedByParentError extends Error {
     );
     this.name = "StoppedByParentError";
   }
+}
+
+/** What started a child, so its parent can continue it. */
+interface SavedChild {
+  opts: SpawnOptions<unknown>;
+  generation: number;
+  /** Settles once the latest execution has finished saving its history. */
+  drained: () => Promise<void>;
+  /** Whether the latest execution's last save of its history failed. */
+  saveFailed: () => boolean;
+}
+
+/** The saved history a continued child runs from, and the messages it reads first. */
+interface ChildHistory {
+  messages: ModelMessage[];
+  /** Undefined for a child saved before its system prompt was kept: it is rebuilt. */
+  systemPrompt?: string;
+  /** What its earlier runs recorded, replayed into its trackers. */
+  recordedEvents?: RecordedEvent[];
+  generation: number;
+  inbound: InboundMessage[];
+}
+
+const MAX_COMPLETION_CHARS = 20_000;
+
+/** What a child spawned by name reports: the value a blocking spawn_agent returns. */
+export function spawnedAgentResult(
+  agent: string,
+  subagentId: string,
+  output: string,
+  settled: PromiseSettledResult<unknown>,
+):
+  | {
+      success: true;
+      agent: string;
+      subagentId: string;
+      output: string;
+      result: unknown;
+    }
+  | ({ success: false; subagentId: string } & ChildDeadlineResult)
+  | {
+      success: false;
+      stopped: true;
+      subagentId: string;
+      output: string;
+      status: "stopped";
+    }
+  | {
+      success: false;
+      agent: string;
+      subagentId: string;
+      output: string;
+      error: string;
+      stopped?: true;
+    } {
+  if (settled.status === "rejected") {
+    const { reason } = settled;
+    return {
+      success: false,
+      agent,
+      subagentId,
+      output,
+      error: reason instanceof Error ? reason.message : String(reason),
+      ...(reason instanceof StoppedByParentError && { stopped: true as const }),
+    };
+  }
+  const { value } = settled;
+  if (isChildDeadlineResult(value))
+    return { success: false, subagentId, ...value };
+  // A host that resolves a user-stopped blocking child rather than rejecting it returns `{ status: "stopped" }`.
+  if ((value as { status?: unknown } | null)?.status === "stopped")
+    return {
+      ...(value as object),
+      success: false,
+      stopped: true,
+      subagentId,
+      output,
+      status: "stopped",
+    };
+  return { success: true, agent, subagentId, output, result: value };
+}
+
+/** A background child's completion as its parent's inbox receives it, one id per execution. */
+export function completionMessage(completion: {
+  childId: string;
+  name: string;
+  generation: number;
+  payload: { success: boolean; output?: unknown };
+  stopped: boolean;
+}): InboundMessage {
+  const { childId, generation, payload } = completion;
+  // Only the free-text output is clipped; the structured result stays whole so its ids can be cited.
+  const clipped =
+    typeof payload.output === "string"
+      ? { ...payload, output: payload.output.slice(0, MAX_COMPLETION_CHARS) }
+      : payload;
+  return {
+    id: generation
+      ? `${childId}:completion:${generation}`
+      : `${childId}:completion`,
+    origin: "subagent-completed",
+    from: { sessionId: childId, name: completion.name },
+    outcome: completion.stopped
+      ? "stopped"
+      : isChildDeadlineResult(payload)
+        ? "stopped-for-time"
+        : payload.success
+          ? "completed"
+          : "failed",
+    ...(generation ? { generation } : {}),
+    text: JSON.stringify(clipped),
+    createdAt: new Date().toISOString(),
+  };
 }
 
 /** A child stopped for time returns a structured result instead of its abort error. */
@@ -1198,7 +1654,10 @@ export function createInProcessSubagentSpawner(
   },
 ): SubagentSpawner &
   Required<
-    Pick<SubagentSpawner, "start" | "liveChildren" | "startedChildren">
+    Pick<
+      SubagentSpawner,
+      "start" | "liveChildren" | "startedChildren" | "continue"
+    >
   > {
   return new InProcessSubagentSpawner(
     seams?.ids,

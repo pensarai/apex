@@ -1221,7 +1221,17 @@ it("uses minimal recovery when a reactive summary is rejected", async () => {
       kind: "reset",
       summary: "",
       pinnedToolCallIds: [],
+      prompt: "Continue the task.",
+      replayedLatestUser: false,
     });
+    // The record holds exactly the user message the restart sent.
+    const resumed = JSON.parse(resumedPrompt) as {
+      role: string;
+      content: { text?: string }[];
+    }[];
+    expect(resumed.find((m) => m.role === "user")?.content).toEqual([
+      { type: "text", text: "Continue the task." },
+    ]);
     expect(resumedPrompt).not.toContain("Old synthetic evidence.");
   } finally {
     state.model = null;

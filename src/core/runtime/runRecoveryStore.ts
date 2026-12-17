@@ -44,6 +44,8 @@ export interface RecoveryClaimInput {
   expectedContext: { epoch: number; revision: number };
   expectedControlRevision: number;
   reconstruction: RecoveryReconstructionSummary;
+  /** A completed, failed or cancelled run continuing for a message that reached it. */
+  continuation?: true;
 }
 
 export interface RecoveryRecord {

@@ -19,6 +19,7 @@ export {
   toModelMessage,
 } from "./inbox";
 export { inboxFor } from "./inProcessInbox";
+export { closeDanglingToolCalls } from "./interruptedStepMessages";
 export { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
 export {
   createStepInterrupt,

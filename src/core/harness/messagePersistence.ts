@@ -1,5 +1,6 @@
-import { writeFile } from "node:fs/promises";
+import { appendFile, writeFile } from "node:fs/promises";
 import type { ModelMessage } from "ai";
+import type { RecordedEvent } from "./recordedEvents";
 
 // ---------------------------------------------------------------------------
 // Agent message persistence — the agent-local writer for messages.json.
@@ -12,6 +13,8 @@ const PERSIST_INTERVAL_MS = 15_000;
 
 export interface AgentMessageWriterOptions {
   messagesPath: string | null;
+  /** Append-only log of the run's recorded events, which a continued run replays into its trackers. */
+  eventsPath?: string | null;
   /** Debounce window for scheduled persists (tests shrink this). */
   intervalMs?: number;
   /** Write sink; defaults to fs/promises writeFile. */
@@ -25,14 +28,18 @@ export class AgentMessageWriter {
     contents: string,
   ) => Promise<void>;
   private readonly path: string | null;
+  private readonly eventsPath: string | null;
+  private eventLost = false;
 
   private pending: ModelMessage[] | null = null;
   private tail: Promise<void> = Promise.resolve();
   private persistTimer: ReturnType<typeof setTimeout> | null = null;
   private syntheticsWritten = false;
+  private writeFailed = false;
 
   constructor(options: AgentMessageWriterOptions) {
     this.path = options.messagesPath;
+    this.eventsPath = options.eventsPath ?? null;
     this.intervalMs = options.intervalMs ?? PERSIST_INTERVAL_MS;
     this.writeImpl =
       options.writeImpl ?? ((p, contents) => writeFile(p, contents));
@@ -49,6 +56,34 @@ export class AgentMessageWriter {
 
   setLatest(messages: ModelMessage[]): void {
     this.pending = messages;
+  }
+
+  /** True once an event failed to reach the log: the log is incomplete for good. */
+  get eventsLost(): boolean {
+    return this.eventLost;
+  }
+
+  /** Appends one event to the log, in order with every other write. */
+  appendEvent(record: RecordedEvent): void {
+    const path = this.eventsPath;
+    if (!path) return;
+    let line: string;
+    try {
+      line = `${JSON.stringify(record)}\n`;
+    } catch {
+      this.eventLost = true;
+      return;
+    }
+    this.tail = this.tail.then(() =>
+      appendFile(path, line).catch(() => {
+        this.eventLost = true;
+      }),
+    );
+  }
+
+  /** True when the last write that settled failed, so the file on disk is not the latest history. */
+  get lastWriteFailed(): boolean {
+    return this.writeFailed;
   }
 
   /** True once the interrupted-step snapshot is safely on disk. */
@@ -96,7 +131,14 @@ export class AgentMessageWriter {
 
     const contents = JSON.stringify(messages);
     const write = this.tail.then(() => this.writeImpl(path, contents));
-    this.tail = write.catch(() => {});
+    this.tail = write.then(
+      () => {
+        this.writeFailed = false;
+      },
+      () => {
+        this.writeFailed = true;
+      },
+    );
     await write;
   }
 

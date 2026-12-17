@@ -44,6 +44,21 @@ describe("toModelMessage", () => {
     ]);
   });
 
+  it("says which continuation a completion reports", () => {
+    const payload = { success: true, subagentId: "ses_w1", output: "x" };
+    const framed = toModelMessage({
+      ...base,
+      origin: "subagent-completed",
+      from: { sessionId: "ses_w1", name: "IDOR" },
+      outcome: "completed",
+      generation: 2,
+      text: JSON.stringify(payload),
+    });
+    expect(framed.content).toContain(
+      '[Subagent "IDOR" (ses_w1) completed (continuation 2). What follows',
+    );
+  });
+
   it("frames a child's message and question to its parent as data, and says how to answer", () => {
     const from = {
       sessionId: "ses_w1",

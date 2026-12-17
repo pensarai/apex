@@ -1,0 +1,44 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`runGeneralizedReconToReport with an update > briefs a re-check with nothing changed to improve the map instead 1`] = `
+"## Update run
+This session starts from the map an earlier run produced (1 boundaries, 2 components, 1 flows, 1 controls); every record in it is already documented. Bring the map up to date with the system as it is now — do not rebuild it. The diagram shows the map's structure; read a record's full fields (what is at stake, controls, threats) with get_topology and get_topology_record when they are offered.
+
+Current map:
+\`\`\`mermaid
+flowchart LR
+  subgraph b_private["Private (subnet)"]
+    c_postgres[("Postgres (database)")]
+    c_shop_api["Shop API (application)"]:::public
+  end
+  c_shop_api -->|"SQL"| c_postgres
+  classDef public stroke-width:2px
+  classDef missing stroke-dasharray:4 3
+  classDef gap stroke-dasharray:2 2
+\`\`\`
+
+Trigger: a re-check of the whole system. Go deepest on what changed since the baseline, then use the rest of the run to make the map better.
+
+1. WHAT CHANGED. Nothing is recorded as changed since the baseline: no connected repositories to compare, no origins the map does not cover, and no cloud inventory changes. Spend the run on the steps below.
+
+2. GAPS THE BASELINE LEFT. review_topology reports these on the map as it stands; resolve each:
+- no-threats: Postgres
+- no-threats: Shop API
+
+3. IMPROVE THE MAP. With what remains, deepen the map where it is thin, reading the source behind each record: user flows and components with few or generic threats, controls recorded without their gaps, business logic and what is at stake left generic, trust assumptions nobody traced to code. When little or nothing changed, this is the run: leave the map better than you found it.
+
+4. REACHABILITY. Re-check every public component at its endpoints with unauthenticated GET or HEAD requests and update what differs (headers, technology, exposure); retire a component whose host no longer resolves or answers:
+- Shop API: https://api.shop.example
+
+Rules for an update:
+- To change a record, call update_record with only the fields that changed and evidence for the change. Every other field stays exactly as written.
+- Never rewrite a record only to rephrase it or reformat its endpoints. Change a record when the system changed or when you fill a gap in it with new evidence; the change set lists both.
+- To rename a record, document it under the new name with renameFrom so it keeps its identity.
+- Document what is new with document_*, as usual, with its flows, controls, and threats.
+- Threats follow the change: threat-model a new component, update or retire the threats a change opens, closes, or alters, add the threats the map is missing, and leave correct ones alone.
+- Remove something only with retire_record and evidence that it is gone. Never retire a record because you did not look at it again.
+- Asserted records (evidence tagged asserted, with assertedBy) came from a person, an integration or another agent such as a pentest, and are not yet verified. Refine them with more evidence, but never silently overwrite or retire one. When what you find contradicts an asserted claim, leave the claim as written and record the conflict with update_record's conflicts field.
+- Excluded records are out of the map and out of testing. Never probe, document, or threat-model one, and never re-add it under a new name or id.
+- Leave everything else untouched; records you do not revisit stay as they are.
+- Finish as usual: review_topology, then create_attack_surface_report."
+`;
