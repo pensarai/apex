@@ -98,7 +98,7 @@ export const findingJudgeConfig = defineAgentConfig<
   output: FindingJudgeOutputSchema,
   reportError: false,
   citesToolCalls: true,
-  limits: { steps: 60 },
+  limits: { steps: 60, timeMinutes: 10, onDeadline: "wrap-up" },
   prompt: {
     build: (input, run) => {
       if (!run) throw new Error("finding-judge needs its run context");
