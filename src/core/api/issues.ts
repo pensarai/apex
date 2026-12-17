@@ -289,8 +289,8 @@ export interface PullRequestSummary {
   url: string;
   status: string;
   createMethod: string;
-  /** The surface that linked a PR opened outside Pensar; null for PRs Pensar opened. */
-  linkedVia: "mcp" | "rest" | "cli" | "chat" | null;
+  /** The surface a customer last linked the PR through; null when Pensar opened or linked it. */
+  linkedVia: "mcp" | "rest" | "cli" | "chat" | "console" | null;
   /** The remediation version the PR carries; merging it does not mark that version applied. */
   remediationId: string | null;
   createdAt: string;
