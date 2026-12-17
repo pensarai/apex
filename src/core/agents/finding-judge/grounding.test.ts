@@ -8,6 +8,7 @@ import { simulateReadableStream } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { judgeFinding } from "../../findings/judge";
+import { inProcessSubagentSpawner } from "../../harness/subagentSpawner";
 import type { SessionInfo } from "../../session";
 import { LocalBackends } from "../../tools/backends";
 import type { FindingJudgeInput } from "./types";
@@ -232,7 +233,11 @@ describe("finding judge grounds its decision in its own tool output", () => {
     ["saved output", "cat pocs/poc_admin_export.output.json", "echo synthetic"],
   ])("does not confirm the patched twin from %s", async (_case, command, pocScript) => {
     patched = true;
-    const backends = LocalBackends({ session: session(), agentCwd: rootPath });
+    const backends = LocalBackends({
+      session: session(),
+      agentCwd: rootPath,
+      subagentSpawner: inProcessSubagentSpawner,
+    });
     backends.command = {
       async *run(actualCommand) {
         expect(actualCommand).toBe(command);
