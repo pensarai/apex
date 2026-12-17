@@ -13,7 +13,11 @@ vi.mock("../../harness/offensiveSecurityAgent", () => ({
 import type { SpecializedAgentInput } from "../../harness";
 import { createAgentFromConfig } from "../../harness/agentRunner";
 import { nativeAgentDefinition } from "../../harness/agentSpawn";
-import { type FindingJudgeConfigInput, findingJudgeConfig } from "./config";
+import {
+  type FindingJudgeConfigInput,
+  findingJudgeConfig,
+  validateGroundedAnswer,
+} from "./config";
 
 type FindingJudgeAgentInput = SpecializedAgentInput & FindingJudgeConfigInput;
 
@@ -132,5 +136,60 @@ describe("finding-judge hook forwarding", () => {
     expect(forwarded.subagentSpawner).toBe(subagentSpawner);
     expect(forwarded.smsInbox).toBe(smsInbox);
     expect(forwarded.emailAdapterFor).toBe(emailAdapterFor);
+  });
+});
+
+describe("validateGroundedAnswer", () => {
+  const records = [
+    {
+      toolCallId: "fetch",
+      input: { url: "https://example.com/admin" },
+      output: {
+        status: 200,
+        body: "<p>Paid revenue: $4,488.01</p>\n<li>Orders (17)</li>",
+      },
+    },
+  ];
+  const answer = {
+    decision: "confirmed",
+    unavailableReason: "none",
+    evidenceIds: ["fetch"],
+  } as never as Parameters<typeof validateGroundedAnswer>[0];
+
+  it("asks the judge to re-quote a composed observation instead of accepting it", () => {
+    expect(
+      validateGroundedAnswer(
+        {
+          ...answer,
+          observation:
+            "Other tenant shows: Paid revenue $4,488.01 and 17 orders",
+        },
+        records,
+        [],
+      ),
+    ).toMatch(/verbatim/);
+  });
+
+  it("accepts an exact excerpt from a cited call", () => {
+    expect(
+      validateGroundedAnswer(
+        { ...answer, observation: "<p>Paid revenue: $4,488.01</p>" },
+        records,
+        [],
+      ),
+    ).toBeUndefined();
+  });
+
+  it("leaves an inconclusive answer alone", () => {
+    expect(
+      validateGroundedAnswer(
+        {
+          decision: "inconclusive",
+          unavailableReason: "tool-failure",
+        } as never,
+        records,
+        [],
+      ),
+    ).toBeUndefined();
   });
 });
