@@ -335,6 +335,29 @@ describe("settlement and tool observation", () => {
 });
 
 describe("retry records", () => {
+  it("persists a switch to the fallback model beside ordinary retries", async () => {
+    await withStore(tempDb(), async (store) => {
+      const runId = "run_fallback_retry";
+      const exec = await admitRunning(store, runId);
+      await store.recordRetry(runId, exec, {
+        authority: "stream-rate-limit",
+        count: 1,
+        maxRetries: 20,
+        delayMs: 500,
+      });
+      await store.recordRetry(runId, exec, {
+        authority: "stream-rate-limit",
+        count: 2,
+        maxRetries: 20,
+        delayMs: 0,
+        fallbackModel: "global.anthropic.claude-opus-5-5",
+      });
+      expect(
+        (await store.listRetries(runId)).map((r) => r.fallbackModel),
+      ).toEqual([undefined, "global.anthropic.claude-opus-5-5"]);
+    });
+  });
+
   it("persists connection recovery with its own retry authority", async () => {
     await withStore(tempDb(), async (store) => {
       const runId = "run_transport_retry";
