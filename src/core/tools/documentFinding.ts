@@ -736,7 +736,11 @@ async function runDocumentVulnerability(
     string,
     { content: string; staged?: boolean }
   >();
-  const reportSuffix = jobId ?? randomUUID();
+  const durableAttemptId =
+    ctx.backends && toolCallId
+      ? artifactHash(JSON.stringify([session.id, ctx.subagentId, toolCallId]))
+      : undefined;
+  const reportSuffix = jobId ?? durableAttemptId ?? randomUUID();
   let findingPersisted = false;
   let candidateKept = false;
   try {
@@ -854,7 +858,9 @@ async function runDocumentVulnerability(
     };
     let preparedPoc = preparePoc(
       redactedPoc,
-      requestedCandidate || savedCandidate ? randomUUID() : undefined,
+      requestedCandidate || savedCandidate
+        ? (durableAttemptId ?? randomUUID())
+        : undefined,
     );
     let written = await writePoc(ctx, preparedPoc);
     if (
@@ -865,7 +871,7 @@ async function runDocumentVulnerability(
         )
       ).success
     ) {
-      preparedPoc = preparePoc(redactedPoc, randomUUID());
+      preparedPoc = preparePoc(redactedPoc, durableAttemptId ?? randomUUID());
       written = await writePoc(ctx, preparedPoc);
     }
     if (!written.success) {
@@ -1165,6 +1171,9 @@ async function runDocumentVulnerability(
 
     // Phase 3: CVSS 4.0 scoring
     const timestamp = new Date().toISOString();
+    const reportDatePrefix = durableAttemptId
+      ? ""
+      : `${timestamp.split("T")[0]}-`;
 
     const outputDir = isVulnerability
       ? findingsRoot(ctx)
@@ -1173,7 +1182,7 @@ async function runDocumentVulnerability(
     let evidenceForPrompt = materializedEvidence;
 
     if (materializedEvidence.length > EVIDENCE_FILE_THRESHOLD) {
-      const evidenceFilename = `${timestamp.split("T")[0]}-${slugify(input.title, 40)}-${reportSuffix}-evidence.txt`;
+      const evidenceFilename = `${reportDatePrefix}${slugify(input.title, 40)}-${reportSuffix}-evidence.txt`;
       const evidenceFilePath = artifactPath(ctx, outputDir, evidenceFilename);
       const evidenceWrite = await writeArtifact(
         ctx,
@@ -1354,7 +1363,7 @@ async function runDocumentVulnerability(
       },
     };
 
-    const findingId = `${timestamp.split("T")[0]}-${slugify(finding.title, 50)}-${reportSuffix}`;
+    const findingId = `${reportDatePrefix}${slugify(finding.title, 50)}-${reportSuffix}`;
     const jsonFilename = `${findingId}.json`;
     const mdFilename = `${findingId}.md`;
     const jsonPath = artifactPath(ctx, outputDir, jsonFilename);
