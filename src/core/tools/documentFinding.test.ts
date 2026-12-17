@@ -3938,6 +3938,31 @@ describe("documentVulnerability verification decisions", () => {
     );
   });
 
+  it("writes a recovered summary entry from the saved report", async () => {
+    const base = makeToolContext(rootPath);
+    const local = LocalBackends(base);
+    const ctx = { ...base, backends: local };
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+    const write = local.fs.write.bind(local.fs);
+    const summaryFail = vi
+      .spyOn(local.fs, "write")
+      .mockImplementation((path, content, options) =>
+        path.endsWith("findings-summary.md")
+          ? Promise.resolve({ success: false, error: "stopped", path })
+          : write(path, content, options),
+      );
+    const first = await document(ctx, {}, "replayed-call");
+    summaryFail.mockRestore();
+    const jsonPath = (first.filepath ?? "").replace(/\.md$/, ".json");
+    const saved = JSON.parse(readFileSync(jsonPath, "utf8"));
+    writeFileSync(jsonPath, JSON.stringify({ ...saved, severity: "LOW" }));
+
+    await document(ctx, {}, "replayed-call");
+
+    const summary = readFileSync(join(rootPath, "findings-summary.md"), "utf8");
+    expect(summary).toContain("- [LOW]");
+  });
+
   it("keeps a committed report when a durable replay fails partway", async () => {
     const base = makeToolContext(rootPath);
     const local = LocalBackends(base);

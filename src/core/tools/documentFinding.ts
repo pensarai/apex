@@ -1549,13 +1549,13 @@ ${finding.references ? `## References\n\n${finding.references}` : ""}
           artifactsRoot(ctx),
           "findings-summary.md",
         );
-        const cweTag = cvssResult.cwes?.length
-          ? ` (${cvssResult.cwes.map((c) => c.id).join(", ")})`
+        const cweTag = reportedFinding.cwes?.length
+          ? ` (${reportedFinding.cwes.map((c) => c.id).join(", ")})`
           : "";
-        const cvssTag = cvssWarning
-          ? "(estimated)"
-          : `(CVSS ${cvssResult.score})`;
-        const summaryEntry = `- [${finding.severity}] ${cvssTag}${cweTag} ${finding.title} - \`findings/${mdFilename}\`\n`;
+        const cvssTag = reportedFinding.cvss.scored
+          ? `(CVSS ${reportedFinding.cvss.score})`
+          : "(estimated)";
+        const summaryEntry = `- [${reportedFinding.severity}] ${cvssTag}${cweTag} ${reportedFinding.title} - \`findings/${mdFilename}\`\n`;
 
         await updateSummary(summaryPath, async () => {
           const header = `# Findings Summary\n\n**Target:** ${session.targets[0]}  \n**Session:** ${session.id}\n\n## All Findings\n\n`;
