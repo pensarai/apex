@@ -753,10 +753,27 @@ async function runDocumentVulnerability(
 
     // Phase 1: Write & execute POC
     onProgress?.("Running proof of concept…");
-    const preparedPoc = preparePoc(
+    let preparedPoc = preparePoc(
       poc,
       savedCandidate ? randomUUID() : undefined,
     );
+    let written = await writePoc(ctx, preparedPoc);
+    if (
+      !written.success &&
+      (
+        await resolveArtifactFs(ctx).readRaw(
+          artifactPath(ctx, pocsRoot(ctx), preparedPoc.filename),
+        )
+      ).success
+    ) {
+      preparedPoc = preparePoc(poc, randomUUID());
+      written = await writePoc(ctx, preparedPoc);
+    }
+    if (!written.success) {
+      throw new Error(
+        written.error || `Failed to write PoC ${preparedPoc.filename}`,
+      );
+    }
     attemptedPocFilename = preparedPoc.filename;
     const pocResult = await executePoc(
       ctx,
@@ -1487,8 +1504,8 @@ function stagedPocPath(ctx: ToolContext, filename: string): string {
 }
 
 /**
- * Writes the POC through the backend, then executes it through
- * the resolved command backend, preserving the owned execution location.
+ * Executes the saved POC through the resolved command backend, preserving
+ * the owned execution location.
  */
 async function executePoc(
   ctx: ToolContext,
@@ -1499,13 +1516,6 @@ async function executePoc(
 ): Promise<PocExecResult> {
   const pocPath = artifactPath(ctx, pocsRoot(ctx), filename);
 
-  const written = await writeArtifact(ctx, pocPath, pocContent, {
-    mode: "overwrite",
-    ...(!isRealSandbox(ctx) ? { permissions: 0o755 } : {}),
-  });
-  if (!written.success) {
-    throw new Error(written.error || `Failed to write PoC ${pocPath}`);
-  }
   let executionPath = pocPath;
   if (!ctx.backends && ctx.sandbox) {
     executionPath = stagedPocPath(ctx, filename);
@@ -1568,6 +1578,21 @@ async function executePoc(
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+function writePoc(
+  ctx: ToolContext,
+  { filename, pocContent }: ReturnType<typeof preparePoc>,
+): Promise<WriteResult> {
+  return writeArtifact(
+    ctx,
+    artifactPath(ctx, pocsRoot(ctx), filename),
+    pocContent,
+    {
+      mode: "create",
+      ...(!isRealSandbox(ctx) ? { permissions: 0o755 } : {}),
+    },
+  );
+}
 
 async function cleanupPocFiles(
   ctx: ToolContext,
