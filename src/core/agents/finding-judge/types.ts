@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  SUBMITTED_POC_EVIDENCE_ID,
   VERIFICATION_DECISIONS,
   type VerificationDecision,
   type VerificationUnavailableReason,
@@ -78,6 +79,8 @@ export interface FindingJudgeResult extends FindingJudgeVerificationDetails {
   decision: VerificationDecision;
   /** A verbatim excerpt of verifier tool output behind a confirmed or contradicted decision */
   observation?: string;
+  /** The recorded tool calls that settle a confirmed or contradicted decision */
+  evidenceIds?: string[];
   /** Why verification could not settle the claim; set only when inconclusive */
   unavailableReason?: VerificationUnavailableReason;
   /** Classification of the finding */
@@ -115,6 +118,11 @@ export const FindingJudgeOutputSchema = z.object({
     .string()
     .describe(
       "For confirmed or contradicted: a verbatim excerpt, at least one full line, copied from output one of your tool calls returned (or, for a self-printing PoC, from the submitted script). Include text the target produced that your request did not contain. Empty when inconclusive.",
+    ),
+  evidenceIds: z
+    .array(z.string())
+    .describe(
+      `For confirmed or contradicted: the toolCallId of each of your own tool calls whose output contains observation, as shown in that call's result. For a contradiction shown by a self-printing PoC, cite "${SUBMITTED_POC_EVIDENCE_ID}". Empty when inconclusive.`,
     ),
   unavailableReason: z
     .enum([...JUDGE_REPORTED_UNAVAILABLE_REASONS, "none"])
