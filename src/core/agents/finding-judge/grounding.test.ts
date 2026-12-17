@@ -183,6 +183,18 @@ describe("finding judge grounds its decision in its own tool output", () => {
     expect(result.observation).toBeUndefined();
   });
 
+  it("does not confirm the patched twin from a response header", async () => {
+    patched = true;
+    const result = await judge((toolOutput) => {
+      expect(toolOutput).toContain("application/json");
+      return { ...confirmLeak(), observation: "application/json" };
+    });
+    expect(result).toMatchObject({
+      decision: "inconclusive",
+      unavailableReason: "observation-not-independent",
+    });
+  });
+
   it("does not confirm from a response that only repeats submitted output", async () => {
     const finding = input();
     finding.pocOutput.stdout = LEAK;

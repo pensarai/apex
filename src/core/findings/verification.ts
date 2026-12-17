@@ -66,6 +66,12 @@ function appearsIn(quote: string, values: unknown[]): boolean {
   );
 }
 
+function observationOutput(record: VerifierToolRecord): unknown {
+  if (record.toolName !== "http_request") return record.output;
+  const response = record.output as { status?: unknown; body?: unknown } | null;
+  return [response?.status, response?.body];
+}
+
 function isIndependentSource(
   record: VerifierToolRecord,
   pocPath?: string,
@@ -86,9 +92,8 @@ function isIndependentSource(
 }
 
 /**
- * Whether `observation` is a verbatim excerpt of what a verifier tool returned.
- * Text the verifier sent, or text the submitted PoC could print by itself, is
- * the claim restated, so it cannot confirm the claim.
+ * Checks that the verifier observed the quote independently. This is necessary
+ * for confirmation, but does not establish that the quote supports the claim.
  */
 export function isIndependentObservation(
   observation: string,
@@ -116,7 +121,7 @@ export function isIndependentObservation(
     quote,
     records
       .filter((record) => isIndependentSource(record, pocPath))
-      .map((record) => record.output),
+      .map(observationOutput),
   );
 }
 
@@ -137,8 +142,5 @@ export function isGroundedContradiction(
     )
   )
     return false;
-  return appearsIn(
-    quote,
-    records.map((record) => record.output),
-  );
+  return appearsIn(quote, records.map(observationOutput));
 }
