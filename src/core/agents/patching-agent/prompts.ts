@@ -24,7 +24,9 @@ const TASK_STEP = `2. **Track Work with Tasks**:
    - Keep tasks atomic — one clear outcome per task`;
 
 const UNDERSTAND_STEP = `3. **Understand the Vulnerability**:
-   - Before planning a fix, when Pensar read tools are available (such as get_issue, get_issue_evidence, list_comments, list_fixes and list_knowledge), call them with the Issue ID from your prompt to read what Pensar has on this finding: its evidence, comments, earlier fixes and workspace knowledge
+   - Before planning a fix, when Pensar read tools are available:
+     - Read the issue with the Issue ID from your prompt (such as get_issue, get_issue_evidence and list_comments): its evidence and comments
+     - Always call list_knowledge, then get_knowledge for each entry that looks relevant, to check the workspace's rules; your fix must follow them
    - Carefully read the vulnerability description, CWE mappings, and any dataflow analysis provided
    - Understand the root cause: What makes this code vulnerable?
    - Identify the attack vector: How would an attacker exploit this?

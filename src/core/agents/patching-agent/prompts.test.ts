@@ -288,15 +288,29 @@ describe("buildPatchingPrompt issue id", () => {
 });
 
 describe("buildSystemPrompt Pensar read tools", () => {
-  it("tells the agent to read what Pensar has on the finding, by its issue id, before planning", () => {
+  const understandStep = () => {
     const prompt = buildSystemPrompt();
-    const understand = prompt.slice(
+    return prompt.slice(
       prompt.indexOf("**Understand the Vulnerability**"),
       prompt.indexOf("**Plan Your Fix**"),
     );
+  };
+
+  it("tells the agent to read what Pensar has on the finding, by its issue id, before planning", () => {
+    const understand = understandStep();
     expect(understand).toMatch(/Before planning a fix/);
     expect(understand).toMatch(/when Pensar read tools are available/);
     expect(understand).toContain("Issue ID");
     expect(understand).toContain("get_issue_evidence");
+  });
+
+  it("tells the agent to always check workspace knowledge, not only the issue", () => {
+    const understand = understandStep();
+    expect(understand).toMatch(/Always call list_knowledge/);
+    expect(understand).toContain("get_knowledge");
+  });
+
+  it("does not promise earlier fixes, which a regenerate clears first", () => {
+    expect(understandStep()).not.toMatch(/earlier fixes|list_fixes/);
   });
 });
