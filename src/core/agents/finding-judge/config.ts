@@ -9,6 +9,7 @@ import {
   type ApexNames,
   defineAgentConfig,
 } from "../../registry/agentConfig";
+import type { SessionInfo } from "../../session";
 import {
   groundJudgeDecision,
   type JudgeAnswer,
@@ -68,6 +69,7 @@ export function validateGroundedAnswer(
   records: readonly VerifierToolRecord[],
   submittedArtifacts: readonly string[],
   pocPath?: string,
+  session?: SessionInfo,
 ): string | undefined {
   const invalid = validateJudgeAnswer(answer);
   if (
@@ -82,6 +84,7 @@ export function validateGroundedAnswer(
     records,
     submittedArtifacts,
     pocPath,
+    session,
   );
   if (settledBy.length > 0) return undefined;
   return "None of the calls in evidenceIds returned your observation verbatim. Copy observation exactly from one cited call's output: one contiguous excerpt of at least one full line, not a summary and not fragments joined from different lines or calls. Cite that call, or set decision to inconclusive.";
@@ -177,6 +180,7 @@ export const findingJudgeConfig = defineAgentConfig<
         judgeRun.toolRecords,
         submittedArtifacts(input.finding),
         input.finding.pocPath,
+        judgeRun.session,
       );
       if (!feedback || validateJudgeAnswer(answer)) return feedback;
       if (
