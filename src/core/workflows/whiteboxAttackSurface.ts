@@ -1767,7 +1767,7 @@ async function readIncrementalReconAssets(
       const record = validate(
         z
           .object({
-            method: z.union([z.string(), z.array(z.string())]).optional(),
+            method: z.union([z.string(), z.array(z.string())]).nullish(),
             routePath: z.string(),
           })
           .passthrough(),

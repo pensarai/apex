@@ -811,7 +811,7 @@ it("normalizes nullable fields and warns on invalid endpoint records without los
   writeFileSync(join(appPath, "app.json"), JSON.stringify(metadata));
   for (const [file, record] of Object.entries({
     "asset_nullable.json": {
-      method: "GET",
+      method: null,
       routePath: "/nullable",
       handler: null,
       line: null,
@@ -876,7 +876,7 @@ it("normalizes nullable fields and warns on invalid endpoint records without los
   expect(result.apps[0]?.apiEndpoints).toEqual(
     expect.arrayContaining([
       previousApi,
-      { method: "GET", path: "/nullable", file: "", pentestObjectives: [] },
+      { method: "UNKNOWN", path: "/nullable", file: "", pentestObjectives: [] },
     ]),
   );
   expect(result.apps[0]?.apiEndpoints).toHaveLength(2);
