@@ -88,7 +88,7 @@ import {
   type LiveChild,
   type SubagentSpawner,
 } from "./subagentSpawner";
-import { withToolCallIds } from "./toolCallIds";
+import { citingToolProtocol, withToolCallIds } from "./toolCallIds";
 import { wrapToolExecutionContext } from "./toolExecutionContext";
 import { ToolLifecycleTracker } from "./toolLifecycle";
 import { StepTraceWriter } from "./trace";
@@ -908,7 +908,7 @@ export class OffensiveSecurityAgent<TResult = void> {
     const canonicalToolNames = Object.keys(tools);
     const runtimeProfile = resolveModelRuntimeProfile(
       input.model,
-      input.toolProtocol,
+      citingToolProtocol(input.citesToolCalls, input.toolProtocol),
     );
     let codeModeInstructions = "";
     if (runtimeProfile.protocol !== "direct") {

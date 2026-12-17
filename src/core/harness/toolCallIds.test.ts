@@ -1,7 +1,7 @@
 import { tool } from "ai";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { withToolCallIds } from "./toolCallIds";
+import { citingToolProtocol, withToolCallIds } from "./toolCallIds";
 
 type Converter = (call: {
   toolCallId: string;
@@ -53,6 +53,40 @@ describe("withToolCallIds", () => {
       type: "json",
       value: { toolCallId: "tooluse_abc", result: [1, 2] },
     });
+  });
+
+  it("keeps the real call id when the payload has its own toolCallId", async () => {
+    const { plain: wrapped } = withToolCallIds({ plain });
+    await expect(
+      modelOutput(wrapped, { toolCallId: "spoofed", status: 200 }),
+    ).resolves.toEqual({
+      type: "json",
+      value: { toolCallId: "tooluse_abc", status: 200 },
+    });
+  });
+
+  it("labels a thrown tool failure with its call id", async () => {
+    const failing = tool({
+      inputSchema: z.object({}),
+      execute: async (): Promise<string> => {
+        throw new Error("connection refused");
+      },
+    });
+    const { failing: wrapped } = withToolCallIds({ failing });
+    await expect(
+      (
+        wrapped as unknown as {
+          execute: (input: unknown, options: unknown) => Promise<unknown>;
+        }
+      ).execute({}, { toolCallId: "tooluse_abc", messages: [] }),
+    ).rejects.toThrow("toolCallId: tooluse_abc\nconnection refused");
+  });
+
+  it("runs a citing agent's tools directly, since code-mode results carry no citable ID", () => {
+    expect(citingToolProtocol(true, "schema-code")).toBe("direct");
+    expect(citingToolProtocol(true, undefined)).toBe("direct");
+    expect(citingToolProtocol(false, "schema-code")).toBe("schema-code");
+    expect(citingToolProtocol(undefined, undefined)).toBeUndefined();
   });
 
   it("leaves tools without execute untouched", () => {

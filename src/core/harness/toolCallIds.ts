@@ -1,4 +1,5 @@
 import type { ToolResultPart, ToolSet } from "ai";
+import type { AgentToolProtocolPreference } from "../ai/modelRuntime";
 import { defaultModelOutput } from "./recordedTools";
 
 type ModelOutput = ToolResultPart["output"];
@@ -27,7 +28,7 @@ function withId(toolCallId: string, output: ModelOutput): ModelOutput {
       return {
         ...output,
         value: isRecord(output.value)
-          ? { toolCallId, ...output.value }
+          ? { ...output.value, toolCallId }
           : { toolCallId, result: output.value },
       };
     case "content":
@@ -47,10 +48,25 @@ export function withToolCallIds(tools: ToolSet): ToolSet {
       const tool = entry as ConvertibleTool;
       if (typeof tool?.execute !== "function") return [name, entry];
       const convert = tool.toModelOutput?.bind(tool);
+      const execute = tool.execute as (
+        input: unknown,
+        options: { toolCallId: string },
+      ) => unknown;
       return [
         name,
         {
           ...tool,
+          // A thrown failure reaches the model without toModelOutput, so label it here.
+          execute: async (input: unknown, options: { toolCallId: string }) => {
+            try {
+              return await execute.call(tool, input, options);
+            } catch (error) {
+              if (error instanceof Error) {
+                error.message = `toolCallId: ${options.toolCallId}\n${error.message}`;
+              }
+              throw error;
+            }
+          },
           toModelOutput: async (call: {
             toolCallId: string;
             input: unknown;
@@ -64,4 +80,12 @@ export function withToolCallIds(tools: ToolSet): ToolSet {
       ];
     }),
   ) as ToolSet;
+}
+
+/** Code mode returns nested results inside an exec cell, where they carry no citable ID, so a citing agent runs its tools directly. */
+export function citingToolProtocol(
+  citesToolCalls: boolean | undefined,
+  preference: AgentToolProtocolPreference | undefined,
+): AgentToolProtocolPreference | undefined {
+  return citesToolCalls ? "direct" : preference;
 }
