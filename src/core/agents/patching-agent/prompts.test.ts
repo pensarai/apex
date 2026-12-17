@@ -269,3 +269,34 @@ describe("buildSystemPrompt remediation output", () => {
     }
   });
 });
+
+describe("buildPatchingPrompt issue id", () => {
+  const ISSUE_ID = "92107fd0-2b5b-4b4a-8cbd-8e115c64f419";
+
+  it("names the issue id among the vulnerability details", () => {
+    const prompt = buildPatchingPrompt({ ...VULN, issueId: ISSUE_ID }, "/r");
+    const details = prompt.slice(prompt.indexOf("## Vulnerability Details"));
+    expect(details).toContain(`### Issue ID\n${ISSUE_ID}\n`);
+    expect(details.indexOf("### Issue ID")).toBeLessThan(
+      details.indexOf("### Issue Name"),
+    );
+  });
+
+  it("adds no issue id section when the caller has none", () => {
+    expect(buildPatchingPrompt(VULN, "/r")).not.toContain("### Issue ID");
+  });
+});
+
+describe("buildSystemPrompt Pensar read tools", () => {
+  it("tells the agent to read what Pensar has on the finding, by its issue id, before planning", () => {
+    const prompt = buildSystemPrompt();
+    const understand = prompt.slice(
+      prompt.indexOf("**Understand the Vulnerability**"),
+      prompt.indexOf("**Plan Your Fix**"),
+    );
+    expect(understand).toMatch(/Before planning a fix/);
+    expect(understand).toMatch(/when Pensar read tools are available/);
+    expect(understand).toContain("Issue ID");
+    expect(understand).toContain("get_issue_evidence");
+  });
+});

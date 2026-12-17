@@ -248,3 +248,29 @@ describe("patching input context", () => {
     ).toBe(false);
   });
 });
+
+describe("patching input issue id", () => {
+  const vulnerability = { name: "x", severity: "low", description: "d" };
+
+  it("parses input without an issue id as before", () => {
+    const parsed = PatchingInputSchema.parse({ cwd: "/repo", vulnerability });
+    expect(parsed.vulnerability).not.toHaveProperty("issueId");
+  });
+
+  it("keeps the issue id the caller passes", () => {
+    const parsed = PatchingInputSchema.parse({
+      cwd: "/repo",
+      vulnerability: { ...vulnerability, issueId: "VULN-000010" },
+    });
+    expect(parsed.vulnerability.issueId).toBe("VULN-000010");
+  });
+
+  it("rejects an empty issue id", () => {
+    expect(
+      PatchingInputSchema.safeParse({
+        cwd: "/repo",
+        vulnerability: { ...vulnerability, issueId: "" },
+      }).success,
+    ).toBe(false);
+  });
+});
