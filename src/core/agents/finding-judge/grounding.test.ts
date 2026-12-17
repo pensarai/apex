@@ -16,7 +16,7 @@ import type { FindingJudgeInput } from "./types";
 const LEAK =
   '{"export":"synthetic-tenant-7f3a","rows":[{"email":"a@example.test"}]}';
 const DENIED = '{"error":"forbidden: session required"}';
-const NARRATIVE_EVIDENCE = `GET /api/admin/export returned ${LEAK}`;
+const NARRATIVE_EVIDENCE = "The worker reported that the export exposed rows.";
 
 let server: Server;
 let target: string;
