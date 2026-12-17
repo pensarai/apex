@@ -418,6 +418,65 @@ describe("usage callback cache breakdown (streamResponse)", () => {
     }
   });
 
+  it("reports a context summary as its own call inside the step it precedes, with no step hook", async () => {
+    const finish = (input: number) => ({
+      type: "finish",
+      finishReason: { unified: "stop", raw: "stop" },
+      usage: {
+        inputTokens: {
+          total: input,
+          noCache: input,
+          cacheRead: 0,
+          cacheWrite: 0,
+        },
+        outputTokens: { total: 4 },
+      },
+    });
+    mockState.model = new MockLanguageModelV3({
+      doStream: async ({ prompt }) => ({
+        stream: simulateReadableStream({
+          chunks: [
+            { type: "stream-start", warnings: [] },
+            { type: "text-start", id: "t" },
+            { type: "text-delta", id: "t", delta: "A compact summary" },
+            { type: "text-end", id: "t" },
+            finish(
+              JSON.stringify(prompt).includes("Compact this conversation")
+                ? 700
+                : 90,
+            ),
+          ] as unknown as Array<LanguageModelV3StreamPart>,
+        }),
+      }),
+    });
+    const usageRecorder = vi.fn();
+
+    await runWithStepContext({ sessionId: "ses_compact" }, () =>
+      drain(
+        streamResponse({
+          prompt: "original task",
+          model: MODEL,
+          silent: true,
+          messages: [{ role: "user", content: "irreducible ".repeat(100_000) }],
+          usageRecorder,
+        }),
+      ),
+    );
+
+    expect(
+      usageRecorder.mock.calls.map(([, input, , ctx]) => [
+        ctx.usageEventId,
+        input,
+      ]),
+    ).toEqual([
+      ["ses_compact:0:1", 700],
+      ["ses_compact:0:0", 90],
+    ]);
+    expect(
+      Date.parse(usageRecorder.mock.calls[0]?.[3].occurredAt),
+    ).not.toBeNaN();
+  });
+
   it("a replayed run reproduces the same usage ids for its steps and repairs", async () => {
     const ids = async () =>
       (await runRepairedSteps()).map((c) => c.context.usageEventId).sort();

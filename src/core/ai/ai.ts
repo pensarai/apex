@@ -328,7 +328,7 @@ export function takeStepContext(): UsageStepContext | undefined {
 }
 
 /** Where one physical call's usage lands: a step and the call's ordinal inside it. */
-interface UsageSlot {
+export interface UsageSlot {
   step: UsageStepContext | undefined;
   /** 0 is the step's own generation; repairs inside it count from 1. */
   ordinal: number;
@@ -336,9 +336,9 @@ interface UsageSlot {
 
 /**
  * Claims the next ordinal inside the step in progress for a call that shares
- * it, such as a tool repair, without advancing `stepSeq`.
+ * it, such as a tool repair or a context summary, without advancing `stepSeq`.
  */
-function claimCallInStep(): UsageSlot {
+export function claimCallInStep(): UsageSlot {
   const store = stepContextStore.getStore();
   if (!store) return { step: undefined, ordinal: 0 };
   store.callsInStep += 1;
@@ -378,6 +378,25 @@ async function emitUsage(
     usageEventId: usageEventId(slot),
     ...(call.startedAt && { occurredAt: call.startedAt.toISOString() }),
   });
+}
+
+/** Reports a call made inside the step in progress, under the slot it claimed when it started. */
+export async function reportCallInStep(
+  model: string,
+  call: {
+    usage: LanguageModelUsage;
+    providerMetadata?: ProviderMetadata;
+    startedAt: Date;
+    slot: UsageSlot;
+  },
+  usageRecorder: UsageRecorder | undefined,
+): Promise<void> {
+  await emitUsage(
+    model,
+    normalizeStepUsage(call),
+    resolveUsageSink(usageRecorder),
+    call,
+  );
 }
 
 /**
@@ -2292,16 +2311,13 @@ function streamResponseWithinOperation(
     }
     // Preserve the SDK step's prototype getters (text, toolCalls, etc.).
     await userOnStepFinish?.(Object.assign(step, { contextWindow }));
-    // Tool repair reports its own usage, inside the step it repairs.
-    if (step.response?.id === "tool-repair") return;
-    const sink = resolveUsageSink(usageRecorder);
-    if (step.response?.id === "summarization") {
-      // The synthetic event carries the summary call's start time.
-      await emitUsage(model, stepUsage, sink, {
-        startedAt: step.response.timestamp,
-      });
+    // Tool repairs and summaries report their own usage, inside the step they precede.
+    if (
+      step.response?.id === "tool-repair" ||
+      step.response?.id === "summarization"
+    )
       return;
-    }
+    const sink = resolveUsageSink(usageRecorder);
     const startedAt = stepStartedAt;
     stepStartedAt = undefined;
     // The SDK swallows a throw here, which would drop the usage with it.
@@ -3097,14 +3113,15 @@ function streamResponseWithinOperation(
                       StreamTextOnStepFinishCallback<ToolSet>
                     >[0]);
                   }
-                  await emitUsage(
+                  await reportCallInStep(
                     model,
-                    normalizeStepUsage({
+                    {
                       usage: repairUsage,
                       providerMetadata: repairProviderMetadata,
-                    }),
-                    resolveUsageSink(usageRecorder),
-                    { startedAt, slot: usageSlot },
+                      startedAt,
+                      slot: usageSlot,
+                    },
+                    usageRecorder,
                   );
                 } catch (callbackError) {
                   if (isDrainFailure(callbackError)) throw callbackError;

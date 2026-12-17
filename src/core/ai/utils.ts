@@ -39,11 +39,13 @@ import {
   type AIModel,
   buildOpenRouterProviderOptions,
   buildReasoningProviderOptions,
+  claimCallInStep,
   getContextWindow,
   mergeProviderOptions,
   modelSupportsImages,
   modelSupportsToolResultImages,
   recordContextRestart,
+  reportCallInStep,
   resumeMessagesWithPinned,
   type StreamResponseOpts,
   streamResponse,
@@ -866,6 +868,7 @@ async function summarizeConversation(
     // below matches on the context-length error.
     let streamError: unknown;
     const startedAt = new Date();
+    const slot = claimCallInStep();
     const result = streamText({
       model,
       providerOptions: summaryProviderOptions,
@@ -911,6 +914,7 @@ async function summarizeConversation(
         providerMetadata,
         toolCalls,
         startedAt,
+        slot,
       };
     } catch (error) {
       throw streamError ?? error;
@@ -935,10 +939,10 @@ async function summarizeConversation(
   const reportSummaryUsage = async (
     attempt: Awaited<ReturnType<typeof generateSummary>>,
   ): Promise<void> => {
-    if (!opts.onStepFinish || !attempt.usage) return;
+    if (!attempt.usage) return;
     const { usage, providerMetadata } = attempt;
     // An auxiliary usage event has no transcript; keep the large source history out of callbacks.
-    await opts.onStepFinish({
+    await opts.onStepFinish?.({
       text: "",
       reasoning: undefined,
       reasoningDetails: [],
@@ -967,6 +971,11 @@ async function summarizeConversation(
       stepType: "initial",
       isContinued: false,
     } as unknown as Parameters<NonNullable<typeof opts.onStepFinish>>[0]);
+    await reportCallInStep(
+      opts.model,
+      { ...attempt, usage },
+      opts.usageRecorder,
+    );
   };
 
   let usedBaseHistory = summaryBase;
