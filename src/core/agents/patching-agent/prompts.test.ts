@@ -304,6 +304,20 @@ describe("buildSystemPrompt Pensar read tools", () => {
     expect(understand).toContain("get_issue_evidence");
   });
 
+  it("tells the agent to always read the issue and its comments, not only examples of issue tools", () => {
+    const understand = understandStep();
+    expect(understand).toMatch(
+      /Always call get_issue and list_comments with the Issue ID/,
+    );
+    expect(understand).not.toMatch(/such as get_issue/);
+  });
+
+  it("requires the fix to follow what comments and knowledge require", () => {
+    expect(understandStep()).toMatch(
+      /fix must follow what the comments and knowledge entries require/,
+    );
+  });
+
   it("tells the agent to always check workspace knowledge, not only the issue", () => {
     const understand = understandStep();
     expect(understand).toMatch(/Always call list_knowledge/);
