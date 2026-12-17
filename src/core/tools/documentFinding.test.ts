@@ -3336,9 +3336,9 @@ describe("documentVulnerability verification decisions", () => {
     const candidate = readCandidateFile(rootPath, candidateId);
     expect(candidate.status).toBe("confirmed");
     expect(candidate.findingId).toBeTruthy();
-    expect(existsSync(oldPoc)).toBe(false);
-    expect(existsSync(`${oldPoc}.output.json`)).toBe(false);
-    expect(readdirSync(ctx.session.pocsPath)).toHaveLength(2);
+    expect(existsSync(oldPoc)).toBe(true);
+    expect(existsSync(`${oldPoc}.output.json`)).toBe(true);
+    expect(readdirSync(ctx.session.pocsPath)).toHaveLength(4);
     expect(candidate.attempts.map((attempt) => attempt.decision)).toEqual([
       "inconclusive",
       "confirmed",
@@ -3491,14 +3491,18 @@ describe("documentVulnerability verification decisions", () => {
     const candidate = readCandidateFile(rootPath, first.candidateId ?? "");
     expect(candidate.status).toBe("contradicted");
     expect(candidate.pocPath).toBeUndefined();
-    expect(readdirSync(ctx.session.pocsPath)).toEqual([]);
+    const kept = posix.basename(first.pocPath ?? "");
+    expect(readdirSync(ctx.session.pocsPath).sort()).toEqual([
+      kept,
+      `${kept}.output.json`,
+    ]);
     expect(findingFiles(rootPath)).toEqual([]);
   });
 
   it.each([
     "admin_data",
     "!",
-  ])("removes the superseded PoC and output after an inconclusive retry of %s", async (pocName) => {
+  ])("keeps the superseded PoC and output for the run after an inconclusive retry of %s", async (pocName) => {
     const ctx = makeToolContext(rootPath);
     mockedJudgeFinding.mockResolvedValue(inconclusive("control-absent"));
     const first = await document(ctx, { pocName });
@@ -3511,11 +3515,11 @@ describe("documentVulnerability verification decisions", () => {
     expect(readCandidateFile(rootPath, first.candidateId ?? "").pocPath).toBe(
       second.pocPath,
     );
-    const filename = posix.basename(second.pocPath ?? "");
-    expect(readdirSync(ctx.session.pocsPath).sort()).toEqual([
-      filename,
-      `${filename}.output.json`,
-    ]);
+    const kept = [first.pocPath, second.pocPath].flatMap((path) => {
+      const filename = posix.basename(path ?? "");
+      return [filename, `${filename}.output.json`];
+    });
+    expect(readdirSync(ctx.session.pocsPath).sort()).toEqual(kept.sort());
   });
 
   it("preserves the prior candidate and output when the new sidecar fails", async () => {
@@ -3813,7 +3817,45 @@ describe("documentVulnerability verification decisions", () => {
     expect(retry).toMatchObject({ verificationInconclusive: true });
     expect(retry.pocPath).not.toBe(first.pocPath);
     expect(readFileSync(oldPoc, "utf8")).toBe("edited by the user");
-    expect(existsSync(`${oldPoc}.output.json`)).toBe(false);
+    expect(existsSync(`${oldPoc}.output.json`)).toBe(true);
+  });
+
+  it("publishes once at the same path when a durable call replays over its own files", async () => {
+    const base = makeToolContext(rootPath);
+    const ctx = { ...base, backends: LocalBackends(base) };
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+
+    const first = await document(ctx, {}, "replayed-call");
+    expect(first).toMatchObject({ success: true });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const replay = await document(ctx, {}, "replayed-call");
+
+    expect(replay).toMatchObject({ success: true, filepath: first.filepath });
+    expect(findingFiles(rootPath)).toHaveLength(1);
+  });
+
+  it("never overwrites another finding's file at a replayed call's report path", async () => {
+    const base = makeToolContext(rootPath);
+    const ctx = { ...base, backends: LocalBackends(base) };
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+
+    const first = await document(ctx, {}, "replayed-call");
+    expect(first).toMatchObject({ success: true });
+    const jsonPath = join(
+      rootPath,
+      "findings",
+      findingFiles(rootPath)[0] ?? "",
+    );
+    const foreign = JSON.stringify({
+      sessionId: "other",
+      title: "Other finding",
+    });
+    writeFileSync(jsonPath, foreign);
+
+    const replay = await document(ctx, {}, "replayed-call");
+
+    expect(replay).toMatchObject({ success: false });
+    expect(readFileSync(jsonPath, "utf8")).toBe(foreign);
   });
 
   it("saves a first sandbox candidate and keeps edits even when delete ignores expected", async () => {
@@ -3857,7 +3899,7 @@ describe("documentVulnerability verification decisions", () => {
     ).toHaveLength(saved.attempts.length + 1);
     expect(readFileSync(oldPoc, "utf8")).toBe("edited retained file");
     expect(remove.mock.calls.some(([path]) => path === oldPoc)).toBe(false);
-    expect(existsSync(`${oldPoc}.output.json`)).toBe(false);
+    expect(existsSync(`${oldPoc}.output.json`)).toBe(true);
 
     const accept = makeAcceptedJudgeResult();
     mockedJudgeFinding.mockResolvedValue(accept);
