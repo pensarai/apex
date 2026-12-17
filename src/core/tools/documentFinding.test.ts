@@ -3222,10 +3222,11 @@ describe("documentVulnerability verification decisions", () => {
       candidateId?: string;
       targetId?: string;
     } = {},
+    toolCallId = "test",
   ) {
     return (await documentVulnerability(ctx).execute?.(
       { ...makeDocumentInput(), ...overrides },
-      { toolCallId: "test", messages: [] },
+      { toolCallId, messages: [] },
     )) as DocumentToolResult & CandidateFields;
   }
 
@@ -3416,6 +3417,62 @@ describe("documentVulnerability verification decisions", () => {
         readFileSync(join(base.session.findingsPath, file), "utf8"),
       ),
     ).toEqual(before);
+  });
+
+  it("reports the original durable write path when a tool call replays on another date", async () => {
+    const base = makeToolContext(rootPath);
+    const local = LocalBackends(base);
+    const receipts = new Map<
+      number,
+      Awaited<ReturnType<typeof local.fs.write>>
+    >();
+    const reads = new Map<
+      number,
+      Awaited<ReturnType<typeof local.fs.readRaw>>
+    >();
+    let index = 0;
+    let readIndex = 0;
+    const ctx = {
+      ...base,
+      backends: {
+        ...local,
+        fs: {
+          ...local.fs,
+          async readRaw(path: string) {
+            const key = readIndex++;
+            const saved = reads.get(key);
+            if (saved) return saved;
+            const result = await local.fs.readRaw(path);
+            reads.set(key, result);
+            return result;
+          },
+          async write(...args: Parameters<typeof local.fs.write>) {
+            const key = index++;
+            const saved = receipts.get(key);
+            if (saved) return saved;
+            const result = await local.fs.write(...args);
+            receipts.set(key, result);
+            return result;
+          },
+        },
+      },
+    };
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+    const now = vi.spyOn(Date.prototype, "toISOString");
+    try {
+      now.mockReturnValue("2026-12-17T23:59:59.000Z");
+      const first = await document(ctx);
+      expect(first.success).toBe(true);
+      index = 0;
+      readIndex = 0;
+      now.mockReturnValue("2026-12-18T00:00:01.000Z");
+      const replay = await document(ctx);
+      expect(replay).toMatchObject({ success: true, filepath: first.filepath });
+      expect(existsSync(replay.filepath ?? "")).toBe(true);
+      expect(findingFiles(rootPath)).toHaveLength(1);
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it("settles an inconclusive candidate as contradicted on a later verification", async () => {
@@ -3681,7 +3738,11 @@ describe("documentVulnerability verification decisions", () => {
     const saved = readCandidateFile(root, first.candidateId ?? "");
     const oldPoc = join(root, first.pocPath ?? "");
     writeFileSync(oldPoc, "edited retained file");
-    const retry = await document(ctx, { candidateId: first.candidateId });
+    const retry = await document(
+      ctx,
+      { candidateId: first.candidateId },
+      "retry",
+    );
     expect(retry).toMatchObject({ verificationInconclusive: true });
     expect(
       readCandidateFile(root, first.candidateId ?? "").attempts,
@@ -3712,7 +3773,7 @@ describe("documentVulnerability verification decisions", () => {
       },
     );
     expect(
-      await document(ctx, { candidateId: first.candidateId }),
+      await document(ctx, { candidateId: first.candidateId }, "failed-report"),
     ).toMatchObject({
       success: false,
       error: "report unavailable",
