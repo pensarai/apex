@@ -49,6 +49,8 @@ export function validateJudgeAnswer(answer: JudgeAnswer): string | undefined {
     return `Quote in observation the exact tool output behind the ${answer.decision} decision, or set decision to inconclusive.`;
   if (answer.valid && answer.decision !== "confirmed")
     return "valid can be true only when decision is confirmed.";
+  if (!answer.evidenceIds?.length)
+    return `Cite in evidenceIds the toolCallId of each tool call whose output contains the observation, or set decision to inconclusive.`;
   return undefined;
 }
 
@@ -99,6 +101,7 @@ export const findingJudgeConfig = defineAgentConfig<
   connectors: "none",
   output: FindingJudgeOutputSchema,
   reportError: false,
+  citesToolCalls: true,
   limits: { steps: 60 },
   prompt: {
     build: (input, run) => {
