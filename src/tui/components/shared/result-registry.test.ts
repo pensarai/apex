@@ -12,6 +12,25 @@ vi.mock("./syntax-highlight", () => ({
 
 import { getResultSummary } from "./result-registry";
 
+describe("document_vulnerability result summary", () => {
+  it("shows the candidate warning without treating the saved report as failed", () => {
+    expect(
+      getResultSummary(
+        {
+          success: true,
+          finding: { title: "Example finding", severity: "HIGH" },
+          candidateUpdateWarning:
+            "The report was saved, but the candidate record could not be updated.",
+        },
+        "document_vulnerability",
+      ),
+    ).toEqual({
+      text: "[HIGH] Example finding — The report was saved, but the candidate record could not be updated.",
+      isError: false,
+    });
+  });
+});
+
 describe("background start result summary", () => {
   it("shows the first sentence of a started background agent's message, not an HTTP status", () => {
     expect(
