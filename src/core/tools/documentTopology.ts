@@ -774,6 +774,7 @@ const UPDATABLE: Record<
   boundary: ["kind", "provider", "parent", "description", "conflicts"],
   component: [
     "kind",
+    "subtype",
     "boundary",
     "tech",
     "exposure",
@@ -823,6 +824,7 @@ Do not use it to restate a record in new words, and do not touch a record whose 
           kind: z.string().optional(),
           provider: z.string().optional(),
           parent: z.string().optional(),
+          subtype: z.string().optional(),
           boundary: z.string().optional(),
           tech: z.string().optional(),
           exposure: z.enum(["public", "private", "unknown"]).optional(),

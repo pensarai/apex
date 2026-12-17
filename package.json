@@ -489,6 +489,11 @@
       "import": "./build/lib/core/tools/email/types.js",
       "types": "./build/lib/core/tools/email/types.d.ts"
     },
+    "./tools/serviceInventory": {
+      "default": "./build/lib/core/tools/serviceInventory.js",
+      "import": "./build/lib/core/tools/serviceInventory.js",
+      "types": "./build/lib/core/tools/serviceInventory.d.ts"
+    },
     "./tools/smsInbox": {
       "default": "./build/lib/core/tools/smsInbox.js",
       "import": "./build/lib/core/tools/smsInbox.js",

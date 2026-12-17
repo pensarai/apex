@@ -33,6 +33,7 @@ export const COMPONENT_KINDS = [
   "identity-provider",
   "llm-provider",
   "saas",
+  "other",
 ] as const;
 
 export const CONTROL_KINDS = [
@@ -121,6 +122,12 @@ export const componentFields = {
       "Unique component name, e.g. 'Pensar Console (web)', 'Aurora PostgreSQL', 'api.example.com'.",
     ),
   kind: z.enum(COMPONENT_KINDS),
+  subtype: z
+    .string()
+    .optional()
+    .describe(
+      "A more specific type than kind, in the source's own words. Descriptive only.",
+    ),
   boundary: z
     .string()
     .describe("Name of the documented boundary its compute or data lives in."),
