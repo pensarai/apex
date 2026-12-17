@@ -3460,6 +3460,24 @@ describe("documentVulnerability verification decisions", () => {
     expect(readdirSync(ctx.session.pocsPath).sort()).toEqual(previousFiles);
   });
 
+  it("does not link a preexisting output sidecar to a new report", async () => {
+    const ctx = makeToolContext(rootPath);
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+    const oldOutput = join(
+      ctx.session.pocsPath,
+      "poc_admin_data.sh.output.json",
+    );
+    writeFileSync(oldOutput, "output from a previous attempt");
+
+    const result = await document(ctx);
+
+    expect(result.success).toBe(true);
+    expect(result.finding).not.toHaveProperty("evidenceFiles");
+    expect(readFileSync(oldOutput, "utf8")).toBe(
+      "output from a previous attempt",
+    );
+  });
+
   it("removes the replacement PoC when foreground candidate metadata fails", async () => {
     const base = makeToolContext(rootPath);
     const local = LocalBackends(base);
