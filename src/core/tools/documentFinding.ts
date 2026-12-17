@@ -404,10 +404,19 @@ async function writeCandidate(
   previous?: FindingCandidate,
 ): Promise<void> {
   const path = candidatePath(ctx, candidate.candidateId);
+  const { secretValues } = ctx;
   const write = await writeArtifact(
     ctx,
     path,
-    JSON.stringify(candidate, null, 2),
+    JSON.stringify(
+      {
+        ...candidate,
+        title: redactSecretValues(candidate.title, secretValues),
+        endpoint: redactSecretValues(candidate.endpoint, secretValues),
+      },
+      null,
+      2,
+    ),
     { mode: "overwrite" },
   );
   if (!write.success) throw new Error(write.error || `Failed to write ${path}`);
@@ -810,8 +819,12 @@ async function runDocumentVulnerability(
 
     // Phase 1: Write & execute POC
     onProgress?.("Running proof of concept…");
+    const redactedPoc = {
+      ...poc,
+      pocDescription: redactSecretValues(poc.pocDescription, ctx.secretValues),
+    };
     let preparedPoc = preparePoc(
-      poc,
+      redactedPoc,
       requestedCandidate || savedCandidate ? randomUUID() : undefined,
     );
     let written = await writePoc(ctx, preparedPoc);
@@ -823,7 +836,7 @@ async function runDocumentVulnerability(
         )
       ).success
     ) {
-      preparedPoc = preparePoc(poc, randomUUID());
+      preparedPoc = preparePoc(redactedPoc, randomUUID());
       written = await writePoc(ctx, preparedPoc);
     }
     if (!written.success) {
@@ -1855,7 +1868,7 @@ async function writePocOutputSidecar(
       exitCode,
       executedAt: new Date().toISOString(),
       pocFile: filename,
-      description,
+      description: redactSecretValues(description, ctx.secretValues),
     },
     null,
     2,
