@@ -132,6 +132,7 @@ export const findingJudgeConfig = defineAgentConfig<
           input.finding.claim.evidence,
         ],
         input.finding.pocPath,
+        requireRun(run).session,
       ),
     target: (input, run) =>
       input.finding.target ?? input.target ?? run?.session.targets[0],
