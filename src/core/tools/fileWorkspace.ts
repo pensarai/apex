@@ -389,6 +389,10 @@ export async function deleteWorkspaceFile(
     const target = await scopedLocal(ctx, file, { followFinal: false });
     // Never dereference a final symlink: unlink the named entry, not its target.
     const entry = await lstat(target);
+    if (entry.isSymbolicLink() && options.expected !== undefined)
+      throw new Error(
+        "File changed since it was read; re-read it before deleting",
+      );
     if (!entry.isSymbolicLink()) {
       const actual = await readLocal(target);
       if (options.expected !== undefined && actual !== options.expected) {

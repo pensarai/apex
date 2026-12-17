@@ -321,11 +321,16 @@ function findingsRoot(ctx: ToolContext): string {
 }
 
 /** Best-effort cleanup through the resolved artifact capability. */
-async function deleteArtifact(ctx: ToolContext, path: string): Promise<void> {
+async function deleteArtifact(
+  ctx: ToolContext,
+  path: string,
+  expected: string,
+  fs = resolveArtifactFs(ctx),
+): Promise<void> {
   try {
-    await resolveArtifactFs(ctx).delete(path);
-  } catch {
-    /* best-effort */
+    await fs.delete(path, { expected });
+  } catch (error) {
+    log.warn("Could not remove uncommitted finding artifact", { path, error });
   }
 }
 
@@ -346,6 +351,7 @@ export interface FindingCandidate {
   endpoint: string;
   vulnerabilityClass?: string;
   pocPath?: string;
+  pocArtifactHashes?: Record<string, string>;
   findingId?: string;
   duplicateOf?: string;
   attempts: CandidateAttempt[];
@@ -409,9 +415,31 @@ async function writeCandidate(
   if (oldPoc && oldPoc !== candidate.pocPath) {
     const filename = /^pocs\/(poc_[\w-]*\.(?:sh|py|js))$/.exec(oldPoc)?.[1];
     if (filename) {
-      await cleanupPocFiles({ ...ctx, abortSignal: undefined }, filename);
+      const cleanupCtx = { ...ctx, abortSignal: undefined };
+      const fs = resolveArtifactFs(cleanupCtx);
+      for (const name of [filename, `${filename}.output.json`]) {
+        const path = artifactPath(ctx, pocsRoot(ctx), name);
+        const expected = previous?.pocArtifactHashes?.[name];
+        const current = await fs.readRaw(path).catch(() => undefined);
+        if (
+          expected &&
+          current?.success &&
+          artifactHash(current.content) === expected
+        ) {
+          await deleteArtifact(cleanupCtx, path, current.content, fs);
+        } else {
+          log.warn(
+            "Could not verify ownership of superseded finding artifact",
+            { path },
+          );
+        }
+      }
     }
   }
+}
+
+function artifactHash(content: string): string {
+  return createHash("sha256").update(content).digest("hex");
 }
 
 function candidateAttempt(judge: FindingJudgeResult): CandidateAttempt {
@@ -670,12 +698,13 @@ async function runDocumentVulnerability(
     }
   }
 
-  const reportPaths: string[] = [];
+  const ownedArtifacts = new Map<
+    string,
+    { content: string; staged?: boolean }
+  >();
   const reportSuffix = jobId ?? randomUUID();
-  let rawEvidencePath: string | undefined;
   let findingPersisted = false;
   let candidateKept = false;
-  let attemptedPocFilename: string | undefined;
   try {
     const derivedCandidateId = candidateIdFor(candidateTarget, input);
     const requestedCandidate = await readCandidate(
@@ -802,13 +831,16 @@ async function runDocumentVulnerability(
         written.error || `Failed to write PoC ${preparedPoc.filename}`,
       );
     }
-    attemptedPocFilename = preparedPoc.filename;
+    ownedArtifacts.set(artifactPath(ctx, pocsRoot(ctx), preparedPoc.filename), {
+      content: preparedPoc.pocContent,
+    });
     const pocResult = await executePoc(
       ctx,
       poc.pocType,
       preparedPoc,
       pocEnv,
       pocSecrets,
+      (path, content) => ownedArtifacts.set(path, { content, staged: true }),
     );
 
     if (!pocResult.success) {
@@ -859,7 +891,6 @@ async function runDocumentVulnerability(
         (check) => check.status === "invalid",
       );
       if (invalid) {
-        await cleanupPocFiles(ctx, filename);
         return {
           success: false,
           syntaxFailed: true,
@@ -963,7 +994,19 @@ async function runDocumentVulnerability(
       ...(input.vulnerabilityClass
         ? { vulnerabilityClass: input.vulnerabilityClass }
         : {}),
-      ...(status === "inconclusive" ? { pocPath } : {}),
+      ...(status === "inconclusive"
+        ? {
+            pocPath,
+            pocArtifactHashes: Object.fromEntries(
+              [...ownedArtifacts]
+                .filter(([, artifact]) => !artifact.staged)
+                .map(([path, artifact]) => [
+                  (isRealSandbox(ctx) ? posix : win32).basename(path),
+                  artifactHash(artifact.content),
+                ]),
+            ),
+          }
+        : {}),
       ...(findingId ? { findingId } : {}),
       attempts: [...(candidate?.attempts ?? []), candidateAttempt(judgeResult)],
     });
@@ -977,6 +1020,7 @@ async function runDocumentVulnerability(
         stderr || "",
         exitCode ?? 0,
         input.pocDescription,
+        (path, content) => ownedArtifacts.set(path, { content }),
         true,
       );
       ctx.abortSignal?.throwIfAborted();
@@ -1010,7 +1054,6 @@ async function runDocumentVulnerability(
       judgeResult.error ||
       (isVulnerability && !demonstratedImpact)
     ) {
-      await cleanupPocFiles(ctx, filename);
       if (candidate) {
         await writeCandidate(
           ctx,
@@ -1064,6 +1107,7 @@ async function runDocumentVulnerability(
       stderr || "",
       exitCode ?? 0,
       input.pocDescription,
+      (path, content) => ownedArtifacts.set(path, { content }),
     );
 
     // Build structured evidence file links
@@ -1101,7 +1145,7 @@ async function runDocumentVulnerability(
       evidenceForPrompt =
         materializedEvidence.substring(0, EVIDENCE_FILE_THRESHOLD) +
         `\n... [truncated — full output saved to ${evidenceFilename}]`;
-      rawEvidencePath = evidenceFilePath;
+      ownedArtifacts.set(evidenceFilePath, { content: materializedEvidence });
       const pathPrefix = isVulnerability ? "findings" : "informational";
       evidenceFiles.push({
         path: `${pathPrefix}/${evidenceFilename}`,
@@ -1215,7 +1259,6 @@ async function runDocumentVulnerability(
     if (isVulnerability && ctx.findingsRegistry) {
       const check = await ctx.findingsRegistry.register(finding);
       if (check.duplicate) {
-        await cleanupPocFiles(ctx, filename);
         const matchTitle = check.matchedFinding?.title ?? "unknown";
         return {
           success: false,
@@ -1274,16 +1317,15 @@ async function runDocumentVulnerability(
     const mdPath = artifactPath(ctx, outputDir, mdFilename);
 
     try {
-      const jsonWrite = await writeArtifact(
-        ctx,
-        jsonPath,
-        JSON.stringify(findingWithMeta, null, 2),
-        { mode: "create", expected: null },
-      );
+      const jsonContent = JSON.stringify(findingWithMeta, null, 2);
+      const jsonWrite = await writeArtifact(ctx, jsonPath, jsonContent, {
+        mode: "create",
+        expected: null,
+      });
       if (!jsonWrite.success) {
         throw new Error(jsonWrite.error || `Failed to write ${jsonPath}`);
       }
-      reportPaths.push(jsonPath);
+      ownedArtifacts.set(jsonPath, { content: jsonContent });
 
       const cvssSection = cvssWarning
         ? `## CVSS 4.0 Assessment
@@ -1381,7 +1423,7 @@ ${finding.references ? `## References\n\n${finding.references}` : ""}
       if (!mdWrite.success) {
         throw new Error(mdWrite.error || `Failed to write ${mdPath}`);
       }
-      reportPaths.push(mdPath);
+      ownedArtifacts.set(mdPath, { content: markdown });
 
       if (isVulnerability) {
         const summaryPath = artifactPath(
@@ -1459,11 +1501,14 @@ ${finding.references ? `## References\n\n${finding.references}` : ""}
     if (!findingPersisted && !candidateKept) {
       // Cancellation stops validation, but must not abort removal of its owned artifacts.
       const cleanupCtx = { ...ctx, abortSignal: undefined };
-      for (const reportPath of reportPaths)
-        await deleteArtifact(cleanupCtx, reportPath);
-      if (attemptedPocFilename)
-        await cleanupPocFiles(cleanupCtx, attemptedPocFilename);
-      if (rawEvidencePath) await deleteArtifact(cleanupCtx, rawEvidencePath);
+      for (const [path, { content, staged }] of ownedArtifacts) {
+        await deleteArtifact(
+          cleanupCtx,
+          path,
+          content,
+          staged ? resolveBackends(cleanupCtx).fs : undefined,
+        );
+      }
     }
   }
 }
@@ -1548,6 +1593,7 @@ async function executePoc(
   { filename, pocContent }: ReturnType<typeof preparePoc>,
   envVars?: Record<string, string>,
   secrets?: string[],
+  onStaged?: (path: string, content: string) => void,
 ): Promise<PocExecResult> {
   const pocPath = artifactPath(ctx, pocsRoot(ctx), filename);
 
@@ -1557,10 +1603,11 @@ async function executePoc(
     const staged = await resolveBackends(ctx).fs.write(
       executionPath,
       pocContent,
-      { mode: "overwrite" },
+      { mode: "create" },
     );
     if (!staged.success)
       throw new Error(staged.error || `Failed to stage PoC ${executionPath}`);
+    onStaged?.(executionPath, pocContent);
   }
 
   // Check the executable's own staged bytes (the remote staged copy, not the
@@ -1582,9 +1629,6 @@ async function executePoc(
         : undefined,
   });
   if (syntaxCheck.status === "invalid") {
-    await deleteArtifact(ctx, pocPath);
-    if (executionPath !== pocPath)
-      await resolveBackends(ctx).fs.delete(executionPath);
     return { success: false, filename, syntaxCheck };
   }
 
@@ -1601,9 +1645,6 @@ async function executePoc(
   const stderr = redactSecretValues(ran.stderr, secrets);
 
   if (exitCode !== 0) {
-    await deleteArtifact(ctx, pocPath);
-    if (executionPath !== pocPath)
-      await resolveBackends(ctx).fs.delete(executionPath);
     return { success: false, filename, stdout, stderr, exitCode, syntaxCheck };
   }
 
@@ -1627,23 +1668,6 @@ function writePoc(
       ...(!isRealSandbox(ctx) ? { permissions: 0o755 } : {}),
     },
   );
-}
-
-async function cleanupPocFiles(
-  ctx: ToolContext,
-  filename: string,
-): Promise<void> {
-  const dir = pocsRoot(ctx);
-  await deleteArtifact(ctx, artifactPath(ctx, dir, filename));
-  await deleteArtifact(ctx, artifactPath(ctx, dir, `${filename}.output.json`));
-  if (!ctx.backends && ctx.sandbox) {
-    const path = stagedPocPath(ctx, filename);
-    try {
-      await resolveBackends(ctx).fs.delete(path);
-    } catch {
-      /* best-effort */
-    }
-  }
 }
 
 function sanitizeFilename(str: string): string {
@@ -1805,6 +1829,7 @@ async function writePocOutputSidecar(
   stderr: string,
   exitCode: number,
   description: string,
+  onWritten: (path: string, content: string) => void,
   required = false,
 ): Promise<void> {
   const outputPath = artifactPath(
@@ -1813,26 +1838,25 @@ async function writePocOutputSidecar(
     `${filename}.output.json`,
   );
 
-  const result = await writeArtifact(
-    ctx,
-    outputPath,
-    JSON.stringify(
-      {
-        stdout,
-        stderr,
-        exitCode,
-        executedAt: new Date().toISOString(),
-        pocFile: filename,
-        description,
-      },
-      null,
-      2,
-    ),
-    { mode: "overwrite" },
+  const content = JSON.stringify(
+    {
+      stdout,
+      stderr,
+      exitCode,
+      executedAt: new Date().toISOString(),
+      pocFile: filename,
+      description,
+    },
+    null,
+    2,
   );
-  if (!result.success) {
+  const result = await writeArtifact(ctx, outputPath, content, {
+    mode: "create",
+  });
+  if (result.success) {
+    onWritten(outputPath, content);
+  } else {
     if (required) {
-      await cleanupPocFiles({ ...ctx, abortSignal: undefined }, filename);
       throw new Error(result.error || "Failed to write PoC output sidecar");
     }
     log.warn("Failed to write PoC output sidecar", {
