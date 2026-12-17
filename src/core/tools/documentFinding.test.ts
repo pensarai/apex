@@ -3509,6 +3509,29 @@ describe("documentVulnerability verification decisions", () => {
     expect(existsSync(result.filepath ?? "")).toBe(true);
   });
 
+  it("redacts known secrets from the serialized candidate and PoC description", async () => {
+    const ctx = {
+      ...makeToolContext(rootPath),
+      secretValues: ["synthetic-secret-value"],
+    };
+    mockedJudgeFinding.mockResolvedValue(inconclusive("control-absent"));
+    const result = await document(ctx, {
+      title: "Finding synthetic-secret-value",
+      endpoint: "/example?token=synthetic-secret-value",
+      pocDescription: "Description synthetic-secret-value",
+    });
+    expect(result).toMatchObject({ verificationInconclusive: true });
+    const candidate = readCandidateFile(rootPath, result.candidateId ?? "");
+    expect(JSON.stringify(candidate)).not.toContain("synthetic-secret-value");
+    const script = join(rootPath, result.pocPath ?? "");
+    expect(readFileSync(script, "utf8")).not.toContain(
+      "synthetic-secret-value",
+    );
+    expect(readFileSync(`${script}.output.json`, "utf8")).not.toContain(
+      "synthetic-secret-value",
+    );
+  });
+
   it("keeps a user edit to a superseded candidate PoC", async () => {
     const ctx = makeToolContext(rootPath);
     mockedJudgeFinding.mockResolvedValue(inconclusive("control-absent"));
