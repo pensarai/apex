@@ -217,6 +217,7 @@ export interface SpawnRuntime {
   findingPolicy?: FindingPolicy;
   session: SessionInfo;
   model: AIModel;
+  fallbackModel?: AIModel;
   toolProtocol?: AgentHooks["toolProtocol"];
   authConfig?: AIAuthConfig;
   abortSignal?: AbortSignal;
@@ -549,6 +550,7 @@ export type SpawnedPentestWorkerSpec = Omit<
  */
 export interface SpawnedPentestWorkerInput {
   model: AIModel;
+  fallbackModel?: AIModel;
   session: SessionInfo;
   authConfig?: AIAuthConfig;
   abortSignal?: AbortSignal;

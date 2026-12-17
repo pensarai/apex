@@ -63,6 +63,7 @@ export type AgentConcurrencyLimiter = <T>(fn: () => Promise<T>) => Promise<T>;
 interface SharedAgentOptions {
   codebasePath: string;
   model: AIModel;
+  fallbackModel?: AIModel;
   session: SessionInfo;
   authConfig?: AIAuthConfig;
   abortSignal?: AbortSignal;
@@ -213,6 +214,7 @@ function endpointDocumentationSpawnOptions(
     endpoint,
     frameworks,
     model,
+    fallbackModel,
     session,
     authConfig,
     abortSignal,
@@ -263,6 +265,7 @@ function endpointDocumentationSpawnOptions(
       attackSurfaceRegistry,
       findingPolicy: hooks?.findingPolicy,
       model,
+      fallbackModel,
       session,
       authConfig,
       abortSignal,
