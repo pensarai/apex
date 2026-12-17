@@ -419,6 +419,11 @@
       "import": "./build/lib/core/harness/subagentSpawner.js",
       "types": "./build/lib/core/harness/subagentSpawner.d.ts"
     },
+    "./harness/suppliedContext": {
+      "default": "./build/lib/core/harness/suppliedContext.js",
+      "import": "./build/lib/core/harness/suppliedContext.js",
+      "types": "./build/lib/core/harness/suppliedContext.d.ts"
+    },
     "./harness/toolExecutionContext": {
       "default": "./build/lib/core/harness/toolExecutionContext.js",
       "import": "./build/lib/core/harness/toolExecutionContext.js",

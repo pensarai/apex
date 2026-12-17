@@ -88,6 +88,11 @@ import {
   type LiveChild,
   type SubagentSpawner,
 } from "./subagentSpawner";
+import {
+  parseSuppliedContext,
+  suppliedContextReceipt,
+  suppliedContextSection,
+} from "./suppliedContext";
 import { citingToolProtocol, withToolCallIds } from "./toolCallIds";
 import { wrapToolExecutionContext } from "./toolExecutionContext";
 import { ToolLifecycleTracker } from "./toolLifecycle";
@@ -1070,6 +1075,13 @@ export class OffensiveSecurityAgent<TResult = void> {
         findingPolicy: input.findingPolicy,
       });
     const commandPlatform = resolveCommandPlatform(toolCtx);
+    const suppliedContext = input.suppliedContext
+      ? parseSuppliedContext(input.suppliedContext)
+      : undefined;
+    // Run-specific like the workspace section, so it stays out of the prompt-version hash.
+    const suppliedSection = suppliedContext
+      ? `\n\n${suppliedContextSection(suppliedContext)}`
+      : "";
     const workspaceSection = buildSessionWorkspaceSection(
       input.session,
       agentCwd,
@@ -1128,12 +1140,16 @@ export class OffensiveSecurityAgent<TResult = void> {
       const baseWithFacts =
         this.savedSystem ??
         assembleBaseSystemPrompt(facts, connectors?.promptSection ?? "");
-      const system = this.savedSystem ?? baseWithFacts + workspaceSection;
+      const system =
+        this.savedSystem ?? baseWithFacts + suppliedSection + workspaceSection;
       // Step -1 precedes the first model step, so a durable replay mints the same ids.
       if (!input.messages?.length)
         this.eventBus.emit("run-prompt", {
           text: input.prompt,
           system,
+          ...(suppliedContext
+            ? { suppliedContext: suppliedContextReceipt(suppliedContext) }
+            : {}),
           subagentId: this.subagentId,
           sessionId: this.busSessionId,
           messageId:
