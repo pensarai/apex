@@ -3240,7 +3240,7 @@ describe("documentVulnerability verification decisions", () => {
     const first = await document(ctx);
     const candidateId = first.candidateId ?? "";
     const candidate = readCandidateFile(rootPath, candidateId);
-    const pocPath = candidate.pocPath ?? "";
+    const pocPath = join(rootPath, candidate.pocPath ?? "");
     const saved = readFileSync(pocPath, "utf8");
     const files = readdirSync(ctx.session.pocsPath);
 
@@ -3336,7 +3336,8 @@ describe("documentVulnerability verification decisions", () => {
     const first = await document(ctx, { targetId: "target-a" });
     const firstId = first.candidateId ?? "";
     const saved = readCandidateFile(rootPath, firstId);
-    const savedPoc = readFileSync(saved.pocPath ?? "", "utf8");
+    const savedPocPath = join(rootPath, saved.pocPath ?? "");
+    const savedPoc = readFileSync(savedPocPath, "utf8");
 
     const retry = await document(ctx, {
       targetId: "target-b",
@@ -3353,7 +3354,7 @@ describe("documentVulnerability verification decisions", () => {
       ],
     });
     expect(readCandidateFile(rootPath, firstId)).toEqual(saved);
-    expect(readFileSync(saved.pocPath ?? "", "utf8")).toBe(savedPoc);
+    expect(readFileSync(savedPocPath, "utf8")).toBe(savedPoc);
   });
 
   it.each([
