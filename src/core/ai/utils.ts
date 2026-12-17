@@ -865,6 +865,7 @@ async function summarizeConversation(
     // streamText masks the real failure as AI_NoOutputGeneratedError; the ladder
     // below matches on the context-length error.
     let streamError: unknown;
+    const startedAt = new Date();
     const result = streamText({
       model,
       providerOptions: summaryProviderOptions,
@@ -903,7 +904,14 @@ async function summarizeConversation(
       // An error part still resolves these, with partial output; rethrowing keeps
       // the real provider failure instead of the generic rejection below.
       if (streamError !== undefined) throw streamError;
-      return { text, usage, finishReason, providerMetadata, toolCalls };
+      return {
+        text,
+        usage,
+        finishReason,
+        providerMetadata,
+        toolCalls,
+        startedAt,
+      };
     } catch (error) {
       throw streamError ?? error;
     }
@@ -951,7 +959,7 @@ async function summarizeConversation(
       request: {},
       response: {
         id: "summarization",
-        timestamp: new Date(),
+        timestamp: attempt.startedAt,
         modelId: "",
         messages: [],
       },
