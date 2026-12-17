@@ -93,6 +93,7 @@ import {
   buildModelReasoningOptions,
   carryReasoningSetting,
   getReasoningCapabilities,
+  type ReasoningInput,
   type ReasoningProviderOptions,
   type ReasoningSetting,
   resolveReasoningSetting,
@@ -415,6 +416,8 @@ function checkIfRateLimitError(error: unknown): boolean {
       return false;
     }
     if (checkIfRateLimitError(lastError)) return true;
+    // A final failing status decides: an earlier 429 does not make a later 403 a rate limit.
+    if (failedStatus(lastError) !== undefined) return false;
     if (APICallError.isInstance(lastError) && !lastError.isRetryable)
       return false;
     return error.errors.some(checkIfRateLimitError);
@@ -473,10 +476,9 @@ function checkIfRateLimitError(error: unknown): boolean {
 /** Rate-limit retries on the primary model before a call moves to its fallback. */
 const FALLBACK_AFTER_RATE_LIMIT_RETRIES = 2;
 
-interface FallbackCapable {
+interface FallbackCapable extends ReasoningInput {
   model: AIModel;
   fallbackModel?: AIModel;
-  reasoning?: ReasoningSetting;
   authConfig?: AIAuthConfig;
   sessionId?: string;
 }
@@ -494,28 +496,36 @@ function shouldSwitchToFallback(
 /** Moves a call onto its fallback for good: clearing `fallbackModel` means there is no second switch. */
 function withFallbackModel<T extends FallbackCapable>(opts: T): T {
   const model = opts.fallbackModel ?? opts.model;
+  const customProviders = opts.authConfig?.customProviders;
   return {
     ...opts,
     model,
     fallbackModel: undefined,
     reasoning: carryReasoningSetting(
       model,
-      opts.reasoning,
-      opts.authConfig?.customProviders,
+      resolveReasoningSetting(opts.model, { ...opts, customProviders }),
+      customProviders,
     ),
   };
 }
 
 function errorStatusCode(error: unknown): number | undefined {
-  if (APICallError.isInstance(error)) return error.statusCode;
   if (RetryError.isInstance(error)) return errorStatusCode(error.lastError);
-  const metadata =
-    typeof error === "object" && error !== null && "$metadata" in error
-      ? (error as { $metadata?: { httpStatusCode?: unknown } }).$metadata
-      : undefined;
-  return typeof metadata?.httpStatusCode === "number"
-    ? metadata.httpStatusCode
+  if (typeof error !== "object" || error === null) return undefined;
+  const { statusCode, $metadata } = error as {
+    statusCode?: unknown;
+    $metadata?: { httpStatusCode?: unknown };
+  };
+  if (typeof statusCode === "number") return statusCode;
+  return typeof $metadata?.httpStatusCode === "number"
+    ? $metadata.httpStatusCode
     : undefined;
+}
+
+/** A provider error inside an HTTP 200 body carries 200; only a failing status can decide. */
+function failedStatus(error: unknown): number | undefined {
+  const status = errorStatusCode(error);
+  return status !== undefined && status >= 400 ? status : undefined;
 }
 
 function logModelFallback(opts: FallbackCapable, error: unknown): void {
@@ -1398,86 +1408,87 @@ function wrapStreamWithErrorHandler(
                 return;
               }
 
-              const rateLimited = !isCtxError && checkIfRateLimitError(error);
+              // Rate limits share one budget across the stream and its compaction.
+              const retryRateLimited = async function* (
+                rateLimitError: unknown,
+                history: ModelMessage[],
+              ): AsyncGenerator<TextStreamPart<ToolSet>, boolean> {
+                if (!checkIfRateLimitError(rateLimitError)) return false;
+                const recorder = getInferenceRecorder(opts);
+                if (
+                  !budget.onFallback &&
+                  shouldSwitchToFallback(opts, budget.rateLimit)
+                ) {
+                  await recorder?.retry({
+                    authority: "stream-rate-limit",
+                    count: budget.rateLimit + 1,
+                    maxRetries: MAX_RATE_LIMIT_RETRIES,
+                    delayMs: 0,
+                    fallbackModel: opts.fallbackModel,
+                  });
+                  logModelFallback(opts, rateLimitError);
+                  // The fallback gets the full rate-limit budget of its own.
+                  budget.rateLimit = 0;
+                  budget.onFallback = true;
+                } else if (budget.rateLimit < MAX_RATE_LIMIT_RETRIES) {
+                  const nextRetryCount = ++budget.rateLimit;
+                  const backoffMs = Math.min(
+                    1000 * 2 ** (nextRetryCount - 1),
+                    30000,
+                  );
+                  const delayMs = Math.floor(
+                    (backoffMs / 2) * (1 + Math.random()),
+                  );
+                  await recorder?.retry({
+                    authority: "stream-rate-limit",
+                    count: nextRetryCount,
+                    maxRetries: MAX_RATE_LIMIT_RETRIES,
+                    delayMs,
+                  });
+
+                  if (!silent) {
+                    log.warn(
+                      `Rate limit error (attempt ${nextRetryCount}/${MAX_RATE_LIMIT_RETRIES}), waiting ${delayMs}ms: ${rateLimitError instanceof Error ? rateLimitError.message : String(rateLimitError)}`,
+                    );
+                  }
+
+                  await delay(delayMs, undefined, {
+                    signal: opts.abortSignal,
+                  });
+                  if (opts.abortSignal?.aborted) {
+                    throw (
+                      opts.abortSignal.reason ??
+                      new DOMException(
+                        "The operation was aborted.",
+                        "AbortError",
+                      )
+                    );
+                  }
+                } else {
+                  return false;
+                }
+
+                const retriedStream = streamResponse({
+                  ...opts,
+                  messages:
+                    history.length > 0
+                      ? normalizeResumeMessages(history)
+                      : undefined,
+                });
+
+                finalAttempt = retriedStream;
+
+                for await (const chunk of retriedStream.fullStream) {
+                  yield chunk;
+                }
+                return true;
+              };
+
               if (
-                rateLimited &&
-                !budget.onFallback &&
-                shouldSwitchToFallback(opts, budget.rateLimit)
-              ) {
-                const recorder = getInferenceRecorder(opts);
-                await recorder?.retry({
-                  authority: "stream-rate-limit",
-                  count: budget.rateLimit + 1,
-                  maxRetries: MAX_RATE_LIMIT_RETRIES,
-                  delayMs: 0,
-                  fallbackModel: opts.fallbackModel,
-                });
-                logModelFallback(opts, error);
-                // The fallback gets the full rate-limit budget of its own.
-                budget.rateLimit = 0;
-                budget.onFallback = true;
-                const retriedStream = streamResponse({
-                  ...opts,
-                  messages:
-                    messagesContainer.current.length > 0
-                      ? normalizeResumeMessages(messagesContainer.current)
-                      : undefined,
-                });
-
-                finalAttempt = retriedStream;
-
-                for await (const chunk of retriedStream.fullStream) {
-                  yield chunk;
-                }
+                !isCtxError &&
+                (yield* retryRateLimited(error, messagesContainer.current))
+              )
                 return;
-              }
-
-              if (rateLimited && budget.rateLimit < MAX_RATE_LIMIT_RETRIES) {
-                const nextRetryCount = ++budget.rateLimit;
-                const backoffMs = Math.min(
-                  1000 * 2 ** (nextRetryCount - 1),
-                  30000,
-                );
-                const delayMs = Math.floor(
-                  (backoffMs / 2) * (1 + Math.random()),
-                );
-                const recorder = getInferenceRecorder(opts);
-                await recorder?.retry({
-                  authority: "stream-rate-limit",
-                  count: nextRetryCount,
-                  maxRetries: MAX_RATE_LIMIT_RETRIES,
-                  delayMs,
-                });
-
-                if (!silent) {
-                  log.warn(
-                    `Rate limit error (attempt ${nextRetryCount}/${MAX_RATE_LIMIT_RETRIES}), waiting ${delayMs}ms: ${errorMessage}`,
-                  );
-                }
-
-                await delay(delayMs, undefined, { signal: opts.abortSignal });
-                if (opts.abortSignal?.aborted) {
-                  throw (
-                    opts.abortSignal.reason ??
-                    new DOMException("The operation was aborted.", "AbortError")
-                  );
-                }
-
-                const retriedStream = streamResponse({
-                  ...opts,
-                  messages:
-                    messagesContainer.current.length > 0
-                      ? normalizeResumeMessages(messagesContainer.current)
-                      : undefined,
-                });
-
-                finalAttempt = retriedStream;
-
-                for await (const chunk of retriedStream.fullStream) {
-                  yield chunk;
-                }
-                return;
-              }
 
               if (isCtxError) {
                 let currentMessages: ModelMessage[] =
@@ -1642,14 +1653,22 @@ function wrapStreamWithErrorHandler(
                     summarizeError instanceof ContextLengthExhaustedError ||
                     (summarizeError instanceof Error &&
                       summarizeError.name === "AbortError") ||
-                    opts.abortSignal?.aborted ||
-                    !(
-                      checkIfContextLengthError(summarizeError) ||
-                      summarizeError instanceof CompactionRejectedError
-                    )
+                    opts.abortSignal?.aborted
                   ) {
                     throw summarizeError;
                   }
+                  const summaryOverflowed =
+                    checkIfContextLengthError(summarizeError) ||
+                    summarizeError instanceof CompactionRejectedError;
+                  if (
+                    !summaryOverflowed &&
+                    (yield* retryRateLimited(
+                      summarizeError,
+                      messagesForSummary,
+                    ))
+                  )
+                    return;
+                  if (!summaryOverflowed) throw summarizeError;
                   if (!silent) {
                     const sumMsg =
                       summarizeError instanceof Error

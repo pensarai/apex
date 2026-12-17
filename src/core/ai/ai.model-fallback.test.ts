@@ -6,6 +6,7 @@ import type {
 import {
   APICallError,
   type ModelMessage,
+  RetryError,
   simulateReadableStream,
   stepCountIs,
 } from "ai";
@@ -102,12 +103,25 @@ function apiError(statusCode: number) {
   });
 }
 
-function failing(statusCode: number): LanguageModelV3StreamResult {
+function failingWith(error: unknown): LanguageModelV3StreamResult {
   return streamOf([
     { type: "stream-start", warnings: [] },
-    { type: "error", error: apiError(statusCode) },
+    { type: "error", error },
   ]);
 }
+
+function failing(statusCode: number): LanguageModelV3StreamResult {
+  return failingWith(apiError(statusCode));
+}
+
+const contextTooLong = () =>
+  new APICallError({
+    message: "prompt is too long: 300000 tokens > 200000 maximum",
+    url: "https://example.test",
+    requestBodyValues: {},
+    statusCode: 400,
+    isRetryable: false,
+  });
 
 function mockModel(id: string, doStream: () => Promise<unknown>) {
   const model = new MockLanguageModelV3({
@@ -244,6 +258,118 @@ describe("streamResponse fallback model", () => {
     expect(primary).toHaveBeenCalledTimes(1);
     expect(fallback).not.toHaveBeenCalled();
     expect(fallbackWarnings()).toEqual([]);
+  });
+
+  it("fails as today when a retried call ends in a 403 after a 429", async () => {
+    const { recorder } = recordingRetries();
+    const primary = vi.fn(async () =>
+      failingWith(
+        new RetryError({
+          message: "Failed after 2 attempts.",
+          reason: "maxRetriesExceeded",
+          errors: [
+            apiError(429),
+            Object.assign(new Error("not authorized"), {
+              name: "AccessDeniedException",
+              $metadata: { httpStatusCode: 403 },
+            }),
+          ],
+        }),
+      ),
+    );
+    const fallback = vi.fn(async () => textStream("served"));
+    mockModel(GLM, primary);
+    mockModel(OPUS, fallback);
+
+    await expect(
+      drain(
+        streamResponse({
+          prompt: "p",
+          model: GLM,
+          fallbackModel: OPUS,
+          silent: true,
+          inferenceRecorder: recorder,
+        }),
+      ),
+    ).rejects.toThrow("Failed after 2 attempts.");
+
+    expect(primary).toHaveBeenCalledTimes(1);
+    expect(fallback).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "low",
+    "high",
+    "max",
+  ] as const)("keeps the primary's legacy %s effort on the fallback", async (effort) => {
+    const { recorder } = recordingRetries();
+    const fallbackOptions: unknown[] = [];
+    mockModel(GLM, async () => failing(429));
+    mockModel(OPUS, async (...args: unknown[]) => {
+      fallbackOptions.push(
+        (args[0] as { providerOptions?: unknown }).providerOptions,
+      );
+      return textStream("served");
+    });
+
+    await drain(
+      streamResponse({
+        prompt: "p",
+        model: GLM,
+        fallbackModel: OPUS,
+        openAIReasoningEffort: effort,
+        silent: true,
+        inferenceRecorder: recorder,
+      }),
+    );
+
+    expect(fallbackOptions).toEqual([
+      expect.objectContaining({
+        bedrock: expect.objectContaining({
+          reasoningConfig: expect.objectContaining({
+            maxReasoningEffort: effort,
+          }),
+        }),
+      }),
+    ]);
+  });
+
+  it("switches when the context summary stays rate limited", async () => {
+    const { recorder, retries } = recordingRetries();
+    const isSummary = (args: unknown[]) =>
+      JSON.stringify((args[0] as { prompt: unknown }).prompt).includes(
+        "Compact this conversation",
+      );
+    const primary = vi.fn(async (...args: unknown[]) =>
+      isSummary(args) ? failing(429) : failingWith(contextTooLong()),
+    );
+    const fallback = vi.fn(async () => textStream("served"));
+    mockModel(GLM, primary);
+    mockModel(OPUS, fallback);
+
+    await drain(
+      streamResponse({
+        prompt: "continue",
+        messages: [
+          { role: "user", content: "start" },
+          { role: "assistant", content: "noted" },
+          { role: "user", content: "continue" },
+        ],
+        model: GLM,
+        fallbackModel: OPUS,
+        silent: true,
+        inferenceRecorder: recorder,
+      }),
+    );
+
+    expect(primary.mock.calls.filter(isSummary)).toHaveLength(3);
+    expect(fallback).toHaveBeenCalled();
+    expect(
+      retries
+        .filter((r) => r.authority === "stream-rate-limit")
+        .map((r) => r.fallbackModel),
+    ).toEqual([undefined, undefined, OPUS]);
+    expect(fallbackWarnings()).toHaveLength(1);
   });
 
   it("stays on the fallback for the rest of the stream", async () => {
