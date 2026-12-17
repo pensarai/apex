@@ -17,6 +17,7 @@ import { scoreFindingWithCVSS } from "../../lib/cvss/scorer";
 import { CredentialManager } from "../credentials";
 import { AgentEventBus, type AgentEventMap } from "../eventBus";
 import { type FindingJudgeResult, judgeFinding } from "../findings/judge";
+import { FindingsRegistry } from "../findings/registry";
 import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
 import type { Finding } from "../harness/types";
 import { setLogSink } from "../logger/structured";
@@ -3472,6 +3473,36 @@ describe("documentVulnerability verification decisions", () => {
     expect(register).toHaveBeenCalledTimes(when === "early" ? 0 : 1);
     expect(mockedJudgeFinding).toHaveBeenCalledTimes(when === "early" ? 1 : 2);
     expect(findingFiles(rootPath)).toEqual([]);
+  });
+
+  it("settles a single-target candidate against a finding registered without a target ID", async () => {
+    const ctx = makeToolContext(rootPath);
+    const registry = new FindingsRegistry();
+    ctx.findingsRegistry = registry;
+    mockedJudgeFinding
+      .mockResolvedValueOnce(inconclusive("control-absent"))
+      .mockResolvedValueOnce(makeAcceptedJudgeResult());
+
+    const claim = { title: "Missing Auth for Admin Data" };
+    const first = await document(ctx, claim);
+    expect(first).toMatchObject({ verificationInconclusive: true });
+    const title = "Missing Auth for Admin Endpoint";
+    expect(await document(ctx, { title })).toMatchObject({ success: true });
+    expect(registry.getFindings()).toHaveLength(1);
+    expect(registry.getFindings()[0]?.targetId).toBeUndefined();
+
+    const candidateId = first.candidateId ?? "";
+    expect(await document(ctx, { ...claim, candidateId })).toMatchObject({
+      duplicate: true,
+      decision: "confirmed",
+      candidateId,
+      matchedFinding: title,
+    });
+    expect(readCandidateFile(rootPath, candidateId)).toMatchObject({
+      status: "confirmed",
+      duplicateOf: title,
+    });
+    expect(mockedJudgeFinding).toHaveBeenCalledTimes(2);
   });
 
   it.each([
