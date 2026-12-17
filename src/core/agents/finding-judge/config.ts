@@ -39,16 +39,12 @@ export function validateJudgeAnswer(answer: JudgeAnswer): string | undefined {
   if (answer.decision === "inconclusive") {
     if (answer.unavailableReason === "none")
       return "Set unavailableReason to why verification could not settle the claim.";
-    if (answer.valid)
-      return "valid must be false when decision is inconclusive.";
     return undefined;
   }
   if (answer.unavailableReason !== "none")
     return "Set unavailableReason to 'none' unless decision is inconclusive.";
   if (!answer.observation?.trim())
     return `Quote in observation the exact tool output behind the ${answer.decision} decision, or set decision to inconclusive.`;
-  if (answer.valid && answer.decision !== "confirmed")
-    return "valid can be true only when decision is confirmed.";
   return undefined;
 }
 

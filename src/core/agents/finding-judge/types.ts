@@ -81,15 +81,13 @@ export interface NormalizedFindingJudgeResult
   observation?: string;
   /** Why verification could not settle the claim; set only when inconclusive */
   unavailableReason?: VerificationUnavailableReason;
-  /** Whether the finding should be persisted as an exploitable vulnerability */
-  valid: boolean;
   /** Classification of the finding */
   findingType: FindingType;
   /** Confidence in the judgment (0.0-1.0) */
   confidence: number;
   /** Explanation of the judgment */
   reasoning: string;
-  /** Specific concerns identified (empty if valid) */
+  /** Specific concerns identified (empty for a confirmed high-confidence vulnerability) */
   concerns: string[];
   /** Present when the judge fell back due to an error — contains diagnostics */
   error?: {
@@ -136,11 +134,6 @@ export const FindingJudgeOutputSchema = z.object({
     .describe(
       "For inconclusive: authentication-lost (the session or credentials stopped working), control-absent (no second identity, baseline or unpatched/patched comparison to tell the claim apart), target-unreachable, or tooling-failed. 'none' otherwise.",
     ),
-  valid: z
-    .boolean()
-    .describe(
-      "Whether the POC demonstrates a currently exploitable vulnerability that should be persisted",
-    ),
   findingType: z
     .enum(FINDING_TYPES)
     .describe(
@@ -161,7 +154,7 @@ export const FindingJudgeOutputSchema = z.object({
   concerns: z
     .array(z.string())
     .describe(
-      "Specific concerns identified. Empty array only when the finding is a valid high-confidence vulnerability.",
+      "Specific concerns identified. Empty array only for a confirmed high-confidence vulnerability.",
     ),
   verificationSteps: z
     .array(z.string())

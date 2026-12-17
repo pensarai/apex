@@ -45,7 +45,6 @@ async function replay(fixture: Fixture, interrupt = false) {
       }
       const answer = FindingJudgeOutputSchema.parse({
         ...fixture.scripted,
-        valid: fixture.scripted.decision === "confirmed",
         findingType:
           fixture.scripted.decision === "confirmed"
             ? "vulnerability"
@@ -242,7 +241,6 @@ describe("offline Finding Judge baseline", () => {
     const { result } = await replay(fixture, true);
     expect(result).toMatchObject({
       decision: "inconclusive",
-      valid: false,
       unavailableReason: "judge-timeout",
     });
     expect(result.error).toBeDefined();
