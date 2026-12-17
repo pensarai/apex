@@ -3640,6 +3640,53 @@ describe("documentVulnerability verification decisions", () => {
     );
   });
 
+  it("uses a redacted title in the report filename and the candidate's finding ID", async () => {
+    const ctx = {
+      ...makeToolContext(rootPath),
+      secretValues: ["synthetic-secret-value"],
+    };
+    const input = { title: "Finding synthetic-secret-value" };
+    mockedJudgeFinding.mockResolvedValueOnce(inconclusive("control-absent"));
+    const first = await document(ctx, input);
+    mockedJudgeFinding.mockResolvedValueOnce(makeAcceptedJudgeResult());
+    const result = await document(ctx, {
+      ...input,
+      candidateId: first.candidateId,
+    });
+    expect(result.success).toBe(true);
+    expect(result.filepath).toContain("finding-redacted-");
+    expect(
+      readCandidateFile(rootPath, first.candidateId ?? "").findingId,
+    ).toContain("finding-redacted-");
+  });
+
+  it("redacts a copied registry title in the duplicate record and response", async () => {
+    const ctx = {
+      ...makeToolContext(rootPath),
+      secretValues: ["synthetic-secret-value"],
+    };
+    mockedJudgeFinding.mockResolvedValueOnce(inconclusive("control-absent"));
+    const first = await document(ctx);
+    const matchedFinding = { title: "Existing synthetic-secret-value" };
+    ctx.findingsRegistry = {
+      isDuplicate: () => ({
+        duplicate: true,
+        matchType: "exact",
+        matchedFinding,
+      }),
+    } as unknown as typeof ctx.findingsRegistry;
+
+    expect(
+      await document(ctx, { candidateId: first.candidateId }),
+    ).toMatchObject({
+      duplicate: true,
+      matchedFinding: "Existing [REDACTED]",
+    });
+    expect(readCandidateFile(rootPath, first.candidateId ?? "")).toMatchObject({
+      duplicateOf: "Existing [REDACTED]",
+    });
+  });
+
   it("does not replace candidate history after an unreadable record", async () => {
     const base = makeToolContext(rootPath);
     const local = LocalBackends(base);
