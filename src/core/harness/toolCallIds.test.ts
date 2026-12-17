@@ -103,6 +103,27 @@ describe("withToolCallIds", () => {
     ).rejects.toThrow("toolCallId: tooluse_abc\nconnection refused");
   });
 
+  it("rethrows read-only DOMException errors without masking them with a TypeError", async () => {
+    const abortError = new DOMException(
+      "The operation was aborted.",
+      "AbortError",
+    );
+    const cancelled = tool({
+      inputSchema: z.object({}),
+      execute: async (): Promise<string> => {
+        throw abortError;
+      },
+    });
+    const { cancelled: wrapped } = withToolCallIds({ cancelled });
+    await expect(
+      (
+        wrapped as unknown as {
+          execute: (input: unknown, options: unknown) => Promise<unknown>;
+        }
+      ).execute({}, { toolCallId: "tooluse_abc", messages: [] }),
+    ).rejects.toBe(abortError);
+  });
+
   it("passes a streaming tool's iterable through, so the SDK still runs it", async () => {
     async function* stream() {
       yield "partial";

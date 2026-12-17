@@ -69,7 +69,11 @@ export function withToolCallIds(tools: ToolSet): ToolSet {
           execute: (input: unknown, options: { toolCallId: string }) => {
             const label = (error: unknown) => {
               if (error instanceof Error) {
-                error.message = `toolCallId: ${options.toolCallId}\n${error.message}`;
+                try {
+                  error.message = `toolCallId: ${options.toolCallId}\n${error.message}`;
+                } catch {
+                  // Read-only message (e.g. DOMException from AbortSignal) — rethrow unchanged.
+                }
               }
               return error;
             };
