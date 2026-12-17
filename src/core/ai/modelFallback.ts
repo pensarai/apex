@@ -4,7 +4,7 @@ import type {
   LanguageModelV3Prompt,
   LanguageModelV3StreamPart,
 } from "@ai-sdk/provider";
-import { wrapLanguageModel } from "ai";
+import { type ModelMessage, wrapLanguageModel } from "ai";
 import { createLogger } from "../logger/structured";
 import { scopedLogger } from "../util/lazyLogger";
 import {
@@ -15,6 +15,7 @@ import {
   checkIfRateLimitError,
   mergeProviderOptions,
 } from "./ai";
+import { cacheBreakpointFor, withCachedLastMessage } from "./caching";
 import { getMaxOutputTokens } from "./models";
 import {
   carryReasoningSetting,
@@ -79,6 +80,26 @@ function modelNeutralPrompt(
   });
 }
 
+/** The fallback's own cache points, where the stream puts them: the system prompt and the last message. */
+function withFallbackCachePoints(
+  prompt: LanguageModelV3Prompt,
+  fallbackModel: AIModel,
+): LanguageModelV3Prompt {
+  const breakpoint = cacheBreakpointFor(fallbackModel);
+  if (!breakpoint) return prompt;
+  // Cache points are message-level provider options, the same on both message shapes.
+  const messages = prompt as unknown as ModelMessage[];
+  const systemAt = messages.findIndex((message) => message.role === "system");
+  return withCachedLastMessage(
+    messages.map((message, i) =>
+      i === systemAt
+        ? (withCachedLastMessage([message], breakpoint)[0] ?? message)
+        : message,
+    ),
+    breakpoint,
+  ) as unknown as LanguageModelV3Prompt;
+}
+
 /**
  * Wraps `model` so a call the provider still rejects as rate limited or
  * overloaded (429, 503, 529) after two retries is re-sent to `fallbackModel`.
@@ -125,7 +146,10 @@ export function withModelFallback(
           );
     return {
       ...params,
-      prompt: modelNeutralPrompt(params.prompt),
+      prompt: withFallbackCachePoints(
+        modelNeutralPrompt(params.prompt),
+        fallbackModel,
+      ),
       maxOutputTokens,
       providerOptions: mergeProviderOptions(
         buildReasoningProviderOptions(fallbackModel, {
