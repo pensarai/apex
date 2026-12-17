@@ -3666,6 +3666,38 @@ describe("documentVulnerability verification decisions", () => {
     expect(readCandidateFile(rootPath, id)).toEqual(saved);
   });
 
+  it("redacts a known secret split across command chunks before saving output", async () => {
+    const base = {
+      ...makeToolContext(rootPath),
+      secretValues: ["synthetic-secret-value"],
+    };
+    const local = LocalBackends(base);
+    const run = local.command.run.bind(local.command);
+    vi.spyOn(local.command, "run").mockImplementation(
+      async function* (cmd, options) {
+        if (!cmd.startsWith("bash ") || cmd.startsWith("bash -n ")) {
+          yield* run(cmd, options);
+          return;
+        }
+        yield { type: "stdout", seq: 0, bytes: "synthetic-" };
+        yield { type: "stdout", seq: 1, bytes: "secret-value" };
+        yield { type: "stderr", seq: 2, bytes: "synthetic-secret-" };
+        yield { type: "stderr", seq: 3, bytes: "value" };
+        yield { type: "end", exitCode: 0, timedOut: false };
+      },
+    );
+    mockedJudgeFinding.mockResolvedValue(inconclusive("control-absent"));
+    const result = await document({ ...base, backends: local });
+    expect(result).toMatchObject({ verificationInconclusive: true });
+    const path = join(rootPath, result.pocPath ?? "");
+    expect(
+      JSON.parse(readFileSync(`${path}.output.json`, "utf8")),
+    ).toMatchObject({
+      stdout: "[REDACTED]",
+      stderr: "[REDACTED]",
+    });
+  });
+
   it("leaves both candidate records intact when a copied record has the wrong ID", async () => {
     const ctx = makeToolContext(rootPath);
     mockedJudgeFinding.mockResolvedValue(inconclusive("control-absent"));

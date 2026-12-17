@@ -1713,8 +1713,9 @@ async function executePoc(
   );
   const exitCode = ran.exitCode;
   // Output is returned to the model and persisted with the finding.
-  const stdout = redactSecretValues(ran.stdout, secrets);
-  const stderr = redactSecretValues(ran.stderr, secrets);
+  const knownSecrets = [...(ctx.secretValues ?? []), ...(secrets ?? [])];
+  const stdout = redactSecretValues(ran.stdout, knownSecrets);
+  const stderr = redactSecretValues(ran.stderr, knownSecrets);
 
   if (exitCode !== 0) {
     return { success: false, filename, stdout, stderr, exitCode, syntaxCheck };
