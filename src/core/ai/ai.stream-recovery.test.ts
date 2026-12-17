@@ -996,3 +996,33 @@ it.each([
   ).rejects.toThrow();
   expect(doStream).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+  429, 503,
+])("retries a stalled Pensar Gateway %d error carrying statusCode", async (status) => {
+  const stall = Object.assign(
+    new Error(
+      "Inference response body stalled: no bytes for 240000ms (half-open stream)",
+    ),
+    { name: "InferenceBodyStallError" },
+  );
+  const gatewayErr = Object.assign(
+    new Error(`Pensar streaming error (${status}): `, { cause: stall }),
+    { statusCode: status },
+  );
+  const doStream = vi
+    .fn()
+    .mockRejectedValueOnce(gatewayErr)
+    .mockImplementationOnce(async () =>
+      textStream(`Recovered after gateway ${status}`),
+    );
+  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  await drain(
+    streamResponse({
+      prompt: `stalled gateway ${status}`,
+      model: MODEL,
+      silent: true,
+    }),
+  );
+  expect(doStream).toHaveBeenCalledTimes(2);
+});

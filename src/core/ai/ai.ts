@@ -390,8 +390,10 @@ export function getContextWindow(
 
 function checkIfRateLimitError(error: unknown): boolean {
   if (
-    APICallError.isInstance(error) &&
-    [429, 503, 529].includes(error.statusCode ?? 0)
+    typeof error === "object" &&
+    error !== null &&
+    typeof (error as { statusCode?: unknown }).statusCode === "number" &&
+    [429, 503, 529].includes((error as { statusCode: number }).statusCode)
   ) {
     return true;
   }
