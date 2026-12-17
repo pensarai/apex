@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import path, { join, posix, win32 } from "node:path";
 import { tool } from "ai";
 import { z } from "zod";
@@ -667,6 +667,7 @@ async function runDocumentVulnerability(
   let rawEvidencePath: string | undefined;
   let findingPersisted = false;
   let candidateKept = false;
+  let attemptedPocFilename: string | undefined;
   try {
     const candidate = input.candidateId
       ? await readCandidate(ctx, input.candidateId)
@@ -730,7 +731,15 @@ async function runDocumentVulnerability(
 
     // Phase 1: Write & execute POC
     onProgress?.("Running proof of concept…");
-    const pocResult = await executePoc(ctx, poc, pocEnv, pocSecrets);
+    const preparedPoc = preparePoc(poc, candidate ? randomUUID() : undefined);
+    attemptedPocFilename = preparedPoc.filename;
+    const pocResult = await executePoc(
+      ctx,
+      poc.pocType,
+      preparedPoc,
+      pocEnv,
+      pocSecrets,
+    );
 
     if (!pocResult.success) {
       if (pocResult.syntaxCheck?.status === "invalid") {
@@ -1366,7 +1375,8 @@ ${finding.references ? `## References\n\n${finding.references}` : ""}
       const cleanupCtx = { ...ctx, abortSignal: undefined };
       for (const reportPath of reportPaths)
         await deleteArtifact(cleanupCtx, reportPath);
-      await cleanupPocFiles(cleanupCtx, preparePoc(poc).filename);
+      if (attemptedPocFilename)
+        await cleanupPocFiles(cleanupCtx, attemptedPocFilename);
       if (rawEvidencePath) await deleteArtifact(cleanupCtx, rawEvidencePath);
     }
   }
@@ -1448,11 +1458,11 @@ function stagedPocPath(ctx: ToolContext, filename: string): string {
  */
 async function executePoc(
   ctx: ToolContext,
-  input: ScriptPocInput,
+  pocType: PocType,
+  { filename, pocContent }: ReturnType<typeof preparePoc>,
   envVars?: Record<string, string>,
   secrets?: string[],
 ): Promise<PocExecResult> {
-  const { filename, pocContent } = preparePoc(input);
   const pocPath = artifactPath(ctx, pocsRoot(ctx), filename);
 
   const written = await writeArtifact(ctx, pocPath, pocContent, {
@@ -1481,8 +1491,8 @@ async function executePoc(
   // outside a confined helper workspace; staged copies and declared artifacts
   // use the workspace backend that owns them.
   const syntaxCheck = await checkScriptSyntax(ctx, {
-    language: input.pocType,
-    runner: POC_RUNNERS[input.pocType],
+    language: pocType,
+    runner: POC_RUNNERS[pocType],
     scriptPath: executionPath,
     abortSignal: ctx.abortSignal,
     fs:
@@ -1501,7 +1511,7 @@ async function executePoc(
 
   const ran = await runPocScript(
     ctx,
-    POC_RUNNERS[input.pocType],
+    POC_RUNNERS[pocType],
     executionPath,
     60,
     envVars,
@@ -1646,14 +1656,17 @@ function pocPortabilityAdvisories(content: string, pocType: PocType): string[] {
   return [];
 }
 
-function preparePoc(input: {
-  pocName: string;
-  pocType: PocType;
-  pocContent: string;
-  pocDescription: string;
-}): { filename: string; pocContent: string } {
+function preparePoc(
+  input: {
+    pocName: string;
+    pocType: PocType;
+    pocContent: string;
+    pocDescription: string;
+  },
+  attemptId?: string,
+): { filename: string; pocContent: string } {
   const sanitizedName = sanitizeFilename(input.pocName);
-  const filename = `poc_${sanitizedName}${POC_EXTENSIONS[input.pocType]}`;
+  const filename = `poc_${sanitizedName}${attemptId ? `-${attemptId}` : ""}${POC_EXTENSIONS[input.pocType]}`;
 
   let pocContent = input.pocContent.trim();
 
