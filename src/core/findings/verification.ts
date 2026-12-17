@@ -126,17 +126,19 @@ function sessionPaths(session: SessionInfo | undefined, command: boolean) {
   };
 }
 
+function isDirectTargetObservation(record: VerifierToolRecord): boolean {
+  return (
+    record.toolName === "http_request" || record.toolName.startsWith("browser_")
+  );
+}
+
 function isIndependentSource(
   record: VerifierToolRecord,
   pocPath?: string,
   session?: SessionInfo,
   quote?: string,
 ): boolean {
-  if (
-    record.toolName === "http_request" ||
-    record.toolName.startsWith("browser_")
-  )
-    return true;
+  if (isDirectTargetObservation(record)) return true;
   const paths = sessionPaths(session, record.toolName === "execute_command");
   if (record.toolName === "read_file") {
     const path = (record.input as { path?: unknown } | null)?.path;
@@ -200,13 +202,10 @@ export function isIndependentObservation(
 ): boolean {
   const quote = normalize(observation);
   if (quote.length < MIN_OBSERVATION_CHARS) return false;
-  if (
-    appearsIn(
-      quote,
-      submittedArtifacts.flatMap((artifact) => artifact.split(/\r?\n/)),
-    )
-  )
-    return false;
+  const matchesSubmittedEvidence = appearsIn(
+    quote,
+    submittedArtifacts.flatMap((artifact) => artifact.split(/\r?\n/)),
+  );
   if (
     appearsIn(
       quote,
@@ -217,7 +216,11 @@ export function isIndependentObservation(
   return appearsIn(
     quote,
     records
-      .filter((record) => isIndependentSource(record, pocPath, session, quote))
+      .filter(
+        (record) =>
+          (!matchesSubmittedEvidence || isDirectTargetObservation(record)) &&
+          isIndependentSource(record, pocPath, session, quote),
+      )
       .map(observationOutput),
   );
 }

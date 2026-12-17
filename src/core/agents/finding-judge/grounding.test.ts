@@ -209,13 +209,15 @@ describe("finding judge grounds its decision in its own tool output", () => {
     });
   });
 
-  it("does not confirm from a response that only repeats submitted output", async () => {
+  it("confirms when its own target response matches submitted output", async () => {
     const finding = input();
     finding.pocOutput.stdout = LEAK;
+    finding.pocOutput.stderr = LEAK;
+    finding.claim.evidence = LEAK;
     const result = await judge(confirmLeak, finding);
     expect(result).toMatchObject({
-      decision: "inconclusive",
-      unavailableReason: "observation-not-independent",
+      decision: "confirmed",
+      observation: LEAK,
     });
   });
 
