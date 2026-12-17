@@ -3361,10 +3361,11 @@ describe("documentVulnerability verification decisions", () => {
       readFileSync(join(base.session.findingsPath, file), "utf8"),
     );
     const controller = new AbortController();
-    const local = LocalBackends({ ...base, abortSignal: controller.signal });
+    const local = LocalBackends(base);
     const write = local.fs.write;
     vi.spyOn(local.fs, "write").mockImplementation(
       async (path, content, options) => {
+        controller.signal.throwIfAborted();
         const result = await write(path, content, options);
         if (
           path.startsWith(base.session.findingsPath) &&
@@ -3377,10 +3378,7 @@ describe("documentVulnerability verification decisions", () => {
     const ctx = {
       ...base,
       abortSignal: controller.signal,
-      backends: {
-        ...local,
-        fs: { ...local.fs, delete: LocalBackends(base).fs.delete },
-      },
+      backends: local,
     };
     expect(await document(ctx)).toMatchObject({ success: false });
     expect(readdirSync(base.session.findingsPath).sort()).toEqual(files);
@@ -3604,6 +3602,80 @@ describe("documentVulnerability verification decisions", () => {
     expect(retry.pocPath).not.toBe(first.pocPath);
     expect(readFileSync(oldPoc, "utf8")).toBe("edited by the user");
     expect(existsSync(`${oldPoc}.output.json`)).toBe(false);
+  });
+
+  it("saves a first sandbox candidate and keeps edits even when delete ignores expected", async () => {
+    const base = makeToolContext(rootPath);
+    base.session.config = { remoteFileWorkspaceRoot: rootPath };
+    const local = LocalBackends(base);
+    const remove = vi.fn((path: string) => local.fs.delete(path));
+    const ctx = {
+      ...base,
+      backends: {
+        ...local,
+        sandboxed: true,
+        fs: {
+          ...local.fs,
+          async readRaw(path: string) {
+            const result = await local.fs.readRaw(path);
+            return result.notFound
+              ? { success: false, error: "HTTP 404", content: "", path }
+              : result;
+          },
+          delete: remove,
+        },
+      },
+    };
+    mockedJudgeFinding.mockResolvedValue(inconclusive("control-absent"));
+
+    const first = await document(ctx);
+    expect(first).toMatchObject({ verificationInconclusive: true });
+    const root = join(rootPath, ".pensar");
+    const saved = readCandidateFile(root, first.candidateId ?? "");
+    const oldPoc = join(root, first.pocPath ?? "");
+    writeFileSync(oldPoc, "edited retained file");
+    const retry = await document(ctx, { candidateId: first.candidateId });
+    expect(retry).toMatchObject({ verificationInconclusive: true });
+    expect(
+      readCandidateFile(root, first.candidateId ?? "").attempts,
+    ).toHaveLength(saved.attempts.length + 1);
+    expect(readFileSync(oldPoc, "utf8")).toBe("edited retained file");
+    expect(remove.mock.calls.some(([path]) => path === oldPoc)).toBe(false);
+    expect(existsSync(`${oldPoc}.output.json`)).toBe(false);
+
+    const accept = makeAcceptedJudgeResult();
+    mockedJudgeFinding.mockResolvedValue(accept);
+    const write = local.fs.write;
+    let editedReport: string | undefined;
+    vi.spyOn(ctx.backends.fs, "write").mockImplementation(
+      async (path, content, options) => {
+        if (path.endsWith(".md") && path.includes("/findings/")) {
+          if (editedReport)
+            writeFileSync(editedReport, "edited uncommitted file");
+          return { success: false, error: "report unavailable", path };
+        }
+        const result = await write(path, content, options);
+        if (
+          result.success &&
+          path.endsWith(".json") &&
+          path.includes("/findings/")
+        )
+          editedReport = path;
+        return result;
+      },
+    );
+    expect(
+      await document(ctx, { candidateId: first.candidateId }),
+    ).toMatchObject({
+      success: false,
+      error: "report unavailable",
+    });
+    expect(readFileSync(editedReport ?? "", "utf8")).toBe(
+      "edited uncommitted file",
+    );
+    expect(remove.mock.calls.some(([path]) => path === editedReport)).toBe(
+      false,
+    );
   });
 
   it("appends verification history when a repeat submission derives the same candidate ID", async () => {

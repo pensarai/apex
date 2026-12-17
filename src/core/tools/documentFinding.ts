@@ -324,11 +324,22 @@ function findingsRoot(ctx: ToolContext): string {
 async function deleteArtifact(
   ctx: ToolContext,
   path: string,
-  expected: string,
+  expectedHash: string | undefined,
   fs = resolveArtifactFs(ctx),
 ): Promise<void> {
   try {
-    await fs.delete(path, { expected });
+    const current = await fs.readRaw(path);
+    if (
+      !expectedHash ||
+      !current.success ||
+      artifactHash(current.content) !== expectedHash
+    ) {
+      log.warn("Could not verify ownership of finding artifact; keeping it", {
+        path,
+      });
+      return;
+    }
+    await fs.delete(path, { expected: current.content });
   } catch (error) {
     log.warn("Could not remove uncommitted finding artifact", { path, error });
   }
@@ -390,11 +401,33 @@ async function readCandidate(
   ctx: ToolContext,
   candidateId: string,
 ): Promise<FindingCandidate | undefined> {
-  const read = await resolveArtifactFs(ctx).readRaw(
-    candidatePath(ctx, candidateId),
-  );
+  const fs = resolveArtifactFs(ctx);
+  const path = candidatePath(ctx, candidateId);
+  const read = await fs.readRaw(path);
   if (read.success) return JSON.parse(read.content) as FindingCandidate;
   if (read.notFound) return undefined;
+
+  const paths = isRealSandbox(ctx) ? posix : win32;
+  const root = artifactsRoot(ctx);
+  const directories = [
+    [artifactPath(ctx, root, "candidates"), `${candidateId}.json`],
+    [root, "candidates"],
+    ...(isRealSandbox(ctx)
+      ? [[posix.dirname(root), posix.basename(root)]]
+      : []),
+  ];
+  for (const [directory, entry] of directories) {
+    const listed = await fs.list(directory).catch(() => undefined);
+    if (!listed?.success) continue;
+    if (
+      !listed.truncated &&
+      !listed.totalFoundLowerBound &&
+      (listed.totalFound ?? listed.count) <= listed.files.length &&
+      !listed.files.some((file) => paths.basename(file) === entry)
+    )
+      return undefined;
+    break;
+  }
   throw new Error(read.error || "Failed to read candidate record");
 }
 
@@ -428,20 +461,12 @@ async function writeCandidate(
       const fs = resolveArtifactFs(cleanupCtx);
       for (const name of [filename, `${filename}.output.json`]) {
         const path = artifactPath(ctx, pocsRoot(ctx), name);
-        const expected = previous?.pocArtifactHashes?.[name];
-        const current = await fs.readRaw(path).catch(() => undefined);
-        if (
-          expected &&
-          current?.success &&
-          artifactHash(current.content) === expected
-        ) {
-          await deleteArtifact(cleanupCtx, path, current.content, fs);
-        } else {
-          log.warn(
-            "Could not verify ownership of superseded finding artifact",
-            { path },
-          );
-        }
+        await deleteArtifact(
+          cleanupCtx,
+          path,
+          previous?.pocArtifactHashes?.[name],
+          fs,
+        );
       }
     }
   }
@@ -1532,7 +1557,7 @@ ${finding.references ? `## References\n\n${finding.references}` : ""}
         await deleteArtifact(
           cleanupCtx,
           path,
-          content,
+          artifactHash(content),
           staged ? resolveBackends(cleanupCtx).fs : undefined,
         );
       }
