@@ -3419,7 +3419,7 @@ describe("documentVulnerability verification decisions", () => {
     const match = {
       duplicate: true,
       matchType: "exact",
-      matchedFinding: { title: "Existing finding" },
+      matchedFinding: { title: "Existing finding", targetId: ctx.target },
     };
     const register = vi.fn(async () => match);
     ctx.findingsRegistry = {
@@ -3447,6 +3447,36 @@ describe("documentVulnerability verification decisions", () => {
     expect(register).toHaveBeenCalledTimes(when === "early" ? 0 : 1);
     expect(mockedJudgeFinding).toHaveBeenCalledTimes(when === "early" ? 1 : 2);
     expect(findingFiles(rootPath)).toEqual([]);
+  });
+
+  it.each([
+    ["early", "target-b"],
+    ["late", "target-b"],
+    ["early", undefined],
+  ] as const)("leaves a candidate unchanged on a %s duplicate owned by %s", async (when, targetId) => {
+    const ctx = makeToolContext(rootPath);
+    mockedJudgeFinding.mockResolvedValueOnce(inconclusive("control-absent"));
+    const first = await document(ctx, { targetId: "target-a" });
+    const candidateId = first.candidateId ?? "";
+    const saved = readCandidateFile(rootPath, candidateId);
+    const proofFiles = readdirSync(ctx.session.pocsPath).sort();
+    const match = {
+      duplicate: true,
+      matchType: "exact",
+      matchedFinding: { title: "Existing finding", targetId },
+    };
+    ctx.findingsRegistry = {
+      isDuplicate: () => (when === "early" ? match : { duplicate: false }),
+      register: async () => match,
+    } as unknown as typeof ctx.findingsRegistry;
+    mockedJudgeFinding.mockResolvedValueOnce(makeAcceptedJudgeResult());
+
+    const retry = await document(ctx, { candidateId, targetId: "target-a" });
+
+    expect(retry).toMatchObject({ success: false, duplicate: true });
+    expect(retry.decision).toBeUndefined();
+    expect(readCandidateFile(rootPath, candidateId)).toEqual(saved);
+    expect(readdirSync(ctx.session.pocsPath).sort()).toEqual(proofFiles);
   });
 
   it("keeps a confirmed finding when verifying the same claim on another target fails", async () => {
