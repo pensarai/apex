@@ -2131,6 +2131,9 @@ interface NativeStreamRecovery {
 
 const STREAM_RETRY_BUDGET = Symbol("stream-retry-budget");
 
+/** The fallback-wrapped model one logical stream shares, so a switch holds across every re-entry. */
+const STREAM_FALLBACK_MODEL = Symbol("stream-fallback-model");
+
 /** Shared by every re-entry of one logical stream; never across agents. */
 interface StreamRetryBudget {
   rateLimit: number;
@@ -2148,6 +2151,7 @@ type InternalStreamResponseOpts = StreamResponseOpts & {
   [PENDING_MESSAGE_WAITS]?: { open: number };
   [NATIVE_STREAM_RECOVERY]?: NativeStreamRecovery;
   [STREAM_RETRY_BUDGET]?: StreamRetryBudget;
+  [STREAM_FALLBACK_MODEL]?: { model: AIModel; providerModel: LanguageModelV3 };
   [STREAM_STEPS]?: StepResult<ToolSet>[];
   [TRANSPORT_RETRY_STEPS]?: StepResult<ToolSet>[];
 };
@@ -2458,11 +2462,17 @@ function streamResponseWithinOperation(
   const providerModel =
     nativeRecovery?.model ??
     (() => {
-      const baseProviderModel = servingProviderModel(
-        model,
-        opts,
-        "agent.stream",
-      );
+      const internal = opts as InternalStreamResponseOpts;
+      const shared = internal[STREAM_FALLBACK_MODEL];
+      const baseProviderModel =
+        shared?.model === model
+          ? shared.providerModel
+          : servingProviderModel(model, opts, "agent.stream");
+      if (opts.fallbackModel !== undefined)
+        internal[STREAM_FALLBACK_MODEL] = {
+          model,
+          providerModel: baseProviderModel,
+        };
       return languageModelMiddleware
         ? wrapLanguageModel({
             model: baseProviderModel,
