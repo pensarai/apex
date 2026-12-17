@@ -1621,6 +1621,8 @@ function wrapStreamWithErrorHandler(
                 return;
 
               if (isCtxError) {
+                // The stream's own history: `response.messages` below holds only generated turns.
+                const streamHistory = messagesContainer.current;
                 let currentMessages: ModelMessage[] =
                   error instanceof InStreamCompactionRequired
                     ? error.fitted.messages
@@ -1790,12 +1792,13 @@ function wrapStreamWithErrorHandler(
                   const summaryOverflowed =
                     checkIfContextLengthError(summarizeError) ||
                     summarizeError instanceof CompactionRejectedError;
+                  // Without a fallback a throttled summary fails as it always has.
+                  const sharesFallbackBudget =
+                    opts.fallbackModel !== undefined || budget.onFallback;
                   if (
                     !summaryOverflowed &&
-                    (yield* retryRateLimited(
-                      summarizeError,
-                      messagesForSummary,
-                    ))
+                    sharesFallbackBudget &&
+                    (yield* retryRateLimited(summarizeError, streamHistory))
                   )
                     return;
                   if (!summaryOverflowed) throw summarizeError;

@@ -372,6 +372,70 @@ describe("streamResponse fallback model", () => {
     expect(fallbackWarnings()).toHaveLength(1);
   });
 
+  it("keeps the user's request when a throttled summary after a tool step moves to the fallback", async () => {
+    const { recorder } = recordingRetries();
+    const isSummary = (args: unknown[]) =>
+      JSON.stringify((args[0] as { prompt: unknown }).prompt).includes(
+        "Compact this conversation",
+      );
+    let mainCalls = 0;
+    mockModel(GLM, async (...args: unknown[]) => {
+      if (isSummary(args)) return failing(429);
+      return ++mainCalls === 1 ? probeCall() : failingWith(contextTooLong());
+    });
+    const fallbackPrompts: string[] = [];
+    mockModel(OPUS, async (...args: unknown[]) => {
+      fallbackPrompts.push(
+        JSON.stringify((args[0] as { prompt: unknown }).prompt),
+      );
+      return textStream("served");
+    });
+
+    await drain(
+      streamResponse({
+        prompt: "map the login flow",
+        model: GLM,
+        fallbackModel: OPUS,
+        silent: true,
+        inferenceRecorder: recorder,
+        stopWhen: stepCountIs(5),
+        tools: probeTool,
+      }),
+    );
+
+    expect(fallbackPrompts[0]).toContain("map the login flow");
+  });
+
+  it("fails a throttled summary as today when no fallback is configured", async () => {
+    const { recorder } = recordingRetries();
+    const isSummary = (args: unknown[]) =>
+      JSON.stringify((args[0] as { prompt: unknown }).prompt).includes(
+        "Compact this conversation",
+      );
+    const primary = vi.fn(async (...args: unknown[]) =>
+      isSummary(args) ? failing(429) : failingWith(contextTooLong()),
+    );
+    mockModel(GLM, primary);
+
+    await expect(
+      drain(
+        streamResponse({
+          prompt: "continue",
+          messages: [
+            { role: "user", content: "start" },
+            { role: "assistant", content: "noted" },
+            { role: "user", content: "continue" },
+          ],
+          model: GLM,
+          silent: true,
+          inferenceRecorder: recorder,
+        }),
+      ),
+    ).rejects.toThrow("provider returned 429");
+
+    expect(primary.mock.calls.filter(isSummary)).toHaveLength(1);
+  });
+
   it("stays on the fallback for the rest of the stream", async () => {
     const { recorder } = recordingRetries();
     const primary = vi.fn(async () => failing(429));
