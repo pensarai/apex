@@ -3308,6 +3308,33 @@ describe("documentVulnerability verification decisions", () => {
     expect(findingFiles(rootPath)).toHaveLength(1);
   });
 
+  it("preserves a saved finding's PoC and output when a same-name submission is cancelled", async () => {
+    const ctx = makeToolContext(rootPath);
+    mockedJudgeFinding.mockResolvedValueOnce(makeAcceptedJudgeResult());
+    expect(await document(ctx)).toMatchObject({ success: true });
+    const readPocs = () =>
+      readdirSync(ctx.session.pocsPath)
+        .sort()
+        .map((file) => [
+          file,
+          readFileSync(join(ctx.session.pocsPath, file), "utf8"),
+        ]);
+    const saved = readPocs();
+    expect(saved).toHaveLength(2);
+
+    const controller = new AbortController();
+    ctx.abortSignal = controller.signal;
+    mockedJudgeFinding.mockImplementationOnce(async () => {
+      controller.abort(new DOMException("Judge cancelled", "AbortError"));
+      return inconclusive("judge-timeout");
+    });
+
+    expect(
+      await document(ctx, { pocContent: 'echo "another submission"' }),
+    ).toMatchObject({ success: false, error: "Judge cancelled" });
+    expect(readPocs()).toEqual(saved);
+  });
+
   it("settles an inconclusive candidate as contradicted on a later verification", async () => {
     const ctx = makeToolContext(rootPath);
     mockedJudgeFinding.mockResolvedValueOnce(inconclusive("control-absent"));
