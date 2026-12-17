@@ -394,14 +394,14 @@ export async function deleteWorkspaceFile(
         "File changed since it was read; re-read it before deleting",
       );
     if (!entry.isSymbolicLink()) {
-      const maxBytes =
-        options.expected === undefined
-          ? options.maxBytes
-          : Math.min(
-              options.maxBytes ?? Infinity,
-              Buffer.byteLength(options.expected),
-            );
-      const actual = await readLocal(target, maxBytes);
+      if (
+        options.expected !== undefined &&
+        entry.size !== Buffer.byteLength(options.expected)
+      )
+        throw new Error(
+          "File changed since it was read; re-read it before deleting",
+        );
+      const actual = await readLocal(target, options.maxBytes);
       if (options.expected !== undefined && actual !== options.expected) {
         throw new Error(
           "File changed since it was read; re-read it before deleting",

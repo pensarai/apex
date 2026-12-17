@@ -2222,6 +2222,8 @@ describe("documentVulnerability injected Windows backend declarations", () => {
     const readRaw = vi.fn(async (path: string) => ({
       success:
         !path.includes("/candidates/") && !path.includes("\\candidates\\"),
+      notFound:
+        path.includes("/candidates/") || path.includes("\\candidates\\"),
       error: "",
       content: 'console.log("emitted ok");\n',
       path,
