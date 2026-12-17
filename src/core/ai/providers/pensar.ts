@@ -305,7 +305,19 @@ export function createPensarModel(
       );
 
       if (!response.ok) {
-        const errorBody = await response.text();
+        let errorBody = "";
+        let bodyReadError: unknown;
+        try {
+          errorBody = await response.text();
+        } catch (error) {
+          if (options.abortSignal?.aborted) {
+            throw options.abortSignal.reason ?? error;
+          }
+          if (error instanceof Error && error.name === "AbortError") {
+            throw error;
+          }
+          bodyReadError = error;
+        }
         let errorMessage: string;
         try {
           const parsed = JSON.parse(errorBody);
@@ -315,14 +327,16 @@ export function createPensarModel(
         }
         logError(`  SSE FAILED ${response.status}: ${errorMessage}`);
 
-        if (response.status === 402) {
-          throw new Error(
-            `Insufficient Pensar credits: ${errorMessage}. ` +
-              `Top up at https://console.pensar.dev`,
-          );
-        }
-        throw new Error(
-          `Pensar streaming error (${response.status}): ${errorMessage}`,
+        const message =
+          response.status === 402
+            ? `Insufficient Pensar credits: ${errorMessage}. Top up at https://console.pensar.dev`
+            : `Pensar streaming error (${response.status}): ${errorMessage}`;
+        throw Object.assign(
+          new Error(
+            message,
+            bodyReadError !== undefined ? { cause: bodyReadError } : undefined,
+          ),
+          { statusCode: response.status },
         );
       }
 

@@ -172,6 +172,12 @@ export function createConcentrateFetch(
     try {
       body = await response.text();
     } catch (error) {
+      if (init?.signal?.aborted) {
+        throw init.signal.reason ?? error;
+      }
+      if (error instanceof Error && error.name === "AbortError") {
+        throw error;
+      }
       bodyReadError = error;
     }
     const parsed = parseErrorBody(body);

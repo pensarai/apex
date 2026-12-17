@@ -397,6 +397,13 @@ function checkIfRateLimitError(error: unknown): boolean {
   }
   // SDK RetryError (AI_RetryError) hides the cause behind lastError/errors
   if (RetryError.isInstance(error)) {
+    if (
+      APICallError.isInstance(error.lastError) &&
+      !error.lastError.isRetryable &&
+      ![429, 503, 529].includes(error.lastError.statusCode ?? 0)
+    ) {
+      return false;
+    }
     return [error.lastError, ...error.errors].some(checkIfRateLimitError);
   }
 

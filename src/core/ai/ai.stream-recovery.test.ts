@@ -920,3 +920,79 @@ it("does not retry a stalled 401 APICallError with InferenceBodyStallError cause
   ).rejects.toThrow("HTTP 401");
   expect(doStream).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+  503, 429,
+])("does not retry a RetryError whose lastError is a terminal 401 after %d", async (firstStatus) => {
+  const stall = Object.assign(
+    new Error(
+      "Inference response body stalled: no bytes for 240000ms (half-open stream)",
+    ),
+    { name: "InferenceBodyStallError" },
+  );
+  const firstErr = new APICallError({
+    message: `Concentrate request failed with HTTP ${firstStatus}`,
+    url: "https://api.concentrate.ai/v1/responses",
+    requestBodyValues: undefined,
+    statusCode: firstStatus,
+    isRetryable: true,
+    cause: stall,
+  });
+  const terminal401 = new APICallError({
+    message: "Concentrate request failed with HTTP 401",
+    url: "https://api.concentrate.ai/v1/responses",
+    requestBodyValues: undefined,
+    statusCode: 401,
+    isRetryable: false,
+    cause: stall,
+  });
+  const retryErr = new RetryError({
+    message: "Failed after 2 attempts",
+    reason: "errorNotRetryable",
+    errors: [firstErr, terminal401],
+  });
+  const doStream = vi.fn().mockRejectedValue(retryErr);
+  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  await expect(
+    drain(
+      streamResponse({
+        prompt: "retryable then terminal 401",
+        model: MODEL,
+        silent: true,
+      }),
+    ),
+  ).rejects.toThrow("Failed after 2 attempts");
+  expect(doStream).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  401, 402,
+])("does not retry a stalled Pensar Gateway %d error carrying statusCode", async (status) => {
+  const stall = Object.assign(
+    new Error(
+      "Inference response body stalled: no bytes for 240000ms (half-open stream)",
+    ),
+    { name: "InferenceBodyStallError" },
+  );
+  const gatewayErr = Object.assign(
+    new Error(
+      status === 402
+        ? "Insufficient Pensar credits: . Top up at https://console.pensar.dev"
+        : `Pensar streaming error (${status}): `,
+      { cause: stall },
+    ),
+    { statusCode: status },
+  );
+  const doStream = vi.fn().mockRejectedValue(gatewayErr);
+  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  await expect(
+    drain(
+      streamResponse({
+        prompt: `stalled gateway ${status}`,
+        model: MODEL,
+        silent: true,
+      }),
+    ),
+  ).rejects.toThrow();
+  expect(doStream).toHaveBeenCalledTimes(1);
+});

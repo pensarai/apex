@@ -220,4 +220,29 @@ describe("createConcentrateFetch", () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
     }
   });
+
+  it("propagates caller abort when cancelled during non-2xx body read", async () => {
+    const controller = new AbortController();
+    const abortReason = new DOMException("caller cancelled", "AbortError");
+    const pendingBody = new ReadableStream({
+      start(streamController) {
+        controller.signal.addEventListener("abort", () => {
+          streamController.error(abortReason);
+        });
+      },
+    });
+    const fetchMock: ConcentrateFetch = vi.fn(
+      async () => new Response(pendingBody, { status: 401 }),
+    );
+    const fetchConcentrate = createConcentrateFetch(fetchMock);
+
+    const promise = fetchConcentrate(`${CONCENTRATE_BASE_URL}/responses`, {
+      method: "POST",
+      signal: controller.signal,
+    });
+    controller.abort(abortReason);
+
+    await expect(promise).rejects.toBe(abortReason);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });
