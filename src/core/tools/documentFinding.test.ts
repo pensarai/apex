@@ -3666,6 +3666,35 @@ describe("documentVulnerability verification decisions", () => {
     expect(readCandidateFile(rootPath, id)).toEqual(saved);
   });
 
+  it("leaves both candidate records intact when a copied record has the wrong ID", async () => {
+    const ctx = makeToolContext(rootPath);
+    mockedJudgeFinding.mockResolvedValue(inconclusive("control-absent"));
+    const original = await document(ctx);
+    const copy = await document(ctx, { title: "Another candidate" });
+    expect(original.candidateId).toBeTruthy();
+    expect(copy.candidateId).toBeTruthy();
+    const originalPath = join(
+      rootPath,
+      "candidates",
+      `${original.candidateId}.json`,
+    );
+    const copyPath = join(rootPath, "candidates", `${copy.candidateId}.json`);
+    const bytes = readFileSync(originalPath, "utf8");
+    writeFileSync(copyPath, bytes);
+    const pocs = readdirSync(ctx.session.pocsPath).sort();
+
+    expect(
+      await document(ctx, { candidateId: copy.candidateId }),
+    ).toMatchObject({
+      success: false,
+      error: "Stored candidate ID does not match the requested record",
+    });
+    expect(readFileSync(originalPath, "utf8")).toBe(bytes);
+    expect(readFileSync(copyPath, "utf8")).toBe(bytes);
+    expect(readdirSync(ctx.session.pocsPath).sort()).toEqual(pocs);
+    expect(mockedJudgeFinding).toHaveBeenCalledTimes(2);
+  });
+
   it("removes large foreground evidence after a report write fails", async () => {
     const base = makeToolContext(rootPath);
     const local = LocalBackends(base, undefined, {
