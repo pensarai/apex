@@ -1282,14 +1282,19 @@ function wrapStreamWithErrorHandler(
                 return;
               }
 
-              // Handle rate limit errors with exponential backoff retry
               if (
                 !isCtxError &&
                 checkIfRateLimitError(error) &&
                 budget.rateLimit < MAX_RATE_LIMIT_RETRIES
               ) {
                 const nextRetryCount = ++budget.rateLimit;
-                const delayMs = Math.min(1000 * nextRetryCount, 30000);
+                const backoffMs = Math.min(
+                  1000 * 2 ** (nextRetryCount - 1),
+                  30000,
+                );
+                const delayMs = Math.floor(
+                  (backoffMs / 2) * (1 + Math.random()),
+                );
                 const recorder = getInferenceRecorder(opts);
                 await recorder?.retry({
                   authority: "stream-rate-limit",

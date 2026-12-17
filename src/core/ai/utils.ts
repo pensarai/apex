@@ -117,9 +117,28 @@ export function sanitizeBedrockPrompt(
   prompt: LanguageModelV3Prompt,
 ): LanguageModelV3Prompt {
   let changed = false;
-  const nextPrompt = prompt.map((message) => {
+  const nextPrompt = prompt.flatMap((message) => {
     if (message.role !== "assistant" || !Array.isArray(message.content)) {
-      return message;
+      return [message];
+    }
+    const hasBedrockContent =
+      message.providerOptions?.bedrock?.cachePoint ||
+      message.content.some((part) => {
+        const bedrock = part.providerOptions?.bedrock;
+        return (
+          bedrock?.cachePoint ||
+          part.type === "tool-call" ||
+          part.type === "tool-result" ||
+          part.type === "file" ||
+          (part.type === "text" && part.text.trim().length > 0) ||
+          (part.type === "reasoning" &&
+            (typeof bedrock?.signature === "string" ||
+              typeof bedrock?.redactedData === "string"))
+        );
+      });
+    if (!hasBedrockContent) {
+      changed = true;
+      return [];
     }
     let contentChanged = false;
     const nextContent = message.content.map((part) => {
@@ -132,9 +151,9 @@ export function sanitizeBedrockPrompt(
         input: normalizeBedrockToolInput(part.input),
       };
     });
-    if (!contentChanged) return message;
+    if (!contentChanged) return [message];
     changed = true;
-    return { ...message, content: nextContent };
+    return [{ ...message, content: nextContent }];
   });
   return changed ? nextPrompt : prompt;
 }
