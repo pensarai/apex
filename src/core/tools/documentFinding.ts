@@ -595,12 +595,8 @@ async function runDocumentVulnerability(
     };
   }
   const credentialIds = credentialIdsCheck.credentialIds;
-  const candidateId =
-    input.candidateId ??
-    candidateIdFor(
-      input.targetId ?? ctx.target ?? session.targets[0] ?? "",
-      input,
-    );
+  const candidateTarget =
+    input.targetId ?? ctx.target ?? session.targets[0] ?? "";
 
   let pocEnv: Record<string, string> | undefined;
   let pocSecrets: string[] | undefined;
@@ -669,16 +665,20 @@ async function runDocumentVulnerability(
   let candidateKept = false;
   let attemptedPocFilename: string | undefined;
   try {
-    const candidate = input.candidateId
+    const savedCandidate = input.candidateId
       ? await readCandidate(ctx, input.candidateId)
       : undefined;
-    if (input.candidateId && !candidate) {
+    if (input.candidateId && !savedCandidate) {
       return {
         success: false,
         error: `Unknown candidateId ${input.candidateId}`,
         message: `No unverified candidate ${input.candidateId} exists. Use the candidateId a previous inconclusive verification returned, or omit it.`,
       };
     }
+    const candidate =
+      savedCandidate?.target === candidateTarget ? savedCandidate : undefined;
+    const candidateId =
+      candidate?.candidateId ?? candidateIdFor(candidateTarget, input);
     if (candidate?.findingId) {
       return {
         success: false,
@@ -731,7 +731,10 @@ async function runDocumentVulnerability(
 
     // Phase 1: Write & execute POC
     onProgress?.("Running proof of concept…");
-    const preparedPoc = preparePoc(poc, candidate ? randomUUID() : undefined);
+    const preparedPoc = preparePoc(
+      poc,
+      savedCandidate ? randomUUID() : undefined,
+    );
     attemptedPocFilename = preparedPoc.filename;
     const pocResult = await executePoc(
       ctx,
@@ -884,7 +887,7 @@ async function runDocumentVulnerability(
     ): FindingCandidate => ({
       candidateId,
       status,
-      target: input.targetId ?? ctx.target ?? session.targets[0] ?? "",
+      target: candidateTarget,
       title: input.title,
       endpoint: input.endpoint,
       ...(input.vulnerabilityClass
