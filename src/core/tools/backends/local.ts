@@ -185,6 +185,9 @@ export function LocalBackends(
           error: errMessage(err),
           content: "",
           path: resolved,
+          ...((err as NodeJS.ErrnoException)?.code === "ENOENT"
+            ? { notFound: true }
+            : {}),
         };
       }
     },

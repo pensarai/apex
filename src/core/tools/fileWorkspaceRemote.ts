@@ -98,7 +98,7 @@ try:
     request = json.loads(base64.b64decode(payload))
     print(json.dumps({'ok': True, **run(request)}, ensure_ascii=True))
 except Exception as e:
-    print(json.dumps({'ok': False, 'error': str(e)[:2000]}))
+    print(json.dumps({'ok': False, 'error': str(e)[:2000], 'notFound': isinstance(e, FileNotFoundError)}))
 `;
 
 const POWERSHELL = String.raw`
@@ -201,7 +201,11 @@ try {
     default { throw 'Unsupported file operation' }
   }
   $result | ConvertTo-Json -Compress
-} catch { @{ok = $false; error = $_.Exception.Message} | ConvertTo-Json -Compress }
+} catch {
+  $exception = $_.Exception
+  while ($exception.InnerException) { $exception = $exception.InnerException }
+  @{ok = $false; error = $_.Exception.Message; notFound = ($exception -is [IO.FileNotFoundException] -or $exception -is [IO.DirectoryNotFoundException])} | ConvertTo-Json -Compress
+}
 `;
 
 export async function remoteFileOperation(
@@ -254,10 +258,13 @@ export async function remoteFileOperation(
     );
   }
   if (parsed?.ok !== true)
-    throw new Error(
-      typeof parsed?.error === "string"
-        ? parsed.error.slice(0, 2000)
-        : "Sandbox file operation failed",
+    throw Object.assign(
+      new Error(
+        typeof parsed?.error === "string"
+          ? parsed.error.slice(0, 2000)
+          : "Sandbox file operation failed",
+      ),
+      parsed?.notFound === true ? { code: "ENOENT" } : {},
     );
   return parsed;
 }

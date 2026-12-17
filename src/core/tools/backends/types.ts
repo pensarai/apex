@@ -133,6 +133,7 @@ export interface DeleteOpts {
  */
 export interface RawReadResult {
   success: boolean;
+  notFound?: boolean;
   error: string;
   content: string;
   path: string;
