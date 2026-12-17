@@ -671,6 +671,7 @@ async function runDocumentVulnerability(
   }
 
   const reportPaths: string[] = [];
+  const reportSuffix = jobId ?? randomUUID();
   let rawEvidencePath: string | undefined;
   let findingPersisted = false;
   let candidateKept = false;
@@ -1084,14 +1085,13 @@ async function runDocumentVulnerability(
     let evidenceForPrompt = materializedEvidence;
 
     if (materializedEvidence.length > EVIDENCE_FILE_THRESHOLD) {
-      const evidenceFilename = `${timestamp.split("T")[0]}-${slugify(input.title, 40)}${jobId ? `-${jobId}` : ""}-evidence.txt`;
+      const evidenceFilename = `${timestamp.split("T")[0]}-${slugify(input.title, 40)}-${reportSuffix}-evidence.txt`;
       const evidenceFilePath = artifactPath(ctx, outputDir, evidenceFilename);
-      rawEvidencePath = evidenceFilePath;
       const evidenceWrite = await writeArtifact(
         ctx,
         evidenceFilePath,
         materializedEvidence,
-        { mode: "overwrite" },
+        { mode: "create", expected: null },
       );
       if (!evidenceWrite.success) {
         throw new Error(
@@ -1101,6 +1101,7 @@ async function runDocumentVulnerability(
       evidenceForPrompt =
         materializedEvidence.substring(0, EVIDENCE_FILE_THRESHOLD) +
         `\n... [truncated — full output saved to ${evidenceFilename}]`;
+      rawEvidencePath = evidenceFilePath;
       const pathPrefix = isVulnerability ? "findings" : "informational";
       evidenceFiles.push({
         path: `${pathPrefix}/${evidenceFilename}`,
@@ -1266,23 +1267,23 @@ async function runDocumentVulnerability(
       },
     };
 
-    const findingId = `${timestamp.split("T")[0]}-${slugify(finding.title, 50)}${jobId ? `-${jobId}` : ""}`;
+    const findingId = `${timestamp.split("T")[0]}-${slugify(finding.title, 50)}-${reportSuffix}`;
     const jsonFilename = `${findingId}.json`;
     const mdFilename = `${findingId}.md`;
     const jsonPath = artifactPath(ctx, outputDir, jsonFilename);
     const mdPath = artifactPath(ctx, outputDir, mdFilename);
 
     try {
-      reportPaths.push(jsonPath, mdPath);
       const jsonWrite = await writeArtifact(
         ctx,
         jsonPath,
         JSON.stringify(findingWithMeta, null, 2),
-        { mode: "overwrite" },
+        { mode: "create", expected: null },
       );
       if (!jsonWrite.success) {
         throw new Error(jsonWrite.error || `Failed to write ${jsonPath}`);
       }
+      reportPaths.push(jsonPath);
 
       const cvssSection = cvssWarning
         ? `## CVSS 4.0 Assessment
@@ -1374,11 +1375,13 @@ ${finding.references ? `## References\n\n${finding.references}` : ""}
 `;
 
       const mdWrite = await writeArtifact(ctx, mdPath, markdown, {
-        mode: "overwrite",
+        mode: "create",
+        expected: null,
       });
       if (!mdWrite.success) {
         throw new Error(mdWrite.error || `Failed to write ${mdPath}`);
       }
+      reportPaths.push(mdPath);
 
       if (isVulnerability) {
         const summaryPath = artifactPath(
