@@ -73,7 +73,8 @@ interface FindingJudgeVerificationDetails {
   limitations?: string[];
 }
 
-export interface FindingJudgeResult extends FindingJudgeVerificationDetails {
+export interface NormalizedFindingJudgeResult
+  extends FindingJudgeVerificationDetails {
   /** Whether the claim was observed, observed to be false, or could not be settled */
   decision: VerificationDecision;
   /** A verbatim excerpt of verifier tool output behind a confirmed or contradicted decision */
@@ -97,6 +98,18 @@ export interface FindingJudgeResult extends FindingJudgeVerificationDetails {
     model: string;
     stack?: string;
   };
+}
+
+export interface FindingJudgeResult
+  extends Omit<
+    NormalizedFindingJudgeResult,
+    "decision" | "unavailableReason" | "valid"
+  > {
+  decision?: VerificationDecision;
+  /** @deprecated The "none" sentinel will be removed once Console moves to the typed decision. */
+  unavailableReason?: VerificationUnavailableReason | "none";
+  /** @deprecated Remove once Console moves to the typed decision. */
+  valid?: boolean;
 }
 
 /** Reasons the judge itself can report; the caller sets timeouts, outages and failed grounding. */
