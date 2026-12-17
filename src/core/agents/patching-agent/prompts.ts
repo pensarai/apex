@@ -24,6 +24,7 @@ const TASK_STEP = `2. **Track Work with Tasks**:
    - Keep tasks atomic — one clear outcome per task`;
 
 const UNDERSTAND_STEP = `3. **Understand the Vulnerability**:
+   - Before planning a fix, when Pensar read tools are available (such as get_issue, get_issue_evidence, list_comments, list_fixes and list_knowledge), call them with the Issue ID from your prompt to read what Pensar has on this finding: its evidence, comments, earlier fixes and workspace knowledge
    - Carefully read the vulnerability description, CWE mappings, and any dataflow analysis provided
    - Understand the root cause: What makes this code vulnerable?
    - Identify the attack vector: How would an attacker exploit this?
@@ -275,9 +276,13 @@ export function buildPatchingPrompt(
     );
   }
 
+  sections.push("## Vulnerability Details", "");
+
+  if (vulnerability.issueId) {
+    sections.push("### Issue ID", singleLine(vulnerability.issueId), "");
+  }
+
   sections.push(
-    "## Vulnerability Details",
-    "",
     "### Issue Name",
     vulnerability.name || "Unnamed vulnerability",
     "",
