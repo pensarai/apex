@@ -3391,6 +3391,34 @@ describe("documentVulnerability verification decisions", () => {
     ]);
   });
 
+  it("preserves the prior candidate and output when the new sidecar fails", async () => {
+    const base = makeToolContext(rootPath);
+    const local = LocalBackends(base);
+    const write = vi.spyOn(local.fs, "write");
+    const ctx = { ...base, backends: local };
+    mockedJudgeFinding.mockResolvedValue(inconclusive("control-absent"));
+    const first = await document(ctx);
+    const id = first.candidateId ?? "";
+    const saved = readCandidateFile(rootPath, id);
+    const previousFiles = readdirSync(ctx.session.pocsPath).sort();
+    write.mockImplementation((path, content, options) =>
+      path.endsWith(".output.json")
+        ? Promise.resolve({
+            success: false,
+            error: "sidecar unavailable",
+            path,
+          })
+        : LocalBackends(base).fs.write(path, content, options),
+    );
+
+    expect(await document(ctx, { candidateId: id })).toMatchObject({
+      success: false,
+      error: "sidecar unavailable",
+    });
+    expect(readCandidateFile(rootPath, id)).toEqual(saved);
+    expect(readdirSync(ctx.session.pocsPath).sort()).toEqual(previousFiles);
+  });
+
   it("appends verification history when a repeat submission derives the same candidate ID", async () => {
     const ctx = makeToolContext(rootPath);
     mockedJudgeFinding

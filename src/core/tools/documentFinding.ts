@@ -976,6 +976,7 @@ async function runDocumentVulnerability(
         stderr || "",
         exitCode ?? 0,
         input.pocDescription,
+        true,
       );
       ctx.abortSignal?.throwIfAborted();
       await writeCandidate(ctx, settledCandidate("inconclusive"), candidate);
@@ -1805,6 +1806,7 @@ async function writePocOutputSidecar(
   stderr: string,
   exitCode: number,
   description: string,
+  required = false,
 ): Promise<void> {
   const outputPath = artifactPath(
     ctx,
@@ -1830,6 +1832,10 @@ async function writePocOutputSidecar(
     { mode: "overwrite" },
   );
   if (!result.success) {
+    if (required) {
+      await cleanupPocFiles({ ...ctx, abortSignal: undefined }, filename);
+      throw new Error(result.error || "Failed to write PoC output sidecar");
+    }
     log.warn("Failed to write PoC output sidecar", {
       error: result.error,
       filename,
