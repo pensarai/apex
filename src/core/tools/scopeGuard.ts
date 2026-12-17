@@ -22,6 +22,7 @@ import {
   isHostInScope,
 } from "../http/targetScope";
 import { callbackDomains } from "./backends/callbacks";
+import { isObservedHostReachable, type ScopeUse } from "./observedHosts";
 import type { ToolContext } from "./types";
 
 export { getRegistrableDomain };
@@ -111,6 +112,14 @@ export function extractHostname(url: string): string | null {
  * No-op when no scope is configured (no target, no allowedHosts).
  */
 export function assertUrlInScope(url: string, ctx: ToolContext): void {
+  assertUrlHostInScope(url, ctx, () => false);
+}
+
+function assertUrlHostInScope(
+  url: string,
+  ctx: ToolContext,
+  alsoReachable: (hostname: string) => boolean,
+): void {
   const allowedHosts = getAllowedHosts(ctx);
   const allowedPorts = getAllowedPorts(ctx);
   if (
@@ -126,7 +135,7 @@ export function assertUrlInScope(url: string, ctx: ToolContext): void {
     throw new ScopeViolationError(url, allowedHosts);
   }
 
-  if (!isHostAllowed(hostname, allowedHosts)) {
+  if (!isHostAllowed(hostname, allowedHosts) && !alsoReachable(hostname)) {
     throw new ScopeViolationError(hostname, allowedHosts);
   }
 
@@ -150,9 +159,23 @@ export function assertUrlInScope(url: string, ctx: ToolContext): void {
  * target (findings, subagent targets, auth flows): test domains are not.
  */
 export function assertRequestInScope(url: string, ctx: ToolContext): void {
+  const scope = resolverSessionFromCtx(ctx);
   const hostname = extractHostname(url);
-  if (hostname && isCallbackHost(hostname, resolverSessionFromCtx(ctx))) return;
-  assertUrlInScope(url, ctx);
+  if (hostname && isCallbackHost(hostname, scope)) return;
+  assertUrlHostInScope(url, ctx, (host) =>
+    isObservedHostReachable(host, ctx, scope, "request"),
+  );
+}
+
+/**
+ * {@link assertUrlInScope} for a request a PoC makes, which may also go to a
+ * host the target's own pages were seen calling.
+ */
+export function assertPocUrlInScope(url: string, ctx: ToolContext): void {
+  const scope = resolverSessionFromCtx(ctx);
+  assertUrlHostInScope(url, ctx, (host) =>
+    isObservedHostReachable(host, ctx, scope, "poc"),
+  );
 }
 
 /**
@@ -533,7 +556,11 @@ export function extractHostsFromCommand(command: string): string[] {
  *
  * No-op when no scope is configured.
  */
-export function assertCommandInScope(command: string, ctx: ToolContext): void {
+export function assertCommandInScope(
+  command: string,
+  ctx: ToolContext,
+  use: ScopeUse = "request",
+): void {
   const allowedHosts = getAllowedHosts(ctx);
   if (allowedHosts.length === 0 && !strictScope(ctx)) return;
 
@@ -543,7 +570,8 @@ export function assertCommandInScope(command: string, ctx: ToolContext): void {
   for (const hostname of commandHosts) {
     // Test domains appear in payloads (and self-checks) without being targets.
     if (isCallbackHost(hostname, scope)) continue;
-    if (!isHostAllowed(hostname, allowedHosts)) {
+    if (isHostAllowed(hostname, allowedHosts)) continue;
+    if (!isObservedHostReachable(hostname, ctx, scope, use)) {
       throw new ScopeViolationError(hostname, allowedHosts);
     }
   }

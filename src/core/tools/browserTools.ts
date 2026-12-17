@@ -8,6 +8,7 @@ import {
 } from "../prompt-injections";
 import { resolveBackends } from "./backends/resolve";
 import type { BrowserFillResult } from "./backends/types";
+import { withObservedHosts } from "./browserObservedHosts";
 import { createBackendBrowserToolFactories } from "./browserToolFactories";
 import type { ToolContext } from "./types";
 
@@ -48,7 +49,7 @@ export type BrowserToolsetFactories = ReturnType<
  */
 export function createBrowserToolsetFactories(ctx: ToolContext) {
   const factories = createBackendBrowserToolFactories(
-    resolveBackends(ctx).browser,
+    withObservedHosts(resolveBackends(ctx).browser, ctx),
     { targetUrl: ctx.target ?? "" },
   );
 

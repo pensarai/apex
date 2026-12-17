@@ -28,7 +28,7 @@ import type { GrpcPentestContext } from "../attack-surface/grpcSchema";
 import type { ActorHandoffBinding } from "../checks";
 import type { CodeCellResult } from "../code-mode";
 import type { ConnectorToolProvider } from "../connectors";
-import type { CredentialManager } from "../credentials";
+import type { CredentialManager, CredentialReference } from "../credentials";
 import type { AgentEventBus } from "../eventBus";
 import type { AttackSurfaceRegistry } from "../findings/attackSurfaceRegistry";
 import type { FindingsRegistry } from "../findings/registry";
@@ -49,6 +49,7 @@ import type { CallbackBackend, ToolBackends } from "../tools/backends/types";
 import type { EmailAdapterResolver } from "../tools/email/adapters";
 import type { SmsInbox } from "../tools/smsInbox";
 import type { AgentInbox } from "./inbox";
+import type { RecordedEvent } from "./recordedEvents";
 import type { SubagentDepth } from "./subagentDepth";
 import type { SubagentSpawner, WorkerBrowser } from "./subagentSpawner";
 
@@ -207,6 +208,9 @@ export interface AgentHooks {
   /** Factory for streamed message/part ids. Unset → random ULIDs, unchanged. */
   streamIdFactory?: StreamIdFactory;
 
+  /** A continued run's earlier events, replayed through its trackers' live handlers; a compaction of its messages does not touch them. */
+  recordedEvents?: RecordedEvent[];
+
   /** Transport for inbound SMS reads. Unset → the Console agent API over HTTP. */
   smsInbox?: SmsInbox;
 
@@ -311,6 +315,9 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
 
   /** Existing conversation history (for resumption / multi-turn) */
   messages?: Array<ModelMessage>;
+
+  /** With `messages`: the system prompt the run was first sent, used as is instead of building one. */
+  systemPrompt?: string;
 
   /** Condition(s) under which the agent should stop */
   stopWhen?:
@@ -417,6 +424,9 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
    * raw passwords, tokens, or API keys.
    */
   credentialManager?: CredentialManager;
+
+  /** The run's credentials as secret-free references, for a host that keeps credentials out of the session; spawned children inherit them. */
+  credentialReferences?: CredentialReference[];
 
   /**
    * Called after the stream is fully consumed to produce a typed result.
@@ -624,6 +634,9 @@ export interface SpecializedAgentInput extends AgentHooks {
   /** Existing conversation history for resumption */
   messages?: Array<ModelMessage>;
 
+  /** With `messages`: the system prompt the run was first sent, used as is instead of building one. */
+  systemPrompt?: string;
+
   /** Callback fired after each agent step */
   onStepFinish?: StreamResponseOpts["onStepFinish"];
 
@@ -650,6 +663,9 @@ export interface SpecializedAgentInput extends AgentHooks {
 
   /** In-memory credential store for secret-free agent prompts */
   credentialManager?: CredentialManager;
+
+  /** The run's credentials as secret-free references, for a host that keeps credentials out of the session; spawned children inherit them. */
+  credentialReferences?: CredentialReference[];
 
   /** Override the default stop condition */
   stopWhen?: StopCondition<ToolSet>;

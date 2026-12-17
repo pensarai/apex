@@ -20,11 +20,9 @@ import {
   LocalWorkerTransportError,
   workerRequest,
 } from "../core/runtime/localWorkerTransport";
-import { RunClosedError } from "../core/runtime/runControlStore";
 import { RecordedRunSpecSchema } from "../core/runtime/runStore";
 import { resolveRunDatabasePath } from "../core/runtime/runStorePath";
 import { openSqliteRunStore } from "../core/runtime/sqliteRunStore";
-import { markCommandFailed } from "./command-exit";
 
 const HELP = `pensar agent-runs — Record and inspect local agent runs
 
@@ -51,6 +49,8 @@ Pause and stop persist a cooperative request: the run applies it at its next
 dispatch boundary, and accepted work may still finish. A message is queued by default: the run reads it when its turn is about to
 finish. --steer has it read at the next step, and send-now promotes a queued
 message to a steer and asks the run to cut its current model step short.
+A message or send-now to a completed, failed or cancelled run resumes it here
+with that message as its next input, under the same checks as resume.
 edit and remove change a queued message that has not been delivered yet.
 Approvals survive a
 lost client until decided. Resume continues an enrolled run in the same
@@ -307,17 +307,23 @@ export async function runAgentRunsCommand(args: string[]): Promise<void> {
       return;
     }
 
-    if (command === "message") {
-      console.log(
-        JSON.stringify(
-          await store.sendMessage(runId, {
-            text: extra[0],
-            delivery: values.steer ? "steer" : "queue",
-          }),
-          null,
-          2,
-        ),
-      );
+    if (command === "message" || command === "send-now") {
+      const run = await store.get(runId);
+      if (!run) throw new Error(`Run not found: ${runId}`);
+      const sent =
+        command === "message"
+          ? await store.sendMessage(runId, {
+              text: extra[0],
+              delivery: values.steer ? "steer" : "queue",
+            })
+          : await store.promoteMessage(runId, extra[0]);
+      console.log(JSON.stringify(sent, null, 2));
+      // A finished run continues with the message, in this process.
+      if (["completed", "failed", "cancelled"].includes(run.status)) {
+        await runExecution(async (execution) =>
+          resumeRecordedAgent({ runId, store, ...execution }),
+        );
+      }
       return;
     }
     if (command === "queue") {
@@ -325,12 +331,6 @@ export async function runAgentRunsCommand(args: string[]): Promise<void> {
         (message) => !message.deliveredAt,
       );
       console.log(JSON.stringify(pending, null, 2));
-      return;
-    }
-    if (command === "send-now") {
-      console.log(
-        JSON.stringify(await store.promoteMessage(runId, extra[0]), null, 2),
-      );
       return;
     }
     if (command === "edit") {
@@ -413,10 +413,6 @@ export async function runAgentRunsCommand(args: string[]): Promise<void> {
     await runExecution(async (execution) =>
       runRecordedAgent({ spec, store, ...execution }),
     );
-  } catch (error) {
-    if (!(error instanceof RunClosedError)) throw error;
-    console.error(`Error: ${error.message}`);
-    markCommandFailed();
   } finally {
     store.close();
   }

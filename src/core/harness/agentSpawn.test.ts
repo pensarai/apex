@@ -878,7 +878,10 @@ describe("native config capabilities", () => {
   });
 
   it("builds credentialsText from the caller's credential manager before the session's", () => {
-    const manager = (text: string) => ({ formatForPrompt: () => text });
+    const manager = (text: string) => ({
+      formatForPrompt: () => text,
+      listReferences: () => [],
+    });
     const both = definitionOf(
       {},
       { credentialManager: manager("session creds") as never },
@@ -897,6 +900,29 @@ describe("native config capabilities", () => {
       ).state.run.credentialsText,
     ).toBeUndefined();
     expect(definitionOf({}).state.run.credentialsText).toBeUndefined();
+  });
+
+  it("takes the run's credential references from the host before the credential manager's", () => {
+    const hosted = [
+      { id: "c1", type: "bearer-token" as const, role: "service" },
+    ];
+    const fromManager = [{ id: "c2", type: "username-password" as const }];
+    const manager = {
+      formatForPrompt: () => "",
+      listReferences: () => fromManager,
+    };
+    expect(
+      definitionOf(
+        {},
+        { credentialManager: manager as never },
+        { credentialReferences: hosted },
+      ).state.run.credentialReferences,
+    ).toEqual(hosted);
+    expect(
+      definitionOf({}, { credentialManager: manager as never }).state.run
+        .credentialReferences,
+    ).toEqual(fromManager);
+    expect(definitionOf({}).state.run.credentialReferences).toBeUndefined();
   });
 
   it("picks the response schema per run when output is a function", () => {

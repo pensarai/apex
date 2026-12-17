@@ -7,6 +7,7 @@ import type {
 import type { z } from "zod";
 import type { ApexAgentName } from "../agents";
 import type { GrpcPentestContext } from "../attack-surface/grpcSchema";
+import type { CredentialReference } from "../credentials";
 import type { FindingsRegistry } from "../findings/registry";
 import type { SpawnedAgentResult } from "../harness/findingAttribution";
 import type { ToolCallRecord } from "../harness/toolCallLog";
@@ -75,6 +76,8 @@ export interface AgentRunContext {
   policy: AgentRunPolicy;
   /** The operator's credentials as prompt text; never secret values. */
   credentialsText?: string;
+  /** The run's credentials as references: the host's, else the credential manager's. Never secret values. */
+  credentialReferences?: CredentialReference[];
   /** Names, never values, of the environment variables the run exposes. */
   environmentVariableNames?: readonly string[];
   /** Names of the extra (host-injected) tools the run was given, such as the attack surface map tools. Always set by `agentRunContext`. */

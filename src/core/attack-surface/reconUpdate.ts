@@ -1,6 +1,9 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { readDocumentedTopology } from "../tools/documentTopology";
+import {
+  readDocumentedTopology,
+  reviewTopologyRecords,
+} from "../tools/documentTopology";
 import { topologyToMermaid } from "../tools/topologyMermaid";
 import {
   diffTopology,
@@ -27,9 +30,12 @@ export type ReconTrigger =
       changedFiles: string[];
     }
   | {
+      /** A re-check of the whole system, by hand or on a schedule. */
       kind: "schedule";
       /** What changed in the cloud inventory since the baseline, when one was collected. */
       cloudChanges?: string;
+      /** Connected repositories, with the commit the baseline read each at; no revision when it never read one. */
+      repositories?: { name: string; id?: string; revision?: string }[];
     }
   | {
       kind: "scope";
@@ -144,10 +150,113 @@ export function scopeCommit(
 const list = (items: readonly string[]) =>
   items.length ? items.map((i) => `- ${i}`).join("\n") : "- none";
 
+const MAX_LISTED_GAPS = 40;
+
+/** Host plus any non-default port, so a scheme-less endpoint matches its URL form. */
+function hostOf(value: string): string | undefined {
+  try {
+    const url = new URL(
+      /^[a-z]+:\/\//i.test(value) ? value : `http://${value}`,
+    );
+    const port = ["", "80", "443"].includes(url.port) ? "" : `:${url.port}`;
+    return url.hostname + port;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Origins whose host and port no component lists among its endpoints. */
+function unmappedOrigins(
+  topology: LoadedTopology,
+  origins: readonly string[],
+): string[] {
+  const mapped = new Set(
+    topology.components.flatMap((c) =>
+      Array.isArray(c.endpoints)
+        ? c.endpoints.map((e) => hostOf(String(e)))
+        : [],
+    ),
+  );
+  return [...new Set(origins)].filter((o) => {
+    const host = hostOf(o);
+    return host !== undefined && !mapped.has(host);
+  });
+}
+
+function scheduleWork(
+  trigger: Extract<ReconTrigger, { kind: "schedule" }>,
+  topology: LoadedTopology,
+  sessionRoot: string,
+  origins: readonly string[],
+): string {
+  const repositories = trigger.repositories ?? [];
+  const label = (r: { name: string; id?: string }) =>
+    r.id ? `${r.name} (id ${r.id})` : r.name;
+  const read = repositories.filter((r) => r.revision);
+  const unread = repositories.filter((r) => !r.revision).map(label);
+  const newOrigins = unmappedOrigins(topology, origins);
+  const changes = [
+    ...(read.length
+      ? [
+          `Commits since the baseline, in each connected repository it read, at the revision listed. Find what changed since that revision: git diff <revision>..HEAD when the clone has that history, otherwise clone it at that revision too (clone_repository with its id and that ref) and compare the two checkouts. Compare only when both clones succeed and come back at different paths; a clone that fails or returns the path you already have is not the baseline revision. When you cannot get it, say so in the report and review the repository's surface against the map instead. Read every change that can alter the surface, re-check the records whose evidence cites a changed file, and look in the files no record cites for components, flows, or controls that were added or removed:\n${list(read.map((r) => `${label(r)}: ${r.revision}`))}`,
+        ]
+      : []),
+    ...(unread.length
+      ? [
+          `Connected repositories the baseline never read. Clone each, map it as a first run would, and connect it to the existing map:\n${list(unread)}`,
+        ]
+      : []),
+    ...(newOrigins.length
+      ? [
+          `Origins no component lists among its endpoints. Map each as a first run would and connect it to the existing map:\n${list(newOrigins)}`,
+        ]
+      : []),
+    ...(trigger.cloudChanges
+      ? [`Cloud inventory changes since the baseline:\n${trigger.cloudChanges}`]
+      : []),
+  ];
+  const gaps = reviewTopologyRecords({
+    session: { rootPath: sessionRoot },
+  } as Parameters<typeof reviewTopologyRecords>[0])
+    .map((i) => `${i.check}: ${i.subject}`)
+    .sort();
+  const shownGaps = gaps.slice(0, MAX_LISTED_GAPS);
+  if (gaps.length > shownGaps.length)
+    shownGaps.push(
+      `and ${gaps.length - shownGaps.length} more; review_topology lists them all`,
+    );
+  const hosts = topology.components
+    .filter(
+      (c) =>
+        c.exposure === "public" &&
+        Array.isArray(c.endpoints) &&
+        c.endpoints.length,
+    )
+    .map((c) => `${c.name}: ${(c.endpoints as string[]).join(", ")}`);
+  return `Trigger: a re-check of the whole system. Go deepest on what changed since the baseline, then use the rest of the run to make the map better.
+
+1. WHAT CHANGED. ${
+    changes.length
+      ? `Work through each change below in depth: update the records whose facts it changes, document what it adds with its flows, controls, and threats, and retire what it removes with evidence. Changes in several places are independent work to hand to workers.
+
+${changes.join("\n\n")}`
+      : "Nothing is recorded as changed since the baseline: no connected repositories to compare, no origins the map does not cover, and no cloud inventory changes. Spend the run on the steps below."
+  }
+
+2. GAPS THE BASELINE LEFT. review_topology reports these on the map as it stands; resolve each:
+${list(shownGaps)}
+
+3. IMPROVE THE MAP. With what remains, deepen the map where it is thin, reading the source behind each record: user flows and components with few or generic threats, controls recorded without their gaps, business logic and what is at stake left generic, trust assumptions nobody traced to code. When little or nothing changed, this is the run: leave the map better than you found it.
+
+4. REACHABILITY. Re-check every public component at its endpoints with unauthenticated GET or HEAD requests and update what differs (headers, technology, exposure); retire a component whose host no longer resolves or answers:
+${list(hosts)}`;
+}
+
 /** The prompt section for an update run; the session must already be seeded. */
 export function buildUpdateBrief(
   update: ReconUpdate,
   sessionRoot: string,
+  origins: readonly string[] = [],
 ): string {
   const topology = loadTopology(sessionRoot);
   const mermaid = topologyToMermaid(readDocumentedTopology(sessionRoot));
@@ -172,7 +281,7 @@ ${list(scope.flows)}
 Changed files no record cites — read each for components, flows, or controls that were added or removed:
 ${list(scope.unmapped)}
 
-Probe live only what these changes affect; the rest of the map stands.`;
+Re-check reachability only where these changes affect it; the rest of the map stands.`;
   } else if (update.trigger.kind === "scope") {
     work = `Trigger: the system's scope grew. Map what was added as a first run would — probe each new origin, clone each new repository, and document its boundaries, components, flows, controls, and threats with evidence — and connect it to the existing map: the identity providers, datastores, edges, and third parties it shares with what is already documented.
 
@@ -183,27 +292,10 @@ ${list(update.trigger.addedRepositories)}
 
 Change an existing record only when the new scope changes its facts (a component now also serves a new origin, a control now also covers it).`;
   } else {
-    const hosts = topology.components
-      .filter(
-        (c) =>
-          c.exposure === "public" &&
-          Array.isArray(c.endpoints) &&
-          c.endpoints.length,
-      )
-      .map((c) => `${c.name}: ${(c.endpoints as string[]).join(", ")}`);
-    work = `Trigger: scheduled re-check. The code may not have changed, but the deployment can drift.
-
-Re-probe every public component at its endpoints and update what differs (headers, technology, controls, exposure); retire a component whose host no longer resolves or answers:
-${list(hosts)}
-
-Look for hosts and services that appeared since the baseline, within the authorized scope.${
-      update.trigger.cloudChanges
-        ? `\n\nCloud inventory changes since the baseline:\n${update.trigger.cloudChanges}`
-        : ""
-    }`;
+    work = scheduleWork(update.trigger, topology, sessionRoot, origins);
   }
   return `## Update run
-This session starts from the map an earlier run produced (${counts}); every record in it is already documented. Bring the map up to date with the system as it is now — do not rebuild it.
+This session starts from the map an earlier run produced (${counts}); every record in it is already documented. Bring the map up to date with the system as it is now — do not rebuild it. The diagram shows the map's structure; read a record's full fields (what is at stake, controls, threats) with get_topology and get_topology_record when they are offered.
 
 Current map:
 \`\`\`mermaid
@@ -213,10 +305,10 @@ ${work}
 
 Rules for an update:
 - To change a record, call update_record with only the fields that changed and evidence for the change. Every other field stays exactly as written.
-- Never rewrite a record whose facts did not change — not to rephrase it, reformat its endpoints, or add detail you could have recorded before. An update's change set should list only what the system changed.
+- Never rewrite a record only to rephrase it or reformat its endpoints. Change a record when the system changed or when you fill a gap in it with new evidence; the change set lists both.
 - To rename a record, document it under the new name with renameFrom so it keeps its identity.
 - Document what is new with document_*, as usual, with its flows, controls, and threats.
-- Threats follow the change: threat-model a new component, update or retire the threats a change opens, closes, or alters, and leave the rest alone.
+- Threats follow the change: threat-model a new component, update or retire the threats a change opens, closes, or alters, add the threats the map is missing, and leave correct ones alone.
 - Remove something only with retire_record and evidence that it is gone. Never retire a record because you did not look at it again.
 - Asserted records (evidence tagged asserted, with assertedBy) came from a person, an integration or another agent such as a pentest, and are not yet verified. Refine them with more evidence, but never silently overwrite or retire one. When what you find contradicts an asserted claim, leave the claim as written and record the conflict with update_record's conflicts field.
 - Excluded records are out of the map and out of testing. Never probe, document, or threat-model one, and never re-add it under a new name or id.
@@ -235,6 +327,7 @@ export function startUpdate(
   update: ReconUpdate,
   sessionRoot: string,
   hasClientArtifacts = false,
+  origins: readonly string[] = [],
 ): UpdateStart {
   seedFromBaseline(sessionRoot, update.baselineSessionRoot);
   if (update.trigger.kind === "commit" && !hasClientArtifacts) {
@@ -253,7 +346,7 @@ export function startUpdate(
         skip: `No surface-relevant change in ${update.trigger.range}: ${scope.ignored.length} file(s), none that can alter the attack surface.`,
       };
   }
-  return { brief: buildUpdateBrief(update, sessionRoot) };
+  return { brief: buildUpdateBrief(update, sessionRoot, origins) };
 }
 
 /** Write the change set and the updated diagram beside the session's results. */

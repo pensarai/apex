@@ -135,3 +135,55 @@ export function buildInterruptedStepMessages(
 
   return { appended, needsStepReconstruction };
 }
+
+const INTERRUPTED =
+  "interrupted: this call did not return; do not assume it ran or did not run";
+
+/**
+ * Pairs every tool call a failed or stopped run left without a result with an
+ * "interrupted" result, so the history can be sent to a model again. A call
+ * still waiting on an approval is left to the approval flow.
+ * @public Consumed by Console's durable runtime.
+ */
+export function closeDanglingToolCalls(
+  messages: readonly ModelMessage[],
+): ModelMessage[] {
+  const settled = new Set<string>();
+  for (const message of messages) {
+    if (typeof message.content === "string") continue;
+    for (const part of message.content) {
+      if (part.type === "tool-result" || part.type === "tool-approval-request")
+        settled.add(part.toolCallId);
+    }
+  }
+  const out: ModelMessage[] = [];
+  for (let i = 0; i < messages.length; i++) {
+    const message = messages[i];
+    out.push(message);
+    if (message.role !== "assistant" || typeof message.content === "string")
+      continue;
+    const closes: ToolResultPart[] = message.content.flatMap((part) =>
+      part.type === "tool-call" &&
+      !part.providerExecuted &&
+      !settled.has(part.toolCallId)
+        ? [
+            {
+              type: "tool-result" as const,
+              toolCallId: part.toolCallId,
+              toolName: part.toolName,
+              output: { type: "error-text" as const, value: INTERRUPTED },
+            },
+          ]
+        : [],
+    );
+    if (!closes.length) continue;
+    const next = messages[i + 1];
+    if (next?.role === "tool") {
+      out.push({ ...next, content: [...next.content, ...closes] });
+      i++;
+    } else {
+      out.push({ role: "tool", content: closes });
+    }
+  }
+  return out;
+}

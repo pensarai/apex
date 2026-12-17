@@ -8,7 +8,7 @@
 
 import { z } from "zod";
 import { assertHttpActionAllowed } from "./destructiveGuard";
-import { assertUrlInScope } from "./scopeGuard";
+import { assertPocUrlInScope } from "./scopeGuard";
 import type { ToolContext } from "./types";
 
 export const httpPocRequestSchema = z.object({
@@ -248,7 +248,7 @@ export function buildHttpPocScript(
   const env = { ...ctx.environmentVariables, ...extraEnv };
   for (const [i, request] of requests.entries()) {
     const url = canonicalUrl(request.url, i + 1);
-    assertUrlInScope(url, ctx);
+    assertPocUrlInScope(url, ctx);
     const headers =
       request.headers &&
       Object.fromEntries(

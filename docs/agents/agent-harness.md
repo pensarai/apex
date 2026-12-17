@@ -18,18 +18,13 @@ Console runs the same configs from the same registry, so a capability added here
 
 Any change to what an agent does, whether a fix, a new capability or an improvement, is a change to a primitive it runs on, which every agent then gets. It is not code that teaches one agent, one data type or one incident a special case. Each such patch looks small; together they pile up special cases that restrict the harness for every agent after them.
 
-1. **Start from what is there.**
-   - **For a fix, read the run first.** Open the trace, the tool calls and results, and any compaction summaries for the failing run before deciding what is wrong. A symptom that looks like bad agent logic often comes from context management: a tool result truncated while fitting the context, or a summary that dropped unfinished work.
-   - **For new work, check whether an existing primitive already expresses it** before adding anything: a prompt change, a tool another agent already has, a skill, or an existing config field or hook.
-2. **Name the primitive that has to change:**
-   - the agent's prompt: too long, unclear, or missing the instruction
-   - the compaction prompt ([`compactionPrompts.ts`](../../src/core/ai/compactionPrompts.ts)): what a summary keeps, and how it marks unresolved work
-   - context fitting ([`contextManagement.ts`](../../src/core/ai/contextManagement.ts)): what is truncated or dropped, and in what order
-   - a tool: its description, its input schema or the shape of its output
-   - a skill
-   - a general harness capability that does not exist yet ([When the harness is missing something](#when-the-harness-is-missing-something))
-3. **Change that primitive,** and measure the change with an eval where one exists.
-4. **Say in the PR which primitive changed.** If no general primitive can express the change, say why and ask before building anything specific.
+For a fix, read the run first: the trace, the tool calls and results, and any compaction summaries. A symptom that looks like bad agent logic often comes from context management: a tool result truncated while fitting the context, or a summary that dropped unfinished work. Then:
+
+1. **Use the primitives that exist:** the agent's prompt, the compaction prompt ([`compactionPrompts.ts`](../../src/core/ai/compactionPrompts.ts)), context fitting ([`contextManagement.ts`](../../src/core/ai/contextManagement.ts)), a tool in `TOOL_REGISTRY`, a skill, an `AgentConfig`, `AgentLimits` or `AgentHooks` field and, in Console, host settings.
+2. **If one falls short, improve that primitive,** so every agent gets the change. Measure it with an eval where one exists.
+3. **Only if neither works, add something new.** Prefer an approach established coding-agent harnesses already use (OpenAI Codex CLI, OpenCode, Claude Code: read their source or docs), and ask before building it ([When the harness is missing something](#when-the-harness-is-missing-something)).
+
+The PR describes the primitive change; the bug or feature that prompted it is one case that uses it. Name the primitive (`Primitive: <primitive> — <what>`) and, for something new, how those harnesses do it (`Harness research: <how they do it> — <where we differ, and why>`).
 
 What this rules out:
 
@@ -37,7 +32,13 @@ What this rules out:
 - **Code guards that enforce instructions.** A pattern check on tool input or output to stop the model doing something it was told not to do blocks legitimate work and is easy to get around. If it is an instruction, it belongs in the prompt; if the prompt is not followed, fix the prompt. Guards in code are for hard security boundaries the platform owns, such as scope enforcement and sandbox egress, not for steering the model.
 - **Re-injecting or overriding what the model sees.** Special-cased state pushed back into the context after compaction, or rewritten tool results, hide the real limitation. Carry state through a general mechanism: the compaction prompt, a tool the agent can call, or the run context.
 
-For example, an agent lost unverified results after compaction. The tempting fix was a buffer for that one result type, threaded through the agent definition, the run context and the tools, and re-injected after every summary. The cause was elsewhere: context fitting truncated the newest tool result, and the compaction prompt did not keep unresolved work marked as unverified. Fixing those two primitives fixes it for every agent that compacts. In another case, a regex at a tool boundary was added to stop actions the agent was told not to take. It blocked legitimate tests and was easy to bypass; the restriction belongs in a shorter, clearer prompt.
+Cases where a special case was built beside a primitive that could carry it:
+
+- Per-agent context providers next to the registry tools that already read the same sources.
+- A findings buffer re-injected after compaction, when context fitting and the compaction prompt were what lost the findings.
+- Trackers rebuilt on resume by parsing the conversation instead of from the run's recorded events.
+- A time limit for one kind of agent instead of one run-level setting every agent inherits.
+- A regex at a tool boundary to stop actions the prompt forbade, instead of a clearer prompt.
 
 ## Adding an agent
 
@@ -61,7 +62,7 @@ For example, an agent lost unverified results after compaction. The tempting fix
 
 ## When the harness is missing something
 
-If an agent needs behavior the config cannot express, add it to the harness as a general capability:
+If an agent needs behavior the config cannot express, and the approach is agreed (step 3 of [Changing what an agent does](#changing-what-an-agent-does)), add it to the harness as a general capability:
 
 1. Add an optional field to `AgentConfig`, `AgentLimits` or `AgentHooks` in [`agentConfig.ts`](../../src/core/registry/agentConfig.ts), or a field on `AgentRunContext` when hooks need a new per-run fact.
 2. Honor it in one place: `nativeAgentDefinition` / `resolveAgentSpawn` in [`agentSpawn.ts`](../../src/core/harness/agentSpawn.ts), or `createAgentFromConfig` in [`agentRunner.ts`](../../src/core/harness/agentRunner.ts).

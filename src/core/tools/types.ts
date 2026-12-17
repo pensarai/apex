@@ -14,7 +14,7 @@ import type {
   UsageRecorder,
 } from "../ai";
 import type { GrpcPentestContext } from "../attack-surface/grpcSchema";
-import type { CredentialManager } from "../credentials";
+import type { CredentialManager, CredentialReference } from "../credentials";
 import type { AgentEventBus } from "../eventBus";
 import type { AttackSurfaceRegistry } from "../findings/attackSurfaceRegistry";
 import type { FindingsRegistry } from "../findings/registry";
@@ -144,6 +144,9 @@ export type ToolContext = {
    * credential IDs to full secrets without the agent ever seeing them.
    */
   credentialManager?: CredentialManager;
+
+  /** The run's credentials as secret-free references; forwarded to spawned children. */
+  credentialReferences?: CredentialReference[];
 
   /** Secret values injected into the shell env; scrubbed from execute_command output. */
   secretValues?: string[];

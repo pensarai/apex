@@ -34,7 +34,9 @@ import {
   validatePocPortability,
 } from "./documentFinding";
 import { executeCommand } from "./executeCommand";
+import { recordObservedRequests } from "./observedHosts";
 import { PerCommandShell } from "./perCommandShell";
+import { resolverSessionFromCtx } from "./scopeGuard";
 import type { ScriptSyntaxResult } from "./scriptSyntaxCheck";
 
 vi.mock("node:path", async (importOriginal) => {
@@ -320,6 +322,38 @@ describe("documentVulnerability judge handling", () => {
     )) as DocumentToolResult;
 
     expect(result.error ?? "").not.toContain("Scope violation");
+  });
+
+  it("accepts a PoC that calls a host the target's page was seen calling", async () => {
+    const ctx = makeToolContext(rootPath);
+    ctx.session.config = {
+      scopeConstraints: { allowObservedHosts: true },
+    };
+    const input = {
+      ...makeDocumentInput(),
+      pocName: "companion_api",
+      pocType: "python" as const,
+      pocContent:
+        'import requests\nrequests.get("https://api.example.org/v1/rows")',
+    };
+    const options = { toolCallId: "test", messages: [] };
+    const tool = documentVulnerability(ctx);
+
+    const before = (await tool.execute?.(input, options)) as DocumentToolResult;
+    expect(before.error).toContain("Scope violation");
+
+    recordObservedRequests(
+      [
+        {
+          url: "https://api.example.org/v1/rows",
+          pageUrl: "https://example.com/dashboard",
+        },
+      ],
+      ctx,
+      resolverSessionFromCtx(ctx),
+    );
+    const after = (await tool.execute?.(input, options)) as DocumentToolResult;
+    expect(after.error ?? "").not.toContain("Scope violation");
   });
 
   it("accepts a script PoC whose payload URL is a query-string value", async () => {

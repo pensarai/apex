@@ -357,6 +357,7 @@ export interface SubagentEventSink {
   ): void;
   updateToolResult(id: string, toolCallId: string, result: unknown): void;
   spawnSession(id: string, name?: string, input?: unknown): void;
+  resumeSession(id: string): void;
   completeSession(id: string, status: "completed" | "failed" | "stopped"): void;
 }
 
@@ -480,7 +481,8 @@ export function createRunEventProjections(deps: RunEventProjectionDeps): {
         display.onCommandOutput(d);
       },
       onMessageDelivered: (d) => {
-        if (!d.subagentId) display.breakText();
+        if (d.subagentId) subagents.resumeSession(d.subagentId);
+        else display.breakText();
       },
       onError: (d) => {
         if (d.subagentId) {

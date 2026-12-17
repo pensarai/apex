@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -21,6 +21,20 @@ const observed = vi.hoisted(() => ({
   requests: [] as { tools: ToolSet; activeTools: string[]; system: string }[],
   streamError: undefined as Error | undefined,
 }));
+
+/** How long each append to the event log takes, so a test can catch a run that ends before its log is written. */
+const appendDelay = vi.hoisted(() => ({ ms: 0, calls: 0 }));
+vi.mock("node:fs/promises", async (load) => {
+  const fs = await load<typeof import("node:fs/promises")>();
+  return {
+    ...fs,
+    appendFile: async (...args: Parameters<typeof fs.appendFile>) => {
+      appendDelay.calls++;
+      await new Promise((resolve) => setTimeout(resolve, appendDelay.ms));
+      return fs.appendFile(...args);
+    },
+  };
+});
 
 vi.mock("../ai", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../ai")>()),
@@ -93,6 +107,28 @@ async function executeDirect(tools: ToolSet, name: string) {
   }
   return result;
 }
+
+describe("the event log", () => {
+  it("is on disk once the run has finished, even when an append is slow", async () => {
+    appendDelay.ms = 200;
+    appendDelay.calls = 0;
+    try {
+      const { agent } = makeAgent();
+      agent.eventBus.emit("tool-result", {
+        toolCallId: "c1",
+        toolName: "execute_command",
+        result: { success: true },
+      });
+      await agent.consume();
+      expect(appendDelay.calls).toBe(1);
+      expect(
+        readFileSync(join(agent.session.rootPath, "events.jsonl"), "utf8"),
+      ).toContain('"toolCallId":"c1"');
+    } finally {
+      appendDelay.ms = 0;
+    }
+  });
+});
 
 describe("agent code mode", () => {
   it("executes findings, checkpoint, and response contracts together in one SDK step", async () => {

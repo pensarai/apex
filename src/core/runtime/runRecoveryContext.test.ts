@@ -434,6 +434,22 @@ describe("restoreRunContext", () => {
       }),
     },
     {
+      name: "observed hosts flag",
+      mutate: (_rec: RunRecord, ses: SessionInfo) => ({
+        record: _rec,
+        session: {
+          ...ses,
+          config: {
+            ...ses.config,
+            scopeConstraints: {
+              ...ses.config?.scopeConstraints,
+              allowObservedHosts: true,
+            },
+          },
+        },
+      }),
+    },
+    {
       name: "destructive flag",
       mutate: (_rec: RunRecord, ses: SessionInfo) => ({
         record: _rec,
