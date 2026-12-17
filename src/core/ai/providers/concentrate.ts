@@ -167,7 +167,13 @@ export function createConcentrateFetch(
     const response = await fetchFn(input, init);
     if (response.ok) return response;
 
-    const body = await response.text();
+    let body = "";
+    let bodyReadError: unknown;
+    try {
+      body = await response.text();
+    } catch (error) {
+      bodyReadError = error;
+    }
     const parsed = parseErrorBody(body);
     throw new APICallError({
       message:
@@ -179,6 +185,7 @@ export function createConcentrateFetch(
       responseHeaders: responseHeaders(response.headers),
       responseBody: body,
       data: parsed.data,
+      cause: bodyReadError,
       isRetryable: RETRYABLE_STATUSES.has(response.status),
     });
   };

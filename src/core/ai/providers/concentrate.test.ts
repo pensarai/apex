@@ -188,4 +188,36 @@ describe("createConcentrateFetch", () => {
       fetchConcentrate(`${CONCENTRATE_BASE_URL}/responses`),
     ).resolves.toBe(response);
   });
+
+  it("preserves HTTP status and cause when reading a non-2xx body stalls", async () => {
+    const stall = Object.assign(
+      new Error(
+        "Inference response body stalled: no bytes for 240000ms (half-open stream)",
+      ),
+      { name: "InferenceBodyStallError" },
+    );
+    const stalledBody = new ReadableStream({
+      start(controller) {
+        controller.error(stall);
+      },
+    });
+    const fetchMock: ConcentrateFetch = vi.fn(
+      async () => new Response(stalledBody, { status: 401 }),
+    );
+    const fetchConcentrate = createConcentrateFetch(fetchMock);
+
+    try {
+      await fetchConcentrate(`${CONCENTRATE_BASE_URL}/responses`, {
+        method: "POST",
+      });
+      throw new Error("Expected Concentrate request to fail");
+    } catch (error) {
+      expect(APICallError.isInstance(error)).toBe(true);
+      if (!APICallError.isInstance(error)) return;
+      expect(error.statusCode).toBe(401);
+      expect(error.isRetryable).toBe(false);
+      expect(error.cause).toBe(stall);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    }
+  });
 });

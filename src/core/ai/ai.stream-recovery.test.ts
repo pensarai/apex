@@ -844,7 +844,7 @@ it.each([
   }
 });
 
-it("recovers from InferenceBodyStallError mid-stream", async () => {
+it("recovers from InferenceBodyStallError via reader rejection mid-stream", async () => {
   const stall = Object.assign(
     new Error(
       "Inference response body stalled: no bytes for 240000ms (half-open stream)",
@@ -853,33 +853,70 @@ it("recovers from InferenceBodyStallError mid-stream", async () => {
   );
   const doStream = vi
     .fn()
-    .mockImplementationOnce(async () =>
-      streamOf([
-        { type: "stream-start", warnings: [] },
-        { type: "text-start", id: "t0" },
-        { type: "text-delta", id: "t0", delta: "partial" },
-        { type: "error", error: stall },
-      ]),
-    )
-    .mockImplementationOnce(async () =>
-      streamOf([
-        { type: "stream-start", warnings: [] },
-        {
-          type: "error",
-          error: new Error("stream read failed", { cause: stall }),
+    .mockImplementationOnce(async () => ({
+      stream: new ReadableStream<LanguageModelV3StreamPart>({
+        start(controller) {
+          controller.enqueue({ type: "stream-start", warnings: [] });
+          controller.enqueue({ type: "text-start", id: "t0" });
+          controller.enqueue({
+            type: "text-delta",
+            id: "t0",
+            delta: "partial",
+          });
+          controller.error(stall);
         },
-      ]),
-    )
+      }),
+    }))
+    .mockImplementationOnce(async () => ({
+      stream: new ReadableStream<LanguageModelV3StreamPart>({
+        start(controller) {
+          controller.enqueue({ type: "stream-start", warnings: [] });
+          controller.error(new Error("stream read failed", { cause: stall }));
+        },
+      }),
+    }))
     .mockImplementationOnce(async () =>
       textStream("Recovered after body stall"),
     );
   state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
-  await drain(
-    streamResponse({
-      prompt: "body stall recovery",
-      model: MODEL,
-      silent: true,
-    }),
-  );
+  const chunks: string[] = [];
+  const res = streamResponse({
+    prompt: "body stall recovery",
+    model: MODEL,
+    silent: true,
+  });
+  for await (const part of res.fullStream) {
+    if (part.type === "text-delta") chunks.push(part.text);
+  }
   expect(doStream).toHaveBeenCalledTimes(3);
+  expect(chunks.join("")).toContain("Recovered after body stall");
+});
+
+it("does not retry a stalled 401 APICallError with InferenceBodyStallError cause", async () => {
+  const stall = Object.assign(
+    new Error(
+      "Inference response body stalled: no bytes for 240000ms (half-open stream)",
+    ),
+    { name: "InferenceBodyStallError" },
+  );
+  const err401 = new APICallError({
+    message: "Concentrate request failed with HTTP 401",
+    url: "https://api.concentrate.ai/v1/responses",
+    requestBodyValues: undefined,
+    statusCode: 401,
+    isRetryable: false,
+    cause: stall,
+  });
+  const doStream = vi.fn().mockRejectedValue(err401);
+  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  await expect(
+    drain(
+      streamResponse({
+        prompt: "stalled 401",
+        model: MODEL,
+        silent: true,
+      }),
+    ),
+  ).rejects.toThrow("HTTP 401");
+  expect(doStream).toHaveBeenCalledTimes(1);
 });
