@@ -1300,6 +1300,11 @@ async function runDocumentVulnerability(
         decision: judgeResult.decision,
         unavailableReason,
         candidateId,
+        title: input.title,
+        endpoint: input.endpoint,
+        ...(input.vulnerabilityClass
+          ? { vulnerabilityClass: input.vulnerabilityClass }
+          : {}),
         pocPath,
         judgeReasoning: judgeResult.reasoning,
         judgeConcerns: judgeResult.concerns,
