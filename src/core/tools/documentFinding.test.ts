@@ -3278,6 +3278,8 @@ describe("documentVulnerability verification decisions", () => {
       success: false,
       verificationInconclusive: true,
       unavailableReason: reason,
+      title: makeDocumentInput().title,
+      endpoint: makeDocumentInput().endpoint,
     });
     expect(result.judgeRejected).toBeUndefined();
     expect(findingFiles(rootPath)).toEqual([]);
