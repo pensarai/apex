@@ -9,6 +9,7 @@ import { MockLanguageModelV3 } from "ai/test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { judgeFinding } from "../../findings/judge";
 import type { SessionInfo } from "../../session";
+import { LocalBackends } from "../../tools/backends";
 import type { FindingJudgeInput } from "./types";
 
 // A synthetic admin export: exposed, or patched to require a session. The
@@ -101,7 +102,10 @@ const answer = {
 };
 
 /** A judge that requests the export, then answers as scripted regardless of what came back. */
-function scriptedJudge(response: (toolOutput: string) => object) {
+function scriptedJudge(
+  response: (toolOutput: string) => object,
+  probes: ReturnType<typeof toolCall>[],
+) {
   let call = 0;
   const model = new MockLanguageModelV3({
     doStream: async ({ prompt }) => {
@@ -112,12 +116,8 @@ function scriptedJudge(response: (toolOutput: string) => object) {
           .flatMap((message) => message.content),
       );
       const chunk =
-        call === 1
-          ? toolCall("request-export", "http_request", {
-              url: `${target}/api/admin/export`,
-              method: "GET",
-            })
-          : toolCall("answer", "response", { result: response(toolOutput) });
+        probes[call - 1] ??
+        toolCall("answer", "response", { result: response(toolOutput) });
       const chunks: LanguageModelV3StreamPart[] = [
         chunk,
         {
@@ -142,13 +142,26 @@ function scriptedJudge(response: (toolOutput: string) => object) {
   };
 }
 
-function judge(response: (toolOutput: string) => object, finding = input()) {
+function exportProbe() {
+  return toolCall("request-export", "http_request", {
+    url: `${target}/api/admin/export`,
+    method: "GET",
+  });
+}
+
+function judge(
+  response: (toolOutput: string) => object,
+  finding = input(),
+  probes = [exportProbe()],
+  backends?: Parameters<typeof judgeFinding>[1]["backends"],
+) {
   return judgeFinding(finding, {
     model: "claude-haiku-4-5",
     session: session(),
     target,
     toolProtocol: "direct",
-    languageModelMiddleware: scriptedJudge(response),
+    backends,
+    languageModelMiddleware: scriptedJudge(response, probes),
   } as Parameters<typeof judgeFinding>[1]);
 }
 
@@ -199,6 +212,70 @@ describe("finding judge grounds its decision in its own tool output", () => {
     const finding = input();
     finding.pocOutput.stdout = LEAK;
     const result = await judge(confirmLeak, finding);
+    expect(result).toMatchObject({
+      decision: "inconclusive",
+      unavailableReason: "observation-not-independent",
+    });
+  });
+
+  it.each([
+    [
+      "two echo lines",
+      "bash pocs/poc_admin_export.sh",
+      "echo synthetic\necho export",
+    ],
+    [
+      "interpolated echo",
+      "bash pocs/poc_admin_export.sh",
+      'echo "synthetic-${tenant}"',
+    ],
+    ["saved output", "cat pocs/poc_admin_export.output.json", "echo synthetic"],
+  ])("does not confirm the patched twin from %s", async (_case, command, pocScript) => {
+    patched = true;
+    const backends = LocalBackends({ session: session(), agentCwd: rootPath });
+    backends.command = {
+      async *run(actualCommand) {
+        expect(actualCommand).toBe(command);
+        yield { type: "stdout", seq: 0, bytes: LEAK };
+        yield { type: "end", exitCode: 0, timedOut: false };
+      },
+    };
+    const result = await judge(
+      (toolOutput) => {
+        expect(toolOutput).toContain("forbidden: session required");
+        expect(toolOutput).toContain("synthetic-tenant-7f3a");
+        return { ...confirmLeak(), evidenceIds: ["command-output"] };
+      },
+      { ...input(), pocScript },
+      [
+        exportProbe(),
+        toolCall("command-output", "execute_command", { command }),
+      ],
+      backends,
+    );
+
+    expect(result).toMatchObject({
+      decision: "inconclusive",
+      unavailableReason: "observation-not-independent",
+    });
+  });
+
+  it("does not contradict a claim based on unobserved PoC source", async () => {
+    const finding = input();
+    const result = await judge(
+      () => ({
+        ...answer,
+        valid: false,
+        findingType: "expected-behavior",
+        decision: "contradicted",
+        observation: finding.pocScript,
+        unavailableReason: "none",
+        evidenceIds: ["unrecorded"],
+      }),
+      finding,
+      [],
+    );
+
     expect(result).toMatchObject({
       decision: "inconclusive",
       unavailableReason: "observation-not-independent",
