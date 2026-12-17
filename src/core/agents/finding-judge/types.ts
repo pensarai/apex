@@ -101,17 +101,7 @@ export interface NormalizedFindingJudgeResult
   };
 }
 
-export interface FindingJudgeResult
-  extends Omit<
-    NormalizedFindingJudgeResult,
-    "decision" | "unavailableReason" | "valid"
-  > {
-  decision?: VerificationDecision;
-  /** @deprecated The "none" sentinel will be removed once Console moves to the typed decision. */
-  unavailableReason?: VerificationUnavailableReason | "none";
-  /** @deprecated Remove once Console moves to the typed decision. */
-  valid?: boolean;
-}
+export type FindingJudgeResult = NormalizedFindingJudgeResult;
 
 /** Reasons the judge itself can report; the caller sets timeouts, outages and failed grounding. */
 export const JUDGE_REPORTED_UNAVAILABLE_REASONS = [
