@@ -508,6 +508,10 @@ export class OffensiveSecurityAgent<TResult = void> {
 
   constructor(input: OffensiveSecurityAgentInput<TResult>) {
     this.agentMode = AgentModeSchema.parse(input.mode ?? "default");
+    // Before anything registers or subscribes, so a rejected input leaves nothing behind.
+    const suppliedContext = input.suppliedContext
+      ? parseSuppliedContext(input.suppliedContext)
+      : undefined;
     this.usesOllama = input.model.startsWith("ollama:");
     this.hasConnectorTools = input.connectorTools !== undefined;
     if (this.usesOllama && input.authConfig?.ollama) {
@@ -1075,9 +1079,6 @@ export class OffensiveSecurityAgent<TResult = void> {
         findingPolicy: input.findingPolicy,
       });
     const commandPlatform = resolveCommandPlatform(toolCtx);
-    const suppliedContext = input.suppliedContext
-      ? parseSuppliedContext(input.suppliedContext)
-      : undefined;
     // Run-specific like the workspace section, so it stays out of the prompt-version hash.
     const suppliedSection = suppliedContext
       ? `\n\n${suppliedContextSection(suppliedContext)}`
