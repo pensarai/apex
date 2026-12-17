@@ -3559,6 +3559,35 @@ describe("documentVulnerability verification decisions", () => {
     expect(readCandidateFile(rootPath, id)).toEqual(saved);
   });
 
+  it("removes large foreground evidence after a report write fails", async () => {
+    const base = makeToolContext(rootPath);
+    const local = LocalBackends(base, undefined, {
+      maxTextFileBytes: Infinity,
+    });
+    const originalWrite = local.fs.write;
+    const ctx = { ...base, backends: local };
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+    let largePath: string | undefined;
+    vi.spyOn(local.fs, "write").mockImplementation((path, content, options) => {
+      if (path.endsWith("-evidence.txt")) largePath = path;
+      if (path.startsWith(base.session.findingsPath) && path.endsWith(".json"))
+        return Promise.resolve({
+          success: false,
+          error: "report unavailable",
+          path,
+        });
+      return originalWrite(path, content, options);
+    });
+    expect(
+      await document(ctx, { evidence: "A".repeat(1024 * 1024 + 1) }),
+    ).toMatchObject({
+      success: false,
+      error: "report unavailable",
+    });
+    expect(largePath).toBeDefined();
+    expect(existsSync(largePath ?? "")).toBe(false);
+  });
+
   it("keeps a user edit to a superseded candidate PoC", async () => {
     const ctx = makeToolContext(rootPath);
     mockedJudgeFinding.mockResolvedValue(inconclusive("control-absent"));

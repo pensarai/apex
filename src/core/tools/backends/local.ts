@@ -242,11 +242,10 @@ export function LocalBackends(
         confineToCwd: o?.confineToCwd ?? true,
         followFinal: false,
       });
-      await deleteWorkspaceFile(
-        ctx,
-        resolved,
-        o?.expected !== undefined ? { expected: o.expected } : undefined,
-      );
+      await deleteWorkspaceFile(ctx, resolved, {
+        expected: o?.expected,
+        maxBytes: fileOptions.maxTextFileBytes,
+      });
     },
 
     async applyPatch(diff: string): Promise<ApplyPatchResult> {
