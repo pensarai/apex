@@ -550,6 +550,18 @@ describe("opt-in incremental recon on the existing root", () => {
         {} as never,
       );
       expect(output).toMatchObject({ success: true });
+      const withoutMethod = await endpoint.execute(
+        {
+          appName: "New app",
+          routePath: "/no-method",
+          file: "new-app/no-method.ts",
+          description: "endpoint documented without a method",
+          riskLevel: "LOW",
+          toolCallDescription: "endpoint without method",
+        } as never,
+        {} as never,
+      );
+      expect(withoutMethod).toMatchObject({ success: true });
       return {
         repoType: "monorepo",
         packageManager: "bun",
@@ -593,6 +605,11 @@ describe("opt-in incremental recon on the existing root", () => {
     expect(
       result.apps.find((app) => app.name === "New app")?.apiEndpoints[0],
     ).toMatchObject({ path: "/new", file: "new-app/route.ts" });
+    expect(
+      result.apps
+        .find((app) => app.name === "New app")
+        ?.apiEndpoints.find((ep) => ep.path === "/no-method"),
+    ).toMatchObject({ method: "UNKNOWN", file: "new-app/no-method.ts" });
     expect(existsSync(join(session.rootPath, "assets"))).toBe(false);
     expect(existsSync(join(session.rootPath, "apps"))).toBe(false);
   });
