@@ -3832,6 +3832,28 @@ describe("documentVulnerability verification decisions", () => {
 
     expect(replay).toMatchObject({ success: true, filepath: first.filepath });
     expect(findingFiles(rootPath)).toHaveLength(1);
+    const summary = readFileSync(join(rootPath, "findings-summary.md"), "utf8");
+    const reportName = posix.basename(first.filepath ?? "");
+    expect(summary.split(reportName).length - 1).toBe(1);
+  });
+
+  it("keeps another claim's PoC when a durable submission reusing it is rejected", async () => {
+    const base = makeToolContext(rootPath);
+    const ctx = { ...base, backends: LocalBackends(base) };
+    mockedJudgeFinding.mockResolvedValueOnce(inconclusive("control-absent"));
+    const first = await document(ctx, {}, "first-claim");
+    expect(first).toMatchObject({ verificationInconclusive: true });
+    const firstPoc = join(rootPath, first.pocPath ?? "");
+
+    mockedJudgeFinding.mockResolvedValueOnce(contradicted);
+    const second = await document(
+      ctx,
+      { title: "A different claim", endpoint: "/other" },
+      "second-claim",
+    );
+
+    expect(second).toMatchObject({ judgeRejected: true });
+    expect(existsSync(firstPoc)).toBe(true);
   });
 
   it("never overwrites another finding's file at a replayed call's report path", async () => {
