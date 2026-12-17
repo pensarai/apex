@@ -62,12 +62,18 @@ export function groundJudgeDecision(
   result: NormalizedFindingJudgeResult,
   records: readonly VerifierToolRecord[],
   submittedArtifacts: readonly string[],
+  pocPath?: string,
 ): NormalizedFindingJudgeResult {
   const observation = result.observation ?? "";
   const grounded =
     result.decision === "inconclusive" ||
     (result.decision === "confirmed"
-      ? isIndependentObservation(observation, records, submittedArtifacts)
+      ? isIndependentObservation(
+          observation,
+          records,
+          submittedArtifacts,
+          pocPath,
+        )
       : isGroundedContradiction(observation, records, submittedArtifacts));
   if (grounded) return result;
   const { observation: _ungrounded, ...rest } = result;

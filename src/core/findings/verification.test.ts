@@ -13,6 +13,7 @@ describe("isIndependentObservation", () => {
   it("accepts text the target returned to the verifier", () => {
     const records: VerifierToolRecord[] = [
       {
+        toolName: "http_request",
         input: { url: "https://app.example.test/api/admin/export" },
         output: { status: 200, body: leak },
       },
@@ -22,27 +23,64 @@ describe("isIndependentObservation", () => {
 
   it("rejects an assertion the verifier copied into its own command", () => {
     const records: VerifierToolRecord[] = [
-      { input: { command: `echo '${leak}'` }, output: { stdout: leak } },
+      {
+        toolName: "execute_command",
+        input: { command: `echo '${leak}'` },
+        output: { stdout: leak },
+      },
     ];
     expect(isIndependentObservation(leak, records, [])).toBe(false);
   });
 
   it("rejects output the submitted PoC prints by itself", () => {
     const records: VerifierToolRecord[] = [
-      { input: { command: "bash pocs/poc.sh" }, output: { stdout: leak } },
+      {
+        toolName: "execute_command",
+        input: { command: "bash pocs/poc.sh" },
+        output: { stdout: leak },
+      },
     ];
     expect(isIndependentObservation(leak, records, [poc])).toBe(false);
   });
 
+  it.each([
+    "bash pocs/proof.sh",
+    "bash ./proof.sh",
+    "cat pocs/proof.sh.output.json",
+  ])("does not treat %s as independent evidence", (command) => {
+    expect(
+      isIndependentObservation(
+        leak,
+        [
+          {
+            toolName: "execute_command",
+            input: { command },
+            output: { stdout: leak },
+          },
+        ],
+        [],
+        "pocs/proof.sh",
+      ),
+    ).toBe(false);
+  });
+
   it("rejects an observation no tool returned", () => {
     expect(
-      isIndependentObservation(leak, [{ input: {}, output: "403" }], []),
+      isIndependentObservation(
+        leak,
+        [{ toolName: "http_request", input: {}, output: "403" }],
+        [],
+      ),
     ).toBe(false);
   });
 
   it("rejects an excerpt too short to identify the response", () => {
     expect(
-      isIndependentObservation("200", [{ input: {}, output: "200" }], []),
+      isIndependentObservation(
+        "200",
+        [{ toolName: "http_request", input: {}, output: "200" }],
+        [],
+      ),
     ).toBe(false);
   });
 });
@@ -54,7 +92,7 @@ describe("isGroundedContradiction", () => {
     expect(
       isGroundedContradiction(
         denied,
-        [{ input: {}, output: { body: denied } }],
+        [{ toolName: "http_request", input: {}, output: { body: denied } }],
         [],
       ),
     ).toBe(true);
@@ -74,7 +112,7 @@ describe("isGroundedContradiction", () => {
     expect(
       isGroundedContradiction(
         denied,
-        [{ input: { body: denied }, output: denied }],
+        [{ toolName: "http_request", input: { body: denied }, output: denied }],
         [],
       ),
     ).toBe(false);
@@ -94,7 +132,7 @@ describe("verifierToolRecords", () => {
       ],
     } as unknown as Parameters<typeof verifierToolRecords>[0];
     expect(verifierToolRecords(step)).toEqual([
-      { input: { url: "u" }, output: leak },
+      { toolName: "http_request", input: { url: "u" }, output: leak },
     ]);
   });
 });
