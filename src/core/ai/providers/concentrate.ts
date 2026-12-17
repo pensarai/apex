@@ -116,6 +116,7 @@ export const CONCENTRATE_QWEN_REASONING_EFFORTS: Readonly<
 };
 
 const RETRYABLE_STATUSES = new Set([424, 429, 500, 503, 504]);
+const ERROR_BODY_TIMEOUT_MS = 5_000;
 
 export type ConcentrateFetch = (
   input: RequestInfo | URL,
@@ -157,6 +158,46 @@ function parseErrorBody(body: string): {
   }
 }
 
+async function readErrorBody(
+  response: Response,
+  signal?: AbortSignal | null,
+): Promise<string> {
+  signal?.throwIfAborted();
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  const interrupted = new Promise<never>((_, reject) => {
+    timeout = setTimeout(
+      () => reject(new Error("Concentrate error response body read timed out")),
+      ERROR_BODY_TIMEOUT_MS,
+    );
+    onAbort = () => reject(signal?.reason);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+  const read = async () => {
+    let body = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) return body + decoder.decode();
+      body += decoder.decode(value, { stream: true });
+    }
+  };
+
+  try {
+    return await Promise.race([read(), interrupted]);
+  } catch (error) {
+    // A pending read locks the body; cancel through its reader without waiting.
+    void reader.cancel(error).catch(() => {});
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+    if (onAbort) signal?.removeEventListener("abort", onAbort);
+    reader.releaseLock();
+  }
+}
+
 export function createConcentrateFetch(
   fetchFn: ConcentrateFetch = (input, init) => globalThis.fetch(input, init),
 ): ConcentrateFetch {
@@ -170,7 +211,8 @@ export function createConcentrateFetch(
     let body = "";
     let bodyReadError: unknown;
     try {
-      body = await response.text();
+      body = await readErrorBody(response, init?.signal);
+      init?.signal?.throwIfAborted();
     } catch (error) {
       if (init?.signal?.aborted) {
         throw init.signal.reason ?? error;

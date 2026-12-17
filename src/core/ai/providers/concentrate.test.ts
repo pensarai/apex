@@ -245,4 +245,23 @@ describe("createConcentrateFetch", () => {
     await expect(promise).rejects.toBe(abortReason);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it("cancels an unresponsive error body as soon as the caller aborts", async () => {
+    const controller = new AbortController();
+    const reason = new DOMException("caller cancelled", "AbortError");
+    const cancel = vi.fn();
+    const pendingBody = new ReadableStream<Uint8Array>({ cancel });
+    const fetchConcentrate = createConcentrateFetch(
+      async () => new Response(pendingBody, { status: 503 }),
+    );
+    const result = fetchConcentrate(`${CONCENTRATE_BASE_URL}/responses`, {
+      signal: controller.signal,
+    });
+    const rejected = expect(result).rejects.toBe(reason);
+
+    await vi.waitFor(() => expect(pendingBody.locked).toBe(true));
+    controller.abort(reason);
+    await rejected;
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(reason);
+  });
 });

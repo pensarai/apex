@@ -4,7 +4,6 @@ import type { AnthropicMessagesModelId } from "@ai-sdk/anthropic/internal";
 import type { OpenAIChatModelId } from "@ai-sdk/openai/internal";
 import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
 import {
-  APICallError,
   generateText,
   type LanguageModel,
   type LanguageModelMiddleware,
@@ -389,30 +388,30 @@ export function getContextWindow(
 }
 
 function checkIfRateLimitError(error: unknown): boolean {
+  const errObj =
+    typeof error === "object" && error !== null
+      ? (error as Record<string, unknown>)
+      : {};
+
+  if (errObj.isRetryable === false) return false;
   if (
-    typeof error === "object" &&
-    error !== null &&
-    typeof (error as { statusCode?: unknown }).statusCode === "number" &&
-    [429, 503, 529].includes((error as { statusCode: number }).statusCode)
+    typeof errObj.statusCode === "number" &&
+    [429, 503, 529].includes(errObj.statusCode)
   ) {
     return true;
   }
   // SDK RetryError (AI_RetryError) hides the cause behind lastError/errors
   if (RetryError.isInstance(error)) {
     if (
-      APICallError.isInstance(error.lastError) &&
-      !error.lastError.isRetryable &&
-      ![429, 503, 529].includes(error.lastError.statusCode ?? 0)
+      typeof error.lastError === "object" &&
+      error.lastError !== null &&
+      "isRetryable" in error.lastError &&
+      error.lastError.isRetryable === false
     ) {
       return false;
     }
     return [error.lastError, ...error.errors].some(checkIfRateLimitError);
   }
-
-  const errObj =
-    typeof error === "object" && error !== null
-      ? (error as Record<string, unknown>)
-      : {};
 
   // Check message — works for both Error instances and plain objects
   // (Bedrock streaming errors are plain { message: "..." } records)

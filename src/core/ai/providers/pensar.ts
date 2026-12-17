@@ -318,13 +318,22 @@ export function createPensarModel(
           }
           bodyReadError = error;
         }
-        let errorMessage: string;
+        let data: unknown;
         try {
-          const parsed = JSON.parse(errorBody);
-          errorMessage = parsed.error || parsed.message || errorBody;
+          data = JSON.parse(errorBody);
         } catch {
-          errorMessage = errorBody;
+          // Upstream errors can also have a plain-text or empty body.
         }
+        const parsed =
+          typeof data === "object" && data !== null
+            ? (data as Record<string, unknown>)
+            : {};
+        const errorMessage = parsed.error || parsed.message || errorBody;
+        const spendLimitReached =
+          response.status === 429 &&
+          typeof parsed.currentSpend === "number" &&
+          typeof parsed.limit === "number" &&
+          typeof parsed.remaining === "number";
         logError(`  SSE FAILED ${response.status}: ${errorMessage}`);
 
         const message =
@@ -336,7 +345,11 @@ export function createPensarModel(
             message,
             bodyReadError !== undefined ? { cause: bodyReadError } : undefined,
           ),
-          { statusCode: response.status },
+          {
+            statusCode: response.status,
+            data,
+            ...(spendLimitReached ? { isRetryable: false } : {}),
+          },
         );
       }
 

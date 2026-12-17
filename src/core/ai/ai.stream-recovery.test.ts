@@ -1,4 +1,5 @@
 import type {
+  LanguageModelV3,
   LanguageModelV3StreamPart,
   LanguageModelV3StreamResult,
 } from "@ai-sdk/provider";
@@ -14,8 +15,10 @@ import { z } from "zod";
 import { createRunInferenceRecorder } from "../runtime/runInference";
 import type { RunModelStore } from "../runtime/runModelStore";
 import type { ModelRetryDecision } from "./inference-attempt";
+import { createConcentrateModel } from "./providers/concentrate";
+import { createPensarModel } from "./providers/pensar";
 
-const state: { model?: MockLanguageModelV3 } = {};
+const state: { model?: LanguageModelV3 } = {};
 vi.mock("./utils", async () => ({
   ...(await vi.importActual<typeof import("./utils")>("./utils")),
   getProviderModel: () => state.model,
@@ -113,6 +116,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -122,7 +126,7 @@ function apiError(statusCode: number) {
     url: "https://example.test",
     requestBodyValues: {},
     statusCode,
-    isRetryable: false,
+    isRetryable: [429, 503, 529].includes(statusCode),
   });
 }
 
@@ -137,21 +141,110 @@ function retryErrorOf(statusCode: number) {
 
 describe("rate-limit detection of SDK errors", () => {
   it.each([
-    ["a bare 429 APICallError", () => apiError(429)],
-    ["a bare 503 APICallError", () => apiError(503)],
-    ["a RetryError wrapping a 503", () => retryErrorOf(503)],
-  ])("retries %s", async (_name, makeError) => {
+    "Workspace",
+    "Per-user",
+  ])("stops after the first request when the Gateway denies the %s monthly budget", async (scope) => {
+    const data = {
+      error: `${scope} Apex spend limit reached ($20.00/month)`,
+      currentSpend: 20,
+      limit: 20,
+      remaining: 0,
+    };
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => Response.json(data, { status: 429 }));
+    state.model = createPensarModel("global.zai.glm-5.4", {
+      apiKey: "test-key",
+      baseUrl: "https://gateway.example.test",
+    });
+    const { recorder, retries } = recordingRetries();
+
+    await expect(
+      drain(
+        streamResponse({
+          prompt: "p",
+          model: MODEL,
+          silent: true,
+          inferenceRecorder: recorder,
+        }),
+      ),
+    ).rejects.toMatchObject({ statusCode: 429, isRetryable: false, data });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(retries).toEqual([]);
+  });
+
+  it("retries temporary Gateway token throttling", async () => {
+    const events = [
+      {
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "text" },
+      },
+      {
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "text_delta", text: "Recovered" },
+      },
+      { type: "content_block_stop", index: 0 },
+      { type: "message_delta", delta: { stop_reason: "end_turn" } },
+    ];
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementationOnce(async () =>
+        Response.json(
+          {
+            error: "Rate limit exceeded: tokens per minute limit reached",
+            currentTokens: 100,
+            limit: 100,
+          },
+          { status: 429 },
+        ),
+      )
+      .mockImplementationOnce(
+        async () =>
+          new Response(
+            events
+              .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+              .join(""),
+          ),
+      );
+    state.model = createPensarModel("global.zai.glm-5.4", {
+      apiKey: "test-key",
+      baseUrl: "https://gateway.example.test",
+    });
+    const { recorder, retries } = recordingRetries();
+    const result = streamResponse({
+      prompt: "p",
+      model: MODEL,
+      silent: true,
+      inferenceRecorder: recorder,
+    });
+
+    await drain(result);
+    await expect(result.text).resolves.toBe("Recovered");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(rateLimitCounts(retries)).toHaveLength(1);
+  });
+
+  it.each([
+    ["a bare 429 APICallError", () => apiError(429), 4],
+    ["a bare 503 APICallError", () => apiError(503), 4],
+    ["a bare 529 APICallError", () => apiError(529), 4],
+    ["a RetryError wrapping a 503", () => retryErrorOf(503), 1],
+  ])("retries %s", async (_name, makeError, failedAttempts) => {
+    vi.useFakeTimers();
     vi.spyOn(Math, "random").mockReturnValue(0.5);
     const { recorder, retries } = recordingRetries();
-    const doStream = vi
-      .fn()
-      .mockImplementationOnce(async () => {
+    const doStream = vi.fn<() => Promise<LanguageModelV3StreamResult>>();
+    for (let i = 0; i < failedAttempts; i++) {
+      doStream.mockImplementationOnce(async () => {
         throw makeError();
-      })
-      .mockImplementationOnce(async () => textStream("Recovered"));
+      });
+    }
+    doStream.mockImplementationOnce(async () => textStream("Recovered"));
     state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
 
-    await drain(
+    const consumed = drain(
       streamResponse({
         prompt: "p",
         model: MODEL,
@@ -160,7 +253,9 @@ describe("rate-limit detection of SDK errors", () => {
       }),
     );
 
-    expect(doStream).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(20_000);
+    await consumed;
+    expect(doStream).toHaveBeenCalledTimes(failedAttempts + 1);
     expect(rateLimitCounts(retries)).toEqual([[1, 750]]);
   });
 
@@ -995,6 +1090,50 @@ it.each([
     ),
   ).rejects.toThrow();
   expect(doStream).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  503, 429,
+])("stops after two requests when stalled Concentrate HTTP %i is followed by a stalled 401", async (status) => {
+  vi.useFakeTimers();
+  const cancel = vi.fn();
+  const stalled = (status: number) =>
+    new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"error":'));
+        },
+        cancel,
+      }),
+      { status },
+    );
+  const fetchMock = vi
+    .fn()
+    .mockImplementationOnce(async () => stalled(status))
+    .mockImplementationOnce(async () => stalled(401))
+    .mockRejectedValue(new Error("unexpected third request"));
+  state.model = createConcentrateModel("concentrate:glm-5.3", {
+    apiKey: "test-key",
+    fetch: fetchMock,
+  });
+  const { recorder, retries } = recordingRetries();
+  const result = drain(
+    streamResponse({
+      prompt: "p",
+      model: MODEL,
+      silent: true,
+      inferenceRecorder: recorder,
+    }),
+  );
+  const rejected = expect(result).rejects.toMatchObject({
+    lastError: { statusCode: 401, isRetryable: false },
+  });
+  await vi.advanceTimersByTimeAsync(20_000);
+  await rejected;
+
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(cancel).toHaveBeenCalledTimes(2);
+  expect(retries).toEqual([]);
 });
 
 it.each([
