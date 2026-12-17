@@ -126,6 +126,7 @@ type CandidateFields = {
   verificationInconclusive?: boolean;
   unavailableReason?: string;
   candidateId?: string;
+  pocPath?: string;
   duplicate?: boolean;
   matchedFinding?: string;
   judgeObservation?: string;
@@ -3284,6 +3285,7 @@ describe("documentVulnerability verification decisions", () => {
     const first = await document(ctx);
     const candidateId = first.candidateId ?? "";
     expect(candidateId).toMatch(/^[a-f0-9]{16}$/);
+    const oldPoc = join(rootPath, first.pocPath ?? "");
 
     mockedJudgeFinding.mockResolvedValueOnce(makeAcceptedJudgeResult());
     const settled = await document(ctx, { candidateId });
@@ -3296,6 +3298,9 @@ describe("documentVulnerability verification decisions", () => {
     const candidate = readCandidateFile(rootPath, candidateId);
     expect(candidate.status).toBe("confirmed");
     expect(candidate.findingId).toBeTruthy();
+    expect(existsSync(oldPoc)).toBe(false);
+    expect(existsSync(`${oldPoc}.output.json`)).toBe(false);
+    expect(readdirSync(ctx.session.pocsPath)).toHaveLength(2);
     expect(candidate.attempts.map((attempt) => attempt.decision)).toEqual([
       "inconclusive",
       "confirmed",
@@ -3354,7 +3359,25 @@ describe("documentVulnerability verification decisions", () => {
     const candidate = readCandidateFile(rootPath, first.candidateId ?? "");
     expect(candidate.status).toBe("contradicted");
     expect(candidate.pocPath).toBeUndefined();
+    expect(readdirSync(ctx.session.pocsPath)).toEqual([]);
     expect(findingFiles(rootPath)).toEqual([]);
+  });
+
+  it("removes the superseded PoC and output after an inconclusive retry", async () => {
+    const ctx = makeToolContext(rootPath);
+    mockedJudgeFinding.mockResolvedValue(inconclusive("control-absent"));
+    const first = await document(ctx);
+    const second = await document(ctx, { candidateId: first.candidateId });
+
+    expect(second.pocPath).not.toBe(first.pocPath);
+    expect(readCandidateFile(rootPath, first.candidateId ?? "").pocPath).toBe(
+      second.pocPath,
+    );
+    const filename = posix.basename(second.pocPath ?? "");
+    expect(readdirSync(ctx.session.pocsPath).sort()).toEqual([
+      filename,
+      `${filename}.output.json`,
+    ]);
   });
 
   it("starts a new candidate instead of changing one owned by another target", async () => {
