@@ -843,3 +843,43 @@ it.each([
     timer.mockRestore();
   }
 });
+
+it("recovers from InferenceBodyStallError mid-stream", async () => {
+  const stall = Object.assign(
+    new Error(
+      "Inference response body stalled: no bytes for 240000ms (half-open stream)",
+    ),
+    { name: "InferenceBodyStallError" },
+  );
+  const doStream = vi
+    .fn()
+    .mockImplementationOnce(async () =>
+      streamOf([
+        { type: "stream-start", warnings: [] },
+        { type: "text-start", id: "t0" },
+        { type: "text-delta", id: "t0", delta: "partial" },
+        { type: "error", error: stall },
+      ]),
+    )
+    .mockImplementationOnce(async () =>
+      streamOf([
+        { type: "stream-start", warnings: [] },
+        {
+          type: "error",
+          error: new Error("stream read failed", { cause: stall }),
+        },
+      ]),
+    )
+    .mockImplementationOnce(async () =>
+      textStream("Recovered after body stall"),
+    );
+  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  await drain(
+    streamResponse({
+      prompt: "body stall recovery",
+      model: MODEL,
+      silent: true,
+    }),
+  );
+  expect(doStream).toHaveBeenCalledTimes(3);
+});
