@@ -10,7 +10,8 @@ const denied = '{"error":"forbidden"}';
 const poc = `curl -s https://app.example.test/api/admin/export\necho '${leak}'`;
 
 const exportCall: VerifierToolRecord = {
-  toolCallId: "export", toolName: "http_request",
+  toolCallId: "export",
+  toolName: "http_request",
   input: { url: "https://app.example.test/api/admin/export" },
   output: { status: 200, body: leak },
 };
@@ -43,7 +44,8 @@ describe("settlingEvidence for a confirmation", () => {
 
   it("rejects an assertion the verifier copied into its own command", () => {
     const echo = {
-      toolCallId: "echo", toolName: "execute_command",
+      toolCallId: "echo",
+      toolName: "execute_command",
       input: { command: `echo '${leak}'` },
       output: { stdout: leak },
     };
@@ -54,7 +56,8 @@ describe("settlingEvidence for a confirmation", () => {
 
   it("rejects output the submitted PoC prints by itself", () => {
     const rerun = {
-      toolCallId: "rerun", toolName: "execute_command",
+      toolCallId: "rerun",
+      toolName: "execute_command",
       input: { command: "bash pocs/poc.sh" },
       output: { stdout: leak },
     };
@@ -62,13 +65,7 @@ describe("settlingEvidence for a confirmation", () => {
       settlingEvidence("confirmed", leak, ["rerun"], [rerun], [poc]),
     ).toEqual([]);
     expect(
-      settlingEvidence(
-        "confirmed",
-        leak,
-        ["submitted-poc"],
-        [],
-        [poc],
-      ),
+      settlingEvidence("confirmed", leak, ["submitted-poc"], [], [poc]),
     ).toEqual([]);
   });
 
@@ -78,7 +75,14 @@ describe("settlingEvidence for a confirmation", () => {
         "confirmed",
         "200",
         ["status"],
-        [{ toolCallId: "status", toolName: "http_request", input: {}, output: "200" }],
+        [
+          {
+            toolCallId: "status",
+            toolName: "http_request",
+            input: {},
+            output: "200",
+          },
+        ],
         [],
       ),
     ).toEqual([]);
@@ -92,7 +96,14 @@ describe("settlingEvidence for a contradiction", () => {
         "contradicted",
         denied,
         ["refusal"],
-        [{ toolCallId: "refusal", toolName: "http_request", input: {}, output: { body: denied } }],
+        [
+          {
+            toolCallId: "refusal",
+            toolName: "http_request",
+            input: {},
+            output: { body: denied },
+          },
+        ],
         [],
       ),
     ).toEqual(["refusal"]);
@@ -116,7 +127,14 @@ describe("settlingEvidence for a contradiction", () => {
         "contradicted",
         denied,
         ["sent"],
-        [{ toolCallId: "sent", toolName: "http_request", input: { body: denied }, output: denied }],
+        [
+          {
+            toolCallId: "sent",
+            toolName: "http_request",
+            input: { body: denied },
+            output: denied,
+          },
+        ],
         [],
       ),
     ).toEqual([]);
@@ -141,7 +159,12 @@ describe("verifierToolRecords", () => {
       ],
     } as unknown as Parameters<typeof verifierToolRecords>[0];
     expect(verifierToolRecords(step)).toEqual([
-      { toolName: "http_request", toolCallId: "fetch", input: { url: "u" }, output: leak },
+      {
+        toolName: "http_request",
+        toolCallId: "fetch",
+        input: { url: "u" },
+        output: leak,
+      },
     ]);
   });
 });
