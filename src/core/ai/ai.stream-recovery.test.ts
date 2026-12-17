@@ -1,7 +1,10 @@
+import { createAnthropic } from "@ai-sdk/anthropic";
 import type {
+  LanguageModelV3,
   LanguageModelV3StreamPart,
   LanguageModelV3StreamResult,
 } from "@ai-sdk/provider";
+import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import {
   APICallError,
   RetryError,
@@ -14,8 +17,13 @@ import { z } from "zod";
 import { createRunInferenceRecorder } from "../runtime/runInference";
 import type { RunModelStore } from "../runtime/runModelStore";
 import type { ModelRetryDecision } from "./inference-attempt";
+import { createConcentrateModel } from "./providers/concentrate";
+import {
+  createPensarModel,
+  PENSAR_SPEND_LIMIT_ERROR_CODE,
+} from "./providers/pensar";
 
-const state: { model?: MockLanguageModelV3 } = {};
+const state: { model?: LanguageModelV3 } = {};
 vi.mock("./utils", async () => ({
   ...(await vi.importActual<typeof import("./utils")>("./utils")),
   getProviderModel: () => state.model,
@@ -26,7 +34,7 @@ vi.mock("node:timers/promises", async () => ({
   )),
   setTimeout: async () => undefined,
 }));
-const { streamResponse } = await import("./ai");
+const { generateObjectResponse, streamResponse } = await import("./ai");
 
 const MODEL = "claude-haiku-4-5";
 const usage = {
@@ -113,6 +121,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -122,7 +131,7 @@ function apiError(statusCode: number) {
     url: "https://example.test",
     requestBodyValues: {},
     statusCode,
-    isRetryable: false,
+    isRetryable: [429, 503, 529].includes(statusCode),
   });
 }
 
@@ -137,21 +146,213 @@ function retryErrorOf(statusCode: number) {
 
 describe("rate-limit detection of SDK errors", () => {
   it.each([
-    ["a bare 429 APICallError", () => apiError(429)],
-    ["a bare 503 APICallError", () => apiError(503)],
-    ["a RetryError wrapping a 503", () => retryErrorOf(503)],
-  ])("retries %s", async (_name, makeError) => {
+    ["Workspace", "flat"],
+    ["Per-user", "flat"],
+    ["Workspace", "nested"],
+    ["Per-user", "nested"],
+  ])("stops after the first request for a %s monthly budget denial with a %s body", async (scope, shape) => {
+    const message = `${scope} Apex spend limit reached ($20.00/month)`;
+    const budget = { currentSpend: 20, limit: 20, remaining: 0 };
+    const data =
+      shape === "nested"
+        ? { error: { code: "RATE_LIMIT_EXCEEDED", message, ...budget } }
+        : { error: message, ...budget };
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => Response.json(data, { status: 429 }));
+    state.model = createPensarModel("global.zai.glm-5.4", {
+      apiKey: "test-key",
+      baseUrl: "https://gateway.example.test",
+    });
+    const { recorder, retries } = recordingRetries();
+
+    await expect(
+      drain(
+        streamResponse({
+          prompt: "p",
+          model: MODEL,
+          silent: true,
+          inferenceRecorder: recorder,
+        }),
+      ),
+    ).rejects.toMatchObject({
+      code: PENSAR_SPEND_LIMIT_ERROR_CODE,
+      statusCode: 429,
+      isRetryable: false,
+      message: `Pensar streaming error (429): ${message}`,
+      data,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(retries).toEqual([]);
+  });
+
+  it("recovers from an Anthropic rate_limit_error in the first stream event", async () => {
+    const sse = (events: object[]) =>
+      new Response(
+        events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""),
+        {
+          headers: { "Content-Type": "text/event-stream" },
+        },
+      );
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce(async () =>
+        sse([
+          {
+            type: "error",
+            error: { type: "rate_limit_error", message: "Rate limit exceeded" },
+          },
+        ]),
+      )
+      .mockImplementationOnce(async () =>
+        sse([
+          {
+            type: "content_block_start",
+            index: 0,
+            content_block: { type: "text", text: "" },
+          },
+          {
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "text_delta", text: "Recovered" },
+          },
+          { type: "content_block_stop", index: 0 },
+          {
+            type: "message_delta",
+            delta: { stop_reason: "end_turn" },
+            usage: { output_tokens: 1 },
+          },
+          { type: "message_stop" },
+        ]),
+      );
+    state.model = createAnthropic({ apiKey: "test-key", fetch: fetchMock })(
+      MODEL,
+    );
+    const { recorder, retries } = recordingRetries();
+    const result = streamResponse({
+      prompt: "p",
+      model: MODEL,
+      silent: true,
+      inferenceRecorder: recorder,
+    });
+
+    await drain(result);
+    await expect(result.text).resolves.toBe("Recovered");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(rateLimitCounts(retries)).toHaveLength(1);
+  });
+
+  it("recovers from an OpenRouter 429 embedded in an HTTP 200 response", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce(async () =>
+        Response.json({ error: { code: 429, message: "Rate limit exceeded" } }),
+      )
+      .mockImplementationOnce(async () =>
+        Response.json({
+          id: "completion",
+          created: 0,
+          model: "anthropic/claude-haiku-4.5",
+          choices: [
+            {
+              index: 0,
+              message: { role: "assistant", content: '{"answer":"Recovered"}' },
+              finish_reason: "stop",
+            },
+          ],
+        }),
+      );
+    state.model = createOpenRouter({ apiKey: "test-key", fetch: fetchMock })(
+      "anthropic/claude-haiku-4.5",
+    );
+    const { recorder, retries } = recordingRetries();
+
+    await expect(
+      generateObjectResponse({
+        prompt: "p",
+        model: MODEL,
+        schema: z.object({ answer: z.string() }),
+        inferenceRecorder: recorder,
+      }),
+    ).resolves.toEqual({ answer: "Recovered" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(retries).toEqual([
+      expect.objectContaining({ authority: "object-rate-limit", count: 1 }),
+    ]);
+  });
+
+  it("retries temporary Gateway token throttling", async () => {
+    const events = [
+      {
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "text" },
+      },
+      {
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "text_delta", text: "Recovered" },
+      },
+      { type: "content_block_stop", index: 0 },
+      { type: "message_delta", delta: { stop_reason: "end_turn" } },
+    ];
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementationOnce(async () =>
+        Response.json(
+          {
+            error: "Rate limit exceeded: tokens per minute limit reached",
+            currentTokens: 100,
+            limit: 100,
+          },
+          { status: 429 },
+        ),
+      )
+      .mockImplementationOnce(
+        async () =>
+          new Response(
+            events
+              .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+              .join(""),
+          ),
+      );
+    state.model = createPensarModel("global.zai.glm-5.4", {
+      apiKey: "test-key",
+      baseUrl: "https://gateway.example.test",
+    });
+    const { recorder, retries } = recordingRetries();
+    const result = streamResponse({
+      prompt: "p",
+      model: MODEL,
+      silent: true,
+      inferenceRecorder: recorder,
+    });
+
+    await drain(result);
+    await expect(result.text).resolves.toBe("Recovered");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(rateLimitCounts(retries)).toHaveLength(1);
+  });
+
+  it.each([
+    ["a bare 429 APICallError", () => apiError(429), 4],
+    ["a bare 503 APICallError", () => apiError(503), 4],
+    ["a bare 529 APICallError", () => apiError(529), 4],
+    ["a RetryError wrapping a 503", () => retryErrorOf(503), 1],
+  ])("retries %s", async (_name, makeError, failedAttempts) => {
+    vi.useFakeTimers();
     vi.spyOn(Math, "random").mockReturnValue(0.5);
     const { recorder, retries } = recordingRetries();
-    const doStream = vi
-      .fn()
-      .mockImplementationOnce(async () => {
+    const doStream = vi.fn<() => Promise<LanguageModelV3StreamResult>>();
+    for (let i = 0; i < failedAttempts; i++) {
+      doStream.mockImplementationOnce(async () => {
         throw makeError();
-      })
-      .mockImplementationOnce(async () => textStream("Recovered"));
+      });
+    }
+    doStream.mockImplementationOnce(async () => textStream("Recovered"));
     state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
 
-    await drain(
+    const consumed = drain(
       streamResponse({
         prompt: "p",
         model: MODEL,
@@ -160,7 +361,9 @@ describe("rate-limit detection of SDK errors", () => {
       }),
     );
 
-    expect(doStream).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(20_000);
+    await consumed;
+    expect(doStream).toHaveBeenCalledTimes(failedAttempts + 1);
     expect(rateLimitCounts(retries)).toEqual([[1, 750]]);
   });
 
@@ -842,4 +1045,231 @@ it.each([
     await run.catch(() => {});
     timer.mockRestore();
   }
+});
+
+it("recovers from InferenceBodyStallError via reader rejection mid-stream", async () => {
+  const stall = Object.assign(
+    new Error(
+      "Inference response body stalled: no bytes for 240000ms (half-open stream)",
+    ),
+    { name: "InferenceBodyStallError" },
+  );
+  const doStream = vi
+    .fn()
+    .mockImplementationOnce(async () => ({
+      stream: new ReadableStream<LanguageModelV3StreamPart>({
+        start(controller) {
+          controller.enqueue({ type: "stream-start", warnings: [] });
+          controller.enqueue({ type: "text-start", id: "t0" });
+          controller.enqueue({
+            type: "text-delta",
+            id: "t0",
+            delta: "partial",
+          });
+          controller.error(stall);
+        },
+      }),
+    }))
+    .mockImplementationOnce(async () => ({
+      stream: new ReadableStream<LanguageModelV3StreamPart>({
+        start(controller) {
+          controller.enqueue({ type: "stream-start", warnings: [] });
+          controller.error(new Error("stream read failed", { cause: stall }));
+        },
+      }),
+    }))
+    .mockImplementationOnce(async () =>
+      textStream("Recovered after body stall"),
+    );
+  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  const chunks: string[] = [];
+  const res = streamResponse({
+    prompt: "body stall recovery",
+    model: MODEL,
+    silent: true,
+  });
+  for await (const part of res.fullStream) {
+    if (part.type === "text-delta") chunks.push(part.text);
+  }
+  expect(doStream).toHaveBeenCalledTimes(3);
+  expect(chunks.join("")).toContain("Recovered after body stall");
+});
+
+it("does not retry a stalled 401 APICallError with InferenceBodyStallError cause", async () => {
+  const stall = Object.assign(
+    new Error(
+      "Inference response body stalled: no bytes for 240000ms (half-open stream)",
+    ),
+    { name: "InferenceBodyStallError" },
+  );
+  const err401 = new APICallError({
+    message: "Concentrate request failed with HTTP 401",
+    url: "https://api.concentrate.ai/v1/responses",
+    requestBodyValues: undefined,
+    statusCode: 401,
+    isRetryable: false,
+    cause: stall,
+  });
+  const doStream = vi.fn().mockRejectedValue(err401);
+  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  await expect(
+    drain(
+      streamResponse({
+        prompt: "stalled 401",
+        model: MODEL,
+        silent: true,
+      }),
+    ),
+  ).rejects.toThrow("HTTP 401");
+  expect(doStream).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  503, 429,
+])("does not retry a RetryError whose lastError is a terminal 401 after %d", async (firstStatus) => {
+  const stall = Object.assign(
+    new Error(
+      "Inference response body stalled: no bytes for 240000ms (half-open stream)",
+    ),
+    { name: "InferenceBodyStallError" },
+  );
+  const firstErr = new APICallError({
+    message: `Concentrate request failed with HTTP ${firstStatus}`,
+    url: "https://api.concentrate.ai/v1/responses",
+    requestBodyValues: undefined,
+    statusCode: firstStatus,
+    isRetryable: true,
+    cause: stall,
+  });
+  const terminal401 = new APICallError({
+    message: "Concentrate request failed with HTTP 401",
+    url: "https://api.concentrate.ai/v1/responses",
+    requestBodyValues: undefined,
+    statusCode: 401,
+    isRetryable: false,
+    cause: stall,
+  });
+  const retryErr = new RetryError({
+    message: "Failed after 2 attempts",
+    reason: "errorNotRetryable",
+    errors: [firstErr, terminal401],
+  });
+  const doStream = vi.fn().mockRejectedValue(retryErr);
+  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  await expect(
+    drain(
+      streamResponse({
+        prompt: "retryable then terminal 401",
+        model: MODEL,
+        silent: true,
+      }),
+    ),
+  ).rejects.toThrow("Failed after 2 attempts");
+  expect(doStream).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  401, 402,
+])("does not retry a stalled Pensar Gateway %d error carrying statusCode", async (status) => {
+  const stall = Object.assign(
+    new Error(
+      "Inference response body stalled: no bytes for 240000ms (half-open stream)",
+    ),
+    { name: "InferenceBodyStallError" },
+  );
+  const gatewayErr = Object.assign(
+    new Error(
+      status === 402
+        ? "Insufficient Pensar credits: . Top up at https://console.pensar.dev"
+        : `Pensar streaming error (${status}): `,
+      { cause: stall },
+    ),
+    { statusCode: status },
+  );
+  const doStream = vi.fn().mockRejectedValue(gatewayErr);
+  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  await expect(
+    drain(
+      streamResponse({
+        prompt: `stalled gateway ${status}`,
+        model: MODEL,
+        silent: true,
+      }),
+    ),
+  ).rejects.toThrow();
+  expect(doStream).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  503, 429,
+])("stops after two requests when stalled Concentrate HTTP %i is followed by a stalled 401", async (status) => {
+  vi.useFakeTimers();
+  const cancel = vi.fn();
+  const stalled = (status: number) =>
+    new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"error":'));
+        },
+        cancel,
+      }),
+      { status },
+    );
+  const fetchMock = vi
+    .fn()
+    .mockImplementationOnce(async () => stalled(status))
+    .mockImplementationOnce(async () => stalled(401))
+    .mockRejectedValue(new Error("unexpected third request"));
+  state.model = createConcentrateModel("concentrate:glm-5.3", {
+    apiKey: "test-key",
+    fetch: fetchMock,
+  });
+  const { recorder, retries } = recordingRetries();
+  const result = drain(
+    streamResponse({
+      prompt: "p",
+      model: MODEL,
+      silent: true,
+      inferenceRecorder: recorder,
+    }),
+  );
+  const rejected = expect(result).rejects.toMatchObject({
+    lastError: { statusCode: 401, isRetryable: false },
+  });
+  await vi.advanceTimersByTimeAsync(20_000);
+  await rejected;
+
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(cancel).toHaveBeenCalledTimes(2);
+  expect(retries).toEqual([]);
+});
+
+it.each([
+  429, 503,
+])("retries a stalled Pensar Gateway %d error carrying statusCode", async (status) => {
+  const stall = Object.assign(
+    new Error(
+      "Inference response body stalled: no bytes for 240000ms (half-open stream)",
+    ),
+    { name: "InferenceBodyStallError" },
+  );
+  const gatewayErr = Object.assign(
+    new Error(`Pensar streaming error (${status}): `, { cause: stall }),
+    { statusCode: status },
+  );
+  const doStream = vi
+    .fn()
+    .mockRejectedValueOnce(gatewayErr)
+    .mockImplementationOnce(async () =>
+      textStream(`Recovered after gateway ${status}`),
+    );
+  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  await drain(
+    streamResponse({
+      prompt: `stalled gateway ${status}`,
+      model: MODEL,
+      silent: true,
+    }),
+  );
+  expect(doStream).toHaveBeenCalledTimes(2);
 });
