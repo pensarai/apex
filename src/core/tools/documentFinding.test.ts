@@ -3348,6 +3348,47 @@ describe("documentVulnerability verification decisions", () => {
     expect(readPocs()).toEqual(saved);
   });
 
+  it("preserves the earlier report when a same-title foreground save aborts", async () => {
+    const base = makeToolContext(rootPath);
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+    const first = await document(base);
+    expect(first.success).toBe(true);
+    const files = readdirSync(base.session.findingsPath).sort();
+    const before = files.map((file) =>
+      readFileSync(join(base.session.findingsPath, file), "utf8"),
+    );
+    const controller = new AbortController();
+    const local = LocalBackends({ ...base, abortSignal: controller.signal });
+    const write = local.fs.write;
+    vi.spyOn(local.fs, "write").mockImplementation(
+      async (path, content, options) => {
+        const result = await write(path, content, options);
+        if (
+          path.startsWith(base.session.findingsPath) &&
+          path.endsWith(".json")
+        )
+          controller.abort(new Error("save cancelled"));
+        return result;
+      },
+    );
+    const { fs: _unused, ...backend } = local;
+    const ctx = {
+      ...base,
+      abortSignal: controller.signal,
+      backends: {
+        ...backend,
+        fs: { ...local.fs, delete: LocalBackends(base).fs.delete },
+      },
+    };
+    expect(await document(ctx)).toMatchObject({ success: false });
+    expect(readdirSync(base.session.findingsPath).sort()).toEqual(files);
+    expect(
+      files.map((file) =>
+        readFileSync(join(base.session.findingsPath, file), "utf8"),
+      ),
+    ).toEqual(before);
+  });
+
   it("settles an inconclusive candidate as contradicted on a later verification", async () => {
     const ctx = makeToolContext(rootPath);
     mockedJudgeFinding.mockResolvedValueOnce(inconclusive("control-absent"));
