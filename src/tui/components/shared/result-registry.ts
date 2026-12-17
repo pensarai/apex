@@ -463,7 +463,11 @@ function getResultSummaryRaw(
             finding?.title || args?.title || "Finding documented",
           );
           const severity = finding?.severity ? `[${finding.severity}] ` : "";
-          return { text: `${severity}${title}`, isError: false };
+          const warning =
+            typeof obj.candidateUpdateWarning === "string"
+              ? ` — ${obj.candidateUpdateWarning}`
+              : "";
+          return { text: `${severity}${title}${warning}`, isError: false };
         }
         return { text: "Finding documented", isError: false };
       }
