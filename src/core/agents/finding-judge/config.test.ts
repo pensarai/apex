@@ -206,7 +206,14 @@ describe("finding judge re-quote", () => {
   } as never;
   const run = (stepsTaken: number) =>
     ({
-      toolRecords: [{ toolCallId: "fetch", input: {}, output: "other text" }],
+      toolRecords: [
+        {
+          toolCallId: "fetch",
+          toolName: "http_request",
+          input: {},
+          output: { status: 200, body: "other text" },
+        },
+      ],
       groundingRejections: 0,
       stepsTaken,
     }) as never;
