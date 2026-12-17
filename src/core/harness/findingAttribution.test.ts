@@ -27,14 +27,40 @@ describe("documentedFindingId", () => {
       documentedFindingId({
         success: true,
         filepath: "/s/findings/2026-12-08-sqli-on-login.md",
+        finding: {
+          title: "SQL injection on login",
+          judge: { findingType: "vulnerability" },
+        },
       }),
     ).toBe("2026-12-08-sqli-on-login");
     expect(
       documentedFindingId({
         success: true,
         filepath: "C:\\s\\findings\\2026-12-08-idor.md",
+        finding: {
+          title: "IDOR",
+          judge: { findingType: "vulnerability" },
+        },
       }),
     ).toBe("2026-12-08-idor");
+  });
+
+  it("ignores informational and expected-behavior notes", () => {
+    for (const findingType of ["informational", "expected-behavior"]) {
+      expect(
+        documentedFindingId({
+          success: true,
+          filepath: "/s/informational/2026-12-08-note.md",
+          finding: { title: "Note", judge: { findingType } },
+        }),
+      ).toBeUndefined();
+    }
+    expect(
+      documentedFindingId({
+        success: true,
+        filepath: "/s/findings/2026-12-08-note.md",
+      }),
+    ).toBeUndefined();
   });
 
   it("ignores failed saves and other shapes", () => {
@@ -52,7 +78,14 @@ describe("trackDocumentedFindings", () => {
   it("records the agent's own successful saves once each, skipping its children's", () => {
     const bus = new AgentEventBus();
     const findings = trackDocumentedFindings(bus, "ses_child");
-    const saved = { success: true, filepath: "/s/findings/2026-12-08-a.md" };
+    const saved = {
+      success: true,
+      filepath: "/s/findings/2026-12-08-a.md",
+      finding: {
+        title: "A",
+        judge: { findingType: "vulnerability" },
+      },
+    };
     bus.emit("tool-result", result("1", saved, "ses_child"));
     bus.emit("tool-result", result("2", saved, "ses_child"));
     bus.emit("tool-result", result("3", { success: false }, "ses_child"));
@@ -60,8 +93,30 @@ describe("trackDocumentedFindings", () => {
       "tool-result",
       result(
         "4",
-        { success: true, filepath: "/s/findings/2026-12-08-b.md" },
+        {
+          success: true,
+          filepath: "/s/findings/2026-12-08-b.md",
+          finding: {
+            title: "B",
+            judge: { findingType: "vulnerability" },
+          },
+        },
         "ses_grandchild",
+      ),
+    );
+    bus.emit(
+      "tool-result",
+      result(
+        "informational",
+        {
+          success: true,
+          filepath: "/s/informational/2026-12-08-note.md",
+          finding: {
+            title: "Informational note",
+            judge: { findingType: "informational" },
+          },
+        },
+        "ses_child",
       ),
     );
     bus.emit("tool-result", {
@@ -77,7 +132,14 @@ describe("trackDocumentedFindings", () => {
       "tool-result",
       result(
         "6",
-        { success: true, filepath: "/s/findings/2026-12-08-c.md" },
+        {
+          success: true,
+          filepath: "/s/findings/2026-12-08-c.md",
+          finding: {
+            title: "C",
+            judge: { findingType: "vulnerability" },
+          },
+        },
         "ses_child",
       ),
     );
@@ -94,6 +156,10 @@ describe("trackDocumentedFindings", () => {
           execute: async ({ title }) => ({
             success: true,
             filepath: `/s/findings/2026-12-08-${title}.md`,
+            finding: {
+              title,
+              judge: { findingType: "vulnerability" },
+            },
           }),
         }),
       },
@@ -116,6 +182,10 @@ describe("trackSpawnedAgents", () => {
   const saved = (name: string) => ({
     success: true,
     filepath: `/s/findings/${name}.json`,
+    finding: {
+      title: name,
+      judge: { findingType: "vulnerability" },
+    },
   });
 
   it("records the agent's own spawn_agent results with each child's assignment and filed findings", () => {
@@ -124,6 +194,21 @@ describe("trackSpawnedAgents", () => {
     bus.emit("tool-result", result("1", saved("f-1"), "ses_w1"));
     bus.emit("tool-result", result("2", saved("f-1"), "ses_w1"));
     bus.emit("tool-result", result("3", saved("f-own"), "ses_lead"));
+    bus.emit(
+      "tool-result",
+      result(
+        "informational",
+        {
+          success: true,
+          filepath: "/s/informational/note.md",
+          finding: {
+            title: "Informational note",
+            judge: { findingType: "informational" },
+          },
+        },
+        "ses_w1",
+      ),
+    );
     const spawnResult = {
       success: true,
       agent: "pentest-worker",
@@ -260,12 +345,26 @@ describe("a continued run replays its recorded events", () => {
     bus.emit("tool-result", {
       toolCallId: "2",
       toolName: "document_vulnerability",
-      result: { success: true, filepath: "/s/findings/f-earlier.json" },
+      result: {
+        success: true,
+        filepath: "/s/findings/f-earlier.json",
+        finding: {
+          title: "Earlier",
+          judge: { findingType: "vulnerability" },
+        },
+      },
     });
     bus.emit("tool-result", {
       toolCallId: "3",
       toolName: "document_vulnerability",
-      result: { success: true, filepath: "/s/findings/f-worker.json" },
+      result: {
+        success: true,
+        filepath: "/s/findings/f-worker.json",
+        finding: {
+          title: "Worker",
+          judge: { findingType: "vulnerability" },
+        },
+      },
       subagentId: "ses_w1",
     });
     bus.emit("tool-result", {
@@ -313,14 +412,28 @@ describe("a continued run replays its recorded events", () => {
         payload: {
           toolCallId: "2",
           toolName: "document_vulnerability",
-          result: { success: true, filepath: "/s/findings/f-earlier.json" },
+          result: {
+            success: true,
+            filepath: "/s/findings/f-earlier.json",
+            finding: {
+              title: "Earlier",
+              judge: { findingType: "vulnerability" },
+            },
+          },
         },
       },
     ]);
     fresh.emit("tool-result", {
       toolCallId: "5",
       toolName: "document_vulnerability",
-      result: { success: true, filepath: "/s/findings/f-later.json" },
+      result: {
+        success: true,
+        filepath: "/s/findings/f-later.json",
+        finding: {
+          title: "Later",
+          judge: { findingType: "vulnerability" },
+        },
+      },
     });
     expect(findings.ids).toEqual(["f-earlier", "f-later"]);
   });
@@ -372,6 +485,7 @@ describe("a continued run replays its recorded events", () => {
           toolName: "document_vulnerability",
           result: {
             success: true,
+            filepath: "/s/findings/f-1.md",
             finding: {
               title: " IDOR on /orders ",
               judge: { findingType: "vulnerability" },
@@ -386,6 +500,7 @@ describe("a continued run replays its recorded events", () => {
           toolName: "document_vulnerability",
           result: {
             success: true,
+            filepath: "/s/findings/f-2.md",
             finding: { title: "Note", judge: { findingType: "observation" } },
           },
         },
@@ -405,6 +520,7 @@ describe("a continued run replays its recorded events", () => {
           toolName: "document_vulnerability",
           result: {
             success: true,
+            filepath: "/s/findings/f-child.md",
             finding: {
               title: "A child's",
               judge: { findingType: "vulnerability" },
