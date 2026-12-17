@@ -3309,6 +3309,32 @@ describe("documentVulnerability verification decisions", () => {
     expect(findingFiles(rootPath)).toEqual([]);
   });
 
+  it("starts a new candidate instead of changing one owned by another target", async () => {
+    const ctx = makeToolContext(rootPath);
+    mockedJudgeFinding.mockResolvedValue(inconclusive("control-absent"));
+    const first = await document(ctx, { targetId: "target-a" });
+    const firstId = first.candidateId ?? "";
+    const saved = readCandidateFile(rootPath, firstId);
+    const savedPoc = readFileSync(saved.pocPath ?? "", "utf8");
+
+    const retry = await document(ctx, {
+      targetId: "target-b",
+      candidateId: firstId,
+    });
+    const retryId = retry.candidateId ?? "";
+
+    expect(retryId).not.toBe(firstId);
+    expect(readCandidateFile(rootPath, retryId)).toMatchObject({
+      target: "target-b",
+      status: "inconclusive",
+      attempts: [
+        { decision: "inconclusive", unavailableReason: "control-absent" },
+      ],
+    });
+    expect(readCandidateFile(rootPath, firstId)).toEqual(saved);
+    expect(readFileSync(saved.pocPath ?? "", "utf8")).toBe(savedPoc);
+  });
+
   it("keeps a confirmed finding when verifying the same claim on another target fails", async () => {
     const ctx = makeToolContext(rootPath);
     ctx.session.targets.push("https://example.org");
