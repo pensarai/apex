@@ -308,13 +308,17 @@ async function writeReplayable(
   content: string,
   owns: (existing: string) => boolean,
   options: Omit<WriteOpts, "mode"> = {},
-): Promise<WriteResult> {
+): Promise<WriteResult & { replayed?: boolean }> {
   const fs = resolveArtifactFs(ctx);
   const created = await fs.write(path, content, { ...options, mode: "create" });
   if (created.success) return created;
   const existing = await fs.readRaw(path);
   if (!existing.success || !owns(existing.content)) return created;
-  return fs.write(path, content, { ...options, mode: "overwrite" });
+  const rewritten = await fs.write(path, content, {
+    ...options,
+    mode: "overwrite",
+  });
+  return { ...rewritten, replayed: true };
 }
 
 function sameFindingReport(existing: string, sessionId: string, title: string) {
@@ -913,9 +917,13 @@ async function runDocumentVulnerability(
         written.error || `Failed to write PoC ${preparedPoc.filename}`,
       );
     }
-    ownedArtifacts.set(artifactPath(ctx, pocsRoot(ctx), preparedPoc.filename), {
-      content: preparedPoc.pocContent,
-    });
+    if (!written.replayed)
+      ownedArtifacts.set(
+        artifactPath(ctx, pocsRoot(ctx), preparedPoc.filename),
+        {
+          content: preparedPoc.pocContent,
+        },
+      );
     const pocResult = await executePoc(
       ctx,
       poc.pocType,
@@ -1224,7 +1232,8 @@ async function runDocumentVulnerability(
       evidenceForPrompt =
         materializedEvidence.substring(0, EVIDENCE_FILE_THRESHOLD) +
         `\n... [truncated — full output saved to ${evidenceFilename}]`;
-      ownedArtifacts.set(evidenceFilePath, { content: materializedEvidence });
+      if (!evidenceWrite.replayed)
+        ownedArtifacts.set(evidenceFilePath, { content: materializedEvidence });
       const pathPrefix = isVulnerability ? "findings" : "informational";
       evidenceFiles.push({
         path: `${pathPrefix}/${evidenceFilename}`,
@@ -1410,7 +1419,8 @@ async function runDocumentVulnerability(
       if (!jsonWrite.success) {
         throw new Error(jsonWrite.error || `Failed to write ${jsonPath}`);
       }
-      ownedArtifacts.set(jsonPath, { content: jsonContent });
+      if (!jsonWrite.replayed)
+        ownedArtifacts.set(jsonPath, { content: jsonContent });
 
       const cvssSection = cvssWarning
         ? `## CVSS 4.0 Assessment
@@ -1511,7 +1521,7 @@ ${finding.references ? `## References\n\n${finding.references}` : ""}
       if (!mdWrite.success) {
         throw new Error(mdWrite.error || `Failed to write ${mdPath}`);
       }
-      ownedArtifacts.set(mdPath, { content: markdown });
+      if (!mdWrite.replayed) ownedArtifacts.set(mdPath, { content: markdown });
 
       if (isVulnerability) {
         const summaryPath = artifactPath(
@@ -1767,7 +1777,7 @@ function writePoc(
   ctx: ToolContext,
   { filename, pocContent }: ReturnType<typeof preparePoc>,
   replayable: boolean,
-): Promise<WriteResult> {
+): Promise<WriteResult & { replayed?: boolean }> {
   const path = artifactPath(ctx, pocsRoot(ctx), filename);
   const permissions = !isRealSandbox(ctx) ? { permissions: 0o755 } : {};
   return replayable
@@ -1975,7 +1985,8 @@ async function writePocOutputSidecar(
       })
     : await writeArtifact(ctx, outputPath, content, { mode: "create" });
   if (result.success) {
-    onWritten(outputPath, content);
+    if (!("replayed" in result && result.replayed))
+      onWritten(outputPath, content);
     return true;
   }
   if (required) {
