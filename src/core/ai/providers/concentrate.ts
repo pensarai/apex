@@ -115,7 +115,7 @@ export const CONCENTRATE_QWEN_REASONING_EFFORTS: Readonly<
   ],
 };
 
-const RETRYABLE_STATUSES = new Set([424, 429, 500, 503, 504]);
+const RETRYABLE_STATUSES = new Set([424, 429, 500, 503, 504, 529]);
 const ERROR_BODY_TIMEOUT_MS = 5_000;
 
 export type ConcentrateFetch = (
