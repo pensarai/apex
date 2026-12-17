@@ -15,6 +15,7 @@ import {
   createJudgeFailureResult,
   type FindingJudgeInput,
   type NormalizedFindingJudgeResult as FindingJudgeResult,
+  judgeResultAtDeadline,
   normalizeJudgeResult,
 } from "../findings/judge";
 import type { DuplicateCheckResult } from "../findings/registry";
@@ -22,6 +23,10 @@ import type {
   VerificationDecision,
   VerificationUnavailableReason,
 } from "../findings/verification";
+import {
+  type ChildDeadlineResult,
+  isChildDeadlineResult,
+} from "../harness/agentSpawn";
 import { inheritRuntime } from "../harness/inheritRuntime";
 import type { Finding } from "../harness/types";
 import { createLogger } from "../logger/structured";
@@ -978,42 +983,45 @@ async function runDocumentVulnerability(
     const spawner = ctx.subagentSpawner;
     let judgeResult: FindingJudgeResult;
     try {
-      judgeResult = normalizeJudgeResult(
-        await spawner.spawn<FindingJudgeResult>({
-          spec: {
-            type: "agent",
-            agent: "finding-judge",
-            task: "",
-            input: { finding: judgeInput, target: ctx.target },
-          },
-          runtime: {
-            session: ctx.session,
-            ...getModelSettings(ctx),
-            abortSignal: ctx.abortSignal,
-            sandbox: ctx.sandbox,
-            ...inheritRuntime(ctx),
-            callbacks: ctx.callbacks,
-            // The judge reruns the PoC, so it needs the session the PoC ran with.
-            ...(pocEnv
-              ? {
-                  environmentVariables: {
-                    ...ctx.environmentVariables,
-                    ...pocEnv,
-                  },
-                  secretValues: [
-                    ...(ctx.secretValues ?? []),
-                    ...(pocSecrets ?? []),
-                  ],
-                }
-              : {}),
-          },
-          parentBus: ctx.eventBus,
-          subagentName: "Finding Judge",
-          lifecycleInput: { title: input.title, endpoint: input.endpoint },
-          parentSubagentId: ctx.subagentId,
-          parentToolCallId: toolCallId,
-        }),
-      );
+      const spawned = await spawner.spawn<
+        FindingJudgeResult | ChildDeadlineResult
+      >({
+        spec: {
+          type: "agent",
+          agent: "finding-judge",
+          task: "",
+          input: { finding: judgeInput, target: ctx.target },
+        },
+        runtime: {
+          session: ctx.session,
+          ...getModelSettings(ctx),
+          abortSignal: ctx.abortSignal,
+          sandbox: ctx.sandbox,
+          ...inheritRuntime(ctx),
+          callbacks: ctx.callbacks,
+          // The judge reruns the PoC, so it needs the session the PoC ran with.
+          ...(pocEnv
+            ? {
+                environmentVariables: {
+                  ...ctx.environmentVariables,
+                  ...pocEnv,
+                },
+                secretValues: [
+                  ...(ctx.secretValues ?? []),
+                  ...(pocSecrets ?? []),
+                ],
+              }
+            : {}),
+        },
+        parentBus: ctx.eventBus,
+        subagentName: "Finding Judge",
+        lifecycleInput: { title: input.title, endpoint: input.endpoint },
+        parentSubagentId: ctx.subagentId,
+        parentToolCallId: toolCallId,
+      });
+      judgeResult = isChildDeadlineResult(spawned)
+        ? judgeResultAtDeadline(spawned, ctx.model)
+        : normalizeJudgeResult(spawned);
     } catch (err) {
       ctx.abortSignal?.throwIfAborted();
       judgeResult = createJudgeFailureResult(err, ctx.model);
