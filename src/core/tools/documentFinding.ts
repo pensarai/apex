@@ -1543,8 +1543,7 @@ ${finding.references ? `## References\n\n${finding.references}` : ""}
       }
       if (!mdWrite.replayed) ownedArtifacts.set(mdPath, { content: markdown });
 
-      // A replay already recorded this report in the summary.
-      if (isVulnerability && !jsonWrite.replayed) {
+      if (isVulnerability) {
         const summaryPath = artifactPath(
           ctx,
           artifactsRoot(ctx),
@@ -1565,6 +1564,7 @@ ${finding.references ? `## References\n\n${finding.references}` : ""}
             summaryPath,
             header,
             summaryEntry,
+            `findings/${mdFilename}`,
           );
           if (!summaryWrite.success) {
             log.warn("Failed to update findings-summary.md", {
