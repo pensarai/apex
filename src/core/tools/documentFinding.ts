@@ -407,7 +407,7 @@ async function writeCandidate(
   if (!write.success) throw new Error(write.error || `Failed to write ${path}`);
   const oldPoc = previous?.pocPath;
   if (oldPoc && oldPoc !== candidate.pocPath) {
-    const filename = /^pocs\/(poc_[\w-]+\.(?:sh|py|js))$/.exec(oldPoc)?.[1];
+    const filename = /^pocs\/(poc_[\w-]*\.(?:sh|py|js))$/.exec(oldPoc)?.[1];
     if (filename) {
       await cleanupPocFiles({ ...ctx, abortSignal: undefined }, filename);
     }

@@ -3364,11 +3364,17 @@ describe("documentVulnerability verification decisions", () => {
     expect(findingFiles(rootPath)).toEqual([]);
   });
 
-  it("removes the superseded PoC and output after an inconclusive retry", async () => {
+  it.each([
+    "admin_data",
+    "!",
+  ])("removes the superseded PoC and output after an inconclusive retry of %s", async (pocName) => {
     const ctx = makeToolContext(rootPath);
     mockedJudgeFinding.mockResolvedValue(inconclusive("control-absent"));
-    const first = await document(ctx);
-    const second = await document(ctx, { candidateId: first.candidateId });
+    const first = await document(ctx, { pocName });
+    const second = await document(ctx, {
+      candidateId: first.candidateId,
+      pocName,
+    });
 
     expect(second.pocPath).not.toBe(first.pocPath);
     expect(readCandidateFile(rootPath, first.candidateId ?? "").pocPath).toBe(
