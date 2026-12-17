@@ -25,6 +25,7 @@ export type VerificationUnavailableReason =
 
 /** One tool call the verifier itself made: what it sent and what came back. */
 export interface VerifierToolRecord {
+  toolName: string;
   input: unknown;
   output: unknown;
 }
@@ -38,6 +39,7 @@ export function verifierToolRecords(
   return step.toolResults
     .filter((result) => result.toolName !== RESPONSE_TOOL_NAME)
     .map((result) => ({
+      toolName: result.toolName,
       input: result.input,
       output: result.output,
     }));
@@ -64,6 +66,25 @@ function appearsIn(quote: string, values: unknown[]): boolean {
   );
 }
 
+function isIndependentSource(
+  record: VerifierToolRecord,
+  pocPath?: string,
+): boolean {
+  if (
+    record.toolName === "http_request" ||
+    record.toolName.startsWith("browser_")
+  )
+    return true;
+  if (record.toolName !== "execute_command") return false;
+  const command = (record.input as { command?: unknown } | null)?.command;
+  if (typeof command !== "string") return false;
+  const path = pocPath?.split(/[/\\]/).pop();
+  return (
+    (!path || !command.includes(path)) &&
+    !/(?:\bpocs|\bfindings)[/\\]|\.output\.json\b/i.test(command)
+  );
+}
+
 /**
  * Whether `observation` is a verbatim excerpt of what a verifier tool returned.
  * Text the verifier sent, or text the submitted PoC could print by itself, is
@@ -73,10 +94,17 @@ export function isIndependentObservation(
   observation: string,
   records: readonly VerifierToolRecord[],
   submittedArtifacts: readonly string[],
+  pocPath?: string,
 ): boolean {
   const quote = normalize(observation);
   if (quote.length < MIN_OBSERVATION_CHARS) return false;
-  if (appearsIn(quote, [...submittedArtifacts])) return false;
+  if (
+    appearsIn(
+      quote,
+      submittedArtifacts.flatMap((artifact) => artifact.split(/\r?\n/)),
+    )
+  )
+    return false;
   if (
     appearsIn(
       quote,
@@ -86,7 +114,9 @@ export function isIndependentObservation(
     return false;
   return appearsIn(
     quote,
-    records.map((record) => record.output),
+    records
+      .filter((record) => isIndependentSource(record, pocPath))
+      .map((record) => record.output),
   );
 }
 

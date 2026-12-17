@@ -125,7 +125,13 @@ export const findingJudgeConfig = defineAgentConfig<
       groundJudgeDecision(
         normalizeJudgeResult(answer),
         requireRun(run).toolRecords,
-        [input.finding.pocScript],
+        [
+          input.finding.pocScript,
+          input.finding.pocOutput.stdout,
+          input.finding.pocOutput.stderr,
+          input.finding.claim.evidence,
+        ],
+        input.finding.pocPath,
       ),
     target: (input, run) =>
       input.finding.target ?? input.target ?? run?.session.targets[0],

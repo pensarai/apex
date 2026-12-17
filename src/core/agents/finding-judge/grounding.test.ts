@@ -61,7 +61,7 @@ function input(): FindingJudgeInput {
     pocType: "bash",
     pocPath: "pocs/poc_admin_export.sh",
     target,
-    pocOutput: { stdout: LEAK, stderr: "", exitCode: 0 },
+    pocOutput: { stdout: "", stderr: "", exitCode: 0 },
     claim: {
       title: "Unauthenticated admin export",
       description: "The admin export returns tenant data without a session.",
@@ -142,8 +142,8 @@ function scriptedJudge(response: (toolOutput: string) => object) {
   };
 }
 
-function judge(response: (toolOutput: string) => object) {
-  return judgeFinding(input(), {
+function judge(response: (toolOutput: string) => object, finding = input()) {
+  return judgeFinding(finding, {
     model: "claude-haiku-4-5",
     session: session(),
     target,
@@ -181,6 +181,16 @@ describe("finding judge grounds its decision in its own tool output", () => {
       valid: false,
     });
     expect(result.observation).toBeUndefined();
+  });
+
+  it("does not confirm from a response that only repeats submitted output", async () => {
+    const finding = input();
+    finding.pocOutput.stdout = LEAK;
+    const result = await judge(confirmLeak, finding);
+    expect(result).toMatchObject({
+      decision: "inconclusive",
+      unavailableReason: "observation-not-independent",
+    });
   });
 
   it("records the patched twin as contradicted when the verifier quotes the refusal", async () => {
