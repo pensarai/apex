@@ -216,6 +216,8 @@ export type AgentEventMap = {
   "run-prompt": {
     text: string;
     system: string;
+    /** What the caller's supplied context put in `system`, without its text. */
+    suppliedContext?: import("./harness/suppliedContext").SuppliedContextReceipt;
     subagentId?: string;
     sessionId?: string;
     messageId?: string;
