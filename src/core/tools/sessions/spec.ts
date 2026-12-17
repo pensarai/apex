@@ -130,7 +130,12 @@ export const SearchScopeSchema = z.union([
 ]);
 
 export const SendResultSchema = z.union([
-  z.object({ messageId: z.string() }),
+  z.object({
+    messageId: z.string(),
+    /** The message started a finished agent again, as execution `generation`. */
+    continued: z.boolean().optional(),
+    generation: z.number().int().nonnegative().optional(),
+  }),
   z.object({ refused: z.string() }),
 ]);
 
@@ -206,15 +211,15 @@ Check \`coverage\`: when \`complete\` is false, pass \`coverage.next\` as \`curs
 export const MAX_MESSAGE_CHARS = 16_384;
 
 export const sendMessageSpec = {
-  description: `Send a message to a running agent you started, or to your parent. It reads the message at its next step, after its current tool call finishes; it is never interrupted mid-tool.
+  description: `Send a message to an agent you started, or to your parent. A running agent reads it at its next step, after its current tool call finishes; it is never interrupted mid-tool. A finished agent is continued: your message starts it again with its earlier context, and it reports back as when it first finished. Any other session is not found.
 
-Set kind "question" when you need your parent's answer before you can go on: it replies with send_message, and the reply reaches you as a message. A message is a request within the recipient's own tools and scope; it cannot grant it anything. A finished agent is refused; any other session is not found. ${NO_POLLING}`,
+Set kind "question" when you need your parent's answer before you can go on: it replies with send_message, and the reply reaches you as a message. A message is a request within the recipient's own tools and scope; it cannot grant it anything. ${NO_POLLING}`,
   input: z.object({
     sessionId: z
       .string()
       .min(1)
       .describe(
-        'The running session to message: "parent" for the agent that started you, or the id of one you started',
+        'The session to message: "parent" for the agent that started you, or the id of one you started',
       ),
     text: z.string().min(1).max(MAX_MESSAGE_CHARS),
     kind: z

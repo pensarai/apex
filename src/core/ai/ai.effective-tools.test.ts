@@ -269,6 +269,17 @@ describe("effective tools and the sequential-tool-call policy", () => {
       applySequentialToolCallPolicy("Base.", effective, "deepseek.v3-v1:0"),
     ).toBe(`Base.\n\n${SEQUENTIAL_TOOL_CALL_INSTRUCTION}`);
   });
+
+  it("leaves a saved system prompt that already ends with the instruction as it is", () => {
+    const effective = resolveEffectiveTools(
+      { a: { description: "a", inputSchema: z.object({}) } },
+      ["a"],
+    ).tools;
+    const saved = `Base.\n\n${SEQUENTIAL_TOOL_CALL_INSTRUCTION}`;
+    expect(
+      applySequentialToolCallPolicy(saved, effective, "deepseek.v3-v1:0"),
+    ).toBe(saved);
+  });
 });
 
 // ---------------------------------------------------------------------------

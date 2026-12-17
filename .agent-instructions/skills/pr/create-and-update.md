@@ -56,6 +56,10 @@ No linked issue
 
 Omit **Changes** when the summary is sufficient. Validation must describe commands and behavior actually verified; do not mark planned work as completed. Add screenshots or terminal captures only when they materially help review and contain no sensitive data.
 
+If the diff touches `src/core/{agents,harness,registry,tools,skills,ai}/`, the body carries a `Primitive: <primitive> — <what>` line naming the primitive the change goes through, or `Primitive: none — <reason>`. If you cannot name one, stop and ask before opening the PR: the change is probably a special case.
+
+A change to the harness itself also carries `Harness research: <how Codex, OpenCode and Claude Code do this> — <where we differ, and why>` ([changing what an agent does](../../../docs/agents/agent-harness.md#changing-what-an-agent-does)).
+
 For stacked work, prepend the exact stack block from `stacks.md`.
 
 ## Create

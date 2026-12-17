@@ -162,12 +162,13 @@ export function targetFetch(
   session: ResolverSession,
   url: string,
   init?: RequestInit,
+  alsoReachable: (hopUrl: string) => boolean = () => false,
 ): Promise<RedirectFetchResult> {
   const strict = session.config?.scopeConstraints?.strictScope === true;
   const callerHeaders = normalizeHeadersInit(init?.headers);
   const { headers: _headers, ...requestInit } = init ?? {};
   return fetchWithScopedRedirects(url, requestInit, (hopUrl, context) => {
-    if (strict && !isUrlReachable(hopUrl, session)) {
+    if (strict && !isUrlReachable(hopUrl, session) && !alsoReachable(hopUrl)) {
       throw new Error(
         context.redirectCount > 0
           ? `Scope violation: redirect destination ${hopUrl} is not in the immutable run policy`

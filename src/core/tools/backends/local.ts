@@ -21,6 +21,7 @@ import { resolveEffectiveHeaders, targetFetch } from "../../http/targetHeaders";
 import type { HeaderRecord } from "../../http/types";
 import { applyPatchImpl } from "../applyPatchImpl";
 import { resolveBrowserHeaderPolicy } from "../browserHeaderRouting";
+import { canObserveRequests } from "../browserObservedHosts";
 import {
   deleteWorkspaceFile,
   readWorkspaceFile,
@@ -30,6 +31,7 @@ import {
 import { globImpl } from "../globImpl";
 import { grepImpl } from "../grepImpl";
 import { listFilesImpl } from "../listFilesImpl";
+import { isObservedUrlReachable } from "../observedHosts";
 import { createPlaywrightBrowserBackend } from "../playwrightMcp";
 import { readFileImpl } from "../readFileImpl";
 import { SandboxBrowserBackend } from "../sandboxPlaywright";
@@ -58,6 +60,7 @@ import {
 } from "./policy";
 import type {
   ApplyPatchResult,
+  BrowserBackend,
   CommandEvent,
   DeleteOpts,
   GitArgs,
@@ -72,6 +75,7 @@ import type {
   HttpResponse,
   ListFilesResult,
   ListOpts,
+  ObservingBrowserBackend,
   RawReadResult,
   ReadFileResult,
   ReadOpts,
@@ -315,9 +319,7 @@ export function LocalBackends(
     },
   };
 
-  let localBrowser:
-    | ReturnType<typeof createPlaywrightBrowserBackend>
-    | undefined;
+  let localBrowser: BrowserBackend | undefined;
   function browserTransport() {
     localBrowser ??= ctx.sandbox
       ? SandboxBrowserBackend(ctx, policy)
@@ -341,7 +343,7 @@ export function LocalBackends(
     if (!ctx.sandbox) await checkPolicy("browser", op, input);
     return execute();
   }
-  const browser: ToolBackends["browser"] = {
+  const browser: ObservingBrowserBackend = {
     navigate: (url) =>
       browserExec("navigate", { url }, () => browserTransport().navigate(url)),
     snapshot: () =>
@@ -358,6 +360,12 @@ export function LocalBackends(
       browserExec("getCookies", o ?? {}, () =>
         browserTransport().getCookies(o),
       ),
+    drainObservedRequests: async () => {
+      const transport = browserTransport();
+      return canObserveRequests(transport)
+        ? transport.drainObservedRequests()
+        : [];
+    },
   };
 
   const inbox: ToolBackends["inbox"] = {
@@ -664,8 +672,9 @@ async function fetchTargetWithRedirects(
   const redirectChain = [initialRequest.url];
 
   for (let redirectCount = 0; ; redirectCount++) {
+    const scope = resolverSessionFromCtx(ctx);
     const { response } = await targetFetch(
-      resolverSessionFromCtx(ctx),
+      scope,
       request.url,
       {
         method: request.method ?? "GET",
@@ -674,6 +683,7 @@ async function fetchTargetWithRedirects(
         redirect: "manual",
         signal,
       },
+      (hopUrl) => isObservedUrlReachable(hopUrl, ctx, scope, "request"),
     );
     if (!request.followRedirects || !REDIRECT_STATUSES.has(response.status)) {
       return { response, url: request.url, redirected, redirectChain };

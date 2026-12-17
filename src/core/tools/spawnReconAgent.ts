@@ -255,6 +255,7 @@ function reconSpawnOptions(
       abortSignal: ctx.abortSignal,
       sandbox: ctx.sandbox,
       credentialManager: ctx.credentialManager,
+      credentialReferences: ctx.credentialReferences,
       environmentVariables: ctx.environmentVariables,
       secretValues: ctx.secretValues,
       // A recon worker runs at parent depth + 1; computed once in execute() so

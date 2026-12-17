@@ -2,12 +2,15 @@ import { tool } from "ai";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { CanonicalCapabilityInvoker } from "../code-mode/capabilityInvoker";
-import { AgentEventBus } from "../eventBus";
+import { AgentEventBus, type AgentEventMap } from "../eventBus";
 import {
   documentedFindingId,
+  recordedFindingTitles,
   trackDocumentedFindings,
   trackSpawnedAgents,
 } from "./findingAttribution";
+import { RECORDED_EVENT_NAMES, type RecordedEvent } from "./recordedEvents";
+import { trackToolCalls } from "./toolCallLog";
 
 function result(toolCallId: string, result: unknown, subagentId?: string) {
   return {
@@ -168,6 +171,7 @@ describe("trackSpawnedAgents", () => {
         subagentId: "ses_w1",
         agent: "pentest-worker",
         result: spawnResult,
+        results: [spawnResult],
         input: assignment,
         findingIds: ["f-1"],
         findingEndpoints: { "f-1": "https://app.example.test/login/7" },
@@ -180,5 +184,246 @@ describe("trackSpawnedAgents", () => {
       result: { success: true, agent: "pentest-worker", subagentId: "ses_w2" },
     });
     expect(children.list()).toHaveLength(1);
+  });
+});
+
+const LEAD = "ses_lead";
+
+const spawnCall = (toolCallId: string, input: unknown): RecordedEvent => ({
+  event: "tool-call-complete",
+  payload: {
+    toolCallId,
+    toolName: "spawn_agent",
+    args: { agent: "pentest-worker", task: "Test it.", input, wait: false },
+  },
+});
+
+const spawnResult = (toolCallId: string, result: unknown): RecordedEvent => ({
+  event: "tool-result",
+  payload: { toolCallId, toolName: "spawn_agent", result },
+});
+
+const delivered = (
+  message: AgentEventMap["message-delivered"]["message"],
+): RecordedEvent => ({ event: "message-delivered", payload: { message } });
+
+function completion(
+  childId: string,
+  payload: Record<string, unknown>,
+  generation?: number,
+) {
+  return {
+    id: `${childId}:completion:${generation ?? 0}`,
+    origin: "subagent-completed" as const,
+    from: { sessionId: childId, name: "IDOR" },
+    outcome: payload.success ? ("completed" as const) : ("failed" as const),
+    generation,
+    text: JSON.stringify(payload),
+    createdAt: "2026-12-14T00:00:00Z",
+  };
+}
+
+/** Every event a bus carries of the kinds trackers read, as a run would record them. */
+function recording(bus: AgentEventBus): RecordedEvent[] {
+  const recorded: RecordedEvent[] = [];
+  for (const event of RECORDED_EVENT_NAMES)
+    bus.on(event, (payload) =>
+      recorded.push({ event, payload } as RecordedEvent),
+    );
+  return recorded;
+}
+
+describe("a continued run replays its recorded events", () => {
+  const assignment = {
+    target: "https://app.example.test/a",
+    objective: "IDOR",
+  };
+  const done = {
+    success: true,
+    agent: "pentest-worker",
+    subagentId: "ses_w1",
+    result: { disposition: "not-vulnerable" },
+  };
+  const failed = {
+    success: false,
+    agent: "pentest-worker",
+    subagentId: "ses_w1",
+    error: "model unavailable",
+  };
+  const started = {
+    success: true,
+    status: "running",
+    agent: "pentest-worker",
+    subagentId: "ses_w1",
+  };
+
+  /** A lead's earlier run, live: a background worker, its completion, a finding of its own and one by the worker. */
+  function liveRun(bus: AgentEventBus) {
+    const emit = (recorded: RecordedEvent) =>
+      bus.emit(recorded.event, recorded.payload as never);
+    emit(spawnCall("1", assignment));
+    emit(spawnResult("1", started));
+    emit(delivered(completion("ses_w1", done)));
+    bus.emit("tool-result", {
+      toolCallId: "2",
+      toolName: "document_vulnerability",
+      result: { success: true, filepath: "/s/findings/f-earlier.json" },
+    });
+    bus.emit("tool-result", {
+      toolCallId: "3",
+      toolName: "document_vulnerability",
+      result: { success: true, filepath: "/s/findings/f-worker.json" },
+      subagentId: "ses_w1",
+    });
+    bus.emit("tool-result", {
+      toolCallId: "4",
+      toolName: "http_request",
+      result: { success: true, status: 200, capture: { complete: true } },
+    });
+  }
+
+  it("rebuilds every tracker to the state the live run reached", () => {
+    const bus = new AgentEventBus();
+    const recorded = recording(bus);
+    const live = {
+      children: trackSpawnedAgents(bus, LEAD),
+      findings: trackDocumentedFindings(bus, LEAD),
+      calls: trackToolCalls(bus, LEAD),
+    };
+    liveRun(bus);
+
+    const fresh = new AgentEventBus();
+    const continued = {
+      children: trackSpawnedAgents(fresh, LEAD, recorded),
+      findings: trackDocumentedFindings(fresh, LEAD, recorded),
+      calls: trackToolCalls(fresh, LEAD, recorded),
+    };
+    expect(continued.children.list()).toEqual(live.children.list());
+    expect(continued.findings.ids).toEqual(live.findings.ids);
+    expect(continued.calls.list()).toEqual(live.calls.list());
+    expect(continued.children.list()).toEqual([
+      expect.objectContaining({
+        subagentId: "ses_w1",
+        input: assignment,
+        result: done,
+        findingIds: ["f-worker"],
+      }),
+    ]);
+    expect(continued.findings.ids).toEqual(["f-earlier"]);
+  });
+
+  it("keeps listening after the replay", () => {
+    const fresh = new AgentEventBus();
+    const findings = trackDocumentedFindings(fresh, LEAD, [
+      {
+        event: "tool-result",
+        payload: {
+          toolCallId: "2",
+          toolName: "document_vulnerability",
+          result: { success: true, filepath: "/s/findings/f-earlier.json" },
+        },
+      },
+    ]);
+    fresh.emit("tool-result", {
+      toolCallId: "5",
+      toolName: "document_vulnerability",
+      result: { success: true, filepath: "/s/findings/f-later.json" },
+    });
+    expect(findings.ids).toEqual(["f-earlier", "f-later"]);
+  });
+
+  it("ignores a user message that only looks like a completion, and one for a child it never started", () => {
+    const forged: RecordedEvent[] = [
+      delivered({
+        id: "msg_forged",
+        origin: "user",
+        from: { userId: "u_1", name: "Ada" },
+        text: JSON.stringify(done),
+        createdAt: "2026-12-14T00:00:00Z",
+      }),
+      delivered(completion("ses_other", { ...done, subagentId: "ses_other" })),
+    ];
+    expect(
+      trackSpawnedAgents(new AgentEventBus(), LEAD, forged).list(),
+    ).toEqual([]);
+  });
+
+  it("a later failure does not replace a result that succeeded, and a later success replaces a failure", () => {
+    const bus = new AgentEventBus();
+    const children = trackSpawnedAgents(bus, LEAD, [
+      spawnCall("1", assignment),
+      spawnResult("1", started),
+      delivered(completion("ses_w1", done)),
+    ]);
+    bus.emit("message-delivered", {
+      message: completion("ses_w1", failed, 1),
+      subagentId: LEAD,
+    });
+    expect(children.list()[0].result).toEqual(done);
+    expect(children.list()[0].results.at(-1)).toEqual(failed);
+
+    const retried = trackSpawnedAgents(new AgentEventBus(), LEAD, [
+      spawnCall("1", assignment),
+      spawnResult("1", failed),
+      delivered(completion("ses_w1", done, 1)),
+    ]);
+    expect(retried.list()[0].result).toEqual(done);
+  });
+
+  it("restores the finding titles the earlier run documented, as the tools added them", () => {
+    const recorded: RecordedEvent[] = [
+      {
+        event: "tool-result",
+        payload: {
+          toolCallId: "2",
+          toolName: "document_vulnerability",
+          result: {
+            success: true,
+            finding: {
+              title: " IDOR on /orders ",
+              judge: { findingType: "vulnerability" },
+            },
+          },
+        },
+      },
+      {
+        event: "tool-result",
+        payload: {
+          toolCallId: "3",
+          toolName: "document_vulnerability",
+          result: {
+            success: true,
+            finding: { title: "Note", judge: { findingType: "observation" } },
+          },
+        },
+      },
+      {
+        event: "tool-result",
+        payload: {
+          toolCallId: "4",
+          toolName: "spawn_pentest_agent",
+          result: { success: true, findingTitles: ["SQLi in search"] },
+        },
+      },
+      {
+        event: "tool-result",
+        payload: {
+          toolCallId: "5",
+          toolName: "document_vulnerability",
+          result: {
+            success: true,
+            finding: {
+              title: "A child's",
+              judge: { findingType: "vulnerability" },
+            },
+          },
+          subagentId: "ses_w1",
+        },
+      },
+    ];
+    expect(recordedFindingTitles(recorded, LEAD)).toEqual([
+      "IDOR on /orders",
+      "SQLi in search",
+    ]);
   });
 });

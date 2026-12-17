@@ -72,6 +72,7 @@ import {
 } from "./interruptedStepFinalization";
 import { AgentMessageWriter } from "./messagePersistence";
 import { buildBaseSystemPrompt, buildSessionWorkspaceSection } from "./prompt";
+import { RECORDED_EVENT_NAMES, type RecordedEvent } from "./recordedEvents";
 import { wrapRecordedTools } from "./recordedTools";
 import {
   buildBundledAssetsSection,
@@ -329,6 +330,8 @@ export class OffensiveSecurityAgent<TResult = void> {
 
   /** True when this agent's tool selection can use backend-probed execution facts. */
   private readonly probesRuntime: boolean;
+  /** A continued run's system prompt as first sent; it is used as is, never rebuilt. */
+  private readonly savedSystem?: string;
 
   /** The tool context whose runtime scope keys fact discovery and the sync fallback. */
   private readonly toolCtx: ToolContext;
@@ -385,6 +388,8 @@ export class OffensiveSecurityAgent<TResult = void> {
 
   /** Reported on the next step, so only a reset the model continued from is announced. */
   private pendingCompaction: ContextCompaction | null = null;
+  /** Results cleared while preparing the next step, announced with that step's id. */
+  private pendingClears: { toolCallId: string; value: string }[] = [];
 
   private streamTextPartIndex = 0;
 
@@ -518,12 +523,20 @@ export class OffensiveSecurityAgent<TResult = void> {
         },
       };
     }
+    // A history saved before its task was recorded starts after it; Bedrock rejects one without a user turn first.
+    const { messages, prompt } = input;
+    if (messages?.length && messages[0]?.role !== "user" && prompt)
+      input = {
+        ...input,
+        messages: [{ role: "user", content: prompt }, ...messages],
+      };
     this._session = input.session;
     this.subagentId = input.subagentId;
     this.subagentName = input.subagentName;
     this.requiresResponse = Boolean(input.responseSchema);
     this.abortSignal = input.abortSignal;
     this.streamIdFactory = input.streamIdFactory;
+    if (input.messages?.length) this.savedSystem = input.systemPrompt;
     this.contextRecorder = input.contextRecorder;
     this.userPrompt = input.prompt;
     this.eventBus = input.eventBus ?? new AgentEventBus();
@@ -694,6 +707,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       checkId: input.findingCheckId,
       attackSurfaceRegistry: input.attackSurfaceRegistry,
       credentialManager,
+      credentialReferences: input.credentialReferences,
       secretValues: runSecretValues(input),
       environmentVariables: input.environmentVariables,
       commandShell: this.commandShell,
@@ -1030,7 +1044,15 @@ export class OffensiveSecurityAgent<TResult = void> {
 
     // Agent-local persistence: debounce, latest snapshot, and the
     // serialized write queue live in the writer (see ./messagePersistence).
-    this.writer = new AgentMessageWriter({ messagesPath: this.messagesPath });
+    this.writer = new AgentMessageWriter({
+      messagesPath: this.messagesPath,
+      eventsPath: join(messagesDir, "events.jsonl"),
+    });
+    // What a continued run's trackers replay; the model's messages can be compacted, this log is not.
+    for (const event of RECORDED_EVENT_NAMES)
+      this.eventBus.on(event, (payload) =>
+        this.writer.appendEvent({ event, payload } as RecordedEvent),
+      );
     this.finalizeInterruptedStep = createInterruptedStepFinalizer({
       eventBus: this.eventBus,
       sessionId: this.busSessionId,
@@ -1102,6 +1124,8 @@ export class OffensiveSecurityAgent<TResult = void> {
     // factory with settled-or-unknown facts — never host facts — guarded so
     // exactly one model stream exists either way.
     let responseCorrections = 0;
+    // A run started from history is a continuation: everything queued for it is its first input.
+    let continuing = !!input.messages?.length;
     this.createStream = (facts, connectors) => {
       // The detached resolver belongs to the stream owner, not its closing response tool.
       resolveInStreamContext = AsyncLocalStorage.snapshot();
@@ -1109,10 +1133,27 @@ export class OffensiveSecurityAgent<TResult = void> {
       // so the hash is stable across runs with identical prompt versions. No
       // step record can precede this init line: steps only originate from the
       // stream created below.
-      const baseWithFacts = assembleBaseSystemPrompt(
-        facts,
-        connectors?.promptSection ?? "",
-      );
+      const baseWithFacts =
+        this.savedSystem ??
+        assembleBaseSystemPrompt(facts, connectors?.promptSection ?? "");
+      const system = this.savedSystem ?? baseWithFacts + workspaceSection;
+      // Step -1 precedes the first model step, so a durable replay mints the same ids.
+      if (!input.messages?.length)
+        this.eventBus.emit("run-prompt", {
+          text: input.prompt,
+          system,
+          subagentId: this.subagentId,
+          sessionId: this.busSessionId,
+          messageId:
+            this.streamIdFactory?.({ kind: "message", stepIndex: -1 }) ??
+            newMessageId(),
+          partId:
+            this.streamIdFactory?.({
+              kind: "text-part",
+              stepIndex: -1,
+              textPartIndex: 0,
+            }) ?? newPartId(),
+        });
       const streamTools = connectors
         ? { ...tools, ...connectors.tools }
         : tools;
@@ -1141,7 +1182,7 @@ export class OffensiveSecurityAgent<TResult = void> {
         : undefined;
       return streamResponse({
         prompt: input.prompt,
-        system: baseWithFacts + workspaceSection,
+        system,
         harness: input.harness,
         model: input.model,
         messages: input.messages,
@@ -1192,8 +1233,9 @@ export class OffensiveSecurityAgent<TResult = void> {
               // Queued messages are read before the last step, since its response is accepted as is.
               const inbound = await this.inbox?.drain({
                 wait: false,
-                mode: wait || finalStep ? "all" : "steer",
+                mode: wait || finalStep || continuing ? "all" : "steer",
               });
+              continuing = false;
               const ready = [
                 ...jobs,
                 ...this.deliver([
@@ -1273,6 +1315,9 @@ export class OffensiveSecurityAgent<TResult = void> {
           traceWriter.markSummarized();
           this.pendingCompaction = compaction;
         },
+        onResultsCleared: (cleared) => {
+          this.pendingClears.push(...cleared);
+        },
         onFinish: async (event) => {
           // Flush any pending persistence before finishing
           this.writer.cancelTimer();
@@ -1319,7 +1364,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       // SDK surfaces the abort normally; a probe failure degrades the prompt
       // to unknown facts rather than failing the stream.
       const facts =
-        this.probesRuntime && !this.abortSignal?.aborted
+        this.probesRuntime && !this.savedSystem && !this.abortSignal?.aborted
           ? await probeRuntimeFacts(toolCtx).catch(
               (): RuntimeExecutionFacts => UNKNOWN_FACTS,
             )
@@ -1371,9 +1416,10 @@ export class OffensiveSecurityAgent<TResult = void> {
           "Await streamReady() before accessing streamResult when connectorTools is set",
         );
       }
-      const facts = this.probesRuntime
-        ? (peekSettledRuntimeFacts(this.toolCtx) ?? UNKNOWN_FACTS)
-        : null;
+      const facts =
+        this.probesRuntime && !this.savedSystem
+          ? (peekSettledRuntimeFacts(this.toolCtx) ?? UNKNOWN_FACTS)
+          : null;
       this._streamResult = this.createStream(facts);
     }
     return this._streamResult;
@@ -1736,6 +1782,14 @@ export class OffensiveSecurityAgent<TResult = void> {
           });
           this.pendingCompaction = null;
         }
+        if (this.pendingClears.length > 0) {
+          bus.emit("tool-results-cleared", {
+            results: this.pendingClears.splice(0),
+            subagentId: sid,
+            sessionId: this.busSessionId,
+            messageId: ids.messageId,
+          });
+        }
         break;
       case "text-start":
         ids.textPartId =
@@ -1941,6 +1995,8 @@ export class OffensiveSecurityAgent<TResult = void> {
       // and never hangs, so awaiting here is safe.
       if (!this.retainBrowserThroughSettlement)
         await this.disconnectOwnedBrowser();
+      // A continuation reads the event log once the run has drained, so every event must be on disk by then.
+      await this.writer.waitForPendingWrites();
     }
     return hasFinalizationError ? finalizationError : null;
   }
@@ -2067,6 +2123,11 @@ export class OffensiveSecurityAgent<TResult = void> {
       this.retainBrowserThroughSettlement = false;
       await this.disconnectOwnedBrowser();
     }
+  }
+
+  /** True when this run's last save of its history failed or an event missed its log, so what it saved is behind. */
+  get historySaveFailed(): boolean {
+    return this.writer.lastWriteFailed || this.writer.eventsLost;
   }
 
   /**

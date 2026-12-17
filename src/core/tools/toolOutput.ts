@@ -1,11 +1,13 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
   fstatSync,
+  fsyncSync,
   lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
+  renameSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -71,6 +73,80 @@ export async function ownedToolOutputFile(
   return file;
 }
 
+/** The id `text` is saved under for `toolCallId`: derived from both, so the same output always maps to the same file. */
+export function toolOutputId(toolCallId: string, text: string): string {
+  const digest = createHash("sha256")
+    .update(toolCallId)
+    .update("\0")
+    .update(text)
+    .digest();
+  digest[6] = (digest[6] & 0x0f) | 0x40;
+  digest[8] = (digest[8] & 0x3f) | 0x80;
+  const hex = digest.subarray(0, 16).toString("hex");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+/** The text {@link toolOutputForModel} saves for a result too large to send whole. */
+export function renderToolOutput(output: object): string {
+  // An absent field is left out, as JSON leaves it out, so a stored result renders the same.
+  return Object.entries(output)
+    .filter(([, value]) => value !== undefined)
+    .map(
+      ([key, value]) =>
+        `${key}:\n${typeof value === "string" ? value : JSON.stringify(value)}`,
+    )
+    .join("\n\n");
+}
+
+/**
+ * Restores `text` as the saved output it was in an earlier run, under its own
+ * id. Published only whole (written to a temporary file, synced, renamed into
+ * place); an existing file is kept only when it holds exactly `text`, an
+ * ordinary file holding anything else is replaced, and anything that is not
+ * an ordinary file of ours is refused.
+ */
+export function restoreToolOutput(
+  logsPath: string,
+  toolCallId: string,
+  text: string,
+): void {
+  const directory = join(logsPath, "tool-output");
+  mkdirSync(directory, { recursive: true });
+  const info = lstatSync(directory);
+  if (!info.isDirectory() || info.isSymbolicLink())
+    throw new Error("not an ordinary output directory");
+  const file = join(directory, `${toolOutputId(toolCallId, text)}.txt`);
+  let existing: ReturnType<typeof lstatSync> | undefined;
+  try {
+    existing = lstatSync(file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  if (existing) {
+    if (!existing.isFile() || existing.isSymbolicLink() || existing.nlink !== 1)
+      throw new Error("retained output is not an ordinary file");
+    if (readFileSync(file, "utf8") === text) return;
+  }
+  const temporary = join(directory, `.${randomUUID()}.tmp`);
+  const fd = openSync(temporary, "wx", 0o600);
+  try {
+    try {
+      writeFileSync(fd, text);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(temporary, file);
+  } catch (error) {
+    try {
+      unlinkSync(temporary);
+    } catch {
+      // Already gone or never written; the original error is what matters.
+    }
+    throw error;
+  }
+}
+
 export function persistToolOutput(
   logsPath: string,
   toolCallId: string,
@@ -84,15 +160,7 @@ export function persistToolOutput(
       throw new Error("not an ordinary output directory");
     }
     // SDK prepareStep rebuilds raw history; unchanged output must reuse its spill.
-    const digest = createHash("sha256")
-      .update(toolCallId)
-      .update("\0")
-      .update(text)
-      .digest();
-    digest[6] = (digest[6] & 0x0f) | 0x40;
-    digest[8] = (digest[8] & 0x3f) | 0x80;
-    const hex = digest.subarray(0, 16).toString("hex");
-    const id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+    const id = toolOutputId(toolCallId, text);
     const file = join(directory, `${id}.txt`);
     let fd: number;
     try {
@@ -233,12 +301,7 @@ export async function toolOutputForModel<T extends TextToolResult>(
   output: T,
 ): Promise<{ type: "json"; value: T } | { type: "text"; value: string }> {
   const serialized = JSON.stringify(output);
-  const rendered = Object.entries(output)
-    .map(
-      ([key, value]) =>
-        `${key}:\n${typeof value === "string" ? value : JSON.stringify(value)}`,
-    )
-    .join("\n\n");
+  const rendered = renderToolOutput(output);
   if (
     Buffer.byteLength(serialized) <= TOOL_OUTPUT_MAX_BYTES &&
     lineCount(rendered) <= TOOL_OUTPUT_MAX_LINES

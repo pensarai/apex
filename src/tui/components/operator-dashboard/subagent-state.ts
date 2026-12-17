@@ -214,7 +214,8 @@ export function createSubagentSessionHelpers(setState: SetState) {
         status: "running",
         spawnedAt: new Date(),
         input: input ?? null,
-        messages: [],
+        // A finished child that is continued keeps its transcript.
+        messages: prev.get(id)?.messages ?? [],
       });
       return next;
     });
@@ -424,8 +425,20 @@ export function createSubagentSessionHelpers(setState: SetState) {
     });
   };
 
+  /** A finished child that reads a new message is running again. */
+  const resumeSession = (id: string) => {
+    setState((prev) => {
+      const session = prev.get(id);
+      if (!session || session.status === "running") return prev;
+      const next = new Map(prev);
+      next.set(id, { ...session, status: "running", completedAt: undefined });
+      return next;
+    });
+  };
+
   return {
     spawnSession,
+    resumeSession,
     appendText,
     addStreamingToolCall,
     appendToolCallDelta,

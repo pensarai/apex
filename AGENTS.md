@@ -81,7 +81,7 @@ Bias to caution over speed on non-trivial work. Use judgment on trivial tasks.
 
 **Rule of three.** First time, just write it. Second time, hold your nose and repeat. Third time, extract. Two similar things aren't enough signal to know what the right abstraction is.
 
-**Surgical changes.** Touch only what you must. Don't "improve" adjacent code, comments, or formatting. Don't refactor what isn't broken. Match existing style.
+**Surgical changes.** Touch only what you must. Don't "improve" adjacent code, comments, or formatting. Don't refactor what isn't broken. Match existing style. Surgical means the smallest change at the right layer: for an agent, that is the primitive it runs on, not the call site that noticed the problem.
 
 **Separate refactoring from feature work.** A change is either "make existing code better" or "add new behavior" — not both. If you need to refactor to land a feature cleanly, ship the refactor first.
 

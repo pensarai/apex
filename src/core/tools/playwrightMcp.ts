@@ -20,7 +20,10 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import type { BrowserBackend } from "./backends/types";
+import type {
+  ObservedRequest,
+  ObservingBrowserBackend,
+} from "./backends/types";
 import {
   type BrowserHeaderPolicy,
   browserHeaderRouteFunction,
@@ -149,6 +152,51 @@ export function transformScriptToFunction(script: string): string {
     /^\s*(async\s+)?\(/.test(script) ||
     /^\s*(async\s+)?function\s*\(/.test(script);
   return isFunction ? script : `() => (${script})`;
+}
+
+// Starts recording on the first call, then hands over what was recorded since.
+// A redirect hop is skipped: the page did not choose where it leads.
+const OBSERVED_REQUESTS_FUNCTION = `async (page) => {
+  const context = page.context();
+  if (!context.__apexObservedRequests) {
+    const seen = (context.__apexObservedRequests = []);
+    context.on('request', (request) => {
+      try {
+        const type = request.resourceType();
+        if (
+          (type === 'fetch' || type === 'xhr') &&
+          !request.redirectedFrom() &&
+          seen.length < 500
+        ) {
+          seen.push({ url: request.url(), pageUrl: request.frame().url() });
+        }
+      } catch {}
+    });
+  }
+  return context.__apexObservedRequests.splice(0);
+}`;
+
+/** @internal Exported for testing. */
+export function parseObservedRequestsResult(
+  result: unknown,
+): ObservedRequest[] {
+  let parsed: unknown = result;
+  if (typeof result === "string") {
+    const stripped = result
+      .replace(/^###\s*Result\s*\n?/, "")
+      .replace(/\n\n###[\s\S]*$/, "")
+      .trim();
+    try {
+      parsed = JSON.parse(stripped);
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(parsed)) return [];
+  return parsed.filter(
+    (entry): entry is ObservedRequest =>
+      typeof entry?.url === "string" && typeof entry?.pageUrl === "string",
+  );
 }
 
 /**
@@ -1039,7 +1087,7 @@ export function createPlaywrightBrowserBackend(
   viewportSize?: string | null,
   existingSession?: PlaywrightMcpSession,
   headerPolicy?: BrowserHeaderPolicy,
-): BrowserBackend {
+): ObservingBrowserBackend {
   let session: PlaywrightMcpSession;
 
   if (existingSession) {
@@ -1327,6 +1375,14 @@ export function createPlaywrightBrowserBackend(
         return { success: false, error: message };
       }
     },
+    drainObservedRequests: async () =>
+      parseObservedRequestsResult(
+        await session.callTool(
+          "browser_run_code",
+          { code: OBSERVED_REQUESTS_FUNCTION },
+          abortSignal,
+        ),
+      ),
   };
 }
 
