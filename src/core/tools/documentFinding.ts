@@ -393,9 +393,9 @@ async function readCandidate(
   const read = await resolveArtifactFs(ctx).readRaw(
     candidatePath(ctx, candidateId),
   );
-  return read.success
-    ? (JSON.parse(read.content) as FindingCandidate)
-    : undefined;
+  if (read.success) return JSON.parse(read.content) as FindingCandidate;
+  if (read.notFound) return undefined;
+  throw new Error(read.error || "Failed to read candidate record");
 }
 
 async function writeCandidate(
@@ -417,7 +417,7 @@ async function writeCandidate(
       null,
       2,
     ),
-    { mode: "overwrite" },
+    previous ? { mode: "overwrite" } : { mode: "create", expected: null },
   );
   if (!write.success) throw new Error(write.error || `Failed to write ${path}`);
   const oldPoc = previous?.pocPath;
@@ -768,11 +768,15 @@ async function runDocumentVulnerability(
       )
         return {};
       ctx.abortSignal?.throwIfAborted();
-      await writeCandidate(ctx, {
-        ...candidate,
-        status: "confirmed",
-        duplicateOf: matchedFinding.title,
-      });
+      await writeCandidate(
+        ctx,
+        {
+          ...candidate,
+          status: "confirmed",
+          duplicateOf: matchedFinding.title,
+        },
+        candidate,
+      );
       return { candidateId, decision: "confirmed" as const };
     };
 

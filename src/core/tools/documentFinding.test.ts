@@ -1520,6 +1520,7 @@ describe("documentVulnerability writes through ctx.backends.fs", () => {
           },
           readRaw: async (path: string) => ({
             success: !path.includes("/candidates/"),
+            notFound: path.includes("/candidates/"),
             content: "",
             path,
             error: "",
@@ -3530,6 +3531,32 @@ describe("documentVulnerability verification decisions", () => {
     expect(readFileSync(`${script}.output.json`, "utf8")).not.toContain(
       "synthetic-secret-value",
     );
+  });
+
+  it("does not replace candidate history after an unreadable record", async () => {
+    const base = makeToolContext(rootPath);
+    const local = LocalBackends(base);
+    const read = local.fs.readRaw;
+    const ctx = { ...base, backends: local };
+    mockedJudgeFinding.mockResolvedValue(inconclusive("control-absent"));
+    const first = await document(ctx);
+    const id = first.candidateId ?? "";
+    const saved = readCandidateFile(rootPath, id);
+    vi.spyOn(local.fs, "readRaw").mockImplementation((path) =>
+      path.includes("/candidates/")
+        ? Promise.resolve({
+            success: false,
+            error: "read temporarily unavailable",
+            path,
+            content: "",
+          })
+        : read(path),
+    );
+    expect(await document(ctx)).toMatchObject({
+      success: false,
+      error: "read temporarily unavailable",
+    });
+    expect(readCandidateFile(rootPath, id)).toEqual(saved);
   });
 
   it("keeps a user edit to a superseded candidate PoC", async () => {
