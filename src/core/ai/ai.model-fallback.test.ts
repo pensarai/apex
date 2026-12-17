@@ -750,6 +750,9 @@ describe("generateObjectResponse fallback model", () => {
     expect(fallback.mock.calls[0]?.[0].providerOptions).not.toHaveProperty(
       "zai",
     );
+    expect(JSON.stringify(fallback.mock.calls[0]?.[0].prompt)).not.toContain(
+      "cachePoint",
+    );
     expect(served).toEqual([OPUS]);
     expect(fallbackWarnings()).toHaveLength(1);
   });
