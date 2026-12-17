@@ -97,6 +97,29 @@ describe("file goal host", () => {
     ]);
   });
 
+  it("flags an operator-denied tool execution as not succeeded", async () => {
+    messages([
+      { role: "user", content: kickoffMessage(goal) },
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "c-denied",
+            toolName: "execute_command",
+            output: {
+              type: "execution-denied",
+              reason: "Denied by operator",
+            },
+          },
+        ],
+      },
+    ]);
+    expect(
+      await host().findEvidence(goal, ref("Denied by operator")),
+    ).toMatchObject([{ succeeded: false, inGoalWindow: true }]);
+  });
+
   it("treats every remaining message as in the window once compaction dropped the kickoff", async () => {
     messages([result("kept")]);
     expect(await host().findEvidence(goal, ref("kept"))).toMatchObject([

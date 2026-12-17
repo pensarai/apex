@@ -65,6 +65,7 @@ export function findLocalEvidence(
         succeeded:
           part.output.type !== "error-text" &&
           part.output.type !== "error-json" &&
+          part.output.type !== "execution-denied" &&
           outputSucceeded(output),
         inGoalWindow: m >= windowStart,
       });
