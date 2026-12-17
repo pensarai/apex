@@ -16,7 +16,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { scoreFindingWithCVSS } from "../../lib/cvss/scorer";
 import { CredentialManager } from "../credentials";
 import { AgentEventBus, type AgentEventMap } from "../eventBus";
-import { type FindingJudgeResult, judgeFinding } from "../findings/judge";
+import {
+  type NormalizedFindingJudgeResult as FindingJudgeResult,
+  judgeFinding,
+} from "../findings/judge";
 import { FindingsRegistry } from "../findings/registry";
 import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
 import type { Finding } from "../harness/types";

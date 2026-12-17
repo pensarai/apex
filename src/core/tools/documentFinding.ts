@@ -14,7 +14,7 @@ import { getModelSettings } from "../ai";
 import {
   createJudgeFailureResult,
   type FindingJudgeInput,
-  type FindingJudgeResult,
+  type NormalizedFindingJudgeResult as FindingJudgeResult,
   normalizeJudgeResult,
 } from "../findings/judge";
 import type { DuplicateCheckResult } from "../findings/registry";
