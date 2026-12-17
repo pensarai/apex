@@ -774,13 +774,17 @@ async function runDocumentVulnerability(
       savedCandidate?.target === candidateTarget ? savedCandidate : undefined;
     const candidateId = candidate?.candidateId ?? derivedCandidateId;
     if (candidate?.duplicateOf) {
+      const matchTitle = redactSecretValues(
+        candidate.duplicateOf,
+        ctx.secretValues,
+      );
       return {
         success: false,
         duplicate: true,
         decision: "confirmed",
         candidateId,
-        matchedFinding: candidate.duplicateOf,
-        message: `Candidate ${candidateId} duplicates existing finding "${candidate.duplicateOf}". Skipping.`,
+        matchedFinding: matchTitle,
+        message: `Candidate ${candidateId} duplicates existing finding "${matchTitle}". Skipping.`,
       };
     }
     if (candidate?.findingId) {
@@ -810,7 +814,10 @@ async function runDocumentVulnerability(
         {
           ...candidate,
           status: "confirmed",
-          duplicateOf: matchedFinding.title,
+          duplicateOf: redactSecretValues(
+            matchedFinding.title,
+            ctx.secretValues,
+          ),
         },
         candidate,
       );
@@ -837,7 +844,10 @@ async function runDocumentVulnerability(
         credentialIds,
       });
       if (quickCheck.duplicate) {
-        const matchTitle = quickCheck.matchedFinding?.title ?? "unknown";
+        const matchTitle = redactSecretValues(
+          quickCheck.matchedFinding?.title ?? "unknown",
+          ctx.secretValues,
+        );
         return {
           success: false,
           duplicate: true,
@@ -1182,6 +1192,7 @@ async function runDocumentVulnerability(
     const reportDatePrefix = durableAttemptId
       ? ""
       : `${timestamp.split("T")[0]}-`;
+    const sanitizedTitle = redactSecretValues(input.title, ctx.secretValues);
 
     const outputDir = isVulnerability
       ? findingsRoot(ctx)
@@ -1190,7 +1201,7 @@ async function runDocumentVulnerability(
     let evidenceForPrompt = materializedEvidence;
 
     if (materializedEvidence.length > EVIDENCE_FILE_THRESHOLD) {
-      const evidenceFilename = `${reportDatePrefix}${slugify(input.title, 40)}-${reportSuffix}-evidence.txt`;
+      const evidenceFilename = `${reportDatePrefix}${slugify(sanitizedTitle, 40)}-${reportSuffix}-evidence.txt`;
       const evidenceFilePath = artifactPath(ctx, outputDir, evidenceFilename);
       const evidenceWrite = await writeArtifact(
         ctx,
@@ -1298,7 +1309,7 @@ async function runDocumentVulnerability(
 
     // Phase 4: Build finding and register with dedup
     const finding: Finding = {
-      title: input.title,
+      title: sanitizedTitle,
       description: input.description,
       impact,
       evidence: materializedEvidence,
@@ -1320,7 +1331,10 @@ async function runDocumentVulnerability(
     if (isVulnerability && ctx.findingsRegistry) {
       const check = await ctx.findingsRegistry.register(finding);
       if (check.duplicate) {
-        const matchTitle = check.matchedFinding?.title ?? "unknown";
+        const matchTitle = redactSecretValues(
+          check.matchedFinding?.title ?? "unknown",
+          ctx.secretValues,
+        );
         return {
           success: false,
           duplicate: true,
@@ -1371,7 +1385,7 @@ async function runDocumentVulnerability(
       },
     };
 
-    const findingId = `${reportDatePrefix}${slugify(finding.title, 50)}-${reportSuffix}`;
+    const findingId = `${reportDatePrefix}${slugify(sanitizedTitle, 50)}-${reportSuffix}`;
     const jsonFilename = `${findingId}.json`;
     const mdFilename = `${findingId}.md`;
     const jsonPath = artifactPath(ctx, outputDir, jsonFilename);
