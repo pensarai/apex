@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -217,6 +217,46 @@ describe("finding judge grounds its decision in its own tool output", () => {
       decision: "inconclusive",
       unavailableReason: "observation-not-independent",
     });
+  });
+
+  it.each([
+    ["read_file", "target", "confirmed"],
+    ["grep", "target", "confirmed"],
+    ["read_file", "session", "inconclusive"],
+    ["grep", "session", "inconclusive"],
+  ])("grounds %s of a %s file as %s", async (tool, source, decision) => {
+    const targetRoot = mkdtempSync(join(tmpdir(), "apex-judge-target-"));
+    try {
+      const path = join(
+        source === "target" ? targetRoot : rootPath,
+        "app.conf",
+      );
+      const observation = "allow_anonymous_exports = true";
+      writeFileSync(path, `${observation}\n`);
+      const args =
+        tool === "read_file"
+          ? { path }
+          : { directory: path, pattern: "exports" };
+      const result = await judge(
+        (toolOutput) => {
+          expect(toolOutput).toContain(observation);
+          return {
+            ...confirmLeak(),
+            observation,
+            evidenceIds: ["config-read"],
+          };
+        },
+        input(),
+        [toolCall("config-read", tool, args)],
+      );
+      expect(result).toMatchObject(
+        decision === "confirmed"
+          ? { decision, observation }
+          : { decision, unavailableReason: "observation-not-independent" },
+      );
+    } finally {
+      rmSync(targetRoot, { recursive: true, force: true });
+    }
   });
 
   it.each([

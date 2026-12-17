@@ -6,6 +6,7 @@ import {
   type VerificationUnavailableReason,
   type VerifierToolRecord,
 } from "../../findings/verification";
+import type { SessionInfo } from "../../session";
 import type { NormalizedFindingJudgeResult } from "./types";
 
 /** A judge answer as the model gave it, as grounded, or as journaled before decisions existed. */
@@ -63,6 +64,7 @@ export function groundJudgeDecision(
   records: readonly VerifierToolRecord[],
   submittedArtifacts: readonly string[],
   pocPath?: string,
+  session?: SessionInfo,
 ): NormalizedFindingJudgeResult {
   const observation = result.observation ?? "";
   const grounded =
@@ -73,6 +75,7 @@ export function groundJudgeDecision(
           records,
           submittedArtifacts,
           pocPath,
+          session,
         )
       : isGroundedContradiction(observation, records));
   if (grounded) return result;

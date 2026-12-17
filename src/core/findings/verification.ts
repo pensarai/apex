@@ -1,4 +1,7 @@
+import { posix, win32 } from "node:path";
 import type { StepResult, ToolSet } from "ai";
+import type { SessionInfo } from "../session";
+import { sandboxArtifactsRoot } from "../tools/backends/resolve";
 import { RESPONSE_TOOL_NAME } from "../tools/response";
 
 export const VERIFICATION_DECISIONS = [
@@ -67,27 +70,120 @@ function appearsIn(quote: string, values: unknown[]): boolean {
 }
 
 function observationOutput(record: VerifierToolRecord): unknown {
+  if (record.toolName === "read_file") {
+    const result = record.output as {
+      success?: boolean;
+      content?: unknown;
+    } | null;
+    return result?.success ? result.content : undefined;
+  }
+  if (record.toolName === "grep") {
+    const result = record.output as {
+      success?: boolean;
+      output?: unknown;
+    } | null;
+    return result?.success ? result.output : undefined;
+  }
   if (record.toolName !== "http_request") return record.output;
   const response = record.output as { status?: unknown; body?: unknown } | null;
   return [response?.status, response?.body];
 }
 
+function sessionPaths(session: SessionInfo | undefined, command: boolean) {
+  const root = session?.rootPath;
+  const cwd =
+    (!command && session?.config?.remoteFileWorkspaceRoot) ||
+    session?.config?.agentCwd ||
+    root;
+  const api =
+    root && win32.isAbsolute(root) && !posix.isAbsolute(root) ? win32 : posix;
+  const roots = session
+    ? [session.rootPath, sandboxArtifactsRoot(session)]
+    : [];
+  const within = (path: string, directory: string) => {
+    const relative = api.relative(directory, path);
+    return (
+      relative !== ".." &&
+      !relative.startsWith(`..${api.sep}`) &&
+      !api.isAbsolute(relative)
+    );
+  };
+  return {
+    isArtifact(path: string) {
+      if (
+        /^tool-output:|(?:^|[/\\])(?:pocs|findings)[/\\]|\.output\.json$/i.test(
+          path,
+        )
+      )
+        return true;
+      const resolved = cwd ? api.resolve(cwd, path) : api.normalize(path);
+      return roots.some((directory) => within(resolved, directory));
+    },
+    canContainArtifacts(path: string) {
+      const resolved = cwd ? api.resolve(cwd, path) : api.normalize(path);
+      return roots.some((directory) => within(directory, resolved));
+    },
+  };
+}
+
 function isIndependentSource(
   record: VerifierToolRecord,
   pocPath?: string,
+  session?: SessionInfo,
+  quote?: string,
 ): boolean {
   if (
     record.toolName === "http_request" ||
     record.toolName.startsWith("browser_")
   )
     return true;
+  const paths = sessionPaths(session, record.toolName === "execute_command");
+  if (record.toolName === "read_file") {
+    const path = (record.input as { path?: unknown } | null)?.path;
+    const reportedPath = (record.output as { path?: unknown } | null)?.path;
+    return (
+      typeof path === "string" &&
+      !paths.isArtifact(path) &&
+      !(typeof reportedPath === "string" && paths.isArtifact(reportedPath))
+    );
+  }
+  if (record.toolName === "grep") {
+    const directory =
+      (record.input as { directory?: string } | null)?.directory ?? ".";
+    if (paths.isArtifact(directory)) return false;
+    const output = observationOutput(record);
+    if (typeof output !== "string") return false;
+    return output.split(/\r?\n/).some((line) => {
+      if (!quote || !normalize(line).includes(quote)) return false;
+      if (!paths.canContainArtifacts(directory)) return true;
+      const match = /^((?:[a-z]:)?[^:]+):(.+)$/i.exec(line);
+      return (
+        !!match &&
+        /[/\\]/.test(match[1]) &&
+        !paths.isArtifact(match[1]) &&
+        normalize(match[2]).includes(quote)
+      );
+    });
+  }
   if (record.toolName !== "execute_command") return false;
   const command = (record.input as { command?: unknown } | null)?.command;
   if (typeof command !== "string") return false;
   const path = pocPath?.split(/[/\\]/).pop();
   return (
     (!path || !command.includes(path)) &&
-    !/(?:\bpocs|\bfindings)[/\\]|\.output\.json\b/i.test(command)
+    !/(?:\bpocs|\bfindings)[/\\]|\.output\.json\b/i.test(command) &&
+    !(command.match(/"[^"]*"|'[^']*'|[^\s;|&<>"']+/g) ?? []).some(
+      (word, index) => {
+        const operand = word
+          .replace(/^(['"])(.*)\1$/, "$2")
+          .replace(/^[\w-]+=/, "");
+        return (
+          (/[/\\]/.test(operand) || (index > 0 && /\.[\w-]+$/.test(operand))) &&
+          !/^-|^[a-z]+:\/\//i.test(operand) &&
+          paths.isArtifact(operand)
+        );
+      },
+    )
   );
 }
 
@@ -100,6 +196,7 @@ export function isIndependentObservation(
   records: readonly VerifierToolRecord[],
   submittedArtifacts: readonly string[],
   pocPath?: string,
+  session?: SessionInfo,
 ): boolean {
   const quote = normalize(observation);
   if (quote.length < MIN_OBSERVATION_CHARS) return false;
@@ -120,7 +217,7 @@ export function isIndependentObservation(
   return appearsIn(
     quote,
     records
-      .filter((record) => isIndependentSource(record, pocPath))
+      .filter((record) => isIndependentSource(record, pocPath, session, quote))
       .map(observationOutput),
   );
 }
