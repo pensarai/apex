@@ -1456,11 +1456,7 @@ ${finding.references ? `## References\n\n${finding.references}` : ""}
       message: `Failed to document finding: ${errorMsg}`,
     };
   } finally {
-    if (
-      (jobId || ctx.abortSignal?.aborted) &&
-      !findingPersisted &&
-      !candidateKept
-    ) {
+    if (!findingPersisted && !candidateKept) {
       // Cancellation stops validation, but must not abort removal of its owned artifacts.
       const cleanupCtx = { ...ctx, abortSignal: undefined };
       for (const reportPath of reportPaths)
