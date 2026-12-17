@@ -116,7 +116,11 @@ describe("an explicitly empty remediationId", () => {
       () => getRemediationHandoff(ISSUE_ID, { remediationId }),
     ];
     for (const call of calls) {
-      await expect(call()).rejects.toThrow(/remediationId is empty/);
+      const error = await call().catch((e: Error) => e);
+      expect(error).toBeInstanceOf(Error);
+      // Shared by all three: only handoff falls back to the current version when it is left out.
+      expect((error as Error).message).toMatch(/^remediationId is empty/);
+      expect((error as Error).message).not.toMatch(/current/i);
     }
     expect(apiRequest).not.toHaveBeenCalled();
   });

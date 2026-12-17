@@ -88,7 +88,9 @@ Hand the current version to a coding agent:
 pensar remediations handoff VULN-000123 | jq -r .prompt
 ```
 
-Refine the current version yourself, then link and verify the new one. Run it as one script, from a clean checkout at the version's `baseSha`. It applies the patch once, and stops at the first failure: if a newer version is saved after it reads the current one, the refine fails with a 409 and nothing is linked or retested.
+Refine the current version yourself, open a pull request for it, and verify it once it is deployed. These are three steps, run at different times: a retest that names a version records it as applied, so it waits until that version is deployed.
+
+**1. Refine and open a pull request.** Run it as one script, from a clean checkout at the version's `baseSha`. It applies the patch once, and stops at the first failure: if a newer version is saved after it reads the current one, the refine fails with a 409 and nothing is committed or pushed.
 
 ```bash
 set -euo pipefail
@@ -103,14 +105,29 @@ printf '%s\n' "$current" | jq -r .patch | git apply --index
 # ...edit the files, then stage every file the version should change, new ones included
 git add src/routes/search.ts src/lib/escape-html.ts
 
-# Save the staged diff as the next version
+# Save the staged diff as the next version, and print its id for the next steps
 refined=$(git -c core.quotePath=false diff --cached HEAD --no-renames \
   | pensar remediations refine "$current_id" --patch-file - | jq -r .id)
+echo "Refined version: $refined"
 
-# Link the pull request to the new version and, once deployed, verify it
+# Commit the fix on a branch, push it and open its pull request
+git switch -c fix/vuln-000123
+git commit -m "Fix VULN-000123: escape search results"
+git push -u origin fix/vuln-000123
+gh pr create --fill
+```
+
+**2. Link the pull request** to the version it carries, with the id the refine printed. Merging it does not mark the version applied.
+
+```bash
 pensar issues link-pr VULN-000123 --url https://github.com/acme/api/pull/42 \
-  --remediation-id "$refined"
-pensar issues retest VULN-000123 --remediation-id "$refined"
+  --remediation-id 44444444-4444-4444-8444-444444444444
+```
+
+**3. Once the pull request is merged and deployed,** retest the issue with the same version: Pensar records it as applied, and a passing retest verifies it.
+
+```bash
+pensar issues retest VULN-000123 --remediation-id 44444444-4444-4444-8444-444444444444
 ```
 
 ## Related Commands

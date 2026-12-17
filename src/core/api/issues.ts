@@ -692,9 +692,9 @@ export async function createIssueComment(
 }
 
 /**
- * The `remediationId` option of a call that otherwise uses the issue's current
- * version. Absent selects that default; an empty id is refused instead, so a
- * missing value never silently becomes the current version.
+ * The optional `remediationId` of retest, PR link and handoff. Absent selects
+ * each call's own default; an empty id is refused, so a missing value is never
+ * silently sent as no version.
  */
 function remediationIdOption(options?: {
   remediationId?: string;
@@ -703,7 +703,7 @@ function remediationIdOption(options?: {
   if (id === undefined) return undefined;
   if (!id.trim()) {
     throw new Error(
-      "remediationId is empty: name a remediation version, or omit remediationId to use the current one",
+      "remediationId is empty: pass a remediation version id, or leave remediationId out",
     );
   }
   return id;
@@ -712,6 +712,7 @@ function remediationIdOption(options?: {
 /**
  * Queue a retest. `remediationId` names the remediation version you deployed:
  * Pensar records it as applied, and a passing retest verifies that version.
+ * Without it the retest credits no version.
  */
 export async function retestIssue(
   issueId: string,
@@ -727,7 +728,8 @@ export async function retestIssue(
 
 /**
  * Link an externally opened pull request, and the remediation version it
- * applies, to an issue so Pensar tracks it. Merging does not close the issue:
+ * applies, to an issue so Pensar tracks it. Without `remediationId` a newly
+ * linked pull request records no version. Merging does not close the issue:
  * retest it once the fix is deployed. `issueId` accepts a UUID or a
  * `VULN-XXXXXX` label. Idempotent per (issue, url).
  */

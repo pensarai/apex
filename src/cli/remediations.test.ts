@@ -248,6 +248,21 @@ describe("pensar remediations CLI", () => {
     }
   });
 
+  it("keeps linking and retesting out of the docs' refine step", () => {
+    const docs = readFileSync(
+      join(import.meta.dirname, "../../fern/docs/cli/remediations.mdx"),
+      "utf8",
+    );
+    const blocks = docs.match(/```bash\n[\s\S]*?```/g) ?? [];
+    const refine = blocks.filter((b) =>
+      b.includes('pensar remediations refine "$'),
+    );
+    expect(refine).toHaveLength(1);
+    // A retest naming a version records it as applied, so it waits for the deploy.
+    expect(refine[0]).not.toContain("pensar issues retest");
+    expect(refine[0]).not.toContain("pensar issues link-pr");
+  });
+
   it("refuses a blank --remediation-id on handoff instead of handing off the current version", () => {
     const { status, stderr } = runRemediations([
       "handoff",

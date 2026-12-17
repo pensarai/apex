@@ -37,11 +37,11 @@ import { dispatchPentest, listIssues, updateIssue } from "@pensar/apex/core/api"
 | `getIssueEvidence(issueId)` | `IssueEvidence` | POC, POC output, and reproduction steps |
 | `updateIssue(issueId, data)` | `UpdateIssueResult` | Change status, close with a disposition, or flag a false positive |
 | `bulkUpdateIssues(input)` | `BulkUpdateIssuesResult` | Move up to 500 issues to one status with one shared close record; `dryRun` previews it |
-| `retestIssue(issueId, options?)` | `RetestIssueResult` | Queue a retest of the issue; `remediationId` names the version you deployed |
+| `retestIssue(issueId, options?)` | `RetestIssueResult` | Queue a retest of the issue; `remediationId` names the version you deployed, and without it the retest credits no version |
 | `listIssueRetests(issueId)` | `IssueRetest[]` | Retest history |
 | `listIssueComments(issueId, options?)` | `IssueCommentPage` | Paginated comments (`page`, `pageSize`) |
 | `createIssueComment(issueId, body)` | `IssueCommentSummary` | Post a comment |
-| `linkPullRequest(issueId, url, options?)` | `LinkPullRequestResult` | Link an external fix PR and, with `remediationId`, the version it applies; retest after it deploys |
+| `linkPullRequest(issueId, url, options?)` | `LinkPullRequestResult` | Link an external fix PR and, with `remediationId`, the version it applies (without it a new link records no version); retest after it deploys |
 | `listIssuePullRequests(issueId)` | `PullRequestSummary[]` | PRs linked to an issue |
 
 <ParamField path="updateIssue(issueId, data)" type="{ status?: 'open' | 'closed' | 'false-positive' | 'in-review'; closedDisposition?: 'resolved' | 'duplicate' | 'wont-fix' | 'out-of-scope' | 'risk-accepted'; duplicateOf?: string; closedReason?: string; closedComments?: string; userFlaggedFalsePositive?: boolean; userFlaggedFalsePositiveReason?: string }">
@@ -88,7 +88,7 @@ An issue's patch, kept as numbered versions. See [`pensar remediations`](/apex/c
 | `requestRemediation(issueId)` | `RequestRemediationResult` | Queue Pensar's patching agent for a new version |
 | `refineRemediation(remediationId, patch)` | `RefinedRemediation` | Save your own patch as the next version: the staged diff of every file it changes, as `git -c core.quotePath=false diff --cached HEAD --no-renames` prints it; 409 when the version is no longer current, 403 for an API key |
 
-`retestIssue`, `linkPullRequest` and `getRemediationHandoff` throw before sending anything when `remediationId` is given but empty; leave it out to use the current version.
+`retestIssue`, `linkPullRequest` and `getRemediationHandoff` throw before sending anything when `remediationId` is given but empty. Left out, `retestIssue` credits no version, `linkPullRequest` records none on a new link, and `getRemediationHandoff` uses the current version.
 
 ## Agent logs
 

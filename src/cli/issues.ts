@@ -107,14 +107,16 @@ Bulk-update options:
 Retest options:
   --remediation-id <id>     The remediation version you deployed: Pensar records
                             it as applied, and a passing retest verifies it.
-                            Omit it when the deployed fix is not a saved Pensar
+                            Without it the retest credits no version: omit it
+                            only when the deployed fix is not a saved Pensar
                             version (see \`pensar remediations\`)
 
 Link-pr options:
   --url <url>               URL of the pull request to link (required)
   --remediation-id <id>     The remediation version the pull request carries.
-                            Its merge does not mark the version applied: name
-                            it on retest once it is deployed
+                            Without it a newly linked pull request records no
+                            version. Its merge does not mark the version
+                            applied: name it on retest once it is deployed
 
 Merging a linked pull request does not close the issue: retest it once the fix
 is deployed.
