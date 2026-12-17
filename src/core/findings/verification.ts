@@ -121,18 +121,15 @@ export function isIndependentObservation(
 }
 
 /**
- * Whether `observation` is grounded evidence against the claim: returned by a
- * verifier tool, or quoted from the submitted PoC (a script that prints its own
- * evidence contradicts itself), and never text only the verifier wrote.
+ * Whether `observation` was returned by a verifier tool, rather than merely
+ * appearing in the submitted PoC or the verifier's own input.
  */
 export function isGroundedContradiction(
   observation: string,
   records: readonly VerifierToolRecord[],
-  submittedArtifacts: readonly string[],
 ): boolean {
   const quote = normalize(observation);
   if (quote.length < MIN_OBSERVATION_CHARS) return false;
-  if (appearsIn(quote, [...submittedArtifacts])) return true;
   if (
     appearsIn(
       quote,

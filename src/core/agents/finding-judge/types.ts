@@ -124,12 +124,12 @@ export const FindingJudgeOutputSchema = z.object({
   decision: z
     .enum(VERIFICATION_DECISIONS)
     .describe(
-      "confirmed: your own tool output shows the claimed behavior. contradicted: your own tool output or the submitted PoC shows the claim is false. inconclusive: you could not observe either way.",
+      "confirmed: your own tool output shows the claimed behavior. contradicted: your own tool output shows the claim is false. inconclusive: you could not observe either way.",
     ),
   observation: z
     .string()
     .describe(
-      "For confirmed or contradicted: a verbatim excerpt, at least one full line, copied from output one of your tool calls returned (or, for a self-printing PoC, from the submitted script). Include text the target produced that your request did not contain. Empty when inconclusive.",
+      "For confirmed or contradicted: a verbatim excerpt, at least one full line, copied from output one of your tool calls returned. Empty when inconclusive.",
     ),
   unavailableReason: z
     .enum([...JUDGE_REPORTED_UNAVAILABLE_REASONS, "none"])

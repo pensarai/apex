@@ -90,31 +90,21 @@ describe("isGroundedContradiction", () => {
 
   it("accepts a refusal the target returned", () => {
     expect(
-      isGroundedContradiction(
-        denied,
-        [{ toolName: "http_request", input: {}, output: { body: denied } }],
-        [],
-      ),
+      isGroundedContradiction(denied, [
+        { toolName: "http_request", input: {}, output: { body: denied } },
+      ]),
     ).toBe(true);
   });
 
-  it("accepts a line of the submitted PoC that shows the claim is false", () => {
-    expect(
-      isGroundedContradiction(
-        "echo 'admin data leaked'",
-        [],
-        ["echo 'admin data leaked'\nexit 0"],
-      ),
-    ).toBe(true);
+  it("does not contradict a claim from a line of source without a tool call", () => {
+    expect(isGroundedContradiction("echo 'admin data leaked'", [])).toBe(false);
   });
 
   it("rejects text only the verifier wrote", () => {
     expect(
-      isGroundedContradiction(
-        denied,
-        [{ toolName: "http_request", input: { body: denied }, output: denied }],
-        [],
-      ),
+      isGroundedContradiction(denied, [
+        { toolName: "http_request", input: { body: denied }, output: denied },
+      ]),
     ).toBe(false);
   });
 });
