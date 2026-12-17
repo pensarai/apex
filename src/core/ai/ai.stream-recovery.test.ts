@@ -1244,6 +1244,33 @@ it.each([
   expect(retries).toEqual([]);
 });
 
+it("stops after a stalled Gateway 503 followed by a stalled 401", async () => {
+  vi.useFakeTimers();
+  const cancel = vi.fn();
+  const stalledResponse = (status: number) =>
+    new Response(new ReadableStream<Uint8Array>({ cancel }), { status });
+  const fetchMock = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(stalledResponse(503))
+    .mockResolvedValueOnce(stalledResponse(401))
+    .mockRejectedValue(new Error("unexpected third request"));
+  state.model = createPensarModel(MODEL, {
+    apiKey: "test-key",
+    baseUrl: "https://gateway.example.test",
+  });
+  const rejected = expect(
+    drain(streamResponse({ prompt: "p", model: MODEL, silent: true })),
+  ).rejects.toMatchObject({
+    statusCode: 401,
+    cause: { message: "Error response body read timed out" },
+  });
+
+  await vi.advanceTimersByTimeAsync(20_000);
+  await rejected;
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(cancel).toHaveBeenCalledTimes(2);
+});
+
 it.each([
   429, 503,
 ])("retries a stalled Pensar Gateway %d error carrying statusCode", async (status) => {
@@ -1272,4 +1299,28 @@ it.each([
     }),
   );
   expect(doStream).toHaveBeenCalledTimes(2);
+});
+
+it("aborts during rate-limit retry backoff without starting another provider call", async () => {
+  const controller = new AbortController();
+  const gatewayErr = Object.assign(
+    new Error("Pensar streaming error (503): "),
+    {
+      statusCode: 503,
+    },
+  );
+  const doStream = vi.fn().mockImplementation(async () => {
+    controller.abort(new DOMException("cancelled", "AbortError"));
+    throw gatewayErr;
+  });
+  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  await drain(
+    streamResponse({
+      prompt: "abort during backoff",
+      model: MODEL,
+      silent: true,
+      abortSignal: controller.signal,
+    }),
+  );
+  expect(doStream).toHaveBeenCalledTimes(1);
 });

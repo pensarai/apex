@@ -127,6 +127,38 @@ describe("createConcentrateModel", () => {
 });
 
 describe("createConcentrateFetch", () => {
+  it("preserves complete context-overflow JSON when the error body never closes", async () => {
+    vi.useFakeTimers();
+    try {
+      const data = { error: { message: "Maximum context length exceeded" } };
+      const cancel = vi.fn();
+      const response = new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(JSON.stringify(data)));
+          },
+          cancel,
+        }),
+        { status: 400 },
+      );
+      const fetchConcentrate = createConcentrateFetch(async () => response);
+      const rejected = expect(
+        fetchConcentrate(`${CONCENTRATE_BASE_URL}/responses`),
+      ).rejects.toMatchObject({
+        statusCode: 400,
+        isRetryable: false,
+        message: data.error.message,
+        data,
+        cause: { message: "Error response body read timed out" },
+      });
+      await vi.advanceTimersByTimeAsync(5_000);
+      await rejected;
+      expect(cancel).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     [400, false],
     [401, false],

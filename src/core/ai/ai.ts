@@ -1323,10 +1323,12 @@ function wrapStreamWithErrorHandler(
                   );
                 }
 
-                if (recorder) {
-                  await delay(delayMs, undefined, { signal: opts.abortSignal });
-                } else {
-                  await new Promise((resolve) => setTimeout(resolve, delayMs));
+                await delay(delayMs, undefined, { signal: opts.abortSignal });
+                if (opts.abortSignal?.aborted) {
+                  throw (
+                    opts.abortSignal.reason ??
+                    new DOMException("The operation was aborted.", "AbortError")
+                  );
                 }
 
                 const retriedStream = streamResponse({
@@ -3308,10 +3310,12 @@ async function generateObjectResponseWithinRecorder<T extends z.ZodType>(
               maxRetries: MAX_OBJECT_RATE_LIMIT_RETRIES,
               delayMs,
             });
-            if (recorder) {
-              await delay(delayMs, undefined, { signal: abortSignal });
-            } else {
-              await new Promise((resolve) => setTimeout(resolve, delayMs));
+            await delay(delayMs, undefined, { signal: abortSignal });
+            if (abortSignal?.aborted) {
+              throw (
+                abortSignal.reason ??
+                new DOMException("The operation was aborted.", "AbortError")
+              );
             }
             continue;
           }
