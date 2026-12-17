@@ -1,8 +1,10 @@
+import { createAnthropic } from "@ai-sdk/anthropic";
 import type {
   LanguageModelV3,
   LanguageModelV3StreamPart,
   LanguageModelV3StreamResult,
 } from "@ai-sdk/provider";
+import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import {
   APICallError,
   RetryError,
@@ -16,7 +18,10 @@ import { createRunInferenceRecorder } from "../runtime/runInference";
 import type { RunModelStore } from "../runtime/runModelStore";
 import type { ModelRetryDecision } from "./inference-attempt";
 import { createConcentrateModel } from "./providers/concentrate";
-import { createPensarModel } from "./providers/pensar";
+import {
+  createPensarModel,
+  PENSAR_SPEND_LIMIT_ERROR_CODE,
+} from "./providers/pensar";
 
 const state: { model?: LanguageModelV3 } = {};
 vi.mock("./utils", async () => ({
@@ -29,7 +34,7 @@ vi.mock("node:timers/promises", async () => ({
   )),
   setTimeout: async () => undefined,
 }));
-const { streamResponse } = await import("./ai");
+const { generateObjectResponse, streamResponse } = await import("./ai");
 
 const MODEL = "claude-haiku-4-5";
 const usage = {
@@ -141,15 +146,17 @@ function retryErrorOf(statusCode: number) {
 
 describe("rate-limit detection of SDK errors", () => {
   it.each([
-    "Workspace",
-    "Per-user",
-  ])("stops after the first request when the Gateway denies the %s monthly budget", async (scope) => {
-    const data = {
-      error: `${scope} Apex spend limit reached ($20.00/month)`,
-      currentSpend: 20,
-      limit: 20,
-      remaining: 0,
-    };
+    ["Workspace", "flat"],
+    ["Per-user", "flat"],
+    ["Workspace", "nested"],
+    ["Per-user", "nested"],
+  ])("stops after the first request for a %s monthly budget denial with a %s body", async (scope, shape) => {
+    const message = `${scope} Apex spend limit reached ($20.00/month)`;
+    const budget = { currentSpend: 20, limit: 20, remaining: 0 };
+    const data =
+      shape === "nested"
+        ? { error: { code: "RATE_LIMIT_EXCEEDED", message, ...budget } }
+        : { error: message, ...budget };
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
       .mockImplementation(async () => Response.json(data, { status: 429 }));
@@ -168,9 +175,110 @@ describe("rate-limit detection of SDK errors", () => {
           inferenceRecorder: recorder,
         }),
       ),
-    ).rejects.toMatchObject({ statusCode: 429, isRetryable: false, data });
+    ).rejects.toMatchObject({
+      code: PENSAR_SPEND_LIMIT_ERROR_CODE,
+      statusCode: 429,
+      isRetryable: false,
+      message: `Pensar streaming error (429): ${message}`,
+      data,
+    });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(retries).toEqual([]);
+  });
+
+  it("recovers from an Anthropic rate_limit_error in the first stream event", async () => {
+    const sse = (events: object[]) =>
+      new Response(
+        events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""),
+        {
+          headers: { "Content-Type": "text/event-stream" },
+        },
+      );
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce(async () =>
+        sse([
+          {
+            type: "error",
+            error: { type: "rate_limit_error", message: "Rate limit exceeded" },
+          },
+        ]),
+      )
+      .mockImplementationOnce(async () =>
+        sse([
+          {
+            type: "content_block_start",
+            index: 0,
+            content_block: { type: "text", text: "" },
+          },
+          {
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "text_delta", text: "Recovered" },
+          },
+          { type: "content_block_stop", index: 0 },
+          {
+            type: "message_delta",
+            delta: { stop_reason: "end_turn" },
+            usage: { output_tokens: 1 },
+          },
+          { type: "message_stop" },
+        ]),
+      );
+    state.model = createAnthropic({ apiKey: "test-key", fetch: fetchMock })(
+      MODEL,
+    );
+    const { recorder, retries } = recordingRetries();
+    const result = streamResponse({
+      prompt: "p",
+      model: MODEL,
+      silent: true,
+      inferenceRecorder: recorder,
+    });
+
+    await drain(result);
+    await expect(result.text).resolves.toBe("Recovered");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(rateLimitCounts(retries)).toHaveLength(1);
+  });
+
+  it("recovers from an OpenRouter 429 embedded in an HTTP 200 response", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockImplementationOnce(async () =>
+        Response.json({ error: { code: 429, message: "Rate limit exceeded" } }),
+      )
+      .mockImplementationOnce(async () =>
+        Response.json({
+          id: "completion",
+          created: 0,
+          model: "anthropic/claude-haiku-4.5",
+          choices: [
+            {
+              index: 0,
+              message: { role: "assistant", content: '{"answer":"Recovered"}' },
+              finish_reason: "stop",
+            },
+          ],
+        }),
+      );
+    state.model = createOpenRouter({ apiKey: "test-key", fetch: fetchMock })(
+      "anthropic/claude-haiku-4.5",
+    );
+    const { recorder, retries } = recordingRetries();
+
+    await expect(
+      generateObjectResponse({
+        prompt: "p",
+        model: MODEL,
+        schema: z.object({ answer: z.string() }),
+        inferenceRecorder: recorder,
+      }),
+    ).resolves.toEqual({ answer: "Recovered" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(retries).toEqual([
+      expect.objectContaining({ authority: "object-rate-limit", count: 1 }),
+    ]);
   });
 
   it("retries temporary Gateway token throttling", async () => {

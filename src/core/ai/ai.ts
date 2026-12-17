@@ -4,6 +4,7 @@ import type { AnthropicMessagesModelId } from "@ai-sdk/anthropic/internal";
 import type { OpenAIChatModelId } from "@ai-sdk/openai/internal";
 import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
 import {
+  APICallError,
   generateText,
   type LanguageModel,
   type LanguageModelMiddleware,
@@ -87,6 +88,7 @@ import {
 } from "./native-rollout-evidence";
 import { CONCENTRATE_GLM_5_3_MODEL_ID } from "./providers/concentrate";
 import { OPENAI_PRO_TIMEOUT_MS } from "./providers/openai-pro-fetch";
+import { PENSAR_SPEND_LIMIT_ERROR_CODE } from "./providers/pensar";
 import {
   buildModelReasoningOptions,
   getReasoningCapabilities,
@@ -393,7 +395,7 @@ function checkIfRateLimitError(error: unknown): boolean {
       ? (error as Record<string, unknown>)
       : {};
 
-  if (errObj.isRetryable === false) return false;
+  if (errObj.code === PENSAR_SPEND_LIMIT_ERROR_CODE) return false;
   if (
     typeof errObj.statusCode === "number" &&
     [429, 503, 529].includes(errObj.statusCode)
@@ -402,15 +404,19 @@ function checkIfRateLimitError(error: unknown): boolean {
   }
   // SDK RetryError (AI_RetryError) hides the cause behind lastError/errors
   if (RetryError.isInstance(error)) {
+    const lastError = error.lastError;
     if (
-      typeof error.lastError === "object" &&
-      error.lastError !== null &&
-      "isRetryable" in error.lastError &&
-      error.lastError.isRetryable === false
+      typeof lastError === "object" &&
+      lastError !== null &&
+      "code" in lastError &&
+      lastError.code === PENSAR_SPEND_LIMIT_ERROR_CODE
     ) {
       return false;
     }
-    return [error.lastError, ...error.errors].some(checkIfRateLimitError);
+    if (checkIfRateLimitError(lastError)) return true;
+    if (APICallError.isInstance(lastError) && !lastError.isRetryable)
+      return false;
+    return error.errors.some(checkIfRateLimitError);
   }
 
   // Check message — works for both Error instances and plain objects

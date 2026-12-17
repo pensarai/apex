@@ -24,6 +24,8 @@ import {
 
 const structuredLog = scopedLogger(() => createLogger("pensar"));
 
+export const PENSAR_SPEND_LIMIT_ERROR_CODE = "PENSAR_SPEND_LIMIT_EXCEEDED";
+
 function fmtArgs(args: unknown[]): string {
   return args
     .map((a) => (typeof a === "string" ? a : JSON.stringify(a)))
@@ -328,12 +330,19 @@ export function createPensarModel(
           typeof data === "object" && data !== null
             ? (data as Record<string, unknown>)
             : {};
-        const errorMessage = parsed.error || parsed.message || errorBody;
+        const details =
+          typeof parsed.error === "object" && parsed.error !== null
+            ? (parsed.error as Record<string, unknown>)
+            : parsed;
+        const errorMessage =
+          (typeof parsed.error === "string" && parsed.error) ||
+          (typeof details.message === "string" && details.message) ||
+          errorBody;
         const spendLimitReached =
           response.status === 429 &&
-          typeof parsed.currentSpend === "number" &&
-          typeof parsed.limit === "number" &&
-          typeof parsed.remaining === "number";
+          typeof details.currentSpend === "number" &&
+          typeof details.limit === "number" &&
+          typeof details.remaining === "number";
         logError(`  SSE FAILED ${response.status}: ${errorMessage}`);
 
         const message =
@@ -348,7 +357,9 @@ export function createPensarModel(
           {
             statusCode: response.status,
             data,
-            ...(spendLimitReached ? { isRetryable: false } : {}),
+            ...(spendLimitReached
+              ? { code: PENSAR_SPEND_LIMIT_ERROR_CODE, isRetryable: false }
+              : {}),
           },
         );
       }
