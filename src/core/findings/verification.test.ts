@@ -3,6 +3,7 @@ import {
   isGroundedContradiction,
   isIndependentObservation,
   type VerifierToolRecord,
+  verifierToolRecords,
 } from "./verification";
 
 const leak = '{"export":"synthetic-tenant-7f3a"}';
@@ -77,5 +78,23 @@ describe("isGroundedContradiction", () => {
         [],
       ),
     ).toBe(false);
+  });
+});
+
+describe("verifierToolRecords", () => {
+  it("drops the verifier's own response calls, so a rejected answer never counts as evidence", () => {
+    const step = {
+      toolResults: [
+        {
+          toolName: "response",
+          input: { observation: leak },
+          output: "rejected",
+        },
+        { toolName: "http_request", input: { url: "u" }, output: leak },
+      ],
+    } as unknown as Parameters<typeof verifierToolRecords>[0];
+    expect(verifierToolRecords(step)).toEqual([
+      { input: { url: "u" }, output: leak },
+    ]);
   });
 });
