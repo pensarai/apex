@@ -1,83 +1,126 @@
 import { describe, expect, it } from "vitest";
 import {
-  isGroundedContradiction,
-  isIndependentObservation,
+  SUBMITTED_POC_EVIDENCE_ID,
+  settlingEvidence,
   type VerifierToolRecord,
   verifierToolRecords,
 } from "./verification";
 
 const leak = '{"export":"synthetic-tenant-7f3a"}';
+const denied = '{"error":"forbidden"}';
 const poc = `curl -s https://app.example.test/api/admin/export\necho '${leak}'`;
 
-describe("isIndependentObservation", () => {
-  it("accepts text the target returned to the verifier", () => {
-    const records: VerifierToolRecord[] = [
-      {
-        input: { url: "https://app.example.test/api/admin/export" },
-        output: { status: 200, body: leak },
-      },
-    ];
-    expect(isIndependentObservation(leak, records, [])).toBe(true);
+const exportCall: VerifierToolRecord = {
+  toolCallId: "export",
+  input: { url: "https://app.example.test/api/admin/export" },
+  output: { status: 200, body: leak },
+};
+
+describe("settlingEvidence for a confirmation", () => {
+  it("settles on the cited call whose response contains the observation", () => {
+    expect(
+      settlingEvidence("confirmed", leak, ["export"], [exportCall], []),
+    ).toEqual(["export"]);
+  });
+
+  it("does not settle on a call the verifier never made", () => {
+    expect(
+      settlingEvidence("confirmed", leak, ["other-run"], [exportCall], []),
+    ).toEqual([]);
+  });
+
+  it("does not settle on a recorded call that did not return the observation", () => {
+    const refused = { ...exportCall, toolCallId: "refused", output: "403" };
+    expect(
+      settlingEvidence(
+        "confirmed",
+        leak,
+        ["refused"],
+        [exportCall, refused],
+        [],
+      ),
+    ).toEqual([]);
   });
 
   it("rejects an assertion the verifier copied into its own command", () => {
-    const records: VerifierToolRecord[] = [
-      { input: { command: `echo '${leak}'` }, output: { stdout: leak } },
-    ];
-    expect(isIndependentObservation(leak, records, [])).toBe(false);
+    const echo = {
+      toolCallId: "echo",
+      input: { command: `echo '${leak}'` },
+      output: { stdout: leak },
+    };
+    expect(settlingEvidence("confirmed", leak, ["echo"], [echo], [])).toEqual(
+      [],
+    );
   });
 
   it("rejects output the submitted PoC prints by itself", () => {
-    const records: VerifierToolRecord[] = [
-      { input: { command: "bash pocs/poc.sh" }, output: { stdout: leak } },
-    ];
-    expect(isIndependentObservation(leak, records, [poc])).toBe(false);
-  });
-
-  it("rejects an observation no tool returned", () => {
+    const rerun = {
+      toolCallId: "rerun",
+      input: { command: "bash pocs/poc.sh" },
+      output: { stdout: leak },
+    };
     expect(
-      isIndependentObservation(leak, [{ input: {}, output: "403" }], []),
-    ).toBe(false);
+      settlingEvidence("confirmed", leak, ["rerun"], [rerun], [poc]),
+    ).toEqual([]);
+    expect(
+      settlingEvidence(
+        "confirmed",
+        leak,
+        [SUBMITTED_POC_EVIDENCE_ID],
+        [],
+        [poc],
+      ),
+    ).toEqual([]);
   });
 
   it("rejects an excerpt too short to identify the response", () => {
     expect(
-      isIndependentObservation("200", [{ input: {}, output: "200" }], []),
-    ).toBe(false);
+      settlingEvidence(
+        "confirmed",
+        "200",
+        ["status"],
+        [{ toolCallId: "status", input: {}, output: "200" }],
+        [],
+      ),
+    ).toEqual([]);
   });
 });
 
-describe("isGroundedContradiction", () => {
-  const denied = '{"error":"forbidden"}';
-
-  it("accepts a refusal the target returned", () => {
+describe("settlingEvidence for a contradiction", () => {
+  it("settles on a refusal the target returned", () => {
     expect(
-      isGroundedContradiction(
+      settlingEvidence(
+        "contradicted",
         denied,
-        [{ input: {}, output: { body: denied } }],
+        ["refusal"],
+        [{ toolCallId: "refusal", input: {}, output: { body: denied } }],
         [],
       ),
-    ).toBe(true);
+    ).toEqual(["refusal"]);
   });
 
-  it("accepts a line of the submitted PoC that shows the claim is false", () => {
+  it("settles on the submitted PoC when it prints its own evidence", () => {
     expect(
-      isGroundedContradiction(
+      settlingEvidence(
+        "contradicted",
         "echo 'admin data leaked'",
+        [SUBMITTED_POC_EVIDENCE_ID],
         [],
         ["echo 'admin data leaked'\nexit 0"],
       ),
-    ).toBe(true);
+    ).toEqual([SUBMITTED_POC_EVIDENCE_ID]);
   });
 
   it("rejects text only the verifier wrote", () => {
     expect(
-      isGroundedContradiction(
+      settlingEvidence(
+        "contradicted",
         denied,
-        [{ input: { body: denied }, output: denied }],
+        ["sent"],
+        [{ toolCallId: "sent", input: { body: denied }, output: denied }],
         [],
       ),
-    ).toBe(false);
+    ).toEqual([]);
   });
 });
 

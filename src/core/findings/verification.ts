@@ -23,8 +23,9 @@ export const VERIFICATION_UNAVAILABLE_REASONS = [
 export type VerificationUnavailableReason =
   (typeof VERIFICATION_UNAVAILABLE_REASONS)[number];
 
-/** One tool call the verifier itself made: what it sent and what came back. */
+/** One tool call the verifier itself made: its ID, what it sent and what came back. */
 export interface VerifierToolRecord {
+  toolCallId: string;
   input: unknown;
   output: unknown;
 }
@@ -38,6 +39,7 @@ export function verifierToolRecords(
   return step.toolResults
     .filter((result) => result.toolName !== RESPONSE_TOOL_NAME)
     .map((result) => ({
+      toolCallId: result.toolCallId,
       input: result.input,
       output: result.output,
     }));
@@ -64,54 +66,34 @@ function appearsIn(quote: string, values: unknown[]): boolean {
   );
 }
 
-/**
- * Whether `observation` is a verbatim excerpt of what a verifier tool returned.
- * Text the verifier sent, or text the submitted PoC could print by itself, is
- * the claim restated, so it cannot confirm the claim.
- */
-export function isIndependentObservation(
-  observation: string,
-  records: readonly VerifierToolRecord[],
-  submittedArtifacts: readonly string[],
-): boolean {
-  const quote = normalize(observation);
-  if (quote.length < MIN_OBSERVATION_CHARS) return false;
-  if (appearsIn(quote, [...submittedArtifacts])) return false;
-  if (
-    appearsIn(
-      quote,
-      records.map((record) => record.input),
-    )
-  )
-    return false;
-  return appearsIn(
-    quote,
-    records.map((record) => record.output),
-  );
-}
+/** The evidence ID a contradiction cites when the submitted PoC prints its own evidence. */
+export const SUBMITTED_POC_EVIDENCE_ID = "submitted-poc";
 
 /**
- * Whether `observation` is grounded evidence against the claim: returned by a
- * verifier tool, or quoted from the submitted PoC (a script that prints its own
- * evidence contradicts itself), and never text only the verifier wrote.
+ * The cited evidence that settles a decision: the verifier's own recorded tool
+ * calls whose output, and not their input, contains `observation`. A confirmation
+ * never rests on text the submitted PoC prints by itself; a contradiction may
+ * cite the submitted PoC, since a script that prints its own evidence refutes itself.
  */
-export function isGroundedContradiction(
+export function settlingEvidence(
+  decision: "confirmed" | "contradicted",
   observation: string,
+  evidenceIds: readonly string[],
   records: readonly VerifierToolRecord[],
   submittedArtifacts: readonly string[],
-): boolean {
+): string[] {
   const quote = normalize(observation);
-  if (quote.length < MIN_OBSERVATION_CHARS) return false;
-  if (appearsIn(quote, [...submittedArtifacts])) return true;
-  if (
-    appearsIn(
-      quote,
-      records.map((record) => record.input),
-    )
-  )
-    return false;
-  return appearsIn(
-    quote,
-    records.map((record) => record.output),
-  );
+  if (quote.length < MIN_OBSERVATION_CHARS) return [];
+  const printedByPoc = appearsIn(quote, [...submittedArtifacts]);
+  if (decision === "confirmed" && printedByPoc) return [];
+  return evidenceIds.filter((id) => {
+    if (id === SUBMITTED_POC_EVIDENCE_ID)
+      return decision === "contradicted" && printedByPoc;
+    const record = records.find((candidate) => candidate.toolCallId === id);
+    return (
+      record !== undefined &&
+      !appearsIn(quote, [record.input]) &&
+      appearsIn(quote, [record.output])
+    );
+  });
 }

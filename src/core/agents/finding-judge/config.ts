@@ -45,6 +45,8 @@ export function validateJudgeAnswer(answer: JudgeAnswer): string | undefined {
     return "Set unavailableReason to 'none' unless decision is inconclusive.";
   if (!answer.observation?.trim())
     return `Quote in observation the exact tool output behind the ${answer.decision} decision, or set decision to inconclusive.`;
+  if (!answer.evidenceIds?.length)
+    return `Cite in evidenceIds the toolCallId of each tool call whose output contains the observation, or set decision to inconclusive.`;
   return undefined;
 }
 
@@ -95,6 +97,7 @@ export const findingJudgeConfig = defineAgentConfig<
   connectors: "none",
   output: FindingJudgeOutputSchema,
   reportError: false,
+  citesToolCalls: true,
   limits: { steps: 60 },
   prompt: {
     build: (input, run) => {
