@@ -9,7 +9,7 @@ import {
   stepCountIs,
 } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createRunInferenceRecorder } from "../runtime/runInference";
 import type { RunModelStore } from "../runtime/runModelStore";
@@ -112,6 +112,10 @@ beforeEach(() => {
   state.model = undefined;
 });
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 function apiError(statusCode: number) {
   return new APICallError({
     message: "Bedrock is unable to process your request.",
@@ -133,9 +137,11 @@ function retryErrorOf(statusCode: number) {
 
 describe("rate-limit detection of SDK errors", () => {
   it.each([
+    ["a bare 429 APICallError", () => apiError(429)],
     ["a bare 503 APICallError", () => apiError(503)],
     ["a RetryError wrapping a 503", () => retryErrorOf(503)],
   ])("retries %s", async (_name, makeError) => {
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
     const { recorder, retries } = recordingRetries();
     const doStream = vi
       .fn()
@@ -155,7 +161,7 @@ describe("rate-limit detection of SDK errors", () => {
     );
 
     expect(doStream).toHaveBeenCalledTimes(2);
-    expect(rateLimitCounts(retries)).toEqual([[1, 1000]]);
+    expect(rateLimitCounts(retries)).toEqual([[1, 750]]);
   });
 
   it("does not retry a RetryError wrapping a 400", async () => {
@@ -182,7 +188,8 @@ describe("rate-limit detection of SDK errors", () => {
 });
 
 describe("stream recovery is one logical stream", () => {
-  it("advances the rate-limit count and backoff across consecutive retries", async () => {
+  it("uses jittered exponential backoff across consecutive retries", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
     const { recorder, retries } = recordingRetries();
     const doStream = vi
       .fn()
@@ -203,13 +210,14 @@ describe("stream recovery is one logical stream", () => {
 
     expect(doStream).toHaveBeenCalledTimes(4);
     expect(rateLimitCounts(retries)).toEqual([
-      [1, 1000],
-      [2, 2000],
+      [1, 750],
+      [2, 1500],
       [3, 3000],
     ]);
   });
 
   it("gives up after MAX_RATE_LIMIT_RETRIES consecutive rate limits", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
     const { recorder, retries } = recordingRetries();
     const doStream = vi.fn(async () => rateLimited());
     state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
@@ -229,6 +237,11 @@ describe("stream recovery is one logical stream", () => {
     expect(rateLimitCounts(retries).map(([count]) => count)).toEqual(
       Array.from({ length: 20 }, (_, i) => i + 1),
     );
+    expect(
+      rateLimitCounts(retries)
+        .slice(5)
+        .map(([, delayMs]) => delayMs),
+    ).toEqual(Array(15).fill(22500));
   });
 
   it("restarts the count once a step completes between failures", async () => {
