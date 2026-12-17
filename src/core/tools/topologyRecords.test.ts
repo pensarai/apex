@@ -125,6 +125,33 @@ describe("record identity", () => {
     expect(after[0].tech).toBe("Flask");
   });
 
+  it("accepts the 'other' kind and a free-text subtype, and updates the subtype", async () => {
+    const ctx = makeCtx();
+    await baseline(ctx);
+    const documented = await run(documentComponent(ctx), {
+      ...db,
+      name: "Binder",
+      kind: "other",
+      subtype: "document finisher",
+    });
+    expect(documented.success).toBe(true);
+    const updated = await run(updateRecord(ctx), {
+      kind: "component",
+      name: "Binder",
+      changes: { subtype: "archive packager" },
+      evidence,
+    });
+    expect(updated.success).toBe(true);
+    const binder = loadTopology(ctx.session.rootPath).components.find(
+      (c) => c.name === "Binder",
+    );
+    expect(binder).toMatchObject({
+      kind: "other",
+      subtype: "archive packager",
+    });
+    expect(componentRecordSchema.safeParse(binder).success).toBe(true);
+  });
+
   it("renames in place: same id, and flows and controls follow the new name", async () => {
     const ctx = makeCtx();
     await baseline(ctx);
