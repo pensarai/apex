@@ -82,7 +82,7 @@ Reject or lower confidence when:
 
 Call the response tool exactly once. Include:
 - decision: confirmed, contradicted, or inconclusive, as defined above.
-- observation: for confirmed or contradicted, a verbatim excerpt of at least one full line from output your own tool calls returned. It must include target output your request did not contain; text you sent, or text the PoC script prints by itself, does not count. Empty when inconclusive.
+- observation: for confirmed or contradicted, a verbatim excerpt of at least one full line from the output of one of your own tool calls, copied exactly: never a summary, and never fragments joined from different lines or calls. It must include target output your request did not contain; text you sent, or text the PoC script prints by itself, does not count. Empty when inconclusive.
 - evidenceIds: for confirmed or contradicted, the toolCallId (shown in each tool result) of every call of yours whose output contains observation. A decision none of whose cited calls returned the observation is recorded as inconclusive. Empty when inconclusive.
 - unavailableReason: for inconclusive, authentication-lost, control-absent, target-unreachable, or tooling-failed; otherwise none.
 - findingType: vulnerability, informational, or expected-behavior. Only a confirmed vulnerability whose impactAssessment is demonstrated is published as a finding.
