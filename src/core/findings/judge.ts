@@ -7,12 +7,16 @@
  */
 
 import { findingJudgeConfig } from "../agents/finding-judge/config";
-import { normalizeJudgeResult } from "../agents/finding-judge/decision";
+import {
+  type JudgeAnswer,
+  normalizeJudgeResult,
+} from "../agents/finding-judge/decision";
 import type {
   FindingJudgeInput,
   NormalizedFindingJudgeResult,
 } from "../agents/finding-judge/types";
 import type { AIModel } from "../ai";
+import type { ChildDeadlineResult } from "../harness/agentSpawn";
 import {
   type InheritedRuntime,
   inheritRuntime,
@@ -121,6 +125,23 @@ export async function judgeFinding(
     });
     return fallback;
   }
+}
+
+/**
+ * A judge stopped at its time budget: the answer it gave while wrapping up,
+ * or, without one, an inconclusive timeout. Running out of time never
+ * contradicts a claim.
+ */
+export function judgeResultAtDeadline(
+  stopped: ChildDeadlineResult,
+  model: AIModel | undefined,
+): NormalizedFindingJudgeResult {
+  if (stopped.result)
+    return normalizeJudgeResult(stopped.result as JudgeAnswer);
+  return createJudgeFailureResult(
+    Object.assign(new Error(stopped.message), { name: "TimeoutError" }),
+    model,
+  );
 }
 
 export function createJudgeFailureResult(
