@@ -356,6 +356,72 @@ describe("streamResponse fallback model", () => {
     expect(fallbackWarnings()).toEqual([]);
   });
 
+  it("does not switch again when a continuation's fallback is exhausted", async () => {
+    const { recorder } = recordingRetries();
+    const primary = vi
+      .fn()
+      .mockImplementationOnce(async () => textStream("first turn"))
+      .mockImplementation(async () => failing(429));
+    const fallback = vi.fn(async () => failing(429));
+    mockModel(GLM, primary);
+    mockModel(OPUS, fallback);
+    let queued = true;
+
+    await expect(
+      drain(
+        streamResponse({
+          prompt: "p",
+          model: GLM,
+          fallbackModel: OPUS,
+          silent: true,
+          inferenceRecorder: recorder,
+          getPendingMessages: async (wait) => {
+            if (!wait || !queued) return [];
+            queued = false;
+            return [{ role: "user", content: "queued" }];
+          },
+        }),
+      ),
+    ).rejects.toThrow("provider returned 429");
+
+    expect(primary).toHaveBeenCalledTimes(4);
+    expect(fallback).toHaveBeenCalledTimes(21);
+    expect(fallbackWarnings()).toHaveLength(1);
+  });
+
+  it("sends another model no cache points or system message built for the primary", async () => {
+    const { recorder } = recordingRetries();
+    const prompts: LanguageModelV3Prompt[] = [];
+    mockModel(OPUS, async () => failing(429));
+    mockModel(GLM, async (...args: unknown[]) => {
+      prompts.push((args[0] as { prompt: LanguageModelV3Prompt }).prompt);
+      return textStream("served");
+    });
+
+    await drain(
+      streamResponse({
+        prompt: "continue",
+        system: "You are a tester.",
+        messages: [
+          { role: "user", content: "start" },
+          { role: "assistant", content: "noted" },
+          { role: "user", content: "continue" },
+        ],
+        model: OPUS,
+        fallbackModel: GLM,
+        silent: true,
+        inferenceRecorder: recorder,
+      }),
+    );
+
+    const [prompt] = prompts;
+    expect(prompts).toHaveLength(1);
+    expect(JSON.stringify(prompt)).not.toContain("cachePoint");
+    expect(prompt?.filter((message) => message.role === "system")).toEqual([
+      expect.objectContaining({ content: "You are a tester." }),
+    ]);
+  });
+
   describe("earlier reasoning", () => {
     const history: ModelMessage[] = [
       { role: "user", content: "start" },
