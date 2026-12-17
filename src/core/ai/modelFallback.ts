@@ -80,7 +80,7 @@ function modelNeutralPrompt(
   });
 }
 
-/** The fallback's own cache points, where the stream puts them: the system prompt and the last message. */
+/** The fallback's own cache points, where a conversation puts them: the system prompt and the last message. */
 function withFallbackCachePoints(
   prompt: LanguageModelV3Prompt,
   fallbackModel: AIModel,
@@ -127,6 +127,8 @@ export function withModelFallback(
     params: LanguageModelV3CallOptions,
   ): LanguageModelV3CallOptions => {
     if (fallbackModel === primaryModel) return params;
+    // Structured calls are one-shot, and Apex sends them uncached on the primary too.
+    const structured = params.responseFormat?.type === "json";
     const reasoning = carryReasoningSetting(
       fallbackModel,
       resolveReasoningSetting(primaryModel, { ...options, customProviders }),
@@ -146,10 +148,12 @@ export function withModelFallback(
           );
     return {
       ...params,
-      prompt: withFallbackCachePoints(
-        modelNeutralPrompt(params.prompt),
-        fallbackModel,
-      ),
+      prompt: structured
+        ? modelNeutralPrompt(params.prompt)
+        : withFallbackCachePoints(
+            modelNeutralPrompt(params.prompt),
+            fallbackModel,
+          ),
       maxOutputTokens,
       providerOptions: mergeProviderOptions(
         buildReasoningProviderOptions(fallbackModel, {
@@ -158,7 +162,7 @@ export function withModelFallback(
           customProviders,
           maxOutputTokens,
         }),
-        params.responseFormat?.type === "json"
+        structured
           ? buildOpenRouterStructuredProviderOptions(fallbackModel)
           : buildOpenRouterProviderOptions(fallbackModel),
       ),
