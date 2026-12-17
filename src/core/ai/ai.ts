@@ -648,15 +648,46 @@ function logModelFallback(opts: FallbackCapable, error: unknown): void {
   });
 }
 
-/** Reasoning blocks are bound to the model that wrote them, so another model never sees them. */
-function withoutReasoning(messages: ModelMessage[]): ModelMessage[] {
-  return messages.flatMap((message) => {
-    if (message.role !== "assistant" || typeof message.content === "string")
-      return [message];
-    const content = message.content.filter((part) => part.type !== "reasoning");
-    if (content.length === message.content.length) return [message];
-    return content.length > 0 ? [{ ...message, content }] : [];
+/**
+ * History as another model may see it. What is bound to the model that wrote
+ * it goes: reasoning parts, provider options (cache breakpoints, signatures)
+ * and the system message generated for its cache breakpoint, which the next
+ * entry rebuilds for the new model.
+ */
+function historyForAnotherModel(
+  messages: ModelMessage[],
+  generatedSystem: string | undefined,
+): ModelMessage[] {
+  const [first, ...rest] = messages;
+  const history =
+    first?.role === "system" && first.content === generatedSystem
+      ? rest
+      : messages;
+  return history.flatMap((message): ModelMessage[] => {
+    const { providerOptions: _bound, ...plain } = message;
+    if (typeof plain.content === "string") return [plain as ModelMessage];
+    const content = plain.content
+      .filter((part) => part.type !== "reasoning")
+      .map((part) => {
+        if (!("providerOptions" in part)) return part;
+        const { providerOptions: _partBound, ...unbound } = part;
+        return unbound;
+      });
+    if (content.length === 0 && plain.content.length > 0) return [];
+    return [{ ...plain, content } as ModelMessage];
   });
+}
+
+function onFallbackModel(opts: StreamResponseOpts): StreamResponseOpts {
+  const switched = withFallbackModel(opts);
+  if (switched.model === opts.model || !opts.messages) return switched;
+  return {
+    ...switched,
+    messages: historyForAnotherModel(
+      opts.messages,
+      applySequentialToolCallPolicy(opts.system, opts.tools, opts.model),
+    ),
+  };
 }
 
 // Injected into the system prompt for models that mis-parse parallel tool
@@ -1500,6 +1531,7 @@ function wrapStreamWithErrorHandler(
               const rateLimited = !isCtxError && checkIfRateLimitError(error);
               if (
                 rateLimited &&
+                !budget.onFallback &&
                 shouldSwitchToFallback(opts, budget.rateLimit)
               ) {
                 const recorder = getInferenceRecorder(opts);
@@ -1513,16 +1545,12 @@ function wrapStreamWithErrorHandler(
                 logModelFallback(opts, error);
                 // The fallback gets the full rate-limit budget of its own.
                 budget.rateLimit = 0;
-                const fallbackOpts = withFallbackModel(opts);
-                const history =
-                  fallbackOpts.model === opts.model
-                    ? messagesContainer.current
-                    : withoutReasoning(messagesContainer.current);
+                budget.onFallback = true;
                 const retriedStream = streamResponse({
-                  ...fallbackOpts,
+                  ...opts,
                   messages:
-                    history.length > 0
-                      ? normalizeResumeMessages(history)
+                    messagesContainer.current.length > 0
+                      ? normalizeResumeMessages(messagesContainer.current)
                       : undefined,
                 });
 
@@ -2245,6 +2273,8 @@ const STREAM_RETRY_BUDGET = Symbol("stream-retry-budget");
 interface StreamRetryBudget {
   rateLimit: number;
   idleResume: number;
+  /** Set once the stream has moved to its fallback model; every re-entry, from any wrapper, then runs on it. */
+  onFallback?: boolean;
 }
 
 /** Steps completed by every re-entry of one logical stream, so stop conditions span restarts. */
@@ -2377,6 +2407,8 @@ function streamResponseWithinOperation(
     rateLimit: 0,
     idleResume: 0,
   };
+  if (retryBudgetOf(opts).onFallback && opts.fallbackModel !== undefined)
+    opts = onFallbackModel(opts);
   const streamSteps: StepResult<ToolSet>[] =
     (opts as InternalStreamResponseOpts)[STREAM_STEPS] ?? [];
   (opts as InternalStreamResponseOpts)[STREAM_STEPS] = streamSteps;
