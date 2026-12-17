@@ -394,6 +394,7 @@ async function readCandidate(
 async function writeCandidate(
   ctx: ToolContext,
   candidate: FindingCandidate,
+  previous?: FindingCandidate,
 ): Promise<void> {
   const path = candidatePath(ctx, candidate.candidateId);
   const write = await writeArtifact(
@@ -403,6 +404,13 @@ async function writeCandidate(
     { mode: "overwrite" },
   );
   if (!write.success) throw new Error(write.error || `Failed to write ${path}`);
+  const oldPoc = previous?.pocPath;
+  if (oldPoc && oldPoc !== candidate.pocPath) {
+    const filename = /^pocs\/(poc_[\w-]+\.(?:sh|py|js))$/.exec(oldPoc)?.[1];
+    if (filename) {
+      await cleanupPocFiles({ ...ctx, abortSignal: undefined }, filename);
+    }
+  }
 }
 
 function candidateAttempt(judge: FindingJudgeResult): CandidateAttempt {
@@ -951,7 +959,7 @@ async function runDocumentVulnerability(
         input.pocDescription,
       );
       ctx.abortSignal?.throwIfAborted();
-      await writeCandidate(ctx, settledCandidate("inconclusive"));
+      await writeCandidate(ctx, settledCandidate("inconclusive"), candidate);
       candidateKept = true;
       const unavailableReason = judgeResult.unavailableReason;
       return {
@@ -983,7 +991,11 @@ async function runDocumentVulnerability(
     ) {
       await cleanupPocFiles(ctx, filename);
       if (candidate) {
-        await writeCandidate(ctx, settledCandidate(judgeResult.decision));
+        await writeCandidate(
+          ctx,
+          settledCandidate(judgeResult.decision),
+          candidate,
+        );
       }
       const reasons = [
         judgeResult.valid && !judgeResult.error
@@ -1387,7 +1399,11 @@ ${finding.references ? `## References\n\n${finding.references}` : ""}
 
     findingPersisted = true;
     if (candidate) {
-      await writeCandidate(ctx, settledCandidate("confirmed", findingId));
+      await writeCandidate(
+        ctx,
+        settledCandidate("confirmed", findingId),
+        candidate,
+      );
     }
     if (isVulnerability) ctx.documentedFindingTitles?.add(finding.title.trim());
     const typeTag = isVulnerability
@@ -1603,7 +1619,11 @@ async function cleanupPocFiles(
   await deleteArtifact(ctx, artifactPath(ctx, dir, `${filename}.output.json`));
   if (!ctx.backends && ctx.sandbox) {
     const path = stagedPocPath(ctx, filename);
-    await resolveBackends(ctx).fs.delete(path);
+    try {
+      await resolveBackends(ctx).fs.delete(path);
+    } catch {
+      /* best-effort */
+    }
   }
 }
 
