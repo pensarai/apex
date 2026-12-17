@@ -3487,6 +3487,19 @@ describe("documentVulnerability verification decisions", () => {
     expect(readdirSync(ctx.session.pocsPath).sort()).toEqual(files);
   });
 
+  it("keeps a user edit to a superseded candidate PoC", async () => {
+    const ctx = makeToolContext(rootPath);
+    mockedJudgeFinding.mockResolvedValue(inconclusive("control-absent"));
+    const first = await document(ctx);
+    const oldPoc = join(rootPath, first.pocPath ?? "");
+    writeFileSync(oldPoc, "edited by the user");
+    const retry = await document(ctx, { candidateId: first.candidateId });
+    expect(retry).toMatchObject({ verificationInconclusive: true });
+    expect(retry.pocPath).not.toBe(first.pocPath);
+    expect(readFileSync(oldPoc, "utf8")).toBe("edited by the user");
+    expect(existsSync(`${oldPoc}.output.json`)).toBe(false);
+  });
+
   it("appends verification history when a repeat submission derives the same candidate ID", async () => {
     const ctx = makeToolContext(rootPath);
     mockedJudgeFinding
