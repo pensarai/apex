@@ -1132,7 +1132,11 @@ async function runDocumentVulnerability(
         judgeReasoning: judgeResult.reasoning,
         judgeConcerns: judgeResult.concerns,
         judgeConfidence: judgeResult.confidence,
-        message: `Verification could not settle this claim (${unavailableReason}): ${judgeResult.reasoning}\nIt is kept as unverified candidate ${candidateId}, not a finding. Resolve the cause and call document_vulnerability again with candidateId "${candidateId}".`,
+        message: `Verification could not settle this claim (${unavailableReason}): ${judgeResult.reasoning}\nIt is kept as unverified candidate ${candidateId}, not a finding. ${
+          unavailableReason === "observation-not-independent"
+            ? "The Judge did not provide an independently grounded observation. Do not retry this unchanged candidate."
+            : `Resolve the cause and call document_vulnerability again with candidateId "${candidateId}".`
+        }`,
       };
     }
 

@@ -133,6 +133,7 @@ type CandidateFields = {
   pocPath?: string;
   duplicate?: boolean;
   matchedFinding?: string;
+  message?: string;
   judgeObservation?: string;
 };
 
@@ -3283,6 +3284,20 @@ describe("documentVulnerability verification decisions", () => {
     });
     expect(result.verificationInconclusive).toBeUndefined();
     expect(existsSync(join(rootPath, "candidates"))).toBe(false);
+  });
+
+  it("does not ask the worker to retry an unchanged ungrounded candidate", async () => {
+    mockedJudgeFinding.mockResolvedValue(
+      inconclusive("observation-not-independent"),
+    );
+    const result = await document(makeToolContext(rootPath));
+    expect(result).toMatchObject({
+      verificationInconclusive: true,
+      message: expect.stringContaining(
+        "Do not retry this unchanged candidate.",
+      ),
+    });
+    expect(result.message).not.toContain("Resolve the cause");
   });
 
   it("preserves a candidate's saved PoC when a same-name retry fails", async () => {
