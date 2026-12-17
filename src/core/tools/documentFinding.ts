@@ -1552,10 +1552,10 @@ ${finding.references ? `## References\n\n${finding.references}` : ""}
       message: `Failed to document finding: ${errorMsg}`,
     };
   } finally {
-    if (!findingPersisted && !candidateKept) {
-      // Cancellation stops validation, but must not abort removal of its owned artifacts.
-      const cleanupCtx = { ...ctx, abortSignal: undefined };
-      for (const [path, { content, staged }] of ownedArtifacts) {
+    // Cancellation stops validation, but must not abort removal of its owned artifacts.
+    const cleanupCtx = { ...ctx, abortSignal: undefined };
+    for (const [path, { content, staged }] of ownedArtifacts) {
+      if (staged || (!findingPersisted && !candidateKept)) {
         await deleteArtifact(
           cleanupCtx,
           path,
@@ -1654,11 +1654,12 @@ async function executePoc(
   let executionPath = pocPath;
   if (!ctx.backends && ctx.sandbox) {
     executionPath = stagedPocPath(ctx, filename);
-    const staged = await resolveBackends(ctx).fs.write(
-      executionPath,
-      pocContent,
-      { mode: "create" },
-    );
+    const fs = resolveBackends(ctx).fs;
+    let staged = await fs.write(executionPath, pocContent, { mode: "create" });
+    if (!staged.success && (await fs.readRaw(executionPath)).success) {
+      executionPath = stagedPocPath(ctx, `${randomUUID()}-${filename}`);
+      staged = await fs.write(executionPath, pocContent, { mode: "create" });
+    }
     if (!staged.success)
       throw new Error(staged.error || `Failed to stage PoC ${executionPath}`);
     onStaged?.(executionPath, pocContent);

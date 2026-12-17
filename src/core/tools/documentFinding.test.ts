@@ -1485,7 +1485,7 @@ describe("documentVulnerability writes through ctx.backends.fs", () => {
       expect.objectContaining({ timeout: 60, cwd: remoteRoot }),
     );
     const remotePath = posix.join(remoteRoot, ".pensar/pocs/poc_admin_data.sh");
-    expect(existsSync(remotePath)).toBe(outcome === "accepted");
+    expect(existsSync(remotePath)).toBe(false);
     await remoteShell.dispose();
     expect(hostExecute).not.toHaveBeenCalled();
     expect(existsSync(join(ctx.session.pocsPath, "poc_admin_data.sh"))).toBe(
@@ -1759,6 +1759,35 @@ describe("documentVulnerability native syntax checks", () => {
     expect(typedResult.syntaxCheck?.status).toBe("valid");
     expect(typedResult.syntaxCheck?.contentHash).toBe(
       sha256(checked as string),
+    );
+  });
+
+  it.each([
+    false,
+    true,
+  ])("removes only the current staged script (preexisting: %s)", async (preexisting) => {
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+    const { ctx, remoteRoot } = sandboxContext();
+    const stagedDir = posix.join(remoteRoot, ".pensar/pocs");
+    const staged = posix.join(stagedDir, "poc_admin_data.sh");
+    if (preexisting) {
+      mkdirSync(stagedDir, { recursive: true });
+      writeFileSync(staged, "previous staged copy");
+    }
+
+    const result = await documentVulnerability(ctx).execute?.(
+      makeDocumentInput(),
+      { toolCallId: "staged-cleanup", messages: [] },
+    );
+
+    expect(result).toMatchObject({ success: true });
+    expect(readdirSync(stagedDir)).toEqual(
+      preexisting ? ["poc_admin_data.sh"] : [],
+    );
+    if (preexisting)
+      expect(readFileSync(staged, "utf8")).toBe("previous staged copy");
+    expect(existsSync(join(ctx.session.pocsPath, "poc_admin_data.sh"))).toBe(
+      true,
     );
   });
 
