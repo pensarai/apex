@@ -193,3 +193,30 @@ describe("validateGroundedAnswer", () => {
     ).toBeUndefined();
   });
 });
+
+describe("finding judge re-quote", () => {
+  const validate = findingJudgeConfig.hooks!.validateResponse!;
+  const input = makeOpts();
+  const answer = {
+    decision: "confirmed",
+    unavailableReason: "none",
+    observation: "a summary the judge wrote itself",
+    evidenceIds: ["fetch"],
+  } as never;
+  const run = (stepsTaken: number) =>
+    ({
+      toolRecords: [{ toolCallId: "fetch", input: {}, output: "other text" }],
+      groundingRejections: 0,
+      stepsTaken,
+    }) as never;
+
+  it("asks once for a re-quote while a step remains", () => {
+    const judgeRun = run(3);
+    expect(validate(input, answer, judgeRun)).toMatch(/verbatim/);
+    expect(validate(input, answer, judgeRun)).toBeUndefined();
+  });
+
+  it("accepts the answer on the last step, leaving grounding to downgrade it", () => {
+    expect(validate(input, answer, run(59))).toBeUndefined();
+  });
+});
