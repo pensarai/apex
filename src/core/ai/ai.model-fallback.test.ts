@@ -523,6 +523,22 @@ describe("streamResponse fallback model", () => {
       ]);
     });
 
+    it("gets the fallback's own cache points on its system prompt and last message", async () => {
+      const prompt = await promptSeenByFallback(GLM, OPUS);
+      const cached = prompt.flatMap((message, i) =>
+        JSON.stringify(message.providerOptions ?? {}).includes("cachePoint")
+          ? [
+              message.role === "system"
+                ? "system"
+                : i === prompt.length - 1
+                  ? "last"
+                  : i,
+            ]
+          : [],
+      );
+      expect(cached).toEqual(["system", "last"]);
+    });
+
     it("is kept when the fallback is the same model", async () => {
       const prompt = await promptSeenByFallback(OPUS, OPUS);
       expect(reasoningIn(prompt)).toHaveLength(1);
@@ -572,6 +588,38 @@ describe("streamResponse fallback model", () => {
       expect(summaries.map((step) => step.response.modelId)).toEqual([OPUS]);
       expect(recorded).toEqual([OPUS]);
       expect(fallbackWarnings()).toHaveLength(1);
+    });
+
+    it("keeps the stream on the fallback after a throttled proactive summary", async () => {
+      const large: ModelMessage[] = [
+        { role: "user", content: "start" },
+        { role: "assistant", content: "x ".repeat(2_000_000) },
+        { role: "user", content: "continue" },
+      ];
+      const primary = mockModel(GLM, async (options) => {
+        if (isSummary(options)) throw rejected(429);
+        return textStream("primary");
+      });
+      const fallback = mockModel(OPUS, async (options) =>
+        textStream(isSummary(options) ? "summary" : "served"),
+      );
+
+      const text = await drain(
+        streamResponse({
+          prompt: "continue",
+          messages: large,
+          model: GLM,
+          fallbackModel: OPUS,
+          silent: true,
+        }),
+      );
+
+      expect(text).toBe("served");
+      expect(primary.mock.calls.every(([call]) => isSummary(call))).toBe(true);
+      expect(fallback.mock.calls.map(([call]) => isSummary(call))).toEqual([
+        true,
+        false,
+      ]);
     });
 
     it("never runs more tools than the step limit after a throttled summary", async () => {
