@@ -3196,7 +3196,8 @@ describe("documentVulnerability verification decisions", () => {
     unavailableReason:
       | "judge-timeout"
       | "authentication-lost"
-      | "control-absent",
+      | "control-absent"
+      | "observation-not-independent",
   ): FindingJudgeResult {
     return {
       decision: "inconclusive",
