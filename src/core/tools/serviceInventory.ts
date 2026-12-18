@@ -27,6 +27,7 @@ export const INVENTORY_INPUT_LIMITS = {
   nameChars: 500,
   kindChars: 200,
   intendedBehaviorChars: 8000,
+  intendedOutcomeChars: 8000,
   actorChars: 200,
   refChars: 500,
   revisionChars: 200,
@@ -38,6 +39,8 @@ export const INVENTORY_INPUT_LIMITS = {
   attributesBytes: 8192,
   evidenceBytes: 8192,
   actorsBytes: 2048,
+  processSteps: 50,
+  stepsBytes: 16384,
 } as const;
 
 const L = INVENTORY_INPUT_LIMITS;
@@ -94,63 +97,75 @@ const STORED_FIELDS = [
   "updatedAt",
 ] as const;
 
-/** Checks the raw value, before Zod drops prototype keys it will not copy. */
-function checkAttributes(value: unknown, ctx: z.RefinementCtx): void {
-  const issue = (path: PropertyKey[], message: string) =>
-    ctx.addIssue({ code: "custom", message, path, input: value });
-  const walk = (node: unknown, path: PropertyKey[], depth: number) => {
-    if (typeof node === "string") {
-      if (node.includes(NUL)) issue(path, "Must not contain NUL characters.");
-      return;
-    }
-    if (typeof node !== "object" || node === null) return;
-    if (depth > L.attributesDepth) {
-      issue(path, `Nested deeper than ${L.attributesDepth} levels.`);
-      return;
-    }
-    const entries = Array.isArray(node)
-      ? node.map((v, i) => [i, v] as const)
-      : Object.keys(node).map(
-          (k) => [k, (node as Record<string, unknown>)[k]] as const,
-        );
-    for (const [key, child] of entries) {
-      const at = [...path, key];
-      if (typeof key === "string") {
-        if (PROTOTYPE_KEYS.has(key)) issue(at, `'${key}' is a reserved key.`);
-        else if (depth === 1 && RESERVED_KEYS.has(key.toLowerCase()))
-          issue(
-            at,
-            `'${key}' is a common field; set it there, not in attributes.`,
-          );
-        if (
-          !key.length ||
-          key.length > L.attributeKeyChars ||
-          key.includes(NUL)
-        )
-          issue(
-            at,
-            `Keys are 1-${L.attributeKeyChars} characters without NUL.`,
-          );
-      }
-      walk(child, at, depth + 1);
-    }
-  };
-  walk(value, [], 1);
-}
+/**
+ * Bounded, extensible attributes: unknown keys and values are kept verbatim.
+ * Rejects `reservedKeys` at the top level in any letter case, prototype keys at
+ * any depth, and anything over the depth, size and key limits. Messages name
+ * only reserved names and limits, never the caller's keys or values.
+ */
+export function boundedAttributesSchema(reservedKeys: readonly string[]) {
+  const reserved = new Map(reservedKeys.map((k) => [k.toLowerCase(), k]));
 
-const attributesSchema = z
-  .preprocess(
-    (value, ctx) => {
-      checkAttributes(value, ctx);
-      return value;
-    },
-    z
-      .record(z.string(), z.json())
-      .superRefine(withinBytes(L.attributesBytes, "attributes")),
-  )
-  .describe(
-    "Details beyond the common fields, as a JSON object in the source's own terms, e.g. an HTTP method and path or a manifest entry's format. Descriptive only. A null value means the source does not establish it.",
-  );
+  // Checks the raw value, before Zod drops prototype keys it will not copy.
+  const check = (value: unknown, ctx: z.RefinementCtx) => {
+    const issue = (path: PropertyKey[], message: string) =>
+      ctx.addIssue({ code: "custom", message, path });
+    const walk = (node: unknown, path: PropertyKey[], depth: number) => {
+      if (typeof node === "string") {
+        if (node.includes(NUL)) issue(path, "Must not contain NUL characters.");
+        return;
+      }
+      if (typeof node !== "object" || node === null) return;
+      if (depth > L.attributesDepth) {
+        issue(path, `Nested deeper than ${L.attributesDepth} levels.`);
+        return;
+      }
+      const entries = Array.isArray(node)
+        ? node.map((v, i) => [i, v] as const)
+        : Object.keys(node).map(
+            (k) => [k, (node as Record<string, unknown>)[k]] as const,
+          );
+      for (const [key, child] of entries) {
+        const at = [...path, key];
+        if (typeof key === "string") {
+          const common = depth === 1 && reserved.get(key.toLowerCase());
+          if (PROTOTYPE_KEYS.has(key))
+            issue(at, "Uses a reserved prototype key.");
+          else if (common)
+            issue(
+              at,
+              `Shadows the common field '${common}'; set it there, not in attributes.`,
+            );
+          if (
+            !key.length ||
+            key.length > L.attributeKeyChars ||
+            key.includes(NUL)
+          )
+            issue(
+              at,
+              `Keys are 1-${L.attributeKeyChars} characters without NUL.`,
+            );
+        }
+        walk(child, at, depth + 1);
+      }
+    };
+    walk(value, [], 1);
+  };
+
+  return z
+    .preprocess(
+      (value, ctx) => {
+        check(value, ctx);
+        return value;
+      },
+      z
+        .record(z.string(), z.json())
+        .superRefine(withinBytes(L.attributesBytes, "attributes")),
+    )
+    .describe(
+      "Details beyond the common fields, as a JSON object in the source's own terms, e.g. an HTTP method and path or a manifest entry's format. Descriptive only. A null value means the source does not establish it.",
+    );
+}
 
 export const operationEvidenceSchema = z.strictObject({
   source: z
@@ -174,7 +189,23 @@ export const operationEvidenceSchema = z.strictObject({
     .describe("Who stated it in the source, e.g. its author or owning team."),
 });
 
-export const serviceOperationFields = {
+const evidenceField = (what: string) =>
+  z
+    .array(operationEvidenceSchema)
+    .min(1)
+    .max(L.evidenceItems)
+    .superRefine(withinBytes(L.evidenceBytes, "evidence"))
+    .describe(`Where the ${what} is described: at least one reference.`);
+
+const actorsField = (description: string) =>
+  z
+    .array(line(L.actorChars))
+    .superRefine(withinBytes(L.actorsBytes, "actors"))
+    .nullable()
+    .default(null)
+    .describe(description);
+
+const operationCommonFields = {
   componentRecordId: line(L.recordIdChars).describe(
     "Record id of the documented component that owns the operation.",
   ),
@@ -195,32 +226,25 @@ export const serviceOperationFields = {
     .describe(
       "What the operation is meant to do, as the source states it. Null when unknown.",
     ),
-  actors: z
-    .array(line(L.actorChars))
-    .superRefine(withinBytes(L.actorsBytes, "actors"))
-    .nullable()
-    .default(null)
-    .describe(
-      "Who performs or calls the operation. Null when unknown; empty when the source says no one.",
-    ),
+  actors: actorsField(
+    "Who performs or calls the operation. Null when unknown; empty when the source says no one.",
+  ),
   state: z.enum(OPERATION_STATES).default("active"),
-  attributes: attributesSchema.default({}),
-  evidence: z
-    .array(operationEvidenceSchema)
-    .min(1)
-    .max(L.evidenceItems)
-    .superRefine(withinBytes(L.evidenceBytes, "evidence"))
-    .describe("Where the operation is described: at least one reference."),
 };
 
 /** Common field names; an attribute may not shadow one, in any letter case. */
 export const RESERVED_ATTRIBUTE_KEYS: readonly string[] = [
-  ...Object.keys(serviceOperationFields),
+  ...Object.keys(operationCommonFields),
+  "attributes",
+  "evidence",
   ...STORED_FIELDS,
 ];
-const RESERVED_KEYS = new Set(
-  RESERVED_ATTRIBUTE_KEYS.map((k) => k.toLowerCase()),
-);
+
+export const serviceOperationFields = {
+  ...operationCommonFields,
+  attributes: boundedAttributesSchema(RESERVED_ATTRIBUTE_KEYS).default({}),
+  evidence: evidenceField("operation"),
+};
 
 export const serviceOperationSchema = z.strictObject(serviceOperationFields);
 
@@ -229,3 +253,206 @@ export type ServiceOperationInput = z.input<typeof serviceOperationSchema>;
 /** The validated operation, with unknown facts made explicit. */
 export type ServiceOperationRecord = z.output<typeof serviceOperationSchema>;
 export type OperationEvidence = z.output<typeof operationEvidenceSchema>;
+
+export const processStepSchema = z.strictObject({
+  stepId: line(L.recordIdChars).describe(
+    "The step's stable id within its process; it keeps the step's identity across versions.",
+  ),
+  name: line(L.nameChars).describe("Short name of the step."),
+  componentRecordId: line(L.recordIdChars).describe(
+    "Record id of the documented component the step runs in.",
+  ),
+  operationId: line(L.recordIdChars)
+    .optional()
+    .describe(
+      "Id of the component's operation the step performs. Omit when the step is known only at the component level.",
+    ),
+  flowRecordId: line(L.recordIdChars)
+    .optional()
+    .describe("Record id of an existing flow the step travels over."),
+});
+
+const processCommonFields = {
+  name: line(L.nameChars).describe("Short name of the business process."),
+  actors: actorsField(
+    "Who takes part in the process. Null when unknown; empty when the source says no one.",
+  ),
+  intendedOutcome: text(L.intendedOutcomeChars)
+    .nullable()
+    .default(null)
+    .describe(
+      "What the process is meant to achieve, as the source states it. Null when unknown.",
+    ),
+  state: z
+    .enum(OPERATION_STATES)
+    .default("active")
+    .describe("A retired process keeps its history."),
+};
+
+/** Common process field names; an attribute may not shadow one, in any letter case. */
+export const RESERVED_PROCESS_ATTRIBUTE_KEYS: readonly string[] = [
+  ...Object.keys(processCommonFields),
+  "attributes",
+  "evidence",
+  "steps",
+  ...STORED_FIELDS,
+  "processId",
+];
+
+export const businessProcessFields = {
+  ...processCommonFields,
+  attributes: boundedAttributesSchema(RESERVED_PROCESS_ATTRIBUTE_KEYS).default(
+    {},
+  ),
+  evidence: evidenceField("process"),
+  steps: z
+    .array(processStepSchema)
+    .min(1)
+    .max(L.processSteps)
+    .superRefine(withinBytes(L.stepsBytes, "steps"))
+    .superRefine((steps, ctx) => {
+      const seen = new Set<string>();
+      steps.forEach((step, i) => {
+        if (seen.has(step.stepId))
+          ctx.addIssue({
+            code: "custom",
+            message: "Step ids must be unique within a process.",
+            path: [i, "stepId"],
+          });
+        seen.add(step.stepId);
+      });
+    })
+    .describe(
+      "The process's steps in the order they happen, without branching. A step may span services.",
+    ),
+};
+
+/**
+ * A business process: an ordered path through documented components and,
+ * where known, their operations. Descriptive only.
+ */
+export const businessProcessSchema = z.strictObject(businessProcessFields);
+
+export type BusinessProcessInput = z.input<typeof businessProcessSchema>;
+export type BusinessProcessRecord = z.output<typeof businessProcessSchema>;
+export type ProcessStep = z.output<typeof processStepSchema>;
+
+/**
+ * How a link applies: `confirmed` was reviewed for this operation or process
+ * version itself; `inherited` holds for its whole component and reaches it
+ * only through that component.
+ */
+export const LINK_SCOPES = ["confirmed", "inherited"] as const;
+export type LinkScope = (typeof LINK_SCOPES)[number];
+
+const version = z
+  .number()
+  .int()
+  .min(1)
+  .describe("The version the link was reviewed against.");
+
+export const linkSourceSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("operation"),
+    operationId: line(L.recordIdChars),
+    version,
+  }),
+  z.strictObject({
+    kind: z.literal("process"),
+    processId: line(L.recordIdChars),
+    version,
+  }),
+]);
+
+export const linkTargetSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("control"),
+    recordId: line(L.recordIdChars).describe("Record id of the control."),
+  }),
+  z.strictObject({
+    kind: z.literal("threat"),
+    recordId: line(L.recordIdChars).describe("Record id of the threat."),
+  }),
+  z.strictObject({
+    kind: z.literal("objective"),
+    pentestId: line(L.recordIdChars),
+    targetId: line(L.recordIdChars),
+    objectiveIndex: z
+      .number()
+      .int()
+      .nonnegative()
+      .describe("Zero-based position in the target's objectives."),
+  }),
+]);
+
+/**
+ * A reviewed link from an operation or process version to an existing
+ * control, threat or pentest objective. Descriptive only: it grants no access,
+ * creates no objective and marks nothing complete. A missing link means unknown.
+ */
+export const reviewedLinkSchema = z.strictObject({
+  source: linkSourceSchema.describe(
+    "The operation or process version the link was reviewed against.",
+  ),
+  target: linkTargetSchema.describe(
+    "The existing record or objective it links to.",
+  ),
+  scope: z.enum(LINK_SCOPES),
+  evidence: evidenceField("link"),
+});
+
+export type ReviewedLinkInput = z.input<typeof reviewedLinkSchema>;
+export type ReviewedLinkRecord = z.output<typeof reviewedLinkSchema>;
+
+/** Schema field names an issue path may show; anything else is the caller's. */
+const KNOWN_FIELDS = new Set<string>([
+  ...Object.keys(serviceOperationFields),
+  ...Object.keys(operationEvidenceSchema.shape),
+  ...Object.keys(businessProcessFields),
+  ...Object.keys(processStepSchema.shape),
+  ...Object.keys(reviewedLinkSchema.shape),
+  ...linkSourceSchema.options.flatMap((o) => Object.keys(o.shape)),
+  ...linkTargetSchema.options.flatMap((o) => Object.keys(o.shape)),
+]);
+
+function issueReason(issue: z.core.$ZodIssue): string {
+  let field = "";
+  for (const part of issue.path) {
+    if (typeof part === "number") field += `[${part}]`;
+    else {
+      field += `${field ? "." : ""}${KNOWN_FIELDS.has(String(part)) ? String(part) : "?"}`;
+      // Attribute keys are the caller's text.
+      if (part === "attributes") break;
+    }
+  }
+  field ||= "input";
+  switch (issue.code) {
+    case "invalid_type":
+      return `${field} must be of type ${issue.expected}`;
+    case "too_small":
+      return `${field} is below its minimum of ${issue.minimum}`;
+    case "too_big":
+      return `${field} is above its maximum of ${issue.maximum}`;
+    case "invalid_format":
+      return `${field} is not in the expected format`;
+    case "unrecognized_keys":
+      return `${field} has a field the schema does not allow`;
+    case "invalid_union":
+    case "invalid_value":
+      return `${field} is not one of the allowed values`;
+    case "custom":
+      // Only this module's refinements raise these, with messages written here.
+      return `${field}: ${issue.message}`;
+    default:
+      return `${field} is invalid`;
+  }
+}
+
+/**
+ * Why an inventory input was rejected, as reasons that name only schema
+ * fields and limits. Zod's own messages and paths can quote the caller's keys
+ * and values, so show these, not the raw error.
+ */
+export function inventoryInputReasons(error: z.ZodError): string[] {
+  return error.issues.map(issueReason);
+}
