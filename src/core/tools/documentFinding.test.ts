@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { scoreFindingWithCVSS } from "../../lib/cvss/scorer";
+import { getResultSummary } from "../../tui/components/shared/result-registry";
 import { CredentialManager } from "../credentials";
 import { AgentEventBus, type AgentEventMap } from "../eventBus";
 import {
@@ -39,6 +40,13 @@ import { recordObservedRequests } from "./observedHosts";
 import { PerCommandShell } from "./perCommandShell";
 import { resolverSessionFromCtx } from "./scopeGuard";
 import type { ScriptSyntaxResult } from "./scriptSyntaxCheck";
+
+vi.mock("@opentui/core", () => ({
+  StyledText: class StyledText {},
+}));
+vi.mock("../../tui/components/shared/syntax-highlight", () => ({
+  highlightCode: () => null,
+}));
 
 vi.mock("node:path", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:path")>();
@@ -3647,6 +3655,29 @@ describe("documentVulnerability verification decisions", () => {
       candidateUpdateWarning: expect.stringContaining("candidate record"),
     });
     expect(existsSync(result.filepath ?? "")).toBe(true);
+  });
+
+  it.each([
+    inconclusive("control-absent"),
+    contradicted,
+  ])("redacts the foreground and expanded details of a $decision verdict", async (verdict) => {
+    const secret = "synthetic-secret-value";
+    const ctx = { ...makeToolContext(rootPath), secretValues: [secret] };
+    mockedJudgeFinding.mockResolvedValue({
+      ...verdict,
+      reasoning: `Saw ${secret} in the response.`,
+      concerns: [`Do not expose ${secret}.`],
+    });
+    const result = await document(ctx);
+    expect(result).toMatchObject({
+      decision: verdict.decision,
+      judgeReasoning: expect.stringContaining("[REDACTED]"),
+      message: expect.stringContaining("[REDACTED]"),
+    });
+    expect(JSON.stringify(result)).not.toContain(secret);
+    const expanded = getResultSummary(result, "document_vulnerability");
+    expect(expanded?.fullText).toContain("[REDACTED]");
+    expect(expanded?.fullText).not.toContain(secret);
   });
 
   it("redacts known secrets from the serialized candidate and PoC description", async () => {

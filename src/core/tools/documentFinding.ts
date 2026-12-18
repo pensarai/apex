@@ -613,7 +613,10 @@ In local unrecorded sessions this runs in the background: the jobId is a receipt
         ctx.sandbox ||
         ctx.backends
       )
-        return runDocumentVulnerability(ctx, input, toolCallId);
+        return redactDocumentResult(
+          await runDocumentVulnerability(ctx, input, toolCallId),
+          ctx.secretValues,
+        );
       try {
         return ctx.backgroundJobs.startTool(
           "document_vulnerability",
@@ -633,9 +636,7 @@ In local unrecorded sessions this runs in the background: the jobId is a receipt
               output,
               jobId,
             ).finally(() => shell.dispose());
-            const redacted = JSON.parse(
-              redactSecretValues(JSON.stringify(result), ctx.secretValues),
-            ) as typeof result;
+            const redacted = redactDocumentResult(result, ctx.secretValues);
             if (
               !abortSignal.aborted &&
               redacted.success &&
@@ -671,6 +672,15 @@ In local unrecorded sessions this runs in the background: the jobId is a receipt
       }
     },
   });
+}
+
+function redactDocumentResult<T>(result: T, secrets?: string[]): T {
+  if (!secrets?.length) return result;
+  return JSON.parse(
+    JSON.stringify(result, (_, value) =>
+      typeof value === "string" ? redactSecretValues(value, secrets) : value,
+    ),
+  ) as T;
 }
 
 async function runDocumentVulnerability(
