@@ -54,6 +54,7 @@ export function reduceCheck(
   const observedVerdicts = new Set<Observation["verdict"]>();
   const reports = new Map<string, ReportState>();
   const issues: { eventId: string; code: IssueCode }[] = [];
+  const agreeingDecisions: Decision[] = [];
   let decision: Decision | null = null;
   let conflicted = false;
 
@@ -128,12 +129,23 @@ export function reduceCheck(
         }
         if (!isResolved(decision)) {
           decision = event;
-        } else if (isResolved(event) && decision?.verdict !== event.verdict) {
-          issue("conflicting-decision");
-          conflicted = true;
+        } else if (isResolved(event)) {
+          if (decision?.verdict === event.verdict) {
+            agreeingDecisions.push(event);
+          } else {
+            issue("conflicting-decision");
+            conflicted = true;
+          }
         }
         break;
     }
+  }
+
+  if (decision && attempts.get(decision.attemptId)?.state !== "finished") {
+    decision =
+      agreeingDecisions.find(
+        ({ attemptId }) => attempts.get(attemptId)?.state === "finished",
+      ) ?? decision;
   }
 
   return {
