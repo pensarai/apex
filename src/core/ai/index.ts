@@ -56,6 +56,7 @@ export {
 } from "./model-history";
 export {
   type ModelFallbackOptions,
+  restoreModelFallback,
   withModelFallback,
 } from "./modelFallback";
 export type {
