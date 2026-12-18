@@ -878,10 +878,25 @@ function wrapStreamWithErrorHandler(
   // Result fields must describe the attempt that produced the consumed
   // chunks, not the attempt that failed and was replaced.
   let finalAttempt: StreamTextResult<ToolSet, never> = originalStream;
-  let continuedAfterSuccess = false;
-  let continuedAfterTransportFailure = false;
-  let recoveredAttemptSteps: StepResult<ToolSet>[] = [];
-  let recoveredAttemptUsage: LanguageModelUsage | undefined;
+  const earlierSteps = () =>
+    (opts as InternalStreamResponseOpts)[ATTEMPT_STEPS] ?? [];
+  // A replacing attempt's totals count the work the attempt it replaced completed.
+  const afterEarlierSteps = async function* (
+    attempt: StreamTextResult<ToolSet, never>,
+  ) {
+    const earlier = sumUsage(earlierSteps().map((step) => step.usage));
+    for await (const chunk of attempt.fullStream) {
+      yield chunk.type === "finish" && earlier
+        ? {
+            ...chunk,
+            // A finish that carries no total keeps the earlier one.
+            totalUsage: chunk.totalUsage
+              ? combineUsage(earlier, chunk.totalUsage)
+              : earlier,
+          }
+        : chunk;
+    }
+  };
   let consumptionStarted = false;
   let settleAttempts!: () => void;
   const attemptsSettled = new Promise<void>((resolve) => {
@@ -1045,18 +1060,7 @@ function wrapStreamWithErrorHandler(
                     ],
                   });
                   finalAttempt = continued;
-                  continuedAfterSuccess = true;
-                  for await (const chunk of continued.fullStream) {
-                    yield chunk.type === "finish"
-                      ? {
-                          ...chunk,
-                          totalUsage: combineUsage(
-                            finish.totalUsage,
-                            chunk.totalUsage,
-                          ),
-                        }
-                      : chunk;
-                  }
+                  yield* afterEarlierSteps(continued);
                 } else yield finish;
               }
             } catch (caughtError) {
@@ -1124,7 +1128,7 @@ function wrapStreamWithErrorHandler(
                 ...((opts as InternalStreamResponseOpts)[
                   TRANSPORT_RETRY_STEPS
                 ] ?? []),
-                ...attemptSteps,
+                ...attemptSteps.filter(isCompletedStep),
               ];
               const accumulatedSteps = (opts as InternalStreamResponseOpts)[
                 STREAM_STEPS
@@ -1167,23 +1171,27 @@ function wrapStreamWithErrorHandler(
                   attemptSteps.flatMap((step) => step.toolCalls),
                 );
               }
-              if (connectionReset && opts.stopWhen) {
-                const conditions = Array.isArray(opts.stopWhen)
-                  ? opts.stopWhen
-                  : [opts.stopWhen];
-                const stopped = (
+              // A resume runs another step, so none starts once the logical stream used its budget.
+              const budgetSpent =
+                opts.stopWhen !== undefined &&
+                (
                   await Promise.all(
-                    conditions.map((condition) =>
-                      condition({ steps: logicalSteps }),
-                    ),
+                    (Array.isArray(opts.stopWhen)
+                      ? opts.stopWhen
+                      : [opts.stopWhen]
+                    ).map((condition) => condition({ steps: logicalSteps })),
                   )
                 ).some(Boolean);
-                if (stopped) {
-                  if (currentStepToolCalls.size === 0) throw error;
-                  yield* interruptedInputs;
-                  yield* errorTail;
-                  return;
-                }
+              const endWithinBudget = async function* () {
+                if (currentStepToolCalls.size === 0) throw error;
+                yield* interruptedInputs;
+                yield* errorTail;
+              };
+
+              // A finalized step needs no resume, whatever retries remain.
+              if (!isCtxError && transportInterruption && budgetSpent) {
+                yield* endWithinBudget();
+                return;
               }
 
               // Resume interrupted transport from accumulated messages after drain.
@@ -1219,30 +1227,8 @@ function wrapStreamWithErrorHandler(
                     ? { [TRANSPORT_RETRY_STEPS]: [...logicalSteps] }
                     : {}),
                 });
-                continuedAfterTransportFailure = connectionReset;
-                recoveredAttemptSteps = attemptSteps;
-                recoveredAttemptUsage = attemptSteps.reduce<
-                  LanguageModelUsage | undefined
-                >(
-                  (total, step) =>
-                    total ? combineUsage(total, step.usage) : step.usage,
-                  undefined,
-                );
                 finalAttempt = retriedStream;
-
-                for await (const chunk of retriedStream.fullStream) {
-                  yield connectionReset &&
-                  recoveredAttemptUsage &&
-                  chunk.type === "finish"
-                    ? {
-                        ...chunk,
-                        totalUsage: combineUsage(
-                          recoveredAttemptUsage,
-                          chunk.totalUsage,
-                        ),
-                      }
-                    : chunk;
-                }
+                yield* afterEarlierSteps(retriedStream);
                 return;
               }
 
@@ -1251,6 +1237,10 @@ function wrapStreamWithErrorHandler(
                 errorKind === "throttle" &&
                 budget.rateLimit < MAX_RATE_LIMIT_RETRIES
               ) {
+                if (budgetSpent) {
+                  yield* endWithinBudget();
+                  return;
+                }
                 const nextRetryCount = ++budget.rateLimit;
                 const backoffMs = Math.min(
                   1000 * 2 ** (nextRetryCount - 1),
@@ -1290,14 +1280,15 @@ function wrapStreamWithErrorHandler(
                 });
 
                 finalAttempt = retriedStream;
-
-                for await (const chunk of retriedStream.fullStream) {
-                  yield chunk;
-                }
+                yield* afterEarlierSteps(retriedStream);
                 return;
               }
 
               if (isCtxError) {
+                if (budgetSpent) {
+                  yield* endWithinBudget();
+                  return;
+                }
                 let currentMessages: ModelMessage[] =
                   error instanceof InStreamCompactionRequired
                     ? error.fitted.messages
@@ -1383,9 +1374,7 @@ function wrapStreamWithErrorHandler(
                       _restartDepth: postReactiveDepth + 1,
                     });
                     finalAttempt = retried;
-                    for await (const chunk of retried.fullStream) {
-                      yield chunk;
-                    }
+                    yield* afterEarlierSteps(retried);
                     return;
                   } catch (retryError) {
                     // Cancellations and anything but an overflow, the typed
@@ -1434,9 +1423,7 @@ function wrapStreamWithErrorHandler(
                     model,
                   );
                   finalAttempt = summarizationStream;
-                  for await (const chunk of summarizationStream.fullStream) {
-                    yield chunk;
-                  }
+                  yield* afterEarlierSteps(summarizationStream);
                 } catch (summarizeError) {
                   // Fall through to minimal restart for context or rejected-summary
                   // errors. For everything else — auth failures, network
@@ -1529,9 +1516,7 @@ function wrapStreamWithErrorHandler(
                     _restartDepth: postReactiveDepth + 1,
                   });
                   finalAttempt = fallback;
-                  for await (const chunk of fallback.fullStream) {
-                    yield chunk;
-                  }
+                  yield* afterEarlierSteps(fallback);
                 }
               } else {
                 if (!silent) {
@@ -1562,36 +1547,21 @@ function wrapStreamWithErrorHandler(
       const fromFinalAttempt = (original: () => unknown) =>
         consumptionStarted
           ? attemptsSettled.then(async () => {
-              if (
-                (continuedAfterSuccess || continuedAfterTransportFailure) &&
-                prop === "steps"
-              )
+              if (finalAttempt === originalStream) return original();
+              // A replacing attempt carries on from the original's completed work.
+              if (prop === "steps")
                 return [
-                  ...(continuedAfterTransportFailure
-                    ? recoveredAttemptSteps
-                    : await originalStream.steps),
-                  ...(await finalAttempt.steps),
+                  ...earlierSteps().filter(isCompletedStep),
+                  ...((await finalAttempt.steps) ?? []),
                 ];
-              if (
-                (continuedAfterSuccess || continuedAfterTransportFailure) &&
-                prop === "totalUsage"
-              )
-                return continuedAfterTransportFailure
-                  ? recoveredAttemptUsage
-                    ? combineUsage(
-                        recoveredAttemptUsage,
-                        await finalAttempt.totalUsage,
-                      )
-                    : finalAttempt.totalUsage
-                  : combineUsage(
-                      await originalStream.totalUsage,
-                      await finalAttempt.totalUsage,
-                    );
-              return finalAttempt === originalStream
-                ? original()
-                : (finalAttempt as unknown as Record<string | symbol, unknown>)[
-                    prop
-                  ];
+              if (prop === "totalUsage")
+                return sumUsage([
+                  ...earlierSteps().map((step) => step.usage),
+                  await finalAttempt.totalUsage,
+                ]);
+              return (
+                finalAttempt as unknown as Record<string | symbol, unknown>
+              )[prop];
             })
           : original();
       return Promise.resolve(value).then(
@@ -1951,6 +1921,10 @@ interface StreamRetryBudget {
 /** Steps completed by every re-entry of one logical stream, so stop conditions span restarts. */
 const STREAM_STEPS = Symbol("stream-steps");
 const TRANSPORT_RETRY_STEPS = Symbol("transport-retry-steps");
+/** The attempt's own step handler, which records each step's usage once. */
+const STREAM_STEP_FINISH = Symbol("stream-step-finish");
+/** The provider steps of one attempt, whose result fields a replacing attempt carries on from. */
+const ATTEMPT_STEPS = Symbol("attempt-steps");
 
 type InternalStreamResponseOpts = StreamResponseOpts & {
   [NATIVE_STREAM_RECOVERY]?: NativeStreamRecovery;
@@ -1958,7 +1932,38 @@ type InternalStreamResponseOpts = StreamResponseOpts & {
   [STREAM_FALLBACK_MODEL]?: { model: AIModel; providerModel: LanguageModelV3 };
   [STREAM_STEPS]?: StepResult<ToolSet>[];
   [TRANSPORT_RETRY_STEPS]?: StepResult<ToolSet>[];
+  [ATTEMPT_STEPS]?: StepResult<ToolSet>[];
+  [STREAM_STEP_FINISH]?: StreamResponseOpts["onStepFinish"];
 };
+
+/**
+ * Reports an auxiliary model call of the stream, such as a compaction summary,
+ * as a step: the caller's `onStepFinish` sees it, and its usage is recorded
+ * once, against the model that served it, in the run's step sequence.
+ */
+export function streamStepFinish(
+  opts: StreamResponseOpts,
+): StreamResponseOpts["onStepFinish"] {
+  return (
+    (opts as InternalStreamResponseOpts)[STREAM_STEP_FINISH] ??
+    opts.onStepFinish
+  );
+}
+
+function sumUsage(
+  usages: Array<LanguageModelUsage | undefined>,
+): LanguageModelUsage | undefined {
+  return usages.reduce<LanguageModelUsage | undefined>(
+    (total, usage) =>
+      total && usage ? combineUsage(total, usage) : (total ?? usage),
+    undefined,
+  );
+}
+
+/** A provider attempt that failed before any tool call is retried, so it is not a step of the stream. */
+function isCompletedStep(step: StepResult<ToolSet>): boolean {
+  return step.finishReason !== "error" || step.toolCalls.length > 0;
+}
 
 /** Evaluates each condition over the steps earlier re-entries already completed plus this stream's. */
 function spanningPriorSteps(
@@ -2083,6 +2088,8 @@ function streamResponseWithinOperation(
   const streamSteps: StepResult<ToolSet>[] =
     (opts as InternalStreamResponseOpts)[STREAM_STEPS] ?? [];
   (opts as InternalStreamResponseOpts)[STREAM_STEPS] = streamSteps;
+  const attemptSteps: StepResult<ToolSet>[] = [];
+  (opts as InternalStreamResponseOpts)[ATTEMPT_STEPS] = attemptSteps;
   const priorSteps =
     streamSteps.length > 0
       ? [...streamSteps]
@@ -2184,10 +2191,12 @@ function streamResponseWithinOperation(
       step.response?.id !== "summarization" &&
       step.response?.id !== "tool-repair"
     ) {
+      attemptSteps.push(step);
       if (
-        opts.harness === "general" ||
-        opts.getPendingMessages ||
-        opts.getFinalResponseMessages
+        (opts.harness === "general" ||
+          opts.getPendingMessages ||
+          opts.getFinalResponseMessages) &&
+        isCompletedStep(step)
       )
         streamSteps.push(step);
       if (step.response?.messages) {
@@ -2222,6 +2231,7 @@ function streamResponseWithinOperation(
       resolveUsageSink(usageRecorder),
     );
   };
+  (opts as InternalStreamResponseOpts)[STREAM_STEP_FINISH] = onStepFinish;
   const providerModel =
     nativeRecovery?.model ??
     (() => {

@@ -59,6 +59,7 @@ vi.mock("./ai", () => ({
   recordContextRestart: vi.fn(async () => {}),
   resumeMessagesWithPinned: vi.fn(() => undefined),
   streamResponse: mocks.streamResponse,
+  streamStepFinish: (opts: { onStepFinish?: unknown }) => opts.onStepFinish,
 }));
 
 const { createSummarizationStream } = await import("./utils");

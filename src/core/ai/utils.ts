@@ -45,6 +45,7 @@ import {
   resumeMessagesWithPinned,
   type StreamResponseOpts,
   streamResponse,
+  streamStepFinish,
 } from "./ai";
 import {
   cacheBreakpointFor,
@@ -799,10 +800,11 @@ async function summarizeConversation(
   const reportSummaryUsage = async (
     attempt: Awaited<ReturnType<typeof generateSummary>>,
   ): Promise<void> => {
-    if (!opts.onStepFinish || !attempt.usage) return;
+    const onStepFinish = streamStepFinish(opts);
+    if (!onStepFinish || !attempt.usage) return;
     const { usage, providerMetadata } = attempt;
     // An auxiliary usage event has no transcript; keep the large source history out of callbacks.
-    await opts.onStepFinish({
+    await onStepFinish({
       text: "",
       reasoning: undefined,
       reasoningDetails: [],
@@ -1100,6 +1102,7 @@ export function createSummarizationStream(
     toolCalls: field("toolCalls"),
     toolResults: field("toolResults"),
     usage: field("usage"),
+    totalUsage: field("totalUsage"),
     finishReason: field("finishReason"),
     warnings: field("warnings"),
     response: field("response"),

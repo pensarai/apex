@@ -873,7 +873,8 @@ describe("streamResponse fallback model", () => {
         false,
       ]);
       expect(summaries.map((step) => step.response.modelId)).toEqual([OPUS]);
-      expect(recorded).toEqual([OPUS]);
+      // The summary, then the step it resumed.
+      expect(recorded).toEqual([OPUS, OPUS]);
       expect(fallbackWarnings()).toHaveLength(1);
     });
 
@@ -919,6 +920,45 @@ describe("streamResponse fallback model", () => {
             return textStream("summary");
           }
           if (++mainCalls === 2) throw contextTooLong();
+          return probeCall();
+        });
+        mockModel(OPUS, async (options) =>
+          isSummary(options) ? textStream("summary") : probeCall(),
+        );
+        const { execute, tools } = probeTool();
+        await drain(
+          streamResponse({
+            prompt: "map the login flow",
+            model: GLM,
+            fallbackModel: OPUS,
+            tools,
+            stopWhen: stepCountIs(2),
+            getPendingMessages: async () => [],
+            silent: true,
+          }),
+        );
+        return execute.mock.calls.length;
+      }
+
+      const throttled = await toolRuns(true);
+      expect(throttled).toBeLessThanOrEqual(2);
+      expect(throttled).toBe(await toolRuns(false));
+    });
+
+    it("never runs more tools than the step limit when the overflow arrives after the stream opened", async () => {
+      async function toolRuns(throttleSummary: boolean) {
+        models.clear();
+        let mainCalls = 0;
+        mockModel(GLM, async (options) => {
+          if (isSummary(options)) {
+            if (throttleSummary) throw rejected(429);
+            return textStream("summary");
+          }
+          if (++mainCalls === 2)
+            return streamOf([
+              { type: "stream-start", warnings: [] },
+              { type: "error", error: contextTooLong() },
+            ]);
           return probeCall();
         });
         mockModel(OPUS, async (options) =>
