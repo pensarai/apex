@@ -38,7 +38,7 @@ export function createAgentFromConfig<TResult = unknown>(
   input: unknown,
   options: AgentFromConfigOptions,
 ): OffensiveSecurityAgent<TResult> {
-  const { task = "", agents, extendRun, ...runtime } = options;
+  const { task = "", agents, extendRun, goalHost, ...runtime } = options;
   const registry = agents ?? apexRegistries.agents;
   const subagentSpawner =
     runtime.subagentSpawner ??
@@ -47,6 +47,7 @@ export function createAgentFromConfig<TResult = unknown>(
       : createInProcessSubagentSpawner(undefined, { agents: registry }));
   const definition = nativeAgentDefinition(config, input, task, {
     extendRun,
+    goalHost,
     spawner: subagentSpawner ?? inProcessSubagentSpawner,
   });
   const depth = subagentDepthFor(config, runtime.subagentDepth);
