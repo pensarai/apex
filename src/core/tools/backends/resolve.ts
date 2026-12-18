@@ -7,6 +7,17 @@ import { windowsProgramInvocation } from "./windowsProgram";
 
 export const SANDBOX_ARTIFACTS_ROOT = "/workspace/repo/.pensar";
 
+/** True when file/command tools execute in a sandbox whose filesystem is isolated from host session paths. */
+export function isSandboxed(
+  ctx: Pick<ToolContext, "backends" | "sandbox">,
+): boolean {
+  return Boolean(
+    ctx.backends?.sandboxed ||
+      ctx.sandbox?.type ||
+      typeof ctx.sandbox?.execute === "function",
+  );
+}
+
 export function sandboxArtifactsRoot(session: ToolContext["session"]): string {
   return session.config?.remoteFileWorkspaceRoot
     ? posix.join(session.config.remoteFileWorkspaceRoot, ".pensar")

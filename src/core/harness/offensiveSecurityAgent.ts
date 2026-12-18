@@ -58,6 +58,7 @@ import {
   WORKSPACE_TOOL_NAMES,
   WORKSPACE_WRITE_TOOL_NAMES,
 } from "../tools";
+import { isSandboxed } from "../tools/backends";
 import { nativeDesktopBrowserHeadless } from "../tools/backends/desktop";
 import type { ToolContext } from "../tools/types";
 import { scopedLogger } from "../util/lazyLogger";
@@ -1076,6 +1077,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       canonicalActiveTools,
       fileWorkspaceRoot,
       input.findingPolicy,
+      { sandboxed: isSandboxed(input) },
     );
     // Bundled wordlist paths are host-local: advertise them only when
     // commands execute locally.
