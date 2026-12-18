@@ -755,6 +755,7 @@ const RESULT_TEXT_FIELDS = new Set([
   "notes",
   "observation",
   "prerequisites",
+  "reason",
   "reasoning",
   "references",
   "remediation",
@@ -943,7 +944,7 @@ async function runDocumentVulnerability(
       };
     }
     if (candidate?.findingId) {
-      if (/^[a-z0-9-]+$/.test(candidate.findingId)) {
+      if (replayable && /^[a-z0-9-]+$/.test(candidate.findingId)) {
         const root = findingsRoot(ctx);
         const mdFilename = `${candidate.findingId}.md`;
         const fs = resolveArtifactFs(ctx);
