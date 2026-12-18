@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createLogger,
   type LogLevel,
   resolveInitialLevel,
   setLogSink,
+  setLogTelemetryObserver,
 } from "./structured";
 
 // Capture process.stderr.write into `sink`; returns a restore fn.
@@ -208,5 +209,59 @@ describe("setLogSink — redirect away from stderr", () => {
       restore();
     }
     expect(stderrWrites.length).toBeGreaterThan(0);
+  });
+});
+
+describe("setLogTelemetryObserver", () => {
+  afterEach(() => {
+    setLogSink(null);
+    setLogTelemetryObserver(null);
+  });
+
+  it("observes emitted warnings and errors without replacing the line sink", () => {
+    const sink = vi.fn();
+    const observe = vi.fn();
+    setLogSink(sink);
+    setLogTelemetryObserver(observe);
+    const log = createLogger("parent").child("child");
+    log.setLevel("DEBUG");
+    log.debug("debug");
+    log.info("info");
+    log.warn("retry", { attempt: 1 });
+    const error = new Error("failure");
+    log.error("failed", error, { attempt: 2 });
+    log.setLevel("SILENT");
+    log.warn("silenced");
+
+    expect(sink).toHaveBeenCalledTimes(4);
+    expect(observe.mock.calls).toEqual([
+      [
+        {
+          level: "WARN",
+          scope: "parent:child",
+          message: "retry",
+          fields: { attempt: 1 },
+        },
+      ],
+      [
+        {
+          level: "ERROR",
+          scope: "parent:child",
+          message: "failed",
+          fields: { attempt: 2, error: "failure", stack: error.stack },
+        },
+      ],
+    ]);
+  });
+
+  it("keeps local logging working if the observer throws", () => {
+    const sink = vi.fn();
+    setLogSink(sink);
+    setLogTelemetryObserver(() => {
+      throw new Error("telemetry unavailable");
+    });
+
+    expect(() => createLogger().warn("still logged")).not.toThrow();
+    expect(sink).toHaveBeenCalledOnce();
   });
 });

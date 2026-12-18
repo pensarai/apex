@@ -11,6 +11,7 @@ import {
   documentControl,
   documentFlow,
   documentThreat,
+  retireRecord,
   reviewTopologyRecords,
   updateRecord,
 } from "./documentTopology";
@@ -407,5 +408,70 @@ describe("review_topology", () => {
     await threaten(ctx, "Console Web");
     await threaten(ctx, "Android app");
     expect(reviewTopologyRecords(ctx)).toEqual([]);
+  });
+});
+
+describe("sandboxed topology tool outputs", () => {
+  it("omits host filepath from all mutation tools when backends.sandboxed is true", async () => {
+    const base = makeCtx();
+    const ctx: ToolContext = {
+      ...base,
+      backends: { sandboxed: true } as ToolContext["backends"],
+    };
+
+    const b1 = await run(documentBoundary(ctx), {
+      name: "AWS account",
+      kind: "cloud-account",
+      evidence: fromSource,
+    });
+    const b2 = await run(documentBoundary(ctx), {
+      name: "Private subnets",
+      kind: "subnet",
+      parent: "AWS account",
+      evidence: fromSource,
+    });
+    const c1 = await run(documentComponent(ctx), web);
+    const c2 = await run(documentComponent(ctx), aurora);
+    const f1 = await run(documentFlow(ctx), {
+      from: "Console Web",
+      to: "Aurora PostgreSQL",
+      label: "SQL",
+      evidence: fromSource,
+    });
+    const ctrl = await run(documentControl(ctx), {
+      name: "RDS IAM Auth",
+      kind: "authz",
+      appliesTo: ["Aurora PostgreSQL"],
+      protects: "Database access",
+      gaps: "None noted",
+      evidence: fromSource,
+    });
+    const threat = await run(documentThreat(ctx), {
+      component: "Console Web",
+      title: "Session hijacking",
+      category: "spoofing",
+      severity: "high",
+      description: "Stolen cookie grants tenant access.",
+      evidence: fromSource,
+    });
+    const upd = await run(updateRecord(ctx), {
+      kind: "component",
+      name: "Console Web",
+      changes: { tech: "Next.js" },
+      evidence: fromSource,
+    });
+    const ret = await run(retireRecord(ctx), {
+      kind: "control",
+      name: "RDS IAM Auth",
+      reason: "Replaced",
+      evidence: fromSource,
+    });
+
+    for (const res of [b1, b2, c1, c2, f1, ctrl, threat, upd, ret]) {
+      expect(res.success).toBe(true);
+      expect(res.filepath).toBeUndefined();
+      expect(JSON.stringify(res)).not.toContain(ctx.session.rootPath);
+    }
+    expect(loadTopology(ctx.session.rootPath).components).toHaveLength(2);
   });
 });

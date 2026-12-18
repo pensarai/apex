@@ -339,6 +339,11 @@
       "import": "./build/lib/core/id/id.js",
       "types": "./build/lib/core/id/id.d.ts"
     },
+    "./core/logger/structured": {
+      "default": "./build/lib/core/logger/structured.js",
+      "import": "./build/lib/core/logger/structured.js",
+      "types": "./build/lib/core/logger/structured.d.ts"
+    },
     "./core/memory": {
       "default": "./build/lib/core/memory/index.js",
       "import": "./build/lib/core/memory/index.js",

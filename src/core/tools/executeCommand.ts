@@ -107,10 +107,11 @@ const OMITTED_PROMPT_INJECTION_IDS = new Set([
   "__omit__",
 ]);
 
+const PROMPT_INJECTION_ENV_VAR_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
 const promptInjectionPointerSchema = z.object({
   id: z
     .string()
-    .min(1)
     .nullable()
     .optional()
     .describe(
@@ -118,7 +119,7 @@ const promptInjectionPointerSchema = z.object({
     ),
   envVar: z
     .string()
-    .regex(/^[A-Za-z_][A-Za-z0-9_]*$/)
+    .nullable()
     .optional()
     .describe(
       `Environment variable that will contain the payload file path at runtime. Defaults to ${DEFAULT_PROMPT_INJECTION_FILE_ENV}.`,
@@ -141,6 +142,7 @@ const executeCommandInputSchema = z.object({
       "Run as a managed background job and return a jobId immediately. Continue other work; completion is delivered automatically. Use for slow scans such as nmap. Do not add shell & or nohup. The timeout still applies.",
     ),
   promptInjection: promptInjectionPointerSchema
+    .nullable()
     .optional()
     .describe(
       "Optional runtime prompt-injection file pointer. Omit this entirely unless you are running a prompt-injection harness with a payload id from list_prompt_injections. When set, the tool resolves the id to a local payload file path and exposes that path through envVar. The raw payload text is never inserted into the command.",
@@ -184,7 +186,16 @@ export function normalizePromptInjectionPointer(
   if (id === "" || OMITTED_PROMPT_INJECTION_IDS.has(id.toLowerCase())) {
     return undefined;
   }
-  return { ...promptInjection, id };
+  const rawEnvVar =
+    typeof promptInjection.envVar === "string"
+      ? promptInjection.envVar.trim()
+      : "";
+  const envVar =
+    rawEnvVar === "" ||
+    OMITTED_PROMPT_INJECTION_IDS.has(rawEnvVar.toLowerCase())
+      ? undefined
+      : rawEnvVar;
+  return envVar ? { id, envVar } : { id };
 }
 
 export type ExecuteCommandResult = {
@@ -235,6 +246,15 @@ async function resolvePromptInjectionEnv(
 > {
   const normalized = normalizePromptInjectionPointer(promptInjection);
   if (!normalized) return {};
+
+  if (
+    normalized.envVar !== undefined &&
+    !PROMPT_INJECTION_ENV_VAR_PATTERN.test(normalized.envVar)
+  ) {
+    return {
+      error: `Invalid promptInjection.envVar: ${normalized.envVar} — must match ${PROMPT_INJECTION_ENV_VAR_PATTERN.source}`,
+    };
+  }
 
   const library = await getPromptInjectionLibrary({
     library: ctx.promptInjectionLibrary,
