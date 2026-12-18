@@ -46,6 +46,30 @@ function fixture(onChange?: ConstructorParameters<typeof BackgroundJobs>[0]) {
 }
 
 describe("background command tools", () => {
+  it("delivers a settled result before its finalizer publishes the timestamp", async () => {
+    const updates: import("../eventBus").BackgroundJobState[] = [];
+    const { jobs } = fixture((state) => updates.push(state));
+    const started = jobs.start("printf done", async () => ({
+      success: true,
+      error: "",
+      command: "printf done",
+      stdout: "done",
+      stderr: "",
+      exitCode: 0,
+    }));
+    while (jobs.status(started.jobId!).status === "running")
+      await Promise.resolve();
+    expect(updates.at(-1)?.status).toBe("running");
+    const notices = await jobs.notifications(true);
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatchObject({
+      origin: "background-command",
+      from: { jobId: started.jobId, toolName: "command" },
+    });
+    expect(notices[0].text).toContain('"stdout":"done"');
+    expect(await jobs.notifications(false)).toEqual([]);
+  });
+
   it("uses isolated shells and delivers a redacted completion exactly once", async () => {
     const { run, jobs } = fixture();
     const job = await run({ command: 'sleep 0.2; printf "$TEST_BG_SECRET"' });
