@@ -243,12 +243,7 @@ export class BackgroundJobs {
     ctx?: ToolContext,
   ): Promise<InboundMessage[]> {
     const unreported = () =>
-      [...this.jobs.values()].filter(
-        (job): job is Job & { finishedAt: number } =>
-          job.result !== undefined &&
-          job.finishedAt !== undefined &&
-          !job.notified,
-      );
+      [...this.jobs.values()].filter((job) => job.result && !job.notified);
     if (wait && unreported().length === 0) {
       const running = [...this.jobs.values()].filter((job) => !job.result);
       if (running.length) await Promise.race(running.map((job) => job.done));
@@ -273,7 +268,7 @@ export class BackgroundJobs {
           origin: "background-command",
           from: { jobId: job.jobId, toolName: job.toolName ?? "command" },
           text: content,
-          createdAt: new Date(job.finishedAt).toISOString(),
+          createdAt: new Date().toISOString(),
         };
       }),
     );
