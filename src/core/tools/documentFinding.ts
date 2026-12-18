@@ -378,6 +378,7 @@ async function deleteArtifact(
 
 interface CandidateAttempt {
   at: string;
+  writeId?: string;
   decision: VerificationDecision;
   unavailableReason?: VerificationUnavailableReason;
   observation?: string;
@@ -528,9 +529,13 @@ function artifactHash(content: string): string {
   return createHash("sha256").update(content).digest("hex");
 }
 
-function candidateAttempt(judge: FindingJudgeResult): CandidateAttempt {
+function candidateAttempt(
+  judge: FindingJudgeResult,
+  writeId: string,
+): CandidateAttempt {
   return {
     at: new Date().toISOString(),
+    writeId,
     decision: judge.decision,
     ...(judge.unavailableReason
       ? { unavailableReason: judge.unavailableReason }
@@ -854,6 +859,7 @@ async function runDocumentVulnerability(
   // call-unique paths are overwritten rather than exclusively created.
   const replayable = durableAttemptId !== undefined;
   const reportSuffix = jobId ?? durableAttemptId ?? randomUUID();
+  const candidateWriteId = durableAttemptId ?? randomUUID();
   let findingPersisted = false;
   let candidateKept = false;
   try {
@@ -1184,7 +1190,14 @@ async function runDocumentVulnerability(
         : {}),
       ...(status === "inconclusive" ? { pocPath } : {}),
       ...(findingId ? { findingId } : {}),
-      attempts: [...(candidate?.attempts ?? []), candidateAttempt(judgeResult)],
+      attempts: candidate?.attempts.some(
+        (attempt) => attempt.writeId === candidateWriteId,
+      )
+        ? candidate.attempts
+        : [
+            ...(candidate?.attempts ?? []),
+            candidateAttempt(judgeResult, candidateWriteId),
+          ],
     });
 
     if (judgeResult.decision === "inconclusive") {
