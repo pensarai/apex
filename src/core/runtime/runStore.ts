@@ -15,6 +15,7 @@ const RECORDED_RUN_TOOL_ALLOWLIST = [
   "create_task",
   "update_task",
   "list_tasks",
+  "update_plan",
 ] as const satisfies readonly ToolName[];
 
 const RUN_ID_PATTERN = /^run_[A-Za-z0-9_-]{1,62}$/;

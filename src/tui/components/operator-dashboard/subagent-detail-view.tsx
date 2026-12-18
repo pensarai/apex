@@ -43,6 +43,7 @@ export const SubagentDetailView = memo(function SubagentDetailView({
   return (
     <MessageList
       messages={session.messages}
+      initialPlan={session.initialPlan}
       isRunning={session.status === "running"}
       modelLoading={session.modelLoading}
       variant="subagent"

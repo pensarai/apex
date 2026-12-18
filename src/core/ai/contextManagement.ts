@@ -84,9 +84,6 @@ const CLEAR_AT_LEAST_FRACTION = 0.25;
 // Small budgets bound each result to this share of the history budget instead.
 const RESULT_BUDGET_SHARE = 0.25;
 
-/** Small + critical for agent state — never cleared. */
-const TASK_TOOL_NAMES = new Set(["create_task", "update_task", "list_tasks"]);
-
 type ToolResultPart = Record<string, unknown> & { type: "tool-result" };
 
 // The notice toolOutputForModel puts first (possibly after a `toolCallId:` line from withToolCallIds); its reference already holds the full output.
@@ -95,11 +92,7 @@ const SAVED_OUTPUT_NOTICE =
 
 function isClearable(part: unknown): part is ToolResultPart {
   const p = part as Record<string, unknown>;
-  return (
-    p.type === "tool-result" &&
-    typeof p.toolCallId === "string" &&
-    !TASK_TOOL_NAMES.has(String(p.toolName))
-  );
+  return p.type === "tool-result" && typeof p.toolCallId === "string";
 }
 
 /**
@@ -286,47 +279,6 @@ function selectMediaBatch(
     if (total <= MEDIA_BYTES_BUDGET / 2) break;
   }
   return batch;
-}
-
-/**
- * Pull the latest task summary from a `list_tasks` tool result so it can
- * survive summarization.
- */
-export function extractTaskSummaryFromMessages(
-  messages: ModelMessage[],
-): string | null {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const msg = messages[i]!;
-    if (!Array.isArray(msg.content)) continue;
-
-    for (const part of msg.content as unknown[]) {
-      const p = part as Record<string, unknown>;
-      if (p.type !== "tool-result" || p.toolName !== "list_tasks") continue;
-
-      const text = stringifyToolOutput(p.output ?? p.result);
-      if (!text.includes('"summary"')) continue;
-
-      try {
-        const parsed = JSON.parse(text) as {
-          summary?: {
-            total: number;
-            completed: number;
-            failed: number;
-            pending: number;
-            in_progress: number;
-          };
-        };
-        if (parsed.summary) {
-          const s = parsed.summary;
-          return `Tasks: ${s.total} total (${s.completed} completed, ${s.failed} failed, ${s.pending} pending, ${s.in_progress} in progress)`;
-        }
-      } catch {
-        // Not valid JSON
-      }
-    }
-  }
-
-  return null;
 }
 
 // Token estimation + budget-driven fitting

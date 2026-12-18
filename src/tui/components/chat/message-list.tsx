@@ -8,6 +8,7 @@
 import type { BoxRenderable } from "@opentui/core";
 import { memo } from "react";
 import type { PendingModelLoad } from "../../../core/eventBus";
+import type { PlanSnapshot } from "../../../core/harness/plan";
 import type { PendingApproval } from "../../../core/operator";
 import { useTheme } from "../../theme";
 import type { DisplayMessage } from "../agent-display";
@@ -17,6 +18,8 @@ import {
   isToolMessage,
   MessageRenderer,
 } from "../shared";
+import { PlanProgress } from "../shared/plan-progress";
+import { latestPlanSnapshot } from "../shared/plan-state";
 import { InlineApprovalPrompt } from "./approval-inline";
 import {
   BasetenFirstTokenWait,
@@ -81,6 +84,7 @@ function getPendingToolInfo(
 export interface MessageListProps {
   /** Messages to display */
   messages: DisplayMessage[];
+  initialPlan?: PlanSnapshot | null;
   /** Index of currently streaming message */
   streamingMessageIndex?: number;
   /** Is agent currently running */
@@ -112,6 +116,7 @@ export interface MessageListProps {
  */
 export const MessageList = memo(function MessageList({
   messages,
+  initialPlan,
   streamingMessageIndex = -1,
   isRunning = false,
   modelLoading,
@@ -132,7 +137,8 @@ export const MessageList = memo(function MessageList({
   const isLastAssistant = lastMessage?.role === "assistant";
   const hasPendingApproval = pendingApprovals.length > 0;
 
-  return (
+  const plan = latestPlanSnapshot(messages, initialPlan);
+  const transcript = (
     <scrollbox
       style={{
         rootOptions: {
@@ -278,5 +284,11 @@ export const MessageList = memo(function MessageList({
         <InlineApprovalPrompt approval={pendingApprovals[0]} />
       )}
     </scrollbox>
+  );
+  return (
+    <box flexDirection="column" flexGrow={1} flexShrink={1} overflow="hidden">
+      <PlanProgress snapshot={plan} />
+      {transcript}
+    </box>
   );
 });
