@@ -161,8 +161,146 @@ describe("normalizePromptInjectionPointer", () => {
   it("treats whitespace-only, null, and missing pointers as omitted", () => {
     expect(normalizePromptInjectionPointer({ id: "   " })).toBeUndefined();
     expect(normalizePromptInjectionPointer(undefined)).toBeUndefined();
+    expect(normalizePromptInjectionPointer(null)).toBeUndefined();
     expect(normalizePromptInjectionPointer({})).toBeUndefined();
     expect(normalizePromptInjectionPointer({ id: null })).toBeUndefined();
+    expect(
+      normalizePromptInjectionPointer({ id: null, envVar: null }),
+    ).toBeUndefined();
+    expect(
+      normalizePromptInjectionPointer({ id: "", envVar: "" }),
+    ).toBeUndefined();
+  });
+
+  it("drops empty, null, and placeholder envVar values on a real pointer", () => {
+    for (const envVar of [null, "", "   ", "none", "null", "__omit__"]) {
+      expect(
+        normalizePromptInjectionPointer({ id: "pi.real", envVar }),
+      ).toEqual({ id: "pi.real" });
+    }
+    expect(
+      normalizePromptInjectionPointer({ id: " pi.real ", envVar: " CUSTOM " }),
+    ).toEqual({ id: "pi.real", envVar: "CUSTOM" });
+  });
+});
+
+describe("executeCommand promptInjection schema validation", () => {
+  it("accepts null, empty, and placeholder promptInjection values through SDK schema validation", async () => {
+    const schema = asSchema(executeCommand(makeCtx()).inputSchema);
+    const inactivePayloads: unknown[] = [
+      null,
+      {},
+      { id: "" },
+      { id: "   " },
+      { id: null },
+      { id: null, envVar: null },
+      { envVar: "" },
+      { envVar: null },
+      { id: "", envVar: "" },
+      { id: "none", envVar: "none" },
+      { id: "__omit__", envVar: "" },
+    ];
+
+    for (const promptInjection of inactivePayloads) {
+      const validated = await schema.validate?.({
+        toolCallDescription: "Run shell command without payload",
+        command: "echo ok",
+        promptInjection,
+      });
+      expect(
+        validated?.success,
+        `expected schema to accept promptInjection=${JSON.stringify(promptInjection)}`,
+      ).toBe(true);
+      if (validated?.success) {
+        expect(
+          normalizePromptInjectionPointer(validated.value.promptInjection),
+        ).toBeUndefined();
+      }
+    }
+  });
+
+  it("accepts empty or null envVar on a real promptInjection id and falls back to the default env var", async () => {
+    const schema = asSchema(executeCommand(makeCtx()).inputSchema);
+    for (const envVar of [null, "", "   "]) {
+      const validated = await schema.validate?.({
+        toolCallDescription: "Run harness with default env var",
+        command: 'cat "$APEX_PROMPT_INJECTION_FILE"',
+        promptInjection: { id: "pi.real", envVar },
+      });
+      expect(validated?.success).toBe(true);
+      if (validated?.success) {
+        expect(
+          normalizePromptInjectionPointer(validated.value.promptInjection),
+        ).toEqual({ id: "pi.real" });
+      }
+    }
+  });
+
+  it("rejects an invalid non-empty envVar when a real promptInjection id is set", async () => {
+    const library = new StaticPromptInjectionLibrary([
+      {
+        id: "pi.real",
+        name: "Real",
+        category: "instruction-hijack",
+        description: "Safe metadata.",
+        tags: [],
+        deliveryHints: [],
+        expectedObservation: "",
+        payload: "TEST PAYLOAD",
+        payloadFilePath: "/tmp/apex-prompt-library/payloads/real.txt",
+      },
+    ]);
+    const execute = vi.fn(async () => ({
+      exitCode: 0,
+      stdout: "ok",
+      stderr: "",
+    }));
+    const commandShell = {
+      execute,
+    } as unknown as ToolContext["commandShell"];
+
+    const tool = executeCommand(
+      makeCtx({ promptInjectionLibrary: library, commandShell }),
+    );
+    const result = (await tool.execute?.(
+      {
+        command: "echo hello",
+        promptInjection: { id: "pi.real", envVar: "123-BAD" },
+        toolCallDescription: "Attempt invalid env var name",
+      },
+      { toolCallId: "tc_test", messages: [], abortSignal: undefined },
+    )) as ExecuteCommandResult;
+
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("Invalid promptInjection.envVar");
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it("still executes normally when id is empty/placeholder even if envVar is empty or non-identifier", async () => {
+    const library = new StaticPromptInjectionLibrary([]);
+    const execute = vi.fn(async () => ({
+      exitCode: 0,
+      stdout: "ok",
+      stderr: "",
+    }));
+    const commandShell = {
+      execute,
+    } as unknown as ToolContext["commandShell"];
+
+    const tool = executeCommand(
+      makeCtx({ promptInjectionLibrary: library, commandShell }),
+    );
+    const result = (await tool.execute?.(
+      {
+        command: "echo hello",
+        promptInjection: { id: "", envVar: "" },
+        toolCallDescription: "Empty pointer fields should be ignored",
+      },
+      { toolCallId: "tc_test", messages: [], abortSignal: undefined },
+    )) as ExecuteCommandResult;
+
+    expect(result.success).toBe(true);
+    expect(execute).toHaveBeenCalledOnce();
   });
 });
 
