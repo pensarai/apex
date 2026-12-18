@@ -67,6 +67,7 @@ vi.mock("./ai", () => ({
   resumeMessagesWithPinned: vi.fn(() => undefined),
   servingModel: (model: string) => model,
   streamResponse: mocks.streamResponse,
+  streamStepFinish: (opts: { onStepFinish?: unknown }) => opts.onStepFinish,
 }));
 
 const { createSummarizationStream } = await import("./utils");
