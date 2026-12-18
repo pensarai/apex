@@ -1,5 +1,7 @@
 import type {
   LanguageModelV3CallOptions,
+  LanguageModelV3Content,
+  LanguageModelV3GenerateResult,
   LanguageModelV3Prompt,
   LanguageModelV3StreamPart,
   LanguageModelV3StreamResult,
@@ -11,6 +13,7 @@ import {
   simulateReadableStream,
   stepCountIs,
   type ToolSet,
+  wrapLanguageModel,
 } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -30,6 +33,9 @@ vi.mock("node:timers/promises", async () => ({
 }));
 const { generateObjectResponse, streamResponse } = await import("./ai");
 const { getMaxOutputTokens } = await import("./models");
+const { restoreModelFallback, withModelFallback } = await import(
+  "./modelFallback"
+);
 
 const GLM = "global.zai.glm-5.4";
 const OPUS = "global.anthropic.claude-opus-4-6-v1";
@@ -229,8 +235,8 @@ describe("streamResponse fallback model", () => {
       ),
     ).rejects.toThrow(message);
 
-    // A 403 that reads like a rate limit is still retried on the primary, as before.
-    expect(primary).toHaveBeenCalled();
+    // The status outranks the message in the stream's own retries too.
+    expect(primary).toHaveBeenCalledTimes(1);
     expect(fallback).not.toHaveBeenCalled();
     expect(fallbackWarnings()).toEqual([]);
   });
@@ -284,6 +290,120 @@ describe("streamResponse fallback model", () => {
 
     expect(primary).toHaveBeenCalledTimes(2);
     expect(fallback).not.toHaveBeenCalled();
+  });
+
+  it("repairs a tool call on the fallback with the fallback's repair reasoning", async () => {
+    mockModel(
+      GLM,
+      throwing(() => rejected(429)),
+    );
+    let streams = 0;
+    const fallbackStream = vi.fn(
+      async (_options: LanguageModelV3CallOptions) =>
+        ++streams === 1
+          ? streamOf([
+              {
+                type: "tool-call",
+                toolCallId: "tc_bad",
+                toolName: "probe",
+                input: JSON.stringify({ target: 1 }),
+              },
+              {
+                type: "finish",
+                finishReason: { unified: "tool-calls", raw: "tool_use" },
+                usage,
+              },
+            ])
+          : textStream("done"),
+    );
+    const repairs: LanguageModelV3CallOptions[] = [];
+    models.set(
+      OPUS,
+      new MockLanguageModelV3({
+        modelId: OPUS,
+        doStream: fallbackStream,
+        doGenerate: async (options) => {
+          repairs.push(options);
+          return {
+            content: [{ type: "text", text: JSON.stringify({ target: "a" }) }],
+            finishReason: { unified: "stop", raw: "stop" },
+            usage,
+            warnings: [],
+          };
+        },
+      }),
+    );
+    const { execute, tools } = probeTool();
+
+    await drain(
+      streamResponse({
+        prompt: "p",
+        model: GLM,
+        fallbackModel: OPUS,
+        reasoning: "high",
+        tools,
+        stopWhen: stepCountIs(3),
+        silent: true,
+      }),
+    );
+
+    expect(fallbackStream.mock.calls[0]?.[0].providerOptions).toMatchObject({
+      bedrock: { reasoningConfig: { maxReasoningEffort: "high" } },
+    });
+    expect(repairs).toHaveLength(1);
+    expect(repairs[0]?.providerOptions).toMatchObject({
+      bedrock: { reasoningConfig: { type: "disabled" } },
+    });
+    expect(repairs[0]?.providerOptions).not.toHaveProperty("apexModelFallback");
+    expect(execute).toHaveBeenCalledWith({ target: "a" }, expect.anything());
+  });
+
+  it("waits as long as a Pro fallback needs, from the switch", async () => {
+    const PRO = "gpt-5.5-pro";
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      mockModel(
+        GLM,
+        throwing(() => rejected(429)),
+      );
+      const fallback = mockModel(PRO, async () => ({
+        stream: new ReadableStream<LanguageModelV3StreamPart>({
+          start(controller) {
+            // Pro sends nothing while it reasons.
+            setTimeout(() => {
+              controller.enqueue({ type: "text-start", id: "t0" });
+              controller.enqueue({
+                type: "text-delta",
+                id: "t0",
+                delta: "served",
+              });
+              controller.enqueue({ type: "text-end", id: "t0" });
+              controller.enqueue({
+                type: "finish",
+                finishReason: { unified: "stop", raw: "stop" },
+                usage,
+              });
+              controller.close();
+            }, 10 * 60_000);
+          },
+        }),
+      }));
+
+      const text = drain(
+        streamResponse({
+          prompt: "p",
+          model: GLM,
+          fallbackModel: PRO,
+          silent: true,
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(11 * 60_000);
+
+      expect(fallback).toHaveBeenCalledTimes(1);
+      expect(await text).toBe("served");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps the primary's legacy effort on the fallback", async () => {
@@ -774,6 +894,58 @@ describe("generateObjectResponse fallback model", () => {
     expect(served).toEqual([GLM]);
   });
 
+  it("treats a 429 that mentions a token limit as a rate limit, not a context overflow", async () => {
+    const tokenLimit = () =>
+      rejected(429, "Rate limit exceeded: token limit per minute reached");
+    const primary = vi.fn(async (_options: LanguageModelV3CallOptions) => {
+      throw tokenLimit();
+    });
+    models.set(
+      GLM,
+      new MockLanguageModelV3({ modelId: GLM, doGenerate: primary }),
+    );
+    const fallback = objectModel(OPUS, ["ok"]);
+
+    await expect(
+      generateObjectResponse({
+        model: GLM,
+        fallbackModel: OPUS,
+        schema,
+        prompt: "p",
+      }),
+    ).resolves.toEqual({ ok: true });
+
+    expect(primary).toHaveBeenCalledTimes(3);
+    expect(fallback).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails a spend limit as today, whatever its status", async () => {
+    const spendLimit = Object.assign(
+      rejected(429, "Monthly spend limit reached"),
+      { code: "PENSAR_SPEND_LIMIT_EXCEEDED" },
+    );
+    const primary = vi.fn(async (_options: LanguageModelV3CallOptions) => {
+      throw spendLimit;
+    });
+    models.set(
+      GLM,
+      new MockLanguageModelV3({ modelId: GLM, doGenerate: primary }),
+    );
+    const fallback = objectModel(OPUS, ["ok"]);
+
+    await expect(
+      generateObjectResponse({
+        model: GLM,
+        fallbackModel: OPUS,
+        schema,
+        prompt: "p",
+      }),
+    ).rejects.toThrow("Monthly spend limit reached");
+
+    expect(primary).toHaveBeenCalledTimes(1);
+    expect(fallback).not.toHaveBeenCalled();
+  });
+
   it.each([
     400, 401, 403,
   ])("fails a %i as today without switching", async (status) => {
@@ -791,5 +963,208 @@ describe("generateObjectResponse fallback model", () => {
 
     expect(primary).toHaveBeenCalledTimes(1);
     expect(fallback).not.toHaveBeenCalled();
+  });
+});
+
+describe("withModelFallback", () => {
+  const call = (
+    overrides: Partial<LanguageModelV3CallOptions> = {},
+  ): LanguageModelV3CallOptions => ({
+    prompt: [{ role: "user", content: [{ type: "text", text: "p" }] }],
+    ...overrides,
+  });
+  const generated = (
+    content: LanguageModelV3Content[] = [],
+  ): LanguageModelV3GenerateResult => ({
+    content: [...content, { type: "text", text: "ok" }],
+    finishReason: { unified: "stop", raw: "stop" },
+    usage,
+    warnings: [],
+  });
+
+  function wrapped(
+    outcomes: Array<number | [number, string] | "ok">,
+    options: { workspaceId?: string } = {},
+  ) {
+    const primary = vi.fn(async (_options: LanguageModelV3CallOptions) => {
+      const next = outcomes.shift() ?? "ok";
+      if (next === "ok") return generated();
+      throw Array.isArray(next) ? rejected(...next) : rejected(next);
+    });
+    const fallback = vi.fn(async (_options: LanguageModelV3CallOptions) =>
+      generated(),
+    );
+    const model = withModelFallback(
+      new MockLanguageModelV3({ modelId: GLM, doGenerate: primary }),
+      {
+        primaryModel: GLM,
+        fallbackModel: OPUS,
+        createFallbackLanguageModel: () =>
+          new MockLanguageModelV3({ modelId: OPUS, doGenerate: fallback }),
+        ...options,
+      },
+    );
+    const send = async (overrides?: Partial<LanguageModelV3CallOptions>) => {
+      try {
+        return (await model.doGenerate(call(overrides))).response?.modelId;
+      } catch {
+        return "failed";
+      }
+    };
+    return { model, primary, fallback, send };
+  }
+
+  it("switches only after consecutive throttles: any other failure restarts the count", async () => {
+    const { fallback, send } = wrapped([429, 500, 429, 429, "ok"]);
+
+    for (let i = 0; i < 5; i++) await send();
+
+    expect(fallback).not.toHaveBeenCalled();
+  });
+
+  it("does not switch when throttles alternate with a 403 that says please wait", async () => {
+    const pleaseWait: [number, string] = [
+      403,
+      "Too many requests, please wait before trying again",
+    ];
+    const { fallback, send } = wrapped([
+      429,
+      pleaseWait,
+      429,
+      pleaseWait,
+      429,
+      "ok",
+    ]);
+
+    for (let i = 0; i < 6; i++) await send();
+
+    expect(fallback).not.toHaveBeenCalled();
+  });
+
+  it("restarts the count after a cancelled call", async () => {
+    const { fallback, send } = wrapped([429, 429, 429, 429, "ok"]);
+    const cancelled = new AbortController();
+    cancelled.abort();
+
+    await send();
+    await send({ abortSignal: cancelled.signal });
+    await send();
+    await send();
+    expect(fallback).not.toHaveBeenCalled();
+    expect(await send()).toBe(GLM);
+  });
+
+  it("logs the host's workspace with the switch", async () => {
+    const { send } = wrapped([429, 429, 429], { workspaceId: "ws_trusted" });
+
+    for (let i = 0; i < 3; i++) await send();
+
+    expect(fallbackWarnings()).toEqual([
+      expect.objectContaining({ workspaceId: "ws_trusted" }),
+    ]);
+  });
+
+  describe("a host replaying recorded responses", () => {
+    /** Replays recorded responses without calling the model, the way a durable runtime does after a restart. */
+    function replaying(model: ReturnType<typeof wrapped>["model"]) {
+      const recorded: LanguageModelV3GenerateResult[] = [
+        { ...generated(), response: { modelId: OPUS } },
+      ];
+      return wrapLanguageModel({
+        model,
+        middleware: {
+          specificationVersion: "v3",
+          wrapGenerate: async ({ doGenerate, model }) => {
+            const replay = recorded.shift();
+            if (!replay) return doGenerate();
+            restoreModelFallback(model, replay.response?.modelId);
+            return replay;
+          },
+        },
+      });
+    }
+
+    it("restores a switch the replayed responses record", async () => {
+      const { model, primary, fallback } = wrapped(["ok"]);
+      const host = replaying(model);
+
+      await host.doGenerate(call());
+      const live = await host.doGenerate(call());
+
+      expect(live.response?.modelId).toBe(OPUS);
+      expect(primary).not.toHaveBeenCalled();
+      expect(fallback).toHaveBeenCalledTimes(1);
+      expect(fallbackWarnings()).toEqual([]);
+    });
+
+    it("stays on the primary when the replayed response was the primary's", async () => {
+      const { model, fallback } = wrapped(["ok"]);
+
+      restoreModelFallback(model, GLM);
+
+      expect((await model.doGenerate(call())).response?.modelId).toBe(GLM);
+      expect(fallback).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("reasoning each model writes", () => {
+    const signed = (text: string, signature: string) => ({
+      type: "reasoning" as const,
+      text,
+      providerMetadata: { bedrock: { signature } },
+    });
+
+    it("is sent back to the model that wrote it and to no other", async () => {
+      const { model, primary, fallback } = wrapped([429, 429, 429]);
+      primary.mockImplementationOnce(async () =>
+        generated([signed("glm thoughts", "glm-sig")]),
+      );
+      fallback.mockImplementationOnce(async () =>
+        generated([signed("opus thoughts", "opus-sig")]),
+      );
+      const history: LanguageModelV3Prompt = [
+        { role: "user", content: [{ type: "text", text: "p" }] },
+      ];
+      const reply = async () => {
+        try {
+          const { content } = await model.doGenerate({ prompt: history });
+          history.push({
+            role: "assistant",
+            content: content.flatMap((part) =>
+              part.type === "reasoning" || part.type === "text"
+                ? [
+                    {
+                      type: part.type,
+                      text: part.text,
+                      providerOptions: part.providerMetadata,
+                    },
+                  ]
+                : [],
+            ),
+          });
+        } catch {
+          // a throttled call; the caller retries
+        }
+      };
+
+      for (let i = 0; i < 5; i++) await reply();
+
+      const sentTo = (calls: typeof primary.mock.calls) =>
+        JSON.stringify(calls.at(-1)?.[0].prompt);
+      expect(sentTo(primary.mock.calls)).toContain("glm-sig");
+      expect(sentTo(fallback.mock.calls)).not.toContain("glm-sig");
+      expect(sentTo(fallback.mock.calls)).toContain("opus-sig");
+      expect(sentTo(fallback.mock.calls)).not.toContain("apexModelFallback");
+      expect(fallback).toHaveBeenCalledTimes(2);
+
+      // The next turn starts on the primary, with the fallback's reasoning removed.
+      const nextTurn = withModelFallback(
+        new MockLanguageModelV3({ modelId: GLM, doGenerate: primary }),
+        { primaryModel: GLM, fallbackModel: OPUS },
+      );
+      await nextTurn.doGenerate({ prompt: history });
+      expect(sentTo(primary.mock.calls)).toContain("glm-sig");
+      expect(sentTo(primary.mock.calls)).not.toContain("opus-sig");
+    });
   });
 });

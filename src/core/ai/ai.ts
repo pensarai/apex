@@ -76,6 +76,7 @@ import {
   toolResultMaxBytes,
   truncateWithMarker,
 } from "./contextManagement";
+import { isSpendLimitError, throttlingStatus } from "./errorStatus";
 import { projectFailedToolCalls } from "./failedToolCallHistory";
 import {
   IncompleteModelStreamError,
@@ -86,7 +87,11 @@ import {
   type InferenceRecorder,
   runWithInferenceRecorder,
 } from "./inference-attempt";
-import { withModelFallback } from "./modelFallback";
+import {
+  servingModelOf,
+  TOOL_REPAIR_CALL,
+  withModelFallback,
+} from "./modelFallback";
 import { ModelStreamDrainError } from "./modelStreamDrain";
 import {
   type ClaudeThinkingEffort,
@@ -102,9 +107,9 @@ import {
 } from "./native-rollout-evidence";
 import { CONCENTRATE_GLM_5_3_MODEL_ID } from "./providers/concentrate";
 import { OPENAI_PRO_TIMEOUT_MS } from "./providers/openai-pro-fetch";
-import { PENSAR_SPEND_LIMIT_ERROR_CODE } from "./providers/pensar";
 import {
   buildModelReasoningOptions,
+  disablesThinkingForToolRepair,
   getReasoningCapabilities,
   type ReasoningInput,
   type ReasoningProviderOptions,
@@ -642,24 +647,13 @@ export function checkIfRateLimitError(error: unknown): boolean {
       ? (error as Record<string, unknown>)
       : {};
 
-  if (errObj.code === PENSAR_SPEND_LIMIT_ERROR_CODE) return false;
-  if (
-    typeof errObj.statusCode === "number" &&
-    [429, 503, 529].includes(errObj.statusCode)
-  ) {
-    return true;
-  }
+  // An explicit status decides over the message: a 403 that says "please wait" is not a rate limit.
+  const byStatus = throttlingStatus(error);
+  if (byStatus !== undefined) return byStatus;
   // SDK RetryError (AI_RetryError) hides the cause behind lastError/errors
   if (RetryError.isInstance(error)) {
     const lastError = error.lastError;
-    if (
-      typeof lastError === "object" &&
-      lastError !== null &&
-      "code" in lastError &&
-      lastError.code === PENSAR_SPEND_LIMIT_ERROR_CODE
-    ) {
-      return false;
-    }
+    if (isSpendLimitError(lastError)) return false;
     if (checkIfRateLimitError(lastError)) return true;
     if (APICallError.isInstance(lastError) && !lastError.isRetryable)
       return false;
@@ -678,11 +672,6 @@ export function checkIfRateLimitError(error: unknown): boolean {
   const errorName = (
     typeof errObj.name === "string" ? errObj.name : ""
   ).toLowerCase();
-  // Bedrock HTTP-level errors include $metadata.httpStatusCode
-  const httpStatus =
-    typeof errObj.$metadata === "object" && errObj.$metadata !== null
-      ? (errObj.$metadata as Record<string, unknown>).httpStatusCode
-      : undefined;
   // Stringified fallback for opaque error objects (e.g. Bedrock stream records)
   const errorString =
     errorMessage || errorName ? "" : String(error).toLowerCase();
@@ -705,10 +694,6 @@ export function checkIfRateLimitError(error: unknown): boolean {
     errorCode === "rate_limit_exceeded" ||
     errorCode === "throttling" ||
     errorCode === "429" ||
-    // HTTP status from AWS SDK $metadata
-    httpStatus === 429 ||
-    httpStatus === 529 ||
-    httpStatus === 503 ||
     // Fallback: stringified error for opaque Bedrock stream records
     errorString.includes("throttl") ||
     errorString.includes("too many") ||
@@ -852,6 +837,13 @@ function hasNoUsage(usage: LanguageModelUsage): boolean {
   return !usage.inputTokens && !usage.outputTokens && !usage.totalTokens;
 }
 
+/** The idle limit of the model serving the stream now, which a fallback can take over during acquisition. */
+function streamIdleLimit(opts: StreamResponseOpts): number {
+  const shared = (opts as InternalStreamResponseOpts)[STREAM_FALLBACK_MODEL];
+  return getStreamIdleTimeoutMs(
+    (shared && servingModelOf(shared.providerModel)) ?? opts.model,
+  );
+}
 class StreamIdleTimeoutError extends Error {
   constructor(idleMs: number) {
     super(`Stream idle for ${Math.round(idleMs / 1000)}s — no chunks received`);
@@ -865,10 +857,14 @@ type UpstreamProgress = {
   providerFinished: boolean;
 };
 
+/** An idle limit, or one read again while a wait runs, since the model serving the stream can change. */
+type IdleLimit = number | (() => number);
 /**
  * Wraps an async iterable with a per-chunk idle timeout. If no chunk arrives
- * within `idleMs`, throws a {@link StreamIdleTimeoutError} so the caller can
- * resume the conversation from accumulated messages.
+ * within the idle limit, throws a {@link StreamIdleTimeoutError} so the caller
+ * can resume the conversation from accumulated messages. A changing limit is
+ * re-read at least every {@link STREAM_IDLE_TIMEOUT_MS} and counts from the
+ * wait's start.
  *
  * @param isIdleTimerActive Optional predicate evaluated before awaiting each
  *   chunk. When it returns `false` the timer is skipped for that chunk and we
@@ -878,10 +874,11 @@ type UpstreamProgress = {
  */
 async function* withIdleTimeout<T>(
   stream: AsyncIterable<T>,
-  idleMs: number,
+  idleLimit: IdleLimit,
   isIdleTimerActive?: () => boolean,
   upstream?: UpstreamProgress,
 ): AsyncGenerator<T> {
+  const limit = typeof idleLimit === "number" ? () => idleLimit : idleLimit;
   const iterator = stream[Symbol.asyncIterator]();
   try {
     while (true) {
@@ -890,20 +887,33 @@ async function* withIdleTimeout<T>(
       if (timerActive) {
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
+          let waited = 0;
           result = await Promise.race([
             iterator.next(),
             new Promise<never>((_, reject) => {
-              // A pause that began after the timer was armed restarts it rather than failing the stream.
-              const reset = () => {
-                clearTimeout(timer);
+              const arm = () => {
                 if (upstream?.receipt) return;
-                timer = setTimeout(() => {
-                  if (isIdleTimerActive?.() ?? true)
+                const idleMs = limit();
+                if (waited >= idleMs) {
+                  if (isIdleTimerActive?.() ?? true) {
                     reject(new StreamIdleTimeoutError(idleMs));
-                  else reset();
-                }, idleMs);
+                    return;
+                  }
+                  // A pause that began after the timer was armed restarts it rather than failing the stream.
+                  waited = 0;
+                }
+                const step = Math.min(idleMs - waited, STREAM_IDLE_TIMEOUT_MS);
+                timer = setTimeout(() => {
+                  waited += step;
+                  arm();
+                }, step);
                 if (typeof timer === "object" && "unref" in timer)
                   timer.unref();
+              };
+              const reset = () => {
+                clearTimeout(timer);
+                waited = 0;
+                arm();
               };
               if (upstream) upstream.resetIdleTimer = reset;
               reset();
@@ -1266,7 +1276,7 @@ function wrapStreamWithErrorHandler(
                 ? originalStream.fullStream
                 : withIdleTimeout(
                     originalStream.fullStream,
-                    getStreamIdleTimeoutMs(opts.model),
+                    () => streamIdleLimit(opts),
                     () =>
                       toolGate.shouldEnforceIdleTimeout() &&
                       !isWaitingForPendingMessages(opts),
@@ -2658,11 +2668,15 @@ function servingProviderModel(
   },
   operationKind: NativeRolloutModelContext["operationKind"],
 ): LanguageModelV3 {
-  const providerModel = (id: AIModel) =>
-    withNativeRolloutEvidenceModel(
+  const providerModel = (id: AIModel) => {
+    const base = withNativeRolloutEvidenceModel(
       withModelCallDiagnostics(getProviderModel(id, opts.authConfig)),
       { requestedModelId: id, operationKind, sessionId: opts.sessionId },
     );
+    return operationKind === "agent.stream"
+      ? withSummaryResponseIds(base)
+      : base;
+  };
   const { fallbackModel } = opts;
   if (fallbackModel === undefined) return providerModel(model);
   return withModelFallback(providerModel(model), {
@@ -2903,9 +2917,7 @@ function streamResponseWithinOperation(
       const baseProviderModel =
         shared?.model === model
           ? shared.providerModel
-          : withSummaryResponseIds(
-              servingProviderModel(model, opts, "agent.stream"),
-            );
+          : servingProviderModel(model, opts, "agent.stream");
       if (opts.fallbackModel !== undefined)
         internal[STREAM_FALLBACK_MODEL] = {
           model,
@@ -3135,14 +3147,10 @@ function streamResponseWithinOperation(
     openRouterProviderOptions,
   );
 
-  const repairCapabilities = getReasoningCapabilities(
+  const disableRepairThinking = disablesThinkingForToolRepair(
     model,
     authConfig?.customProviders,
   );
-  const disableRepairThinking =
-    repairCapabilities.transport === "bedrock" &&
-    !!repairCapabilities.thinking &&
-    repairCapabilities.canDisable;
   const repairReasoningOptions = disableRepairThinking
     ? buildModelReasoningOptions(model, "disabled", {
         customProviders: authConfig?.customProviders,
@@ -3785,6 +3793,8 @@ function streamResponseWithinOperation(
                         // and runs the call without a durable step; the underlying
                         // provider ignores it.
                         pensarRuntime: { ephemeral: true },
+                        ...(opts.fallbackModel !== undefined &&
+                          TOOL_REPAIR_CALL),
                       },
                       output: Output.object({
                         schema: tool.inputSchema, // Use the actual Zod schema from the tool
