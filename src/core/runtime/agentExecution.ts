@@ -15,8 +15,9 @@ type ExecutableAgent<TResult> = {
 
 export function startAgentExecution<TResult>(
   agent: ExecutableAgent<TResult>,
+  consume: () => Promise<TResult> = () => agent.consume(),
 ): AgentExecutionHandle<TResult> {
-  const result = agent.consume();
+  const result = consume();
   return {
     result,
     abortAndDrain: () => agent.abortAndDrain(),

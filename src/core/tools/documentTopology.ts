@@ -1,5 +1,6 @@
 import { tool } from "ai";
 import { z } from "zod";
+import { isSandboxed } from "./backends/resolve";
 import {
   duplicatePairs,
   likelyDuplicates,
@@ -434,7 +435,7 @@ Call again with the same name to update a boundary.`,
         name: input.name,
         kind: input.kind,
         parent: input.parent,
-        filepath,
+        ...(isSandboxed(ctx) ? {} : { filepath }),
         message: `Boundary '${input.name}' documented`,
       };
     },
@@ -540,7 +541,7 @@ Call again with the same name to update a component — never create a second re
         name: input.name,
         kind: input.kind,
         boundary: input.boundary,
-        filepath,
+        ...(isSandboxed(ctx) ? {} : { filepath }),
         message: `Component '${input.name}' documented`,
       };
     },
@@ -613,7 +614,7 @@ export function documentFlow(ctx: ToolContext) {
         success: true,
         from: input.from,
         to: input.to,
-        filepath,
+        ...(isSandboxed(ctx) ? {} : { filepath }),
         message: `Flow '${input.from}' → '${input.to}' documented`,
       };
     },
@@ -668,7 +669,7 @@ Analyze every layer — edge, account, VPC, subnet, application, datastore, cred
         name: input.name,
         kind: input.kind,
         appliesTo: input.appliesTo,
-        filepath,
+        ...(isSandboxed(ctx) ? {} : { filepath }),
         message: `Control '${input.name}' documented`,
       };
     },
@@ -759,7 +760,7 @@ Document the same title on the same component again to update it.`,
         success: true,
         component: component.name,
         title: input.title,
-        filepath,
+        ...(isSandboxed(ctx) ? {} : { filepath }),
         message: `Threat '${input.title}' documented on '${component.name}'`,
       };
     },
@@ -1031,7 +1032,7 @@ Do not use it to restate a record in new words, and do not touch a record whose 
         kind: input.kind,
         name: displayName,
         changed: fields,
-        filepath,
+        ...(isSandboxed(ctx) ? {} : { filepath }),
         message: `Updated ${input.kind} '${displayName}': ${fields.join(", ")}`,
       };
     },
@@ -1131,7 +1132,7 @@ Never retire something only because you did not look at it again, or to replace 
         success: true,
         kind: input.kind,
         id: record.id,
-        filepath,
+        ...(isSandboxed(ctx) ? {} : { filepath }),
         message: `Retired ${input.kind} '${name.replace(/__/g, " → ")}'`,
       };
     },

@@ -5,6 +5,7 @@ import {
   type MemorySummary,
   withMemoryBackend,
 } from "../memory";
+import { type AddMemoryResult, addMemory } from "./addMemory";
 import { type GetMemoryResult, getMemory } from "./getMemory";
 import { type ListMemoriesResult, listMemories } from "./listMemories";
 import type { ToolContext } from "./types";
@@ -224,6 +225,70 @@ describe("list_memories pagination", () => {
           "MEMORY_LIST_BENCH",
           JSON.stringify({ previousChars, firstResultChars, pages }),
         );
+      }
+    });
+  });
+});
+
+describe("sandboxed memory tools", () => {
+  it("omits host ~/.pensar/memories path from add_memory description and returns no filesystem paths", async () => {
+    const sandboxCtx = {
+      session: { id: "synthetic", rootPath: "/root/.pensar/executions/ses_1" },
+      backends: { sandboxed: true },
+    } as ToolContext;
+    const addTool = addMemory(sandboxCtx);
+    expect(addTool.description).not.toContain(".pensar/memories");
+
+    const stored: Memory = {
+      id: "jwt-note-1",
+      category: "app",
+      title: "JWT secret reuse",
+      content: "Tokens use HS256.",
+      tags: ["auth"],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const backend: MemoryBackend = {
+      add: vi.fn(async () => stored),
+      list: vi.fn(async () => [
+        {
+          id: stored.id,
+          category: stored.category,
+          title: stored.title,
+          tags: stored.tags,
+          createdAt: stored.createdAt,
+        },
+      ]),
+      get: vi.fn(async () => stored),
+    };
+
+    await withMemoryBackend(backend, async () => {
+      const added = (await addTool.execute?.(
+        {
+          title: stored.title,
+          content: stored.content,
+          category: stored.category,
+          tags: stored.tags,
+          toolCallDescription: "Add memory",
+        },
+        options,
+      )) as AddMemoryResult;
+      const listed = (await listMemories(sandboxCtx).execute?.(
+        { toolCallDescription: "List memories" },
+        options,
+      )) as ListMemoriesResult;
+      const fetched = (await getMemory(sandboxCtx).execute?.(
+        {
+          category: stored.category,
+          id: stored.id,
+          toolCallDescription: "Get memory",
+        },
+        options,
+      )) as GetMemoryResult;
+
+      for (const res of [added, listed, fetched]) {
+        expect(JSON.stringify(res)).not.toContain("/root/.pensar");
+        expect(JSON.stringify(res)).not.toContain("~/.pensar");
       }
     });
   });

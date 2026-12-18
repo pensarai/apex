@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tool } from "ai";
 import { z } from "zod";
-import { resolveArtifactFs } from "./backends/resolve";
+import { isSandboxed, resolveArtifactFs } from "./backends/resolve";
 import type { ToolContext } from "./types";
 
 function sanitizeName(name: string): string {
@@ -255,7 +255,9 @@ Each application creates a JSON file in the apps directory for tracking and anal
         repository: input.repository,
         businessLogic: input.businessLogic,
         threatModel: input.threatModel,
-        filepath,
+        ...(isSandboxed(ctx) && !ctx.attackSurfaceArtifactsPath
+          ? {}
+          : { filepath }),
         message: `Application '${input.appName}' documented successfully`,
       };
     },

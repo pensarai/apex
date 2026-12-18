@@ -27,6 +27,7 @@ interface SessionPaths {
 export function buildProvidedFilesSection(
   sessionRootPath: string,
   fileWorkspaceRoot?: string,
+  sandboxed = false,
 ): string {
   const providedDir = join(sessionRootPath, "provided_files");
   if (!existsSync(providedDir)) return "";
@@ -58,15 +59,20 @@ export function buildProvidedFilesSection(
   const lines = fileEntries.map(
     (f) => `- \`provided_files/${f.name}\` (${f.size} bytes)`,
   );
+  const location = sandboxed
+    ? "`provided_files/`"
+    : `\`${providedDir}\` (relative path: \`provided_files/\`)`;
   const readGuidance = fileWorkspaceRoot
-    ? "Use `execute_command` with the absolute directory above to inspect these files, or copy inputs into the file workspace before using `read_file` / `list_files`."
+    ? sandboxed
+      ? "Copy inputs into your file workspace before using `read_file` / `list_files`."
+      : "Use `execute_command` with the absolute directory above to inspect these files, or copy inputs into the file workspace before using `read_file` / `list_files`."
     : "Read these with `read_file` and list directory contents with `list_files provided_files/` as needed.";
 
   return `
 
 # Provided Files
 
-The user has uploaded the following files for this session. They are available at \`${providedDir}\` (relative path: \`provided_files/\`) and may include sample payloads, reference documentation, test data, or other context the agent should consult when planning and executing its work.
+The user has uploaded the following files for this session. They are available at ${location} and may include sample payloads, reference documentation, test data, or other context the agent should consult when planning and executing its work.
 
 ${lines.join("\n")}
 
@@ -79,16 +85,19 @@ export function buildSessionWorkspaceSection(
   activeTools?: readonly string[],
   fileWorkspaceRoot?: string,
   findingPolicy: FindingPolicy = "native",
+  options?: { sandboxed?: boolean },
 ): string {
+  const sandboxed = options?.sandboxed === true;
   const sandboxMode = agentCwd === session.rootPath;
   const providedFilesSection = buildProvidedFilesSection(
     session.rootPath,
     fileWorkspaceRoot,
+    sandboxed,
   );
   const sourceAssessmentSection = buildSourceAssessmentSection(
     session,
     agentCwd,
-    { sandboxMode, activeTools, fileWorkspaceRoot },
+    { sandboxMode, activeTools, fileWorkspaceRoot, sandboxed },
     findingPolicy,
   );
 
@@ -97,6 +106,9 @@ export function buildSessionWorkspaceSection(
       findingPolicy === "external"
         ? "Follow the caller's output contract for findings."
         : "Findings and PoCs are written by `document_vulnerability`; do not write reports to the file workspace.";
+    const artifactsNote = sandboxed
+      ? "Browser tools save their own evidence automatically."
+      : `Session artifacts live at ${session.rootPath}; browser tools save their own evidence there.`;
     return `
 
 # Workspace
@@ -107,7 +119,7 @@ To read anything else with file tools (JavaScript the target served, saved comma
 
 Credentials and secrets need the most care of anything you handle: they belong to the customer. Reference them only through environment variables or credential IDs. NEVER write a secret value into a file, script, POC, command line, finding or your response, and never print one to output.
 
-Session artifacts live at ${session.rootPath}; browser tools save their own evidence there. ${findingsGuidance}${providedFilesSection}${sourceAssessmentSection}`;
+${artifactsNote} ${findingsGuidance}${providedFilesSection}${sourceAssessmentSection}`;
   }
 
   if (sandboxMode) {
@@ -118,13 +130,16 @@ Session artifacts live at ${session.rootPath}; browser tools save their own evid
 
 Your shell is already set to the session directory. Use relative paths for session files. The session provides scratchpad/ for temporary work, logs/ for execution logs, evidence/ for browser evidence, and provided_files/ for supplied inputs. Follow the caller's output contract for findings.${providedFilesSection}${sourceAssessmentSection}`;
     }
+    const dirHeading = sandboxed
+      ? "The session workspace contains these subdirectories:"
+      : `The session directory (${session.rootPath}) contains these subdirectories:`;
     return `
 
 # Session Workspace
 
 Your shell is already set to the session directory. **Do not \`cd\` into it** — you are already there. Just run commands directly (e.g. \`npx create-next-app my-app\`, \`mkdir test\`, \`curl ...\`). Use relative paths for everything.
 
-The session directory (${session.rootPath}) contains these subdirectories:
+${dirHeading}
 - **findings/** — vulnerability findings (written by \`document_vulnerability\`)
 - **pocs/** — proof-of-concept scripts (written by \`document_vulnerability\`)
 - **scratchpad/** — your scratch space for working notes, intermediate data, wordlists, temporary scripts. **Do NOT write reports, executive summaries, or finding compilations here** — reports are generated automatically from findings/.
@@ -136,12 +151,26 @@ Tools like \`document_vulnerability\` and browser evidence capture write to the 
   }
 
   if (findingPolicy === "external") {
+    const artifactsNote = sandboxed
+      ? "Use workspace-relative paths under `.pensar/scratchpad` for temporary work."
+      : `Session artifacts are stored at ${session.rootPath}; use scratchpad/ for temporary work, logs/ for execution logs, and evidence/ for browser evidence.`;
     return `
 
 # Working Directory
 
 Your shell starts in the user's project directory: ${agentCwd}
-Use relative paths to reference project files. Session artifacts are stored at ${session.rootPath}; use scratchpad/ for temporary work, logs/ for execution logs, and evidence/ for browser evidence. Follow the caller's output contract for findings.${providedFilesSection}${sourceAssessmentSection}`;
+Use relative paths to reference project files. ${artifactsNote} Follow the caller's output contract for findings.${providedFilesSection}${sourceAssessmentSection}`;
+  }
+
+  if (sandboxed) {
+    return `
+
+# Working Directory
+
+Your shell starts in the project workspace: ${agentCwd}
+Use relative paths to reference project files, and keep temporary scripts or scratch files under \`.pensar/scratchpad\`.
+
+Tools like \`document_vulnerability\` and browser evidence capture write their own artifacts automatically.${providedFilesSection}${sourceAssessmentSection}`;
   }
 
   return `
@@ -188,10 +217,12 @@ function buildSourceAssessmentSection(
     sandboxMode,
     activeTools,
     fileWorkspaceRoot,
+    sandboxed = false,
   }: {
     sandboxMode: boolean;
     activeTools?: readonly string[];
     fileWorkspaceRoot?: string;
+    sandboxed?: boolean;
   },
   findingPolicy: FindingPolicy,
 ): string {
@@ -224,8 +255,12 @@ function buildSourceAssessmentSection(
   const repoEditBullet = fileWorkspaceRoot
     ? `\n- Source access is read-only. Keep harnesses, generated inputs, and scratch scripts inside ${fileWorkspaceRoot}. Helper-file tools do not authorize target repository changes. Do not use shell commands to edit target source or bypass the helper workspace.`
     : mayEditRepo
-      ? `\n- Keep harnesses, generated inputs, and scratch scripts at ${session.scratchpadPath} (an absolute session path, not a repo-relative path). Limit repo edits to the change you were dispatched to make.`
-      : `\n- Do not modify the target repo by default. Put harnesses, generated inputs, and scratch scripts at ${session.scratchpadPath} unless the operator approves repo edits.`;
+      ? sandboxed
+        ? `\n- Keep harnesses, generated inputs, and scratch scripts under \`.pensar/scratchpad\` and do not commit them. Limit repo edits to the change you were dispatched to make.`
+        : `\n- Keep harnesses, generated inputs, and scratch scripts at ${session.scratchpadPath} (an absolute session path, not a repo-relative path). Limit repo edits to the change you were dispatched to make.`
+      : sandboxed
+        ? `\n- Do not modify the target repo by default. Put harnesses, generated inputs, and scratch scripts under \`.pensar/scratchpad\` unless the operator approves repo edits.`
+        : `\n- Do not modify the target repo by default. Put harnesses, generated inputs, and scratch scripts at ${session.scratchpadPath} unless the operator approves repo edits.`;
   const hasTool = (name: string) => !activeTools || activeTools.includes(name);
   const toolGuidance = [
     hasTool("profile_codebase") &&
