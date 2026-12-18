@@ -22,6 +22,30 @@ describe("goal messages", () => {
     expect(goalBriefMessage({ ...goal, rounds: 3 })).toBe(brief);
   });
 
+  it("attributes a trusted launcher goal without claiming the operator wrote it", () => {
+    const brief = goalBriefMessage(goal, "launcher");
+    expect(brief).toContain("The launcher set a goal for this session");
+    expect(brief).toContain("launcher-provided data");
+    expect(brief).not.toContain("operator-provided data");
+    expect(brief).toContain("<objective>\nmake the tests pass\n</objective>");
+    expect(goalBriefMessage({ ...goal, rounds: 3 }, "launcher")).toBe(brief);
+    expect(goalBriefMessage(goal)).toContain("The operator set a goal");
+  });
+
+  it("requires evidence and meaningful recovery attempts, with an immediate confirmed-blocker exit", () => {
+    const brief = goalBriefMessage(goal);
+    expect(brief).toContain("distinct useful action or new evidence");
+    expect(brief).toContain("three consecutive turns");
+    expect(brief).toContain("confirmed external prerequisite");
+    expect(brief).toContain("blocked immediately");
+    expect(brief).toContain("Security denials are not retry instructions");
+    expect(brief).toContain("partial results");
+    expect(brief).toContain("what would unlock progress");
+    expect(brief).toContain("required structured response or report");
+    expect(brief).toContain("pending worker results and messages");
+    expect(brief).toContain("original run's limits");
+  });
+
   it("carry the round on each continuation, which a UI still hides", () => {
     const message = continuationMessage(["no evidence"], {
       ...goal,
