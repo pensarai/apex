@@ -1441,7 +1441,10 @@ async function runDocumentVulnerability(
       },
       judge: {
         decision: judgeResult.decision,
-        observation: judgeResult.observation,
+        observation:
+          judgeResult.observation === undefined
+            ? undefined
+            : redactSecretValues(judgeResult.observation, knownSecrets),
         valid: judgeResult.valid,
         findingType: judgeResult.findingType,
         confidence: judgeResult.confidence,
