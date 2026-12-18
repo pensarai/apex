@@ -79,6 +79,11 @@ function reuseRaw(output: SettledOutput): unknown {
 export function wrapRecordedTools(
   tools: ToolSet,
   recorder: ToolExecutionRecorder,
+  onCommitted?: (call: {
+    toolCallId: string;
+    toolName: string;
+    result: unknown;
+  }) => void,
 ): ToolSet {
   // Conflicting ids are rejected by the recorder's name/input/policy
   // comparison, so a cache hit is always this run's own settled outcome.
@@ -113,7 +118,13 @@ export function wrapRecordedTools(
           conversions.set(options.toolCallId, settled);
           // Detached like the served conversions: the SDK owns the returned
           // raw result and may mutate it in place.
-          return reuseRaw(structuredClone(settled));
+          const result = reuseRaw(structuredClone(settled));
+          onCommitted?.({
+            toolCallId: options.toolCallId,
+            toolName: name,
+            result,
+          });
+          return result;
         }
         try {
           // The intent row is committed; an abort from here on leaves an
@@ -134,9 +145,20 @@ export function wrapRecordedTools(
           // shape, so the journal receipt and the cached conversion are
           // exactly equal.
           const settled = transportShape(options.toolCallId, name, modelOutput);
-          await recorder.settle(options.toolCallId, settled);
-          conversions.set(options.toolCallId, settled);
-          return raw;
+          const canonical = await recorder.settle(options.toolCallId, settled);
+          const accepted =
+            canonical === undefined
+              ? settled
+              : transportShape(options.toolCallId, name, canonical);
+          conversions.set(options.toolCallId, accepted);
+          const result =
+            canonical === undefined ? raw : reuseRaw(structuredClone(accepted));
+          onCommitted?.({
+            toolCallId: options.toolCallId,
+            toolName: name,
+            result,
+          });
+          return result;
         } catch (error) {
           // Anything thrown past the intent gate is an unsettled operation —
           // never a safe "failed". A latched recorder is already terminal,

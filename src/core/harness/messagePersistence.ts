@@ -1,4 +1,4 @@
-import { appendFile, writeFile } from "node:fs/promises";
+import { appendFile, open, writeFile } from "node:fs/promises";
 import type { ModelMessage } from "ai";
 import type { RecordedEvent } from "./recordedEvents";
 
@@ -79,6 +79,27 @@ export class AgentMessageWriter {
         this.eventLost = true;
       }),
     );
+  }
+
+  async commitEvent(record: RecordedEvent): Promise<void> {
+    const path = this.eventsPath;
+    if (!path) throw new Error("A recorded tool requires an event log");
+    const line = `${JSON.stringify(record)}\n`;
+    const write = this.tail.then(async () => {
+      if (this.eventLost)
+        throw new Error("The recorded event log is incomplete");
+      const file = await open(path, "a");
+      try {
+        await file.writeFile(line);
+        await file.sync();
+      } finally {
+        await file.close();
+      }
+    });
+    this.tail = write.catch(() => {
+      this.eventLost = true;
+    });
+    await write;
   }
 
   /** True when the last write that settled failed, so the file on disk is not the latest history. */

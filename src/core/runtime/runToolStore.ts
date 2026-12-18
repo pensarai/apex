@@ -60,7 +60,10 @@ export interface ToolExecutionRecorder {
   ): Promise<
     { kind: "execute" } | { kind: "reuse"; output: ToolResultPart["output"] }
   >;
-  settle(toolCallId: string, output: ToolResultPart["output"]): Promise<void>;
+  settle(
+    toolCallId: string,
+    output: ToolResultPart["output"],
+  ): Promise<void | ToolResultPart["output"]>;
   unknown(toolCallId: string): Promise<void>;
   flush(): Promise<void>;
 }

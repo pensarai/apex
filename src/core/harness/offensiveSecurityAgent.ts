@@ -64,6 +64,7 @@ import { nativeDesktopBrowserHeadless } from "../tools/backends/desktop";
 import type { ToolContext } from "../tools/types";
 import { scopedLogger } from "../util/lazyLogger";
 import { basetenStartup } from "./basetenStartup";
+import { createEventToolRecorder } from "./eventToolRecorder";
 import { type AgentInbox, type InboundMessage, toModelMessage } from "./inbox";
 import { InProcessInbox, registerInbox } from "./inProcessInbox";
 import {
@@ -71,6 +72,7 @@ import {
   type FinalizeInterruptedStepInput,
 } from "./interruptedStepFinalization";
 import { AgentMessageWriter } from "./messagePersistence";
+import { createPlanProjection, type PlanProjection } from "./plan";
 import { buildBaseSystemPrompt, buildSessionWorkspaceSection } from "./prompt";
 import { RECORDED_EVENT_NAMES, type RecordedEvent } from "./recordedEvents";
 import { wrapRecordedTools } from "./recordedTools";
@@ -470,6 +472,8 @@ export class OffensiveSecurityAgent<TResult = void> {
 
   /** Agent-local message persistence (debounce + serialized writes). */
   private readonly writer!: AgentMessageWriter;
+  private readonly plan?: PlanProjection;
+  private readonly toolRecorder?: import("../runtime/runToolStore").ToolExecutionRecorder;
 
   /** Closes an interrupted step: synthetic results, reconstruction, write. */
   private readonly finalizeInterruptedStep!: (
@@ -647,6 +651,45 @@ export class OffensiveSecurityAgent<TResult = void> {
       eventBus: this.eventBus,
     });
 
+    // -- Messages persistence -------------------------------------------------
+    if (!existsSync(messagesDir)) {
+      mkdirSync(messagesDir, { recursive: true });
+    }
+    this.messagesPath = join(messagesDir, "messages.json");
+
+    // Agent-local persistence: debounce, latest snapshot, and the
+    // serialized write queue live in the writer (see ./messagePersistence).
+    this.writer = new AgentMessageWriter({
+      messagesPath: this.messagesPath,
+      eventsPath: join(messagesDir, "events.jsonl"),
+    });
+    // What a continued run's trackers replay; the model's messages can be compacted, this log is not.
+    for (const event of RECORDED_EVENT_NAMES)
+      this.eventBus.on(event, (payload) =>
+        this.writer.appendEvent({ event, payload } as RecordedEvent),
+      );
+    if (input.activeTools.includes("update_plan")) {
+      this.plan = createPlanProjection(
+        this.eventBus,
+        this.busSessionId,
+        input.recordedEvents,
+      );
+      this.toolRecorder =
+        input.toolExecutionRecorder ??
+        createEventToolRecorder(
+          this.writer,
+          this.busSessionId,
+          input.recordedEvents,
+        );
+    } else {
+      this.toolRecorder = input.toolExecutionRecorder;
+    }
+    const onToolCommitted = (event: {
+      toolCallId: string;
+      toolName: string;
+      result: unknown;
+    }) => this.plan?.accept({ ...event, sessionId: this.busSessionId });
+
     // -- Task directory (per-agent tasks, opt-in via taskDriven config) -------
     const taskDriven = input.session.config?.taskDriven ?? false;
     const tasksDir =
@@ -740,6 +783,7 @@ export class OffensiveSecurityAgent<TResult = void> {
         input.session.config?.promptInjectionLibrarySource,
       traceWriter,
       tasksDir,
+      plan: this.plan,
       enableThinking: input.enableThinking,
       thinkingEffort: input.thinkingEffort,
       openAIReasoningEffort: input.openAIReasoningEffort,
@@ -826,8 +870,8 @@ export class OffensiveSecurityAgent<TResult = void> {
       tools = withToolCallIds(tools);
     }
 
-    if (input.toolExecutionRecorder) {
-      tools = wrapRecordedTools(tools, input.toolExecutionRecorder);
+    if (this.toolRecorder) {
+      tools = wrapRecordedTools(tools, this.toolRecorder, onToolCommitted);
     }
 
     // -- Approval gate wrapping -----------------------------------------------
@@ -985,10 +1029,11 @@ export class OffensiveSecurityAgent<TResult = void> {
         invoker.tools,
         direct,
       );
-      if (input.toolExecutionRecorder) {
+      if (this.toolRecorder) {
         const recorded = wrapRecordedTools(
           { exec: tools.exec, wait: tools.wait },
-          input.toolExecutionRecorder,
+          this.toolRecorder,
+          onToolCommitted,
         );
         tools = { ...tools, ...recorded };
       }
@@ -1017,8 +1062,12 @@ export class OffensiveSecurityAgent<TResult = void> {
       if (input.citesToolCalls) {
         wrapped = withToolCallIds(wrapped);
       }
-      if (input.toolExecutionRecorder) {
-        wrapped = wrapRecordedTools(wrapped, input.toolExecutionRecorder);
+      if (this.toolRecorder) {
+        wrapped = wrapRecordedTools(
+          wrapped,
+          this.toolRecorder,
+          onToolCommitted,
+        );
       }
       if (input.approvalGate) {
         wrapped = wrapToolsWithApprovalGate(wrapped, input.approvalGate);
@@ -1028,12 +1077,6 @@ export class OffensiveSecurityAgent<TResult = void> {
       }
       return { ...connectors, tools: wrapped };
     };
-
-    // -- Messages persistence -------------------------------------------------
-    if (!existsSync(messagesDir)) {
-      mkdirSync(messagesDir, { recursive: true });
-    }
-    this.messagesPath = join(messagesDir, "messages.json");
 
     const preparedContextRef = {
       current: {
@@ -1067,17 +1110,6 @@ export class OffensiveSecurityAgent<TResult = void> {
       return first === 0 ? messages : messages.slice(first);
     };
 
-    // Agent-local persistence: debounce, latest snapshot, and the
-    // serialized write queue live in the writer (see ./messagePersistence).
-    this.writer = new AgentMessageWriter({
-      messagesPath: this.messagesPath,
-      eventsPath: join(messagesDir, "events.jsonl"),
-    });
-    // What a continued run's trackers replay; the model's messages can be compacted, this log is not.
-    for (const event of RECORDED_EVENT_NAMES)
-      this.eventBus.on(event, (payload) =>
-        this.writer.appendEvent({ event, payload } as RecordedEvent),
-      );
     this.finalizeInterruptedStep = createInterruptedStepFinalizer({
       eventBus: this.eventBus,
       sessionId: this.busSessionId,
@@ -2000,6 +2032,11 @@ export class OffensiveSecurityAgent<TResult = void> {
       } catch (error) {
         recordFinalizationError(error);
       }
+      try {
+        await this.toolRecorder?.flush();
+      } catch (error) {
+        recordFinalizationError(error);
+      }
       // Flush after disposal: surfaces the latched step-commit failure (the
       // SDK swallows onStepFinish errors) without skipping owned cleanup.
       if (this.contextRecorder) {
@@ -2065,6 +2102,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       await this.disconnectOwnedBrowser();
       // A continuation reads the event log once the run has drained, so every event must be on disk by then.
       await this.writer.waitForPendingWrites();
+      this.plan?.dispose();
     }
     return hasFinalizationError ? finalizationError : null;
   }
