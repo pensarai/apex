@@ -304,6 +304,41 @@ describe("assembled file-workspace instructions", () => {
     }
   });
 
+  it("omits host provided_files and session root paths from the prompt when backends.sandboxed is true", () => {
+    const rootPath = mkdtempSync(join(tmpdir(), "apex-sandbox-prompt-"));
+    const providedPath = join(rootPath, "provided_files");
+    mkdirSync(providedPath);
+    writeFileSync(join(providedPath, "sample.txt"), "user-supplied input");
+    streamResponseCalls.length = 0;
+    try {
+      const agent = new OffensiveSecurityAgent({
+        prompt: "test",
+        system: "Worker instructions",
+        model: "test-model",
+        session: {
+          id: "ses_sandbox_prompt",
+          rootPath,
+          scratchpadPath: join(rootPath, "scratchpad"),
+        },
+        agentCwd: "/workspace/repo",
+        fileWorkspaceRoot: "/workspace/repo/.pensar/subagents/worker/helpers",
+        activeTools: ["read_file", "list_files", "execute_command"],
+        backends: {
+          sandboxed: true,
+          command: { platform: "posix", run: async function* () {} },
+        },
+        sandbox: {},
+      } as never);
+      void agent.streamResult;
+      const system = streamResponseCalls[0].system as string;
+      expect(system).not.toContain(rootPath);
+      expect(system).toContain("`provided_files/`");
+      expect(system).toContain("provided_files/sample.txt");
+    } finally {
+      rmSync(rootPath, { recursive: true, force: true });
+    }
+  });
+
   it("falls back to the session's remote file workspace for the real tool context and prompt", () => {
     const rootPath = mkdtempSync(join(tmpdir(), "apex-remote-ws-"));
     const agentCwd = join(rootPath, "agent-cwd");
