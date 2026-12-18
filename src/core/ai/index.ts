@@ -36,6 +36,7 @@ export {
   streamResponse,
 } from "./ai";
 export { compactedHistoryNotice } from "./compactionPrompts";
+export { classifyModelError, type ModelErrorKind } from "./errorStatus";
 export { IncompleteModelStreamError } from "./incompleteModelStream";
 export type {
   InferenceAttempt,

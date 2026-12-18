@@ -7,7 +7,6 @@ import type {
   LanguageModelV3StreamPart,
 } from "@ai-sdk/provider";
 import {
-  APICallError,
   generateText,
   type LanguageModel,
   type LanguageModelMiddleware,
@@ -15,7 +14,6 @@ import {
   type ModelMessage,
   NoOutputGeneratedError,
   Output,
-  RetryError,
   type StepResult,
   type StopCondition,
   type StreamTextOnFinishCallback,
@@ -71,7 +69,7 @@ import {
   toolResultMaxBytes,
   truncateWithMarker,
 } from "./contextManagement";
-import { throttlingStatus } from "./errorStatus";
+import { classifyModelError } from "./errorStatus";
 import { projectFailedToolCalls } from "./failedToolCallHistory";
 import { isIncompleteModelStreamError } from "./incompleteModelStream";
 import {
@@ -113,7 +111,6 @@ import { unwrapStringifiedResponseResult } from "./stringifiedResponseResult";
 import {
   type AIAuthConfig,
   CompactionRejectedError,
-  checkIfContextLengthError,
   createSummarizationStream,
   getProviderModel,
 } from "./utils";
@@ -398,65 +395,6 @@ export function getContextWindow(
   if (parseCustomModelId(modelId))
     return resolveCustomModel(modelId, customProviders).model.contextLength;
   return getModelInfo(modelId).contextLength ?? 200_000;
-}
-
-export function checkIfRateLimitError(error: unknown): boolean {
-  const errObj =
-    typeof error === "object" && error !== null
-      ? (error as Record<string, unknown>)
-      : {};
-
-  // An explicit status decides over the message: a 403 that says "please wait" is not a rate limit.
-  const byStatus = throttlingStatus(error);
-  if (byStatus !== undefined) return byStatus;
-  // SDK RetryError (AI_RetryError) hides the cause behind lastError/errors
-  if (RetryError.isInstance(error)) {
-    const lastError = error.lastError;
-    if (checkIfRateLimitError(lastError)) return true;
-    if (APICallError.isInstance(lastError) && !lastError.isRetryable)
-      return false;
-    return error.errors.some(checkIfRateLimitError);
-  }
-
-  // Check message — works for both Error instances and plain objects
-  // (Bedrock streaming errors are plain { message: "..." } records)
-  const errorMessage = (
-    typeof errObj.message === "string" ? errObj.message : ""
-  ).toLowerCase();
-  const errorCode = String(
-    typeof errObj.code === "string" ? errObj.code : "",
-  ).toLowerCase();
-  // AWS SDK errors surface the exception type via .name
-  const errorName = (
-    typeof errObj.name === "string" ? errObj.name : ""
-  ).toLowerCase();
-  // Stringified fallback for opaque error objects (e.g. Bedrock stream records)
-  const errorString =
-    errorMessage || errorName ? "" : String(error).toLowerCase();
-
-  return (
-    // Message-based detection
-    errorMessage.includes("too many tokens") ||
-    errorMessage.includes("rate limit") ||
-    errorMessage.includes("request rate") ||
-    errorMessage.includes("throttl") ||
-    errorMessage.includes("overloaded") ||
-    errorMessage.includes("too many requests") ||
-    errorMessage.includes("please wait") ||
-    errorMessage.includes("service unavailable") ||
-    // AWS SDK exception names (ThrottlingException, TooManyRequestsException)
-    errorName.includes("throttl") ||
-    errorName.includes("toomanyrequests") ||
-    errorName.includes("serviceunavailable") ||
-    // Error codes
-    errorCode === "rate_limit_exceeded" ||
-    errorCode === "throttling" ||
-    errorCode === "429" ||
-    // Fallback: stringified error for opaque Bedrock stream records
-    errorString.includes("throttl") ||
-    errorString.includes("too many") ||
-    errorString.includes("request rate")
-  );
 }
 
 // Injected into the system prompt for models that mis-parse parallel tool
@@ -1139,10 +1077,11 @@ function wrapStreamWithErrorHandler(
 
               // Check context length FIRST — these should never be retried
               // as-is; the prompt must be reduced via summarization.
+              const errorKind = classifyModelError(error);
               const isCtxError =
                 error instanceof InStreamCompactionRequired ||
                 error instanceof CompactionRejectedError ||
-                checkIfContextLengthError(error);
+                errorKind === "context_overflow";
               if (
                 opts.primaryModelOnly &&
                 (!opts.runContextCompaction || !isCtxError)
@@ -1312,7 +1251,7 @@ function wrapStreamWithErrorHandler(
 
               if (
                 !isCtxError &&
-                checkIfRateLimitError(error) &&
+                errorKind === "throttle" &&
                 budget.rateLimit < MAX_RATE_LIMIT_RETRIES
               ) {
                 const nextRetryCount = ++budget.rateLimit;
@@ -1457,7 +1396,7 @@ function wrapStreamWithErrorHandler(
                     // immediately. Currently `ContextLengthExhaustedError`
                     // propagates only by accident (its message
                     // "Context-length recovery exhausted…" uses a hyphen
-                    // that doesn't match any `checkIfContextLengthError`
+                    // that doesn't match any `classifyModelError`
                     // pattern); the explicit `instanceof` and abort
                     // checks are defensive against a future message-text
                     // tweak that would otherwise silently swallow
@@ -1468,7 +1407,7 @@ function wrapStreamWithErrorHandler(
                       (retryError instanceof Error &&
                         retryError.name === "AbortError") ||
                       opts.abortSignal?.aborted ||
-                      !checkIfContextLengthError(retryError)
+                      classifyModelError(retryError) !== "context_overflow"
                     ) {
                       throw retryError;
                     }
@@ -1526,7 +1465,8 @@ function wrapStreamWithErrorHandler(
                       summarizeError.name === "AbortError") ||
                     opts.abortSignal?.aborted ||
                     !(
-                      checkIfContextLengthError(summarizeError) ||
+                      classifyModelError(summarizeError) ===
+                        "context_overflow" ||
                       summarizeError instanceof CompactionRejectedError
                     )
                   ) {
@@ -3157,7 +3097,8 @@ function streamResponseWithinOperation(
     );
   } catch (error) {
     // Check if the error is related to context length
-    const isContextLengthError = checkIfContextLengthError(error);
+    const isContextLengthError =
+      classifyModelError(error) === "context_overflow";
     if (
       opts.primaryModelOnly &&
       (!opts.runContextCompaction || !isContextLengthError)
@@ -3352,7 +3293,8 @@ async function generateObjectResponseWithinRecorder<T extends z.ZodType>(
           }
           lastError = error;
 
-          if (checkIfContextLengthError(error)) {
+          const errorKind = classifyModelError(error);
+          if (errorKind === "context_overflow") {
             const msg = error instanceof Error ? error.message : String(error);
             throw new ContextLengthError(
               `Prompt exceeds model context window: ${msg}`,
@@ -3360,7 +3302,7 @@ async function generateObjectResponseWithinRecorder<T extends z.ZodType>(
           }
 
           if (
-            checkIfRateLimitError(error) &&
+            errorKind === "throttle" &&
             attempt < MAX_OBJECT_RATE_LIMIT_RETRIES
           ) {
             const delayMs = Math.min(1000 * 2 ** attempt, 60_000);
