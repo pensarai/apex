@@ -3728,6 +3728,44 @@ describe("documentVulnerability verification decisions", () => {
     );
   });
 
+  it.each([
+    false,
+    true,
+  ])("keeps only a redacted copy of the executed script (injected: %s)", async (injected) => {
+    const secret = "synthetic-secret-value";
+    const ctx = { ...makeToolContext(rootPath), secretValues: [secret] };
+    if (injected) {
+      ctx.backends = LocalBackends(ctx);
+      const readRaw = ctx.backends.fs.readRaw;
+      vi.spyOn(ctx.backends.fs, "readRaw").mockImplementation(async (path) => {
+        const read = await readRaw(path);
+        return read.success
+          ? { ...read, content: read.content.replaceAll(secret, "[redacted]") }
+          : read;
+      });
+    }
+    mockedJudgeFinding.mockResolvedValueOnce(inconclusive("control-absent"));
+    const result = await document(ctx, {
+      pocContent: `value='${secret}'
+test "${"$"}value" = 'synthetic-''secret-value' || exit 9
+echo "execution succeeded"`,
+    });
+    expect(result).toMatchObject({ verificationInconclusive: true });
+    expect(mockedJudgeFinding.mock.calls[0]?.[0].pocOutput.stdout).toContain(
+      "execution succeeded",
+    );
+    const scriptPath = join(rootPath, result.pocPath ?? "");
+    const script = readFileSync(scriptPath, "utf8");
+    expect(script).toContain("[REDACTED]");
+    expect(script).not.toContain(secret);
+    expect(readdirSync(join(rootPath, "pocs")).sort()).toEqual(
+      [
+        scriptPath.split("/").at(-1),
+        `${scriptPath.split("/").at(-1)}.output.json`,
+      ].sort(),
+    );
+  });
+
   it("uses a redacted title in the report filename and the candidate's finding ID", async () => {
     const ctx = {
       ...makeToolContext(rootPath),
