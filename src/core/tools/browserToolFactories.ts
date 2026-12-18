@@ -94,74 +94,21 @@ const BrowserGetCookiesInput = z.object({
 
 // Mode-specific descriptions
 const PENTEST_DESCRIPTIONS = {
-  navigate: `Navigate the browser to a URL.
+  navigate:
+    "Navigate the browser to a URL. Default for web pages, SPAs, and login flows; use computer_use only when browser_* tools are not enough.",
 
-Use this to load pages for XSS testing, form interaction, or authentication flows.
+  screenshot:
+    "Capture a screenshot of the current browser page for evidence. Saved to the evidence directory with the given filename.",
 
-Example use cases:
-- Navigate to login page before testing auth bypass
-- Load a page with reflected parameters for XSS testing
-- Visit a page to capture its current state`,
+  click:
+    "Click a page element by accessibility ref or description. Prefer browser_click over computer_use for web UI.",
 
-  screenshot: `Take a screenshot of the current browser page for evidence collection.
+  fill: "Fill a form input by accessibility ref or description. Prefer browser_fill over computer_use for web forms and credentials.",
 
-Use this to document:
-- Successful XSS execution (alert boxes, DOM changes)
-- Authentication bypass results
-- Error messages revealing sensitive info
-- Any visual proof of vulnerability
+  evaluate:
+    "Execute JavaScript in the page context (e.g. check DOM state, storage, or XSS markers).",
 
-Screenshots are saved to the evidence directory with the filename you specify.`,
-
-  click: `Click on an element in the browser.
-
-Use element descriptions or accessibility labels to identify what to click.
-Examples: "Submit button", "Login link", "Close dialog"
-
-Use this for:
-- Submitting forms with payloads
-- Navigating through multi-step flows
-- Triggering JavaScript event handlers`,
-
-  fill: `Fill a form field with a value.
-
-Use this for:
-- Injecting XSS payloads into input fields
-- Testing SQL injection in form inputs
-- Entering credentials for auth testing
-- Filling search boxes with test payloads
-
-The element should be described by its label or placeholder text.
-Examples: "Username field", "Search input", "Email address"`,
-
-  evaluate: `Execute JavaScript in the browser context.
-
-WARNING: This is an intrusive action - scripts will execute in the page context.
-
-Use this for:
-- Validating XSS execution (check if injected script ran)
-- Extracting DOM data (document.cookie, localStorage)
-- Testing for DOM-based vulnerabilities
-- Checking JavaScript variable values
-- Verifying CSP bypass
-
-Examples:
-- "document.cookie" - Extract cookies
-- "localStorage.getItem('token')" - Check for stored tokens
-- "window.xssExecuted" - Check if XSS payload set a marker`,
-
-  console: `Get browser console messages.
-
-Essential for XSS detection:
-- Check for JavaScript errors from injected payloads
-- Detect console.log outputs from XSS execution
-- Identify CSP violations
-- See warnings about blocked content
-
-Look for:
-- Your XSS payload's console output
-- "Content Security Policy" violations
-- JavaScript errors indicating payload parsing`,
+  console: "Read browser console messages, JS errors, and CSP violations.",
 };
 
 const OPERATOR_DESCRIPTIONS = {
@@ -292,16 +239,8 @@ export function createBackendBrowserToolFactories(
 
     browser_snapshot: () =>
       tool({
-        description: `Get the accessibility snapshot of the current page.
-
-IMPORTANT: Call this BEFORE using browser_click or browser_fill to get element references (refs).
-The snapshot returns an accessibility tree with elements marked like [ref=e5].
-Use these refs in browser_click and browser_fill for precise element targeting.
-
-Example workflow:
-1. Call browser_snapshot to get the page structure
-2. Find the element you need (e.g., "textbox 'Email'" with [ref=e3])
-3. Call browser_fill with ref="e3" to fill that specific element`,
+        description:
+          "Get the accessibility tree of the current page with element refs (e.g. [ref=e5]). Call before browser_click or browser_fill for reliable targeting.",
         inputSchema: BrowserSnapshotInput,
         execute: (): Promise<BrowserSnapshotResult> => backend.snapshot(),
       }),
@@ -310,7 +249,7 @@ Example workflow:
       tool({
         description:
           descriptions.click +
-          `\n\nIMPORTANT: For reliable clicking, first call browser_snapshot to get element refs, then pass the ref parameter.`,
+          " Pass ref from browser_snapshot when available.",
         inputSchema: BrowserClickInput,
         execute: ({ element, ref }): Promise<BrowserClickResult> =>
           backend.click({ element, ref }),
@@ -319,8 +258,7 @@ Example workflow:
     browser_fill: () =>
       tool({
         description:
-          descriptions.fill +
-          `\n\nIMPORTANT: For reliable form filling, first call browser_snapshot to get element refs, then pass the ref parameter.`,
+          descriptions.fill + " Pass ref from browser_snapshot when available.",
         inputSchema: BrowserFillInput,
         execute: ({ element, ref, value }): Promise<BrowserFillResult> =>
           backend.fill({ element, ref, value }),
@@ -343,16 +281,8 @@ Example workflow:
 
     browser_get_cookies: () =>
       tool({
-        description: `Extract cookies from the browser context, including httpOnly cookies.
-
-CRITICAL: Use this after successful browser authentication to get session cookies that can be used in HTTP requests.
-
-Returns all cookies including:
-- Session cookies (often httpOnly, not accessible via document.cookie)
-- Authentication tokens
-- CSRF tokens
-
-The returned cookies can be formatted as a Cookie header for use with http_request tool.`,
+        description:
+          "Extract cookies from the browser context, including httpOnly session cookies, for reuse in http_request.",
         inputSchema: BrowserGetCookiesInput,
         execute: ({ urls }): Promise<BrowserCookiesResult> =>
           backend.getCookies({ urls }),
