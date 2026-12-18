@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FindingJudgeInput } from "../agents/finding-judge/types";
 import { inheritRuntime } from "../harness/inheritRuntime";
+import type { FindingJudgeResult } from "./judge";
 
 const mocks = vi.hoisted(() => ({
   consume: vi.fn(),
@@ -18,7 +19,23 @@ vi.mock("../harness/agentRunner", () => ({
   },
 }));
 
-const { createJudgeFailureResult, judgeFinding } = await import("./judge");
+const { createJudgeFailureResult, judgeFinding, normalizeJudgeResult } =
+  await import("./judge");
+
+it("normalizes an older host verdict with no explicit decision or reason", () => {
+  const result = normalizeJudgeResult({
+    valid: false,
+    findingType: "expected-behavior",
+    confidence: 0.9,
+    reasoning: "The behavior is expected.",
+    concerns: [],
+    unavailableReason: "none",
+  } satisfies FindingJudgeResult);
+
+  expect(result.decision).toBe("contradicted");
+  expect(result.valid).toBe(false);
+  expect(result).not.toHaveProperty("unavailableReason");
+});
 
 function makeInput(): FindingJudgeInput {
   return {

@@ -11,6 +11,7 @@ import { normalizeJudgeResult } from "../agents/finding-judge/decision";
 import type {
   FindingJudgeInput,
   FindingJudgeResult,
+  NormalizedFindingJudgeResult,
 } from "../agents/finding-judge/types";
 import type { AIModel } from "../ai";
 import {
@@ -33,6 +34,7 @@ export type {
   FindingJudgeInput,
   FindingJudgeResult,
   FindingType,
+  NormalizedFindingJudgeResult,
 } from "../agents/finding-judge/types";
 
 export type FindingJudgeRuntimeContext = Pick<
@@ -74,7 +76,7 @@ export type FindingJudgeRuntimeContext = Pick<
 export async function judgeFinding(
   input: FindingJudgeInput,
   ctx: FindingJudgeRuntimeContext,
-): Promise<FindingJudgeResult> {
+): Promise<NormalizedFindingJudgeResult> {
   try {
     // Lazy import avoids the tool-registry cycle:
     // tools -> documentFinding -> judge -> agentRunner -> registry -> tools.
@@ -125,7 +127,7 @@ export async function judgeFinding(
 export function createJudgeFailureResult(
   err: unknown,
   model: AIModel | undefined,
-): FindingJudgeResult {
+): NormalizedFindingJudgeResult {
   const errObj =
     typeof err === "object" && err !== null
       ? (err as Record<string, unknown>)
