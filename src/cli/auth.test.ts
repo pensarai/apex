@@ -1,0 +1,155 @@
+import { spawn } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+const CLI = path.join(import.meta.dirname, "auth.ts");
+const VALID_KEY = "pensar_test_key";
+
+let homeDirectory: string;
+let server: Server;
+let apiUrl: string;
+let receivedAuthorization: string[];
+
+function storedConfig() {
+  return JSON.parse(
+    readFileSync(path.join(homeDirectory, ".pensar", "config.json"), "utf8"),
+  );
+}
+
+function runLogin(args: string[], stdin: string) {
+  return new Promise<{ status: number | null; stdout: string; stderr: string }>(
+    (resolve) => {
+      const child = spawn("bun", [CLI, ...args], {
+        env: {
+          ...process.env,
+          HOME: homeDirectory,
+          USERPROFILE: homeDirectory,
+          PENSAR_API_URL: apiUrl,
+          PENSAR_GATEWAY_URL: apiUrl,
+          PENSAR_API_KEY: "",
+        },
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (chunk) => {
+        stdout += chunk;
+      });
+      child.stderr.on("data", (chunk) => {
+        stderr += chunk;
+      });
+      child.on("close", (status) => resolve({ status, stdout, stderr }));
+      child.stdin.end(stdin);
+    },
+  );
+}
+
+beforeEach(async () => {
+  homeDirectory = mkdtempSync(path.join(os.tmpdir(), "apex-login-test-"));
+  receivedAuthorization = [];
+  server = createServer((request, response) => {
+    const authorization = request.headers.authorization ?? "";
+    receivedAuthorization.push(authorization);
+    if (authorization !== `Bearer ${VALID_KEY}`) {
+      response.writeHead(401).end();
+      return;
+    }
+    const body =
+      request.url === "/auth/validate"
+        ? { workspace: { id: "ws_1", name: "Windmill", slug: "windmill" } }
+        : { credits: { balance: 42 }, signingKey: "signing_ws_1" };
+    response.writeHead(200, { "Content-Type": "application/json" });
+    response.end(JSON.stringify(body));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  apiUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+
+afterEach(async () => {
+  await new Promise((resolve) => server.close(resolve));
+  rmSync(homeDirectory, { recursive: true, force: true });
+});
+
+describe("pensar login --with-api-key", () => {
+  it("stores a validated key from stdin in place of a browser session", async () => {
+    mkdirSync(path.join(homeDirectory, ".pensar"));
+    writeFileSync(
+      path.join(homeDirectory, ".pensar", "config.json"),
+      JSON.stringify({
+        responsibleUseAccepted: true,
+        accessToken: "old_access",
+        refreshToken: "old_refresh",
+        workspaceId: "ws_old",
+        gatewaySigningKey: "signing_ws_old",
+        gatewayUrl: "https://gateway.old-deployment.example",
+      }),
+    );
+
+    const { status, stdout } = await runLogin(
+      ["--with-api-key"],
+      `${VALID_KEY}\n`,
+    );
+
+    expect(status).toBe(0);
+    expect(stdout).toContain("Workspace: Windmill (windmill)");
+    expect(stdout).not.toContain(VALID_KEY);
+    expect(storedConfig()).toMatchObject({
+      responsibleUseAccepted: true,
+      pensarAPIKey: VALID_KEY,
+      accessToken: null,
+      refreshToken: null,
+      workspaceId: "ws_1",
+      workspaceSlug: "windmill",
+      gatewaySigningKey: "signing_ws_1",
+    });
+    expect(storedConfig().gatewayUrl).toBeUndefined();
+  });
+
+  it("accepts the flag after the login subcommand", async () => {
+    const { status } = await runLogin(["login", "--with-api-key"], VALID_KEY);
+
+    expect(status).toBe(0);
+    expect(storedConfig().pensarAPIKey).toBe(VALID_KEY);
+  });
+
+  it("refuses a key Console rejects without storing it", async () => {
+    const { status, stderr } = await runLogin(
+      ["--with-api-key"],
+      "pensar_revoked",
+    );
+
+    expect(status).toBe(1);
+    expect(stderr).toContain("rejected this API key");
+    expect(receivedAuthorization).toEqual(["Bearer pensar_revoked"]);
+    expect(() => storedConfig()).toThrow();
+  });
+
+  it("rejects multi-line input without echoing it or calling Console", async () => {
+    const { status, stderr } = await runLogin(
+      ["--with-api-key"],
+      `${VALID_KEY}\nextra`,
+    );
+
+    expect(status).toBe(1);
+    expect(stderr).toContain("single line of printable characters");
+    expect(stderr).not.toContain(VALID_KEY);
+    expect(receivedAuthorization).toEqual([]);
+  });
+
+  it("explains how to pipe the key when stdin is empty", async () => {
+    const { status, stderr } = await runLogin(["--with-api-key"], "");
+
+    expect(status).toBe(1);
+    expect(stderr).toContain("No API key received on stdin");
+    expect(receivedAuthorization).toEqual([]);
+  });
+});
