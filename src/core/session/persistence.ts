@@ -202,6 +202,17 @@ export function loadSessionEvents(
   const path = key
     ? join(rootPath, SUBAGENTS_DIR, key, "events.jsonl")
     : join(rootPath, "events.jsonl");
+  const markerPath = `${path}.committed`;
+  if (existsSync(markerPath)) {
+    const minimumBytes = Number(readFileSync(markerPath, "utf-8"));
+    if (
+      !Number.isSafeInteger(minimumBytes) ||
+      minimumBytes <= 0 ||
+      !existsSync(path) ||
+      statSync(path).size < minimumBytes
+    )
+      throw new Error("The recorded session event log is missing or truncated");
+  }
   if (!existsSync(path)) return [];
   return readFileSync(path, "utf-8")
     .split("\n")
@@ -232,8 +243,6 @@ export function loadSubagentEvents(
   session: SessionInfo,
   key: string,
 ): RecordedEvent[] | undefined {
-  const path = join(session.rootPath, SUBAGENTS_DIR, key, "events.jsonl");
-  if (!existsSync(path)) return [];
   try {
     return loadSessionEvents(session.rootPath, key);
   } catch {
