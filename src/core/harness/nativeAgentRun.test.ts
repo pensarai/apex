@@ -216,7 +216,7 @@ describe("a run stuck on one failing tool call", () => {
   const PI_ERROR = "Unknown prompt injection id: pi.missing";
   const flaky = tool({
     description: "Sends a request",
-    inputSchema: z.object({ ok: z.boolean() }),
+    inputSchema: z.object({ ok: z.boolean(), url: z.string().optional() }),
     execute: async ({ ok }) =>
       ok ? { success: true } : { success: false, error: PI_ERROR },
   });
@@ -244,6 +244,20 @@ describe("a run stuck on one failing tool call", () => {
     await expect(failure).rejects.toThrow(
       `Stopped after 3 consecutive send calls failed with: ${PI_ERROR}`,
     );
+  });
+
+  it("keeps running while each failing call has different arguments", async () => {
+    const failAt = (url: string) => ({
+      toolName: "send",
+      input: { ok: false, url },
+    });
+    modelFor([
+      [failAt("https://a.test/1"), failAt("https://a.test/2")],
+      [failAt("https://a.test/3")],
+      [failAt("https://a.test/4")],
+      [],
+    ]);
+    await expect(run(worker())).resolves.toBeUndefined();
   });
 
   it("keeps running while calls between the failures succeed", async () => {

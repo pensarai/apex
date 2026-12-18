@@ -28,11 +28,29 @@ function failureOf(part: ContentPart): string | undefined {
     : undefined;
 }
 
-/** The newest run of consecutive tool calls that failed with the same tool and error. */
+/** The call's arguments, key order and the narrated `toolCallDescription` aside, so a retry of one call matches itself. */
+function inputKey(input: unknown): string {
+  return JSON.stringify(input, (key, value: unknown) => {
+    if (key === "toolCallDescription") return undefined;
+    if (typeof value !== "object" || value === null || Array.isArray(value))
+      return value;
+    return Object.fromEntries(
+      Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+    );
+  });
+}
+
+/** The newest run of consecutive calls to one tool with the same arguments that failed with the same error. */
 export function trailingToolFailure(
   steps: StepResult<ToolSet>[],
 ): RepeatedToolFailure | undefined {
-  let streak: RepeatedToolFailure | undefined;
+  let streak: (RepeatedToolFailure & { input: string }) | undefined;
+  const result = () =>
+    streak && {
+      toolName: streak.toolName,
+      error: streak.error,
+      count: streak.count,
+    };
   for (let s = steps.length - 1; s >= 0; s--) {
     const content = steps[s]?.content ?? [];
     for (let p = content.length - 1; p >= 0; p--) {
@@ -40,17 +58,22 @@ export function trailingToolFailure(
       if (!part || (part.type !== "tool-result" && part.type !== "tool-error"))
         continue;
       const error = failureOf(part);
-      if (error === undefined) return streak;
-      if (!streak) streak = { toolName: part.toolName, error, count: 0 };
-      if (streak.toolName !== part.toolName || streak.error !== error)
-        return streak;
+      if (error === undefined) return result();
+      const input = inputKey(part.input);
+      streak ??= { toolName: part.toolName, error, input, count: 0 };
+      if (
+        streak.toolName !== part.toolName ||
+        streak.error !== error ||
+        streak.input !== input
+      )
+        return result();
       streak.count++;
     }
   }
-  return streak;
+  return result();
 }
 
-/** Stops a run whose last `limit` tool calls all failed the same way, the model retrying a call that cannot succeed. */
+/** Stops a run whose last `limit` tool calls were the same call failing the same way, the model retrying a call that cannot succeed. */
 export function repeatedToolFailures(
   limit: number,
   onStop: (failure: RepeatedToolFailure) => void,

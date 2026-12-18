@@ -8,16 +8,19 @@ import {
 
 type Part = StepResult<ToolSet>["content"][number];
 
-const result = (toolName: string, output: unknown): Part =>
+const result = (toolName: string, output: unknown, input: unknown = {}): Part =>
   ({
     type: "tool-result",
     toolCallId: "c",
     toolName,
-    input: {},
+    input,
     output,
   }) as Part;
-const failed = (error: string, toolName = "http_request") =>
-  result(toolName, { success: false, error });
+const failed = (
+  error: string,
+  toolName = "http_request",
+  input: unknown = {},
+) => result(toolName, { success: false, error }, input);
 const thrown = (error: unknown, toolName = "http_request"): Part =>
   ({ type: "tool-error", toolCallId: "c", toolName, input: {}, error }) as Part;
 const step = (...content: Part[]) =>
@@ -59,6 +62,42 @@ describe("trailingToolFailure", () => {
         step(failed(PI_ERROR, "execute_command"), failed(PI_ERROR)),
       ])?.count,
     ).toBe(1);
+  });
+
+  it("does not count calls with different arguments that fail the same way", () => {
+    const fetchFailed = "fetch failed: ECONNREFUSED";
+    const urls = ["https://a.test/1", "https://a.test/2", "https://a.test/3"];
+    const steps = [
+      step(
+        ...urls.map((url) =>
+          failed(fetchFailed, "http_request", { url, method: "GET" }),
+        ),
+      ),
+    ];
+    expect(trailingToolFailure(steps)?.count).toBe(1);
+    expect(repeatedToolFailures(2, vi.fn())({ steps })).toBe(false);
+  });
+
+  it("counts the same arguments as one call whatever their key order or description", () => {
+    const body = { kind: "prompt_injection_ref", id: "pi.missing" };
+    expect(
+      trailingToolFailure([
+        step(
+          failed(PI_ERROR, "http_request", {
+            url: "https://a.test/chat",
+            body,
+            toolCallDescription: "Send the payload",
+          }),
+        ),
+        step(
+          failed(PI_ERROR, "http_request", {
+            toolCallDescription: "Retry the payload",
+            body: { id: "pi.missing", kind: "prompt_injection_ref" },
+            url: "https://a.test/chat",
+          }),
+        ),
+      ]),
+    ).toEqual({ toolName: "http_request", error: PI_ERROR, count: 2 });
   });
 
   it("does not treat a response the target rejected as a failed call", () => {
