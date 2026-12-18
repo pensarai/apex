@@ -50,6 +50,20 @@ describe("explicit session configuration", () => {
 });
 
 describe("task contract admission", () => {
+  it("retains a requested planning phase without enabling legacy task tools", async () => {
+    const session = await create({
+      name: "planned run",
+      targets: ["https://example.com"],
+      config: { requirePlan: true },
+      inheritEnvironmentConfig: false,
+    });
+    expect(session.config).toMatchObject({
+      requirePlan: true,
+      taskToolsVersion: 1,
+      taskDriven: false,
+    });
+  });
+
   it("does not enable legacy mutation tools for a newly created session", async () => {
     const session = await create({
       name: "new run",
