@@ -1,4 +1,10 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ModelMessage, type ToolExecutionOptions, tool } from "ai";
@@ -62,7 +68,7 @@ function setup(recorderOverride?: ToolExecutionRecorder) {
         options: ToolExecutionOptions,
       ) => Promise<unknown>
     )(input, options(id));
-  return { bus, projection, tools, call, recorder, eventsPath };
+  return { bus, projection, tools, call, recorder, eventsPath, writer };
 }
 
 describe("recorded progress plans", () => {
@@ -352,5 +358,92 @@ describe("recorded progress plans", () => {
       }),
     ).rejects.toThrow();
     await expect(recorder.flush()).rejects.toThrow();
+  });
+  it.each([
+    "delete",
+    "truncate",
+  ] as const)("cannot conceal a %s of acknowledged history with later writes", async (damage) => {
+    const h = setup();
+    await h.call("update_plan", plan("Keep this exact"), "accepted");
+    const marker = readFileSync(`${h.eventsPath}.committed`, "utf8");
+    if (damage === "delete") rmSync(h.eventsPath);
+    else writeFileSync(h.eventsPath, "");
+    h.writer.appendEvent({
+      event: "tool-result",
+      payload: {
+        toolName: "echo",
+        toolCallId: "observation",
+        result: { text: "later" },
+      },
+    });
+    await h.writer.waitForPendingWrites();
+    expect(h.writer.eventsLost).toBe(true);
+    await expect(h.call("echo", { text: "later" }, "later")).rejects.toThrow(
+      "incomplete",
+    );
+    expect(readFileSync(`${h.eventsPath}.committed`, "utf8")).toBe(marker);
+    expect(() => loadSessionEvents(join(h.eventsPath, ".."))).toThrow(
+      "missing or truncated",
+    );
+  });
+
+  it("refuses a durable write directly after acknowledged history is lost", async () => {
+    const h = setup();
+    await h.call("echo", { text: "acknowledged" }, "accepted");
+    const marker = readFileSync(`${h.eventsPath}.committed`, "utf8");
+    rmSync(h.eventsPath);
+    await expect(h.call("echo", { text: "later" }, "later")).rejects.toThrow(
+      "missing or truncated",
+    );
+    expect(readFileSync(`${h.eventsPath}.committed`, "utf8")).toBe(marker);
+  });
+
+  it("does not replay or later publish a receipt whose commit marker failed", async () => {
+    const h = setup();
+    await h.call("update_plan", plan("Préserver 日本語"), "accepted");
+    const previous = h.projection.read();
+    await h.recorder.beforeExecute({
+      toolName: "update_plan",
+      toolCallId: "failed",
+      input: plan("Invisible"),
+    });
+    const marker = readFileSync(`${h.eventsPath}.committed`, "utf8");
+    mkdirSync(`${h.eventsPath}.committed.tmp`);
+    await expect(
+      h.recorder.settle("failed", {
+        type: "json",
+        value: { version: 1, revision: 2, ...plan("Invisible") },
+      }),
+    ).rejects.toThrow();
+    expect(h.projection.read()).toEqual(previous);
+    const records = loadSessionEvents(join(h.eventsPath, ".."));
+    expect(
+      records
+        .filter((record) => record.event === "tool-result")
+        .map((record) => record.payload.result),
+    ).toEqual([previous]);
+    expect(() =>
+      createPlanProjection(new AgentEventBus(), "session", records),
+    ).toThrow("unknown outcome");
+    const resumed = createEventToolRecorder(
+      new AgentMessageWriter({ messagesPath: null, eventsPath: h.eventsPath }),
+      "session",
+      records,
+    );
+    await expect(
+      resumed.beforeExecute({
+        toolName: "update_plan",
+        toolCallId: "failed",
+        input: plan("Invisible"),
+      }),
+    ).rejects.toThrow("unknown");
+    await expect(
+      resumed.beforeExecute({
+        toolName: "echo",
+        toolCallId: "unrelated",
+        input: {},
+      }),
+    ).rejects.toThrow("unpublished receipt");
+    expect(readFileSync(`${h.eventsPath}.committed`, "utf8")).toBe(marker);
   });
 });

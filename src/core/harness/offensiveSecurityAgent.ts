@@ -862,15 +862,12 @@ export class OffensiveSecurityAgent<TResult = void> {
       ? { ...builtinTools, ...extraTools }
       : { ...builtinTools };
 
-    // Only approved calls may reach the execution journal.
-    // Apply toolCallId labeling before toolExecutionRecorder so journaled
-    // receipts keep their citation IDs across recovery and replay.
-    if (input.citesToolCalls) {
-      tools = withToolCallIds(tools);
-    }
-
+    // Record the canonical result; deterministic citation labels are presentation.
     if (this.toolRecorder) {
       tools = wrapRecordedTools(tools, this.toolRecorder, onToolCommitted);
+    }
+    if (input.citesToolCalls) {
+      tools = withToolCallIds(tools);
     }
 
     // -- Approval gate wrapping -----------------------------------------------
@@ -1058,15 +1055,15 @@ export class OffensiveSecurityAgent<TResult = void> {
         secretValues: toolCtx.secretValues,
       });
       let wrapped = connectors.tools;
-      if (input.citesToolCalls) {
-        wrapped = withToolCallIds(wrapped);
-      }
       if (this.toolRecorder) {
         wrapped = wrapRecordedTools(
           wrapped,
           this.toolRecorder,
           onToolCommitted,
         );
+      }
+      if (input.citesToolCalls) {
+        wrapped = withToolCallIds(wrapped);
       }
       if (input.approvalGate) {
         wrapped = wrapToolsWithApprovalGate(wrapped, input.approvalGate);

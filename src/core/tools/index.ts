@@ -936,6 +936,7 @@ export const TOOL_REGISTRY = [
   {
     name: "update_plan",
     factory: updatePlanTool,
+    available: (ctx) => Boolean(ctx.plan),
     effect: "write",
     toolset: "planning",
   },

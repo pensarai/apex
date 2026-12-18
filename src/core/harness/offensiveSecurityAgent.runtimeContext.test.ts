@@ -6,8 +6,12 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { ToolSet } from "ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { AgentEventBus } from "../eventBus";
+import { ApprovalGate } from "../operator/approvalGate";
 import type { SessionInfo } from "../session";
+import { loadSessionEvents } from "../session/persistence";
 import type {
   CommandEvent,
   RunOpts,
@@ -646,4 +650,128 @@ describe("remote file workspace fallback through the real tool registry", () => 
       });
     },
   );
+});
+
+describe("recorded plan presentation and approval", () => {
+  it("keeps citation labels out of snapshots across actual persisted replay and reuse", async () => {
+    await withRoot(async (root) => {
+      const session = makeSession(root);
+      const makeAgent = () =>
+        new OffensiveSecurityAgent({
+          prompt: "Track the patch",
+          model: "fixture-model",
+          session,
+          activeTools: ["update_plan", "list_tasks"],
+          citesToolCalls: true,
+        });
+      const first = makeAgent();
+      await first.streamReady();
+      const firstTools = observed.streams[observed.streams.length - 1]
+        .tools as ToolSet;
+      const input = { plan: [{ step: "Verify the patch", status: "pending" }] };
+      const options = { toolCallId: "plan-1", messages: [] };
+      const execute = firstTools.update_plan.execute;
+      if (!execute) throw new Error("Missing update_plan execute");
+      const accepted = await execute(input, options);
+      const convert = firstTools.update_plan.toModelOutput;
+      if (!convert) throw new Error("Missing citation conversion");
+      const modelOutput = await convert({
+        toolCallId: "plan-1",
+        input,
+        output: accepted,
+      });
+      expect(modelOutput).toEqual({
+        type: "json",
+        value: { ...(accepted as object), toolCallId: "plan-1" },
+      });
+      await first["writer"].waitForPendingWrites();
+      const receipt = loadSessionEvents(root).find(
+        (record) => record.event === "tool-result" && record.modelOutput,
+      );
+      expect(receipt?.payload).toMatchObject({ result: accepted });
+      expect(receipt?.modelOutput).toEqual({ type: "json", value: accepted });
+      expect(accepted).not.toHaveProperty("toolCallId");
+      const resumed = makeAgent();
+      await resumed.streamReady();
+      const resumedTools = observed.streams[observed.streams.length - 1]
+        .tools as ToolSet;
+      const replay = resumedTools.update_plan.execute;
+      const replayConvert = resumedTools.update_plan.toModelOutput;
+      const read = resumedTools.list_tasks.execute;
+      if (!replay || !replayConvert || !read)
+        throw new Error("Missing resumed tools");
+      const reused = await replay(input, options);
+      expect(reused).toEqual(accepted);
+      expect(
+        await replayConvert({ toolCallId: "plan-1", input, output: reused }),
+      ).toEqual(modelOutput);
+      expect(await read({}, { toolCallId: "read-1", messages: [] })).toEqual(
+        accepted,
+      );
+      await resumed["writer"].waitForPendingWrites();
+    });
+  });
+
+  it("keeps an operator-denied update out of live and resumed plans", async () => {
+    await withRoot(async (root) => {
+      const session = makeSession(root);
+      const eventBus = new AgentEventBus();
+      const gate = new ApprovalGate({ requireApproval: true });
+      const agent = new OffensiveSecurityAgent({
+        prompt: "Track the patch",
+        model: "fixture-model",
+        session,
+        eventBus,
+        activeTools: ["update_plan", "list_tasks"],
+        approvalGate: gate,
+      });
+      await agent.streamReady();
+      const tools = observed.streams[observed.streams.length - 1]
+        .tools as ToolSet;
+      const execute = tools.update_plan.execute;
+      if (!execute) throw new Error("Missing update_plan execute");
+      const input = { plan: [{ step: "Denied change", status: "pending" }] };
+      eventBus.emit("tool-call-complete", {
+        toolCallId: "denied",
+        toolName: "update_plan",
+        args: input,
+        sessionId: session.id,
+      });
+      const resultPromise = execute(input, {
+        toolCallId: "denied",
+        messages: [],
+      });
+      const pending = gate.getPendingApprovals()[0];
+      expect(pending.toolCallId).toBe("denied");
+      gate.deny(pending.id);
+      const result = await resultPromise;
+      expect(result).toEqual({ blocked: true, reason: "Denied by operator" });
+      expect(() =>
+        eventBus.emit("tool-result", {
+          toolCallId: "denied",
+          toolName: "update_plan",
+          result,
+          sessionId: session.id,
+        }),
+      ).not.toThrow();
+      expect(agent["plan"]?.read()).toEqual({
+        version: 1,
+        revision: 0,
+        plan: [],
+      });
+      await agent["writer"].waitForPendingWrites();
+      const resumed = new OffensiveSecurityAgent({
+        prompt: "Continue",
+        model: "fixture-model",
+        session,
+        activeTools: ["update_plan", "list_tasks"],
+      });
+      expect(resumed["plan"]?.read()).toEqual({
+        version: 1,
+        revision: 0,
+        plan: [],
+      });
+      await resumed["writer"].waitForPendingWrites();
+    });
+  });
 });
