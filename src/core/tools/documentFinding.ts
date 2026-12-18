@@ -389,6 +389,7 @@ export interface FindingCandidate {
   candidateId: string;
   status: VerificationDecision;
   target: string;
+  targetIdentity?: string;
   title: string;
   endpoint: string;
   vulnerabilityClass?: string;
@@ -482,6 +483,9 @@ async function writeCandidate(
     JSON.stringify(
       {
         ...candidate,
+        target: redactSecretValues(candidate.target, secretValues),
+        targetIdentity:
+          candidate.targetIdentity ?? artifactHash(candidate.target),
         title: redactSecretValues(candidate.title, secretValues),
         endpoint: redactSecretValues(candidate.endpoint, secretValues),
         ...(candidate.vulnerabilityClass
@@ -721,6 +725,14 @@ async function runDocumentVulnerability(
   const targetKey = (targetId?: string) =>
     targetId ?? ctx.target ?? session.targets[0] ?? "";
   const candidateTarget = targetKey(input.targetId);
+  const candidateTargetIdentity = artifactHash(candidateTarget);
+  const matchesCandidateTarget = (
+    candidate: FindingCandidate | undefined,
+    targetIdentity = candidateTargetIdentity,
+  ) =>
+    candidate !== undefined &&
+    (candidate.targetIdentity ?? artifactHash(candidate.target)) ===
+      targetIdentity;
 
   let pocEnv: Record<string, string> | undefined;
   let pocSecrets: string[] | undefined;
@@ -813,11 +825,12 @@ async function runDocumentVulnerability(
     const savedCandidate =
       input.candidateId &&
       input.candidateId !== derivedCandidateId &&
-      requestedCandidate?.target !== candidateTarget
+      !matchesCandidateTarget(requestedCandidate)
         ? await readCandidate(ctx, derivedCandidateId)
         : requestedCandidate;
-    const candidate =
-      savedCandidate?.target === candidateTarget ? savedCandidate : undefined;
+    const candidate = matchesCandidateTarget(savedCandidate)
+      ? savedCandidate
+      : undefined;
     const candidateId = candidate?.candidateId ?? derivedCandidateId;
     if (candidate?.duplicateOf) {
       const matchTitle = redactSecretValues(
@@ -851,7 +864,10 @@ async function runDocumentVulnerability(
         !matchedFinding ||
         (matchedFinding.targetId === undefined &&
           session.targets.length !== 1) ||
-        targetKey(matchedFinding.targetId) !== candidate.target
+        !matchesCandidateTarget(
+          candidate,
+          artifactHash(targetKey(matchedFinding.targetId)),
+        )
       )
         return {};
       ctx.abortSignal?.throwIfAborted();
@@ -1105,6 +1121,7 @@ async function runDocumentVulnerability(
       candidateId,
       status,
       target: candidateTarget,
+      targetIdentity: candidateTargetIdentity,
       title: input.title,
       endpoint: input.endpoint,
       ...(input.vulnerabilityClass
