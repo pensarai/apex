@@ -9,6 +9,7 @@ import type {
   TextStreamPart,
   ToolSet,
 } from "ai";
+import { InvalidToolInputError } from "ai";
 import {
   type ContextCompaction,
   normalizeStepUsage,
@@ -124,6 +125,18 @@ const log = scopedLogger(() => createLogger("approval-gate"));
 const RESPONSE_DEBUG =
   process.env.RESPONSE_DEBUG === "1" || process.env.RESPONSE_DEBUG === "true";
 const rlog = scopedLogger(() => createLogger("response-debug"));
+const responseLog = scopedLogger(() => createLogger("structured-response"));
+const MAX_RESPONSE_CORRECTIONS = 2;
+type ResponseRejection = "schema_rejection" | "validation_rejection";
+
+export type IncompleteStructuredResponse = {
+  status: "incomplete";
+  reason: ResponseRejection | "missing_response" | "exhausted_correction";
+  lastRejection?: ResponseRejection;
+  correctionsAttempted: number;
+  validationErrors: readonly string[];
+};
+
 const mlog = scopedLogger(() => createLogger("inbox"));
 
 const WORKSPACE_TOOL_NAME_SET = new Set<string>(WORKSPACE_TOOL_NAMES);
@@ -345,6 +358,8 @@ export class OffensiveSecurityAgent<TResult = void> {
   private _responseToolFired = false;
   private _runEndingToolFired = false;
   private responseValidationError: Error | undefined;
+  private onResponseRejected?: (feedback: string) => void;
+  private responseCorrections = 0;
 
   /** Raw structured result submitted to the response tool, retained for root-span output. */
   private _responseToolResult: unknown;
@@ -856,10 +871,11 @@ export class OffensiveSecurityAgent<TResult = void> {
           },
           input.validateResponse
             ? (result) => {
-                const feedback = input.validateResponse!(result);
+                const feedback = input.validateResponse?.(result);
                 this.responseValidationError = feedback
                   ? new Error(feedback)
                   : undefined;
+                if (feedback) this.onResponseRejected?.(feedback);
                 return feedback;
               }
             : undefined,
@@ -1115,7 +1131,6 @@ export class OffensiveSecurityAgent<TResult = void> {
     // backend-probed facts. The synchronous escape hatch calls the same
     // factory with settled-or-unknown facts — never host facts — guarded so
     // exactly one model stream exists either way.
-    let responseCorrections = 0;
     // A run started from history is a continuation: everything queued for it is its first input.
     let continuing = !!input.messages?.length;
     this.createStream = (facts, connectors) => {
@@ -1195,13 +1210,16 @@ export class OffensiveSecurityAgent<TResult = void> {
         getFinalResponseMessages:
           input.recoverIncompleteResponse && input.responseSchema
             ? (finishReason) => {
-                if (this._responseToolFired || responseCorrections >= 2)
+                if (
+                  this._responseToolFired ||
+                  this.responseCorrections >= MAX_RESPONSE_CORRECTIONS
+                )
                   return [];
-                responseCorrections++;
+                this.responseCorrections++;
                 rlog.warn("Retrying incomplete structured response", {
                   sessionId: this.busSessionId,
                   finishReason,
-                  attempt: responseCorrections,
+                  attempt: this.responseCorrections,
                 });
                 return [
                   {
@@ -1463,11 +1481,23 @@ export class OffensiveSecurityAgent<TResult = void> {
    *
    * @returns The value produced by `resolveResult`, or `void` if none was provided.
    */
-  async consume(): Promise<TResult> {
+  async consume(options: {
+    allowIncomplete: true;
+  }): Promise<TResult | IncompleteStructuredResponse>;
+  async consume(): Promise<TResult>;
+  async consume(options?: {
+    allowIncomplete: true;
+  }): Promise<TResult | IncompleteStructuredResponse> {
     const sid = this.subagentId;
     const bus = this.eventBus;
+    const validationErrors: string[] = [];
+    if (options?.allowIncomplete)
+      this.onResponseRejected = (feedback) => validationErrors.push(feedback);
+    let incomplete = false;
 
-    const runConsume = async (): Promise<TResult> => {
+    const runConsume = async (): Promise<
+      TResult | IncompleteStructuredResponse
+    > => {
       // Reset per-run stream counters so a replayed run derives the same ids.
       this.streamStepIndex = -1;
       this.streamTextPartIndex = 0;
@@ -1499,6 +1529,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       let streamError: unknown;
       let hasStreamError = false;
       let responseError: unknown;
+      let schemaRejected = false;
       let reportErrorCompleted = false;
 
       // Opt-in stall watchdog + response-tool tracer (see ./streamDiagnostics).
@@ -1519,6 +1550,14 @@ export class OffensiveSecurityAgent<TResult = void> {
         // bookkeeping, tracker updates, step-close emissions), forward it.
         for await (const chunk of this.streamResult.fullStream) {
           diagnostics.observeChunk(chunk);
+          if (
+            chunk.type === "tool-call" &&
+            chunk.toolName === RESPONSE_TOOL_NAME &&
+            chunk.invalid &&
+            InvalidToolInputError.isInstance(chunk.error)
+          ) {
+            schemaRejected = true;
+          }
           if (
             chunk.type === "tool-error" &&
             chunk.toolName === RESPONSE_TOOL_NAME
@@ -1581,6 +1620,32 @@ export class OffensiveSecurityAgent<TResult = void> {
         !this._responseToolFired &&
         !reportErrorCompleted
       ) {
+        const lastRejection: ResponseRejection | undefined = this
+          .responseValidationError
+          ? "validation_rejection"
+          : schemaRejected
+            ? "schema_rejection"
+            : undefined;
+        const reason =
+          this.responseCorrections >= MAX_RESPONSE_CORRECTIONS
+            ? "exhausted_correction"
+            : (lastRejection ?? "missing_response");
+        const details = {
+          reason,
+          ...(lastRejection ? { lastRejection } : {}),
+          correctionsAttempted: this.responseCorrections,
+        } satisfies Omit<
+          IncompleteStructuredResponse,
+          "status" | "validationErrors"
+        >;
+        responseLog.warn("Structured response incomplete", {
+          sessionId: this.busSessionId,
+          ...details,
+        });
+        if (options?.allowIncomplete) {
+          incomplete = true;
+          return { status: "incomplete", ...details, validationErrors };
+        }
         throw Object.assign(
           new Error("Structured agent ended without a validated response", {
             cause: this.responseValidationError ?? responseError,
@@ -1639,6 +1704,7 @@ export class OffensiveSecurityAgent<TResult = void> {
                 : result;
             if (
               recordRootIO &&
+              !incomplete &&
               completedResult !== undefined &&
               completedResult !== null
             ) {
@@ -1666,6 +1732,7 @@ export class OffensiveSecurityAgent<TResult = void> {
             }
             throw err;
           } finally {
+            this.onResponseRejected = undefined;
             unregisterActiveRootSpan(span);
             // Ends only after runConsume's finalization (persistence +
             // owned-resource disposal) has settled. Shutdown may have already
