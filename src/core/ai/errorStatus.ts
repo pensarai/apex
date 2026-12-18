@@ -1,4 +1,10 @@
 import { RetryError } from "ai";
+import {
+  CompactionRejectedError,
+  ContextLengthError,
+  ContextLengthExhaustedError,
+  InStreamCompactionRequired,
+} from "./contextErrors";
 import { PENSAR_SPEND_LIMIT_ERROR_CODE } from "./providers/pensar";
 import { isStreamTransportError } from "./streamTransportError";
 
@@ -62,13 +68,16 @@ export type ModelErrorKind =
 const OVERSIZED_REQUEST_STATUSES = new Set([400, 413]);
 
 /**
- * What a failed model call means for its caller, read from the terminal HTTP
- * status first. Message text is consulted only with no status, for a context
+ * What a failed model call means for its caller. An error Apex raised is
+ * decided by its type. A provider error is read from its terminal HTTP status
+ * first; its message text is consulted only with no status, for a context
  * overflow under a status that means an oversized request, and for a throttle
  * under a 500, which SDKs also report for an error the provider streams after
  * a 200. A throttle is never a context overflow; a spend limit is terminal.
  */
 export function classifyModelError(error: unknown): ModelErrorKind {
+  const own = ownErrorKind(error);
+  if (own) return own;
   if (isSpendLimitError(error)) return "terminal";
   const status = httpErrorStatus(error);
   if (status === undefined) {
@@ -82,6 +91,20 @@ export function classifyModelError(error: unknown): ModelErrorKind {
   if (status < 500) return "terminal";
   if (status === 500 && saysThrottled(error)) return "throttle";
   return "retryable";
+}
+
+/** Errors Apex raises are judged by their type, never their text. */
+function ownErrorKind(error: unknown): ModelErrorKind | undefined {
+  for (const wrapped of wrappedErrors(error)) {
+    if (wrapped instanceof ContextLengthExhaustedError) return "terminal";
+    if (
+      wrapped instanceof InStreamCompactionRequired ||
+      wrapped instanceof CompactionRejectedError ||
+      wrapped instanceof ContextLengthError
+    )
+      return "context_overflow";
+  }
+  return undefined;
 }
 
 interface ErrorText {

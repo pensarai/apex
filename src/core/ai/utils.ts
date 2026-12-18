@@ -65,6 +65,7 @@ import {
   beginCompaction,
   type CompactionTelemetry,
 } from "./compactionTelemetry";
+import { CompactionRejectedError } from "./contextErrors";
 import {
   estimateMessageTokens,
   estimateToolsOverheadTokens,
@@ -86,7 +87,7 @@ import { createPensarModel } from "./providers/pensar";
 
 const log = scopedLogger(() => createLogger("ai:utils"));
 
-export class CompactionRejectedError extends Error {}
+export { CompactionRejectedError };
 
 // Last-resort backstop only — the primary liveness guard is the SSE/AI-SDK
 // read-idle timeout (90s of no bytes). This wall-clock bound just needs to
@@ -1186,8 +1187,7 @@ export function createSummarizationStream(
         if (
           opts._compactionTrigger === "proactive" &&
           opts._proactiveSummaryMayFit &&
-          (error instanceof CompactionRejectedError ||
-            classifyModelError(error) === "context_overflow")
+          classifyModelError(error) === "context_overflow"
         ) {
           didCompact = false;
           return streamResponse({
