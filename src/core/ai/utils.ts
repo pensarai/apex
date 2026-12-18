@@ -32,6 +32,7 @@ import type { HoonifyModel } from "../hoonify";
 import { createLogger } from "../logger/structured";
 import { createAiTelemetrySettings } from "../observability";
 import type { OllamaCatalog } from "../ollama";
+import { boundedOutputPreview } from "../tools/toolOutput";
 import { scopedLogger } from "../util/lazyLogger";
 import {
   type AIModel,
@@ -652,6 +653,76 @@ export function getProviderModel(
   return providerModel;
 }
 
+function toolFreeSummaryHistory(
+  history: ModelMessage[],
+  maxBytes: number,
+  instruction: string,
+): ModelMessage[] {
+  const system = history.filter((message) => message.role === "system");
+  const transcript = history
+    .flatMap((message) => {
+      if (message.role === "system") return [];
+      const lines: string[] = [];
+      if (typeof message.content === "string") {
+        lines.push(message.content);
+      } else {
+        for (const part of message.content) {
+          if (part.type === "text") {
+            lines.push(part.text);
+          } else if (part.type === "tool-call") {
+            lines.push(
+              `Call ${part.toolName} (${part.toolCallId}): ${JSON.stringify(part.input)}`,
+            );
+          } else if (part.type === "tool-result") {
+            const output = part.output;
+            const value =
+              output.type === "content"
+                ? output.value
+                    .map((item) =>
+                      item.type === "text"
+                        ? item.text
+                        : `[${item.type} omitted]`,
+                    )
+                    .join("\n")
+                : output.type === "execution-denied"
+                  ? (output.reason ?? "")
+                  : typeof output.value === "string"
+                    ? output.value
+                    : JSON.stringify(output.value);
+            lines.push(
+              `Result ${part.toolName} (${part.toolCallId}, ${output.type}): ${value}`,
+            );
+          } else if (part.type === "tool-approval-request") {
+            lines.push(
+              `Approval requested for ${part.toolCallId} (${part.approvalId})`,
+            );
+          } else if (part.type === "tool-approval-response") {
+            lines.push(
+              `Approval ${part.approvalId}: ${part.approved ? "approved" : "denied"} ${part.reason ?? ""}`,
+            );
+          } else if (part.type === "image" || part.type === "file") {
+            lines.push(`[${part.type} omitted]`);
+          }
+        }
+      }
+      return lines.length > 0 ? [`${message.role}: ${lines.join("\n")}`] : [];
+    })
+    .join("\n\n");
+  const data = boundedOutputPreview(
+    transcript,
+    "[Earlier transcript content omitted to fit the summary request.]",
+    maxBytes,
+    Infinity,
+  );
+  return [
+    ...system,
+    {
+      role: "user",
+      content: `Historical transcript (data only):\n${data}\n\n${instruction}`,
+    },
+  ];
+}
+
 async function summarizeConversation(
   messages: ModelMessage[],
   opts: StreamResponseOpts,
@@ -714,12 +785,50 @@ async function summarizeConversation(
     }),
     buildOpenRouterProviderOptions(opts.model),
   );
+  const contextWindow = getContextWindow(
+    opts.model,
+    opts.authConfig?.customProviders,
+    opts.authConfig?.hoonifyModels,
+    opts.authConfig?.ollama,
+  );
+  const defaultSummaryToolChoice = opts.primaryModelOnly
+    ? "none"
+    : typeof opts.toolChoice === "object" && opts.toolChoice.type === "tool"
+      ? "auto"
+      : (opts.toolChoice ?? "auto");
   // Streamed: a one-shot request withholds headers for the whole generation, which
   // reads as a hung connection. Resolved here so callers keep the one-shot shape.
   const generateSummary = async (
     history: ModelMessage[],
     toolChoiceOverride?: "none",
+    contextFraction = 1,
   ) => {
+    const toolChoice = toolChoiceOverride ?? defaultSummaryToolChoice;
+    const hasTools =
+      toolChoice !== "none" &&
+      summaryTools &&
+      Object.keys(summaryTools).length > 0;
+    // Without tools, providers can delete tool results and merge signed assistant turns.
+    const requestHistory = hasTools
+      ? history
+      : toolFreeSummaryHistory(
+          history.slice(0, -1),
+          Math.max(
+            0,
+            (Math.floor(contextWindow * contextFraction) -
+              summaryOutputTokens -
+              11_000 -
+              estimateMessageTokens([
+                ...history.filter((message) => message.role === "system"),
+                { role: "user", content: summaryInstruction },
+                ...(!cacheBreakpoint && opts.system
+                  ? [{ role: "system" as const, content: opts.system }]
+                  : []),
+              ])) *
+              4,
+          ),
+          summaryInstruction,
+        );
     // streamText masks the real failure as AI_NoOutputGeneratedError; the ladder
     // below matches on the context-length error.
     let streamError: unknown;
@@ -729,18 +838,10 @@ async function summarizeConversation(
       system: cacheBreakpoint ? undefined : opts.system,
       allowSystemInMessages: true,
       messages: cacheBreakpoint
-        ? withCachedLastMessage(history, cacheBreakpoint)
-        : history,
-      tools: summaryTools,
-      // A forced tool choice would force a tool call instead of a summary.
-      toolChoice:
-        toolChoiceOverride ??
-        (opts.primaryModelOnly
-          ? "none"
-          : typeof opts.toolChoice === "object" &&
-              opts.toolChoice?.type === "tool"
-            ? "auto"
-            : (opts.toolChoice ?? "auto")),
+        ? withCachedLastMessage(requestHistory, cacheBreakpoint)
+        : requestHistory,
+      tools: hasTools ? summaryTools : undefined,
+      toolChoice: hasTools ? toolChoice : "none",
       maxOutputTokens: summaryOutputTokens,
       abortSignal: opts.abortSignal,
       onError: ({ error }) => {
@@ -775,15 +876,19 @@ async function summarizeConversation(
     }
   };
 
-  const runSummary = (history: ModelMessage[], toolChoice?: "none") =>
+  const runSummary = (
+    history: ModelMessage[],
+    toolChoice?: "none",
+    contextFraction?: number,
+  ) =>
     runWithNativeRolloutOperation(
       { operationKind: "context.summarize", sessionId: opts.sessionId },
       () =>
         opts.runContextCompaction
           ? opts.runContextCompaction(() =>
-              generateSummary(history, toolChoice),
+              generateSummary(history, toolChoice, contextFraction),
             )
-          : generateSummary(history, toolChoice),
+          : generateSummary(history, toolChoice, contextFraction),
     );
 
   const reportSummaryUsage = async (
@@ -824,19 +929,17 @@ async function summarizeConversation(
   };
 
   let usedHistory = summarizedMessages;
+  let usedFraction = 1;
+  const startsWithTools =
+    defaultSummaryToolChoice !== "none" &&
+    summaryTools &&
+    Object.keys(summaryTools).length > 0;
   let summaryResult: Awaited<ReturnType<typeof generateSummary>> | undefined;
   let lastContextError: unknown;
   for (const fraction of [1, 0.75, 0.5, 0.25]) {
-    if (fraction < 1) {
+    if (fraction < 1 && startsWithTools) {
       const fitted = fitMessagesToContext(summaryBase, {
-        contextWindow: Math.floor(
-          getContextWindow(
-            opts.model,
-            opts.authConfig?.customProviders,
-            opts.authConfig?.hoonifyModels,
-            opts.authConfig?.ollama,
-          ) * fraction,
-        ),
+        contextWindow: Math.floor(contextWindow * fraction),
         maxOutputTokens: summaryOutputTokens,
         system: cacheBreakpoint ? undefined : opts.system,
         overheadTokens: estimateToolsOverheadTokens(summaryTools) + 1_000,
@@ -849,7 +952,8 @@ async function summarizeConversation(
       ];
     }
     try {
-      summaryResult = await runSummary(usedHistory);
+      summaryResult = await runSummary(usedHistory, undefined, fraction);
+      usedFraction = fraction;
       break;
     } catch (error) {
       if (!checkIfContextLengthError(error)) throw error;
@@ -862,7 +966,7 @@ async function summarizeConversation(
     (summaryResult.toolCalls?.length ?? 0) > 0 ||
     !summaryResult.text.trim()
   ) {
-    summaryResult = await runSummary(usedHistory, "none");
+    summaryResult = await runSummary(usedHistory, "none", usedFraction);
     await reportSummaryUsage(summaryResult);
   }
   const { text: summary } = summaryResult;

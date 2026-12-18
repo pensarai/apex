@@ -54,6 +54,7 @@ vi.mock("ai", async () => {
 vi.mock("./ai", () => ({
   buildOpenRouterProviderOptions: vi.fn(() => undefined),
   buildReasoningProviderOptions: vi.fn(() => undefined),
+  getContextWindow: vi.fn(() => 128_000),
   mergeProviderOptions: vi.fn(() => undefined),
   recordContextRestart: vi.fn(async () => {}),
   resumeMessagesWithPinned: vi.fn(() => undefined),
