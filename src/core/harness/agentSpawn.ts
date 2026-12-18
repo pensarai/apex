@@ -164,6 +164,9 @@ function agentRunContext(
   const config = opts.session.config;
   return {
     session: opts.session,
+    sharesSessionRoot: opts.subagentSpawner
+      ? opts.subagentSpawner.sharesSessionRoot === true
+      : true,
     subagentId: opts.subagentId,
     subagentName: opts.subagentName,
     backends: opts.backends,

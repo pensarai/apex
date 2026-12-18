@@ -3,6 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tool } from "ai";
 import { z } from "zod";
+import type { SessionInfo } from "../session";
 import { assertUrlInScope, ScopeViolationError } from "./scopeGuard";
 import type { ToolContext } from "./types";
 
@@ -25,6 +26,15 @@ export const ObservationRecordSchema = z.strictObject({
   recordedBy: z.string().min(1),
 });
 export type ObservationRecord = z.infer<typeof ObservationRecordSchema>;
+
+export function observationSharingEnabled(
+  session: SessionInfo,
+  sharesSessionRoot: boolean | undefined,
+): boolean {
+  return (
+    sharesSessionRoot === true && session.config?.observationSharing === true
+  );
+}
 
 const ShareInputSchema = z.object({
   resourceId: z

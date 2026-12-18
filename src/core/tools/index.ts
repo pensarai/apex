@@ -77,6 +77,7 @@ export { listPromptInjections } from "./listPromptInjections";
 export { listTasksTool } from "./listTasks";
 export {
   type ObservationRecord,
+  observationSharingEnabled,
   readObservationBoard,
 } from "./observations";
 // Pure patch primitives — reused by the durable runtime's sandbox backend to
@@ -276,7 +277,11 @@ import { listMemories } from "./listMemories";
 import { listPromptInjections } from "./listPromptInjections";
 import { listTasksTool } from "./listTasks";
 import type { ApexToolset, ToolMetadata } from "./metadata";
-import { readObservations, shareObservation } from "./observations";
+import {
+  observationSharingEnabled,
+  readObservations,
+  shareObservation,
+} from "./observations";
 import { profileCodebase } from "./profileCodebase";
 // import { generateReport } from "./generateReport";
 import { queryWhiteboxCatalog } from "./queryWhiteboxCatalog";
@@ -942,6 +947,8 @@ export const TOOL_REGISTRY = [
   {
     name: "share_observation",
     factory: shareObservation,
+    available: ({ session, subagentSpawner }) =>
+      observationSharingEnabled(session, subagentSpawner?.sharesSessionRoot),
     effect: "write",
     sensitive: true,
     toolset: "planning",
@@ -949,6 +956,8 @@ export const TOOL_REGISTRY = [
   {
     name: "read_observations",
     factory: readObservations,
+    available: ({ session, subagentSpawner }) =>
+      observationSharingEnabled(session, subagentSpawner?.sharesSessionRoot),
     effect: "read",
     sensitive: true,
     toolset: "planning",
