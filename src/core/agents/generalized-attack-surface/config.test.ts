@@ -1,7 +1,9 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { nativeAgentDefinition } from "../../harness/agentSpawn";
 import type { SpecializedAgentInput } from "../../harness/types";
-import type { SessionInfo } from "../../session";
 import { generalizedAttackSurfaceConfig } from "./config";
 
 describe("generalized-attack-surface config", () => {
@@ -21,16 +23,28 @@ describe("generalized-attack-surface config", () => {
         model: "fixture-model",
         session: {
           id: "ses_recon",
+          version: "test",
+          time: { created: 0, updated: 0 },
           rootPath,
+          logsPath: join(rootPath, "logs"),
+          findingsPath: join(rootPath, "findings"),
+          scratchpadPath: join(rootPath, "scratchpad"),
+          pocsPath: join(rootPath, "pocs"),
           targets: [],
           config: {},
-        } as SessionInfo,
+        },
       };
       const state = definition.createState?.(input);
       if (!state) throw new Error("Missing native agent state");
-      expect(definition.activeTools(input, state)).not.toContain("update_goal");
-      expect(definition.onTurnCandidate?.(input, state)).toBeUndefined();
-      expect(definition.system?.(input, state)).not.toContain("# Goals");
+      try {
+        expect(definition.activeTools(input, state)).not.toContain(
+          "update_goal",
+        );
+        expect(definition.onTurnCandidate?.(input, state)).toBeUndefined();
+        expect(definition.system?.(input, state)).not.toContain("# Goals");
+      } finally {
+        definition.dispose?.(state);
+      }
     } finally {
       rmSync(rootPath, { recursive: true, force: true });
     }
@@ -57,7 +71,3 @@ describe("generalized-attack-surface config", () => {
     );
   });
 });
-
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
