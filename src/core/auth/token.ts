@@ -34,6 +34,13 @@ export function isTokenExpired(
   return payload.exp - nowSeconds < bufferSeconds;
 }
 
+// Refresh ahead of expiry so a long command does not start with a token about to lapse.
+const REFRESH_WINDOW_SECONDS = 5 * 60;
+const REQUEST_TIMEOUT_MS = 10_000;
+// Generous, since aborting after WorkOS rotates the token loses the new one,
+// but shorter than config lock waiters' 60s so logout and settings saves still land.
+const REFRESH_EXCHANGE_TIMEOUT_MS = 45_000;
+
 /**
  * Fetch the WorkOS client ID from the CLI config endpoint.
  * Caches the result for the lifetime of the process.
@@ -45,7 +52,9 @@ async function fetchWorkOSClientId(): Promise<string | null> {
 
   try {
     const apiUrl = getPensarApiUrl();
-    const response = await fetch(`${apiUrl}/api/cli/config`);
+    const response = await fetch(`${apiUrl}/api/cli/config`, {
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
 
     if (!response.ok) return null;
 
@@ -55,6 +64,15 @@ async function fetchWorkOSClientId(): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+async function refreshErrorCode(response: Response): Promise<string> {
+  const body = (await response.json().catch(() => null)) as {
+    error?: unknown;
+  } | null;
+  return typeof body?.error === "string"
+    ? body.error
+    : `${response.status} ${response.statusText}`;
 }
 
 /**
@@ -78,12 +96,13 @@ async function refreshAccessToken(
           grant_type: "refresh_token",
           refresh_token: refreshToken,
         }),
+        signal: AbortSignal.timeout(REFRESH_EXCHANGE_TIMEOUT_MS),
       },
     );
 
     if (!response.ok) {
       console.error(
-        `[pensar] Token refresh failed: ${response.status} ${response.statusText}`,
+        `[pensar] Could not refresh your Pensar Console session (${await refreshErrorCode(response)}). Run \`pensar login\` to sign in again.`,
       );
       return null;
     }
@@ -105,6 +124,38 @@ async function refreshAccessToken(
   }
 }
 
+let inFlightRefresh: Promise<string | null> | null = null;
+
+/**
+ * WorkOS refresh tokens are single-use, so every pensar process refreshes under
+ * the config lock and first re-reads the store: another process may already
+ * have rotated the token, and spending the old one again would fail.
+ */
+function refreshStoredToken(): Promise<string | null> {
+  inFlightRefresh ??= config
+    .withConfigLock(async () => {
+      const stored = await config.readStoredTokens();
+      if (
+        stored.accessToken &&
+        !isTokenExpired(stored.accessToken, REFRESH_WINDOW_SECONDS)
+      ) {
+        return stored.accessToken;
+      }
+      if (!stored.refreshToken) return null;
+      const clientId = await fetchWorkOSClientId();
+      if (!clientId) return null;
+      return refreshAccessToken(clientId, stored.refreshToken);
+    })
+    .catch((err) => {
+      console.error("[pensar] Token refresh error:", err);
+      return null;
+    })
+    .finally(() => {
+      inFlightRefresh = null;
+    });
+  return inFlightRefresh;
+}
+
 /**
  * Ensure a valid access token is available.
  * If the current token is expired, attempts to refresh it.
@@ -117,18 +168,19 @@ export async function ensureValidToken(cfg: {
   pensarAPIKey?: string | null;
 }): Promise<ValidToken | null> {
   if (cfg.accessToken) {
-    if (!isTokenExpired(cfg.accessToken)) {
+    if (!isTokenExpired(cfg.accessToken, REFRESH_WINDOW_SECONDS)) {
       return { token: cfg.accessToken, type: "workos" };
     }
 
     if (cfg.refreshToken) {
-      const clientId = await fetchWorkOSClientId();
-      if (clientId) {
-        const newToken = await refreshAccessToken(clientId, cfg.refreshToken);
-        if (newToken) {
-          return { token: newToken, type: "workos" };
-        }
+      const newToken = await refreshStoredToken();
+      if (newToken) {
+        return { token: newToken, type: "workos" };
       }
+    }
+
+    if (!isTokenExpired(cfg.accessToken)) {
+      return { token: cfg.accessToken, type: "workos" };
     }
   }
 
