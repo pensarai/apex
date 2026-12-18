@@ -125,6 +125,11 @@ function sdkGenerate(result: ReturnType<typeof objectResult>) {
   };
 }
 
+/** A mocked stream step: its provider attempt never ran, so it has no start time. */
+function stepCall(context: Record<string, unknown>) {
+  return { ...context, usageEventId: expect.any(String) };
+}
+
 /** The usage context of one physical model call. */
 function perCall(context: Record<string, unknown>) {
   return {
@@ -142,17 +147,15 @@ function streamCall(index: number) {
   return call[0] as {
     model: unknown;
     maxRetries: number;
-    experimental_onStepStart: () => void;
     onStepFinish: StreamTextOnStepFinishCallback<ToolSet>;
   };
 }
 
-/** Runs one SDK step of streamText call `index`: start, then finish. */
+/** Finishes one SDK step of streamText call `index`. */
 async function runStep(
   index: number,
   result: Parameters<StreamTextOnStepFinishCallback<ToolSet>>[0],
 ) {
-  streamCall(index).experimental_onStepStart();
   await streamCall(index).onStepFinish(result);
 }
 
@@ -233,7 +236,7 @@ describe("streamResponse durability hooks", () => {
         "test-model",
         11,
         7,
-        perCall({
+        stepCall({
           cacheReadTokens: 0,
           cacheWriteTokens: 0,
         }),
@@ -251,7 +254,7 @@ describe("streamResponse durability hooks", () => {
         "test-model",
         11,
         7,
-        perCall({
+        stepCall({
           cacheReadTokens: 0,
           cacheWriteTokens: 0,
         }),
@@ -270,7 +273,7 @@ describe("streamResponse durability hooks", () => {
         "test-model",
         11,
         7,
-        perCall({
+        stepCall({
           sessionId: "ses_durable",
           stepSeq: 4,
           cacheReadTokens: 0,
@@ -315,23 +318,6 @@ describe("streamResponse durability hooks", () => {
       expect(ids[0]).not.toBe(ids[1]);
     });
 
-    it("stamps each step with the time it started, not when it finished", async () => {
-      vi.useFakeTimers({ toFake: ["Date"] });
-      try {
-        const usageRecorder = vi.fn();
-        streamResponse({ model: "test-model", prompt: "hi", usageRecorder });
-        vi.setSystemTime(new Date("2026-01-02T03:04:05.000Z"));
-        streamCall(0).experimental_onStepStart();
-        vi.setSystemTime(new Date("2026-01-02T03:09:00.000Z"));
-        await streamCall(0).onStepFinish(step(11, 7));
-        expect(usageRecorder.mock.calls[0]?.[3]).toMatchObject({
-          occurredAt: "2026-01-02T03:04:05.000Z",
-        });
-      } finally {
-        vi.useRealTimers();
-      }
-    });
-
     it("does not fire usage for zero-token steps", async () => {
       const usageRecorder = vi.fn();
       streamResponse({ model: "test-model", prompt: "hi", usageRecorder });
@@ -347,7 +333,7 @@ describe("streamResponse durability hooks", () => {
         "test-model",
         11,
         7,
-        perCall({
+        stepCall({
           cacheReadTokens: 4,
           cacheWriteTokens: 2,
         }),
@@ -372,7 +358,7 @@ describe("streamResponse durability hooks", () => {
         "model-a",
         3,
         5,
-        perCall({
+        stepCall({
           cacheReadTokens: 0,
           cacheWriteTokens: 0,
         }),
@@ -381,7 +367,7 @@ describe("streamResponse durability hooks", () => {
         "model-b",
         13,
         17,
-        perCall({
+        stepCall({
           cacheReadTokens: 0,
           cacheWriteTokens: 0,
         }),
@@ -652,7 +638,7 @@ describe("usage sink resolution", () => {
       "test-model",
       11,
       7,
-      perCall({
+      stepCall({
         sessionId: "ses_als",
         stepSeq: 0,
         cacheReadTokens: 0,
@@ -700,7 +686,7 @@ describe("usage sink resolution", () => {
       "model-a",
       3,
       5,
-      perCall({
+      stepCall({
         sessionId: "ses_a",
         stepSeq: 0,
         cacheReadTokens: 0,
@@ -711,7 +697,7 @@ describe("usage sink resolution", () => {
       "model-b",
       13,
       17,
-      perCall({
+      stepCall({
         sessionId: "ses_b",
         stepSeq: 0,
         cacheReadTokens: 0,
@@ -756,7 +742,7 @@ describe("usage sink resolution", () => {
       "test-model",
       11,
       7,
-      perCall({
+      stepCall({
         sessionId: "ses_inner",
         stepSeq: 9,
         cacheReadTokens: 0,

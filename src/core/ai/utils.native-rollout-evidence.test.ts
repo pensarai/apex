@@ -59,6 +59,10 @@ vi.mock("./ai", () => ({
   mergeProviderOptions: vi.fn(() => undefined),
   recordContextRestart: vi.fn(async () => {}),
   reportCallInStep: vi.fn(async () => {}),
+  trackAttemptStart: (model: unknown) => ({
+    model,
+    startedAt: () => undefined,
+  }),
   resumeMessagesWithPinned: vi.fn(() => undefined),
   streamResponse: mocks.streamResponse,
 }));

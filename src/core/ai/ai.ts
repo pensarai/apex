@@ -3,11 +3,13 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AnthropicMessagesModelId } from "@ai-sdk/anthropic/internal";
 import type { OpenAIChatModelId } from "@ai-sdk/openai/internal";
-import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
+import type {
+  LanguageModelV3,
+  LanguageModelV3StreamPart,
+} from "@ai-sdk/provider";
 import {
   APICallError,
   generateText,
-  type LanguageModel,
   type LanguageModelMiddleware,
   type LanguageModelUsage,
   type ModelMessage,
@@ -288,8 +290,8 @@ interface StepContext {
   sessionId?: string;
   /** Next step index to hand out; mutated in place as steps finish. */
   next: number;
-  /** Physical calls already made inside step `next` besides its own generation. */
-  callsInStep: number;
+  /** Calls already claimed inside step `next` besides its generation, by call key. */
+  callsInStep: Map<string, number>;
   /** Per-run usage sink; wins over the ambient {@link onUsage} callback. */
   usageSink?: UsageCallback;
 }
@@ -310,7 +312,7 @@ export function runWithStepContext<T>(
     {
       sessionId: opts.sessionId,
       next: opts.seedStepSeq ?? 0,
-      callsInStep: 0,
+      callsInStep: new Map(),
       usageSink: opts.usageSink ?? parent?.usageSink,
     },
     fn,
@@ -323,37 +325,70 @@ export function takeStepContext(): UsageStepContext | undefined {
   if (!store) return undefined;
   const stepSeq = store.next;
   store.next += 1;
-  store.callsInStep = 0;
+  store.callsInStep = new Map();
   return { sessionId: store.sessionId, stepSeq };
 }
 
 /** Where one physical call's usage lands: a step and the call's ordinal inside it. */
 export interface UsageSlot {
   step: UsageStepContext | undefined;
-  /** 0 is the step's own generation; repairs inside it count from 1. */
-  ordinal: number;
+  /**
+   * `0` for the step's own generation; any other call is its key plus the
+   * attempt under that key, so a call a replay skips never shifts another's id.
+   */
+  call: string;
 }
 
 /**
- * Claims the next ordinal inside the step in progress for a call that shares
- * it, such as a tool repair or a context summary, without advancing `stepSeq`.
+ * Claims a slot inside the step in progress, without advancing `stepSeq`, for
+ * a call that shares it: `key` names the call stably across replay, such as
+ * `repair:<toolCallId>` or `summary`.
  */
-export function claimCallInStep(): UsageSlot {
+export function claimCallInStep(key: string): UsageSlot {
   const store = stepContextStore.getStore();
-  if (!store) return { step: undefined, ordinal: 0 };
-  store.callsInStep += 1;
+  if (!store) return { step: undefined, call: key };
+  const attempt = store.callsInStep.get(key) ?? 0;
+  store.callsInStep.set(key, attempt + 1);
   return {
     step: { sessionId: store.sessionId, stepSeq: store.next },
-    ordinal: store.callsInStep,
+    call: `${key}:${attempt}`,
   };
 }
 
 /** Stable across durable replay inside a session; random only where nothing stable exists. */
-function usageEventId({ step, ordinal }: UsageSlot): string {
+function usageEventId({ step, call }: UsageSlot): string {
   if (step?.sessionId === undefined || step.stepSeq === undefined) {
     return randomUUID();
   }
-  return `${step.sessionId}:${step.stepSeq}:${ordinal}`;
+  return `${step.sessionId}:${step.stepSeq}:${call}`;
+}
+
+/**
+ * Wraps `model` to record when its latest provider attempt started, SDK
+ * retries included, so usage is dated by the attempt that produced it.
+ */
+export function trackAttemptStart(model: LanguageModelV3): {
+  model: LanguageModelV3;
+  startedAt: () => Date | undefined;
+} {
+  let startedAt: Date | undefined;
+  return {
+    model: wrapLanguageModel({
+      model,
+      middleware: {
+        specificationVersion: "v3",
+        wrapGenerate: ({ doGenerate }) => {
+          startedAt = new Date();
+          return doGenerate();
+        },
+        wrapStream: ({ doStream }) => {
+          startedAt = new Date();
+          return doStream();
+        },
+      },
+    }),
+    startedAt: () => startedAt,
+  };
 }
 
 /**
@@ -369,7 +404,7 @@ async function emitUsage(
   call: { startedAt: Date | undefined; slot?: UsageSlot },
 ): Promise<void> {
   if (!sink) return;
-  const slot = call.slot ?? { step: takeStepContext(), ordinal: 0 };
+  const slot = call.slot ?? { step: takeStepContext(), call: "0" };
   if (stepUsage.inputTokens <= 0 && stepUsage.outputTokens <= 0) return;
   await sink(model, stepUsage.inputTokens, stepUsage.outputTokens, {
     ...slot.step,
@@ -386,7 +421,7 @@ export async function reportCallInStep(
   call: {
     usage: LanguageModelUsage;
     providerMetadata?: ProviderMetadata;
-    startedAt: Date;
+    startedAt: Date | undefined;
     slot: UsageSlot;
   },
   usageRecorder: UsageRecorder | undefined,
@@ -413,15 +448,13 @@ async function withCallUsage<T>(
   report: (call: {
     usage: LanguageModelUsage;
     providerMetadata?: ProviderMetadata;
-    startedAt: Date;
   }) => Promise<void>,
 ): Promise<T> {
-  const startedAt = new Date();
   let finished:
     | { usage: LanguageModelUsage; providerMetadata?: ProviderMetadata }
     | undefined;
   const reportFinished = async () => {
-    if (finished) await report({ ...finished, startedAt });
+    if (finished) await report(finished);
   };
   let result: T;
   try {
@@ -1000,7 +1033,7 @@ function wrapStreamWithErrorHandler(
   originalStream: StreamTextResult<ToolSet, never>,
   messagesContainer: { current: ModelMessage[]; completed?: ModelMessage[] },
   opts: StreamResponseOpts,
-  model: LanguageModel,
+  model: LanguageModelV3,
   silent?: boolean,
   generationSpans?: GenerationSpanTracker,
   drainIdleStream?: (reason: unknown) => Promise<void>,
@@ -2616,6 +2649,8 @@ function streamResponseWithinOperation(
             ? { ...params, maxOutputTokens: stepOutputTokens }
             : params,
         wrapStream: async ({ doStream }) => {
+          // Per provider attempt, so a retried step is dated by the attempt that produced its usage.
+          stepStartedAt = new Date();
           const pending = doStream();
           let reader:
             | ReadableStreamDefaultReader<LanguageModelV3StreamPart>
@@ -2921,9 +2956,6 @@ function streamResponseWithinOperation(
           }
         }
       },
-      experimental_onStepStart: () => {
-        stepStartedAt = new Date();
-      },
       onStepFinish,
       abortSignal: attemptSignal,
       activeTools: allowedTools,
@@ -3018,7 +3050,8 @@ function streamResponseWithinOperation(
             );
 
             // Repair fires only on some replays, so it shares the enclosing step's stepSeq.
-            const usageSlot = claimCallInStep();
+            const usageSlot = claimCallInStep(`repair:${toolCall.toolCallId}`);
+            const repairAttempts = trackAttemptStart(providerModel);
             const { output: repairedArgs } = await withCallUsage(
               (onRepairStepFinish) =>
                 runWithNativeRolloutOperation(
@@ -3026,7 +3059,7 @@ function streamResponseWithinOperation(
                   () =>
                     generateText({
                       onStepFinish: onRepairStepFinish,
-                      model: providerModel,
+                      model: repairAttempts.model,
                       maxOutputTokens: stepOutputTokens,
                       providerOptions: {
                         ...repairProviderOptions,
@@ -3075,8 +3108,8 @@ function streamResponseWithinOperation(
               async ({
                 usage: repairUsage,
                 providerMetadata: repairProviderMetadata,
-                startedAt,
               }) => {
+                const startedAt = repairAttempts.startedAt();
                 try {
                   // An abandoned attempt's repair was still billed: record its
                   // usage, but none of the step's late effects.
@@ -3344,6 +3377,8 @@ async function generateObjectResponseWithinRecorder<T extends z.ZodType>(
         attempt++
       ) {
         try {
+          // maxRetries: 0 makes this call its only provider attempt.
+          const startedAt = new Date();
           const { output, usage } = await withCallUsage(
             (onStepFinish) =>
               generateText({
@@ -3376,7 +3411,7 @@ async function generateObjectResponseWithinRecorder<T extends z.ZodType>(
                 model,
                 normalizeStepUsage(call),
                 resolveUsageSink(usageRecorder),
-                { startedAt: call.startedAt },
+                { startedAt },
               ),
           );
 

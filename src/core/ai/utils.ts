@@ -13,7 +13,6 @@ import type {
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import {
   defaultSettingsMiddleware,
-  type LanguageModel,
   type ModelMessage,
   type StreamTextResult,
   simulateStreamingMiddleware,
@@ -49,6 +48,7 @@ import {
   resumeMessagesWithPinned,
   type StreamResponseOpts,
   streamResponse,
+  trackAttemptStart,
 } from "./ai";
 import {
   cacheBreakpointFor,
@@ -778,7 +778,7 @@ async function summarizeConversation(
   {
     model,
     compaction,
-  }: { model: LanguageModel; compaction?: CompactionTelemetry },
+  }: { model: LanguageModelV3; compaction?: CompactionTelemetry },
 ): Promise<StreamTextResult<ToolSet, never>> {
   const {
     head: fullHead,
@@ -867,10 +867,10 @@ async function summarizeConversation(
     // streamText masks the real failure as AI_NoOutputGeneratedError; the ladder
     // below matches on the context-length error.
     let streamError: unknown;
-    const startedAt = new Date();
-    const slot = claimCallInStep();
+    const slot = claimCallInStep("summary");
+    const attempts = trackAttemptStart(model);
     const result = streamText({
-      model,
+      model: attempts.model,
       providerOptions: summaryProviderOptions,
       system: summarySystem,
       allowSystemInMessages: true,
@@ -913,7 +913,7 @@ async function summarizeConversation(
         finishReason,
         providerMetadata,
         toolCalls,
-        startedAt,
+        startedAt: attempts.startedAt(),
         slot,
       };
     } catch (error) {
@@ -1151,7 +1151,7 @@ export function checkIfContextLengthError(error: unknown): boolean {
 export function createSummarizationStream(
   messages: ModelMessage[],
   opts: StreamResponseOpts,
-  model: LanguageModel,
+  model: LanguageModelV3,
 ): StreamTextResult<ToolSet, never> {
   const compactionState = opts._compaction ?? {};
   opts = { ...opts, _compaction: compactionState };

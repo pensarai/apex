@@ -5,7 +5,7 @@
 // awaited before the step settles.
 
 import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
-import { simulateReadableStream, stepCountIs } from "ai";
+import { APICallError, simulateReadableStream, stepCountIs } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -120,10 +120,11 @@ async function drain(stream: { fullStream: AsyncIterable<unknown> }) {
 }
 
 /**
- * Two steps: the first makes two invalid tool calls, whose repairs fail schema
- * validation once and then succeed; the second finishes with text.
+ * Two steps: the first makes two tool calls, each invalid unless `valid` names
+ * it; the first repair fails schema validation and later ones succeed. The
+ * second step finishes with text.
  */
-async function runRepairedSteps(): Promise<UsageCall[]> {
+async function runRepairedSteps(valid: string[] = []): Promise<UsageCall[]> {
   const finish = (input: number, output: number, reason: string) => ({
     type: "finish",
     finishReason: { unified: reason, raw: reason },
@@ -141,7 +142,7 @@ async function runRepairedSteps(): Promise<UsageCall[]> {
     type: "tool-call",
     toolCallId: id,
     toolName: "probe",
-    input: '{"n":"not a number"}',
+    input: valid.includes(id) ? '{"n":0}' : '{"n":"not a number"}',
   });
   let streamCalls = 0;
   let repairCalls = 0;
@@ -210,7 +211,7 @@ async function runRepairedSteps(): Promise<UsageCall[]> {
       }),
     ),
   );
-  expect(repairCalls).toBe(2);
+  expect(repairCalls).toBe(2 - valid.length);
   return calls;
 }
 
@@ -408,8 +409,8 @@ describe("usage callback cache breakdown (streamResponse)", () => {
         .sort(([a], [b]) => String(a).localeCompare(String(b))),
     ).toEqual([
       ["ses_usage:0:0", 100, 10, 0],
-      ["ses_usage:0:1", 31, 3, 0],
-      ["ses_usage:0:2", 32, 3, 0],
+      ["ses_usage:0:repair:call-1:0", 31, 3, 0],
+      ["ses_usage:0:repair:call-2:0", 32, 3, 0],
       ["ses_usage:1:0", 200, 5, 1],
     ]);
     for (const call of calls) {
@@ -469,7 +470,7 @@ describe("usage callback cache breakdown (streamResponse)", () => {
         input,
       ]),
     ).toEqual([
-      ["ses_compact:0:1", 700],
+      ["ses_compact:0:summary:0", 700],
       ["ses_compact:0:0", 90],
     ]);
     expect(
@@ -483,6 +484,55 @@ describe("usage callback cache breakdown (streamResponse)", () => {
     const first = await ids();
     onUsage(null);
     expect(await ids()).toEqual(first);
+  });
+
+  it("a replay that skips an earlier repair keeps the later repair's id", async () => {
+    const ids = async (valid?: string[]) =>
+      (await runRepairedSteps(valid)).map((c) => c.context.usageEventId);
+    expect(await ids()).toContain("ses_usage:0:repair:call-2:0");
+    onUsage(null);
+    const replayed = await ids(["call-1"]);
+    expect(replayed).toContain("ses_usage:0:repair:call-2:0");
+    expect(replayed).not.toContain("ses_usage:0:repair:call-1:0");
+  });
+
+  it("dates a retried step by the provider attempt that produced its usage", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-01-31T23:59:59.000Z"));
+      let attempts = 0;
+      mockState.model = new MockLanguageModelV3({
+        doStream: async () => {
+          attempts += 1;
+          if (attempts === 1) {
+            vi.setSystemTime(new Date("2026-02-01T00:00:01.000Z"));
+            throw new APICallError({
+              message: "Service Unavailable",
+              url: "https://provider.invalid",
+              requestBodyValues: {},
+              statusCode: 503,
+              isRetryable: true,
+            });
+          }
+          return {
+            stream: simulateReadableStream({
+              chunks: textStepChunks({
+                usage: { inputTokens: 100, outputTokens: 10 },
+              }) as unknown as Array<LanguageModelV3StreamPart>,
+            }),
+          };
+        },
+      });
+      const calls = setupUsageCallback();
+
+      await drain(streamResponse({ prompt: "hi", model: MODEL, silent: true }));
+
+      expect(attempts).toBe(2);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.context.occurredAt).toBe("2026-02-01T00:00:01.000Z");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("a deferred async usage callback is awaited before the step settles", async () => {
