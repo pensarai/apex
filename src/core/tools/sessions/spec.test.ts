@@ -7,6 +7,7 @@ import { sendMessage } from "../sendMessage";
 import { spawnAgent } from "../spawnAgent";
 import type { ToolContext } from "../types";
 import { listSessions } from "./listSessions";
+import { createLocalSessionBackend } from "./local";
 import { readSession } from "./readSession";
 import { searchSessions } from "./searchSessions";
 import {
@@ -128,6 +129,98 @@ describe("session tools", () => {
         error: "sessions_unavailable",
       });
     }
+  });
+
+  describe("read_session NotFound streaks", () => {
+    const sessionId = "ses_child";
+    const input = { sessionId, limit: 20, full: false };
+    const terminal = {
+      success: false,
+      error: "session_not_found",
+      sessionId,
+      message: expect.stringContaining("Do not retry"),
+    };
+
+    it.each([
+      [
+        "error name",
+        Object.assign(new Error("Not found"), {
+          name: "NotFoundError",
+        }),
+      ],
+      ["error code", { code: "NOT_FOUND" }],
+      ["HTTP status", { status: 404 }],
+      ["error message", new Error("Session not found")],
+    ])("returns a terminal result on the third miss (%s)", async (_, error) => {
+      const read = vi.fn<SessionBackend["read"]>().mockRejectedValue(error);
+      const tool = readSession(context({ read }));
+      await expect(execute(tool, input)).rejects.toBe(error);
+      await expect(execute(tool, input)).rejects.toBe(error);
+      await expect(execute(tool, input)).resolves.toEqual(terminal);
+      await expect(execute(tool, input)).resolves.toEqual(terminal);
+    });
+
+    it("caps misses from the local backend and still reads an empty transcript", async () => {
+      const ctx = context();
+      const tool = readSession(
+        context(createLocalSessionBackend({ session: ctx.session })),
+      );
+      await expect(execute(tool, input)).rejects.toThrow(
+        "Session ses_child not found",
+      );
+      await expect(execute(tool, input)).rejects.toThrow(
+        "Session ses_child not found",
+      );
+      await expect(execute(tool, input)).resolves.toEqual(terminal);
+      await expect(
+        execute(tool, { ...input, sessionId: "current" }),
+      ).resolves.toMatchObject({
+        session: { id: ctx.session.id },
+        entries: [],
+      });
+    });
+
+    it("counts interleaved session IDs independently", async () => {
+      const error = Object.assign(new Error("Session not found"), {
+        status: 404,
+      });
+      const read = vi.fn<SessionBackend["read"]>().mockRejectedValue(error);
+      const tool = readSession(context({ read }));
+      const other = { ...input, sessionId: "ses_other" };
+      await expect(execute(tool, input)).rejects.toBe(error);
+      await expect(execute(tool, other)).rejects.toBe(error);
+      await expect(execute(tool, input)).rejects.toBe(error);
+      await expect(execute(tool, other)).rejects.toBe(error);
+      await expect(execute(tool, input)).resolves.toEqual(terminal);
+      await expect(execute(tool, other)).resolves.toEqual({
+        ...terminal,
+        sessionId: other.sessionId,
+      });
+    });
+
+    it("starts a new streak after a successful read or a different error", async () => {
+      const notFound = Object.assign(new Error("Session not found"), {
+        status: 404,
+      });
+      const failure = new Error("Session service unavailable");
+      const ctx = context();
+      const page = await createLocalSessionBackend({
+        session: { ...ctx.session, id: sessionId },
+      }).read({ sessionId: "current" }, input);
+      const read = vi.fn<SessionBackend["read"]>().mockRejectedValue(notFound);
+      const tool = readSession(context({ read }));
+      await expect(execute(tool, input)).rejects.toBe(notFound);
+      await expect(execute(tool, input)).rejects.toBe(notFound);
+      read.mockResolvedValueOnce(page);
+      await expect(execute(tool, input)).resolves.toBe(page);
+      await expect(execute(tool, input)).rejects.toBe(notFound);
+      await expect(execute(tool, input)).rejects.toBe(notFound);
+      read.mockRejectedValueOnce(failure);
+      await expect(execute(tool, input)).rejects.toBe(failure);
+      await expect(execute(tool, input)).rejects.toBe(notFound);
+      await expect(execute(tool, input)).rejects.toBe(notFound);
+      await expect(execute(tool, input)).resolves.toEqual(terminal);
+    });
   });
 
   it("pass 'current' through for the host to resolve", async () => {

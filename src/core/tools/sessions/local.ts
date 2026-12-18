@@ -87,7 +87,8 @@ function stringify(v: unknown): string {
 const clip = (s: string, max: number) =>
   s.length > max ? `${s.slice(0, max)}…` : s;
 
-const notFound = (id: string) => new Error(`Session ${id} not found`);
+const notFound = (id: string) =>
+  Object.assign(new Error(`Session ${id} not found`), { code: "NOT_FOUND" });
 
 function coverage(scope: string, over: Partial<Coverage> = {}): Coverage {
   const base: Coverage = {
