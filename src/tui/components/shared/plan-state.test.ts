@@ -1,5 +1,8 @@
+import type { ModelMessage } from "ai";
 import { describe, expect, it } from "vitest";
+import { prepareToolResults } from "../../../core/ai/contextManagement";
 import type { PlanSnapshot } from "../../../core/harness/plan";
+import { convertModelMessagesToUI } from "../../../core/session/persistence";
 import type { DisplayMessage } from "../agent-display";
 import { latestPlanSnapshot, recordedPlanSnapshot } from "./plan-state";
 
@@ -50,6 +53,44 @@ describe("TUI accepted plan", () => {
       latestPlanSnapshot([message(plan)]),
     );
   });
+  it("uses the recorded seed when a converted history contains a cleared result", () => {
+    const history: ModelMessage[] = [
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "tool-call",
+            toolCallId: "call",
+            toolName: "update_plan",
+            input: {},
+          },
+        ],
+      },
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "call",
+            toolName: "update_plan",
+            output: { type: "json", value: plan },
+          },
+        ],
+      },
+    ];
+    const fitted = prepareToolResults(history, {
+      maxBytes: 100,
+      cleared: new Set(["call"]),
+    });
+    const messages = convertModelMessagesToUI(fitted);
+    expect(
+      messages.find((message) => message.role === "tool")?.result,
+    ).toContain("result cleared");
+    expect(latestPlanSnapshot(messages, plan)).toEqual(plan);
+    expect(() =>
+      latestPlanSnapshot([...messages, message({ broken: true })], plan),
+    ).toThrow();
+  });
   it("retains its recorded seed when compaction removes the display result", () => {
     expect(latestPlanSnapshot([], plan)).toEqual(plan);
     expect(latestPlanSnapshot([message(plan)])).toEqual(plan);
@@ -59,6 +100,7 @@ describe("TUI accepted plan", () => {
       latestPlanSnapshot(
         [
           message({ success: false }),
+          message({ blocked: true, reason: "denied" }),
           message({ ...plan, revision: 4 }, "error"),
         ],
         plan,

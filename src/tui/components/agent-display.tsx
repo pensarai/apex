@@ -92,6 +92,8 @@ export type DisplayMessage = {
   toolName?: string;
   args?: Record<string, unknown>;
   result?: unknown;
+  /** Model history may contain cleared or bounded tool output. */
+  fromModelHistory?: boolean;
   status?: ToolStatus;
   logs?: string[];
   subagentLogs?: Record<string, SubagentLogEntry>;

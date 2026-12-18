@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { ScrollBoxRenderable } from "@opentui/core";
+import { type Renderable, ScrollBoxRenderable } from "@opentui/core";
 import { testRender } from "@opentui/react/test-utils";
 import { act, useState } from "react";
 import type { DisplayMessage } from "../../src/tui/components/agent-display";
@@ -86,10 +86,16 @@ export async function runScrollingJourney(
   };
   try {
     await frame(() => {});
-    const scroll = setup.renderer.root
-      .findDescendantById("scroll-fixture")
-      ?.getChildren()
-      .find((child) => child instanceof ScrollBoxRenderable);
+    const findScroll = (node: Renderable): ScrollBoxRenderable | undefined => {
+      if (node instanceof ScrollBoxRenderable) return node;
+      for (const child of node.getChildren()) {
+        const scroll = findScroll(child);
+        if (scroll) return scroll;
+      }
+    };
+    const fixture = setup.renderer.root.findDescendantById("scroll-fixture");
+    assert(fixture);
+    const scroll = findScroll(fixture);
     assert(scroll instanceof ScrollBoxRenderable);
     const bottom = () =>
       Math.max(0, scroll.scrollHeight - scroll.viewport.height);

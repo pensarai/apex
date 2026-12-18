@@ -188,6 +188,44 @@ describe("a message to a finished recorded run", () => {
     expect(runAgent).toHaveBeenCalledTimes(2);
   });
 
+  it("does not leave a polling interval when the post-claim journal read fails", async () => {
+    const parsed = await admit("run_continue_bad_journal");
+    runAgent.mockImplementationOnce(answered);
+    await runRecordedAgent({ spec: parsed, store });
+    await store.sendMessage(parsed.runId, {
+      text: "Continue verification",
+      delivery: "queue",
+    });
+    let claimed = false;
+    const failingStore: Store = {
+      ...store,
+      claimRecovery: async (...args) => {
+        const result = await store.claimRecovery(...args);
+        claimed = true;
+        return result;
+      },
+      listToolOperations: async (...args) => {
+        if (claimed) throw new Error("journal unavailable after claim");
+        return store.listToolOperations(...args);
+      },
+    };
+    const start = vi.spyOn(globalThis, "setInterval");
+    const stop = vi.spyOn(globalThis, "clearInterval");
+    try {
+      await expect(
+        resumeRecordedAgent({ runId: parsed.runId, store: failingStore }),
+      ).rejects.toThrow("journal unavailable after claim");
+      for (const result of start.mock.results) {
+        if (result.type === "return")
+          expect(stop).toHaveBeenCalledWith(result.value);
+      }
+    } finally {
+      start.mockRestore();
+      stop.mockRestore();
+    }
+    expect(runAgent).toHaveBeenCalledTimes(1);
+  });
+
   it("does not resume when its only message is removed while the resume is being checked", async () => {
     const parsed = await admit("run_continue_removed");
     runAgent.mockImplementationOnce(answered);

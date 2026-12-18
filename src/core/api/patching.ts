@@ -1,4 +1,7 @@
-import { patchingAgentConfig } from "../agents/patching-agent/config";
+import {
+  legacyPatchingAgentConfig,
+  patchingAgentConfig,
+} from "../agents/patching-agent/config";
 import type {
   PatchingAgentInput,
   PatchResult,
@@ -41,7 +44,9 @@ export async function runPatchingAgent(
   input: PatchingAgentInput,
 ): Promise<PatchResult> {
   const agent = createAgentFromConfig<PatchResult>(
-    patchingAgentConfig,
+    input.session.config?.taskToolsVersion === 1
+      ? patchingAgentConfig
+      : legacyPatchingAgentConfig,
     input,
     input,
   );

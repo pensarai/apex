@@ -559,6 +559,7 @@ export default function OperatorDashboard({
                     toolName: m.toolName,
                     args: m.args,
                     result: m.result,
+                    fromModelHistory: m.fromModelHistory,
                     status: m.status,
                   })),
                 );

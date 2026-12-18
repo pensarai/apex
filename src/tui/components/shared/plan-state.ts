@@ -15,7 +15,8 @@ export function latestPlanSnapshot(
     if (
       message.role !== "tool" ||
       message.toolName !== "update_plan" ||
-      message.status !== "completed"
+      message.status !== "completed" ||
+      (seed !== null && message.fromModelHistory)
     )
       continue;
     const result = message.result;
@@ -23,6 +24,7 @@ export function latestPlanSnapshot(
       typeof result === "object" &&
       result !== null &&
       (("success" in result && result.success === false) ||
+        ("blocked" in result && result.blocked === true) ||
         ("type" in result &&
           (result.type === "error-text" || result.type === "error-json")))
     )
