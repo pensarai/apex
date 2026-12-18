@@ -11,14 +11,36 @@ export interface DocumentedFindings {
   dispose(): void;
 }
 
-/** The id of the finding a `document_vulnerability` result saved, if it saved one. */
-export function documentedFindingId(result: unknown): string | undefined {
+/** A successful `document_vulnerability` result that saved a vulnerability. */
+function savedVulnerability(
+  result: unknown,
+): { filepath: string; title?: string } | undefined {
   if (typeof result !== "object" || result === null) return undefined;
-  const { success, filepath } = result as {
+  const { success, filepath, finding } = result as {
     success?: unknown;
     filepath?: unknown;
+    finding?: {
+      title?: unknown;
+      judge?: { findingType?: unknown };
+    };
   };
-  if (success !== true || typeof filepath !== "string") return undefined;
+  if (
+    success !== true ||
+    typeof filepath !== "string" ||
+    finding?.judge?.findingType !== "vulnerability"
+  )
+    return undefined;
+  return {
+    filepath,
+    ...(typeof finding.title === "string" ? { title: finding.title } : {}),
+  };
+}
+
+/** The id of the vulnerability a `document_vulnerability` result saved. */
+export function documentedFindingId(result: unknown): string | undefined {
+  const saved = savedVulnerability(result);
+  if (!saved) return undefined;
+  const { filepath } = saved;
   const name = filepath.split(/[\\/]/).pop() ?? "";
   return name.replace(/\.(md|json)$/, "") || undefined;
 }
@@ -75,12 +97,10 @@ export function recordedFindingTitles(
       findingTitles?: unknown;
     } | null;
     if (result?.success !== true) continue;
-    if (
-      payload.toolName === DOCUMENT_TOOL &&
-      result.finding?.judge?.findingType === "vulnerability" &&
-      typeof result.finding.title === "string"
-    )
-      titles.push(result.finding.title.trim());
+    if (payload.toolName === DOCUMENT_TOOL) {
+      const saved = savedVulnerability(result);
+      if (typeof saved?.title === "string") titles.push(saved.title.trim());
+    }
     if (
       payload.toolName === "spawn_pentest_agent" &&
       Array.isArray(result.findingTitles)

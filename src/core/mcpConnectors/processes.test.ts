@@ -1,4 +1,5 @@
 import type { ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const childProcess = vi.hoisted(() => ({
@@ -8,9 +9,13 @@ const childProcess = vi.hoisted(() => ({
 }));
 vi.mock("node:child_process", () => childProcess);
 
-const { descendantsForClose, killProcesses, processTree } = await import(
-  "./processes"
-);
+const {
+  descendantsForClose,
+  killProcesses,
+  killProcessesAfterClose,
+  processStarts,
+  processTree,
+} = await import("./processes");
 
 describe("process tree on Windows", () => {
   afterEach(() => {
@@ -140,4 +145,27 @@ describe("process tree on Windows", () => {
     expect(childProcess.execFileSync).not.toHaveBeenCalled();
     expect(childProcess.spawnSync).not.toHaveBeenCalled();
   });
+});
+
+describe("killing after a close", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  (existsSync("/proc/self") ? it : it.skip)(
+    "skips a descendant whose pid now belongs to a newer process",
+    async () => {
+      const listed = processStarts([process.pid]);
+      expect(listed.get(process.pid)).toBeTypeOf("number");
+      const kill = vi.fn();
+      vi.stubGlobal("process", { ...process, kill });
+
+      const reused = new Map([[process.pid, listed.get(process.pid)! - 1]]);
+      await killProcessesAfterClose(undefined, [process.pid], 2_000, reused);
+      expect(kill).not.toHaveBeenCalled();
+
+      await killProcessesAfterClose(undefined, [process.pid], 2_000, listed);
+      expect(kill).toHaveBeenCalledWith(process.pid, "SIGKILL");
+    },
+  );
 });

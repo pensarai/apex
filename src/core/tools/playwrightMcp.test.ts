@@ -1,10 +1,10 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  collectDescendantPids,
   collectPidsByEnvMarker,
   createBrowserTools,
   PlaywrightMcpSession,
@@ -383,81 +383,171 @@ describe("PlaywrightMcpSession — constructor defaults", () => {
   });
 });
 
-describe("PlaywrightMcpSession.disconnect()", () => {
-  beforeEach(() => vi.useFakeTimers());
-  afterEach(() => vi.useRealTimers());
+const FAKE_SERVER = fileURLToPath(
+  new URL("../mcpConnectors/testfixtures/fakeMcpServer.ts", import.meta.url),
+);
+const LAUNCH_ENV = "PENSAR_BROWSER_LAUNCH_ID";
 
-  // Regression: disconnect() used to run forceKillProcess() AFTER resetState()
-  // had nulled this.mcpProcess (so the kill was a no-op) and AFTER awaiting
-  // client/transport.close(). A wedged MCP child made transport.close() hang
-  // forever, so disconnect() — and any caller awaiting it (the agent's
-  // consume() teardown) — hung, stranding an endpoint that had already
-  // finished. disconnect() must kill the child up front and never hang.
-  it("force-kills the child and resolves even when close() hangs forever", async () => {
-    const session = new PlaywrightMcpSession();
-    const kill = vi.fn();
-    const neverResolves = () => new Promise<void>(() => {});
-    // Inject wedged internals (no pid → forceKillProcess uses proc.kill()).
-    Object.assign(session as unknown as Record<string, unknown>, {
-      mcpProcess: { exitCode: null, kill },
-      mcpClient: { close: neverResolves },
-      mcpTransport: { close: neverResolves },
-    });
+type Launch = { launchId: string };
+type SessionInternals = {
+  launch: Launch | null;
+  prepareLaunch: (launch: Launch) => Promise<unknown>;
+  shutDown: (launch: Launch) => Promise<void>;
+};
 
-    let settled = false;
-    const done = session.disconnect().then(() => {
-      settled = true;
-    });
+/** Runs the session's MCP server as the fake server in `mode`, marked like a real launch. */
+function useFakeServer(
+  session: PlaywrightMcpSession,
+  mode: string,
+  ...args: string[]
+) {
+  return vi
+    .spyOn(session as unknown as SessionInternals, "prepareLaunch")
+    .mockImplementation(async (launch) => ({
+      transport: "stdio",
+      command: process.execPath,
+      args: [FAKE_SERVER, mode, ...args],
+      env: { [LAUNCH_ENV]: launch.launchId },
+    }));
+}
 
-    // The child is SIGKILLed synchronously, before any await.
-    expect(kill).toHaveBeenCalledWith("SIGKILL");
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
-    // close() never resolves; the bounded race resolves disconnect() anyway.
-    await vi.advanceTimersByTimeAsync(5_000);
-    await done;
-    expect(settled).toBe(true);
+function killPids(pids: number[]) {
+  for (const pid of pids) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      /* already gone */
+    }
+  }
+}
+
+describe("PlaywrightMcpSession on the shared MCP connection", () => {
+  const sessions: PlaywrightMcpSession[] = [];
+  let dir: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "apex-pw-session-"));
   });
-});
 
-// Regression: forceKillProcess() only group-killed the MCP node, which isn't a
-// process-group leader — so the kill fell back to killing just the node and
-// orphaned the Chromium it launched (reparented to init), leaking ~0.5GB per
-// completed endpoint until the sandbox OOM'd. collectDescendantPids enumerates
-// the browser tree so it can be SIGKILLed explicitly.
-describe("collectDescendantPids", () => {
-  const hasProc = existsSync("/proc/self");
+  afterEach(async () => {
+    await Promise.all(sessions.splice(0).map((s) => s.disconnect()));
+    rmSync(dir, { recursive: true, force: true });
+  });
 
-  (hasProc ? it : it.skip)(
-    "enumerates descendant processes spawned under a parent",
+  const newSession = () => {
+    const session = new PlaywrightMcpSession();
+    sessions.push(session);
+    return session;
+  };
+
+  const browserPid = async (pidFile: string) => {
+    await vi.waitFor(() => expect(existsSync(pidFile)).toBe(true));
+    return Number(readFileSync(pidFile, "utf8"));
+  };
+
+  it("starts the server on the first call and stops it on disconnect", async () => {
+    const session = newSession();
+    useFakeServer(session, "ok");
+    expect(session.isConnected()).toBe(false);
+
+    expect(await session.callTool("echo", { text: "up" })).toBe("up");
+    expect(session.isConnected()).toBe(true);
+    const pid = Number(await session.callTool("pid", {}));
+
+    await session.disconnect();
+    expect(session.isConnected()).toBe(false);
+    await vi.waitFor(() => expect(isRunning(pid)).toBe(false));
+  });
+
+  it("rejects a call whose server fails to start, then relaunches on the next", async () => {
+    const session = newSession();
+    const launch = useFakeServer(session, "crash");
+
+    await expect(session.callTool("echo", { text: "up" })).rejects.toThrow();
+    expect(session.isConnected()).toBe(false);
+
+    launch.mockRestore();
+    useFakeServer(session, "ok");
+    expect(await session.callTool("echo", { text: "again" })).toBe("again");
+  });
+
+  it("relaunches a server that went away before the next call", async () => {
+    const session = newSession();
+    useFakeServer(session, "ok");
+    const first = Number(await session.callTool("pid", {}));
+    await session.callTool("quit", {});
+    await vi.waitFor(() => expect(session.isConnected()).toBe(false));
+
+    const second = Number(await session.callTool("pid", {}));
+    expect(second).not.toBe(first);
+  });
+
+  // Regression: a wedged Playwright MCP child made close() hang forever, and
+  // disconnect() with it, stranding an endpoint that had already finished.
+  it("disconnects within the close bound when the server ignores stdin closing and SIGTERM", async () => {
+    const session = newSession();
+    const pidFile = join(dir, "browser.pid");
+    useFakeServer(session, "browser-stubborn", pidFile);
+    const pid = Number(await session.callTool("pid", {}));
+    const browser = await browserPid(pidFile);
+
+    const started = Date.now();
+    await session.disconnect();
+    expect(Date.now() - started).toBeLessThan(8_000);
+    await vi.waitFor(() => {
+      expect(isRunning(pid)).toBe(false);
+      expect(isRunning(browser)).toBe(false);
+    });
+  });
+
+  // Regression: killing only the MCP node orphaned the browser it launched,
+  // leaking it until the sandbox ran out of memory.
+  it("kills the browser the server started, not only the server", async () => {
+    const session = newSession();
+    const pidFile = join(dir, "browser.pid");
+    useFakeServer(session, "browser", pidFile);
+    await session.callTool("echo", { text: "up" });
+    const browser = await browserPid(pidFile);
+    expect(isRunning(browser)).toBe(true);
+
+    await session.disconnect();
+    await vi.waitFor(() => expect(isRunning(browser)).toBe(false));
+  });
+
+  // Regression: when the MCP node exits unexpectedly its browser reparents to
+  // init, out of reach of any process-tree kill; the launch marker still finds it.
+  (existsSync("/proc/self") ? it : it.skip)(
+    "reaps the browser by its launch marker when the server dies on its own",
     async () => {
-      // sh forks two background `sleep` children we can discover + reap.
-      const parent = spawn("sh", ["-c", "sleep 30 & sleep 30 & wait"], {
-        stdio: "ignore",
-      });
-      const cleanup = (pids: number[]) => {
-        for (const pid of pids) {
-          try {
-            process.kill(pid, "SIGKILL");
-          } catch {
-            /* already gone */
-          }
-        }
-      };
+      const session = newSession();
+      const pidFile = join(dir, "browser.pid");
+      useFakeServer(session, "browser", pidFile);
+      await session.callTool("echo", { text: "up" });
+      const browser = await browserPid(pidFile);
+
+      await session.callTool("quit", {});
       try {
-        // Give sh a moment to fork its children.
-        await new Promise((r) => setTimeout(r, 400));
-        const descendants = collectDescendantPids(parent.pid!);
-        expect(descendants.length).toBeGreaterThanOrEqual(2);
-        cleanup([...descendants, parent.pid!]);
+        await vi.waitFor(() => expect(isRunning(browser)).toBe(false), {
+          timeout: 5_000,
+        });
+        expect(session.isConnected()).toBe(false);
       } finally {
-        cleanup([parent.pid!]);
+        killPids([browser]);
       }
     },
   );
 
-  (hasProc ? it : it.skip)("returns [] for a leaf pid with no children", () => {
-    // A made-up high pid that almost certainly has no children.
-    expect(collectDescendantPids(2_147_483_646)).toEqual([]);
+  it("does nothing on disconnect when it never launched", async () => {
+    await expect(newSession().disconnect()).resolves.toBeUndefined();
   });
 });
 
@@ -467,16 +557,6 @@ describe("collectDescendantPids", () => {
 describe("collectPidsByEnvMarker — orphan reaping", () => {
   const hasProc = existsSync("/proc/self");
   const ENV_KEY = "PENSAR_BROWSER_LAUNCH_ID";
-
-  const killPids = (pids: number[]) => {
-    for (const pid of pids) {
-      try {
-        process.kill(pid, "SIGKILL");
-      } catch {
-        /* already gone */
-      }
-    }
-  };
 
   /** `sh` backgrounds a sleep then exits, orphaning it as a dying node orphans
    *  Camoufox. Returns the (now dead) parent pid. */
@@ -490,14 +570,11 @@ describe("collectPidsByEnvMarker — orphan reaping", () => {
   };
 
   (hasProc ? it : it.skip)(
-    "finds an orphan by marker after its parent is gone, where ancestry finds nothing",
+    "finds an orphan by marker after its parent is gone",
     async () => {
       const marker = `test-${process.pid}-${Date.now()}`;
       const parentPid = await spawnOrphan(marker);
       try {
-        // The parent exited, so the ancestry walk is blind to the orphan...
-        expect(collectDescendantPids(parentPid)).toEqual([]);
-        // ...but it still carries the launch marker.
         expect(
           collectPidsByEnvMarker(ENV_KEY, marker).length,
         ).toBeGreaterThanOrEqual(1);
@@ -507,55 +584,21 @@ describe("collectPidsByEnvMarker — orphan reaping", () => {
     },
   );
 
+  // A relaunch replaces the session's launch. If teardown swept "whatever is
+  // current" rather than its own launch, a late teardown of the previous one
+  // would kill the freshly launched browser.
   (hasProc ? it : it.skip)(
-    "forceKillProcess still reaps when the child handle is already dead (the early-return bug)",
-    async () => {
-      const marker = `test-dead-handle-${process.pid}-${Date.now()}`;
-      const parentPid = await spawnOrphan(marker);
-      try {
-        expect(
-          collectPidsByEnvMarker(ENV_KEY, marker).length,
-        ).toBeGreaterThanOrEqual(1);
-
-        const session = new PlaywrightMcpSession();
-        Object.assign(session as unknown as Record<string, unknown>, {
-          // A non-null exitCode used to short-circuit the whole method.
-          mcpProcess: { exitCode: 0, pid: parentPid, kill: () => {} },
-          currentLaunchId: marker,
-        });
-        (
-          session as unknown as { forceKillProcess: () => void }
-        ).forceKillProcess();
-
-        await new Promise((r) => setTimeout(r, 400));
-        expect(collectPidsByEnvMarker(ENV_KEY, marker)).toEqual([]);
-      } finally {
-        killPids([parentPid, ...collectPidsByEnvMarker(ENV_KEY, marker)]);
-      }
-    },
-  );
-
-  // A relaunch overwrites currentLaunchId. If teardown swept "whatever is
-  // current" rather than its own generation, a late onclose from the previous
-  // generation would kill the freshly launched browser.
-  (hasProc ? it : it.skip)(
-    "sweeps only the generation it was given, leaving a newer launch alone",
+    "sweeps only the launch it was given, leaving a newer launch alone",
     async () => {
       const oldMarker = `gen1-${process.pid}-${Date.now()}`;
       const newMarker = `gen2-${process.pid}-${Date.now()}`;
       const oldPid = await spawnOrphan(oldMarker);
       const newPid = await spawnOrphan(newMarker);
       try {
-        const session = new PlaywrightMcpSession();
-        Object.assign(session as unknown as Record<string, unknown>, {
-          mcpProcess: null,
-          currentLaunchId: newMarker, // a relaunch already moved this on
-        });
-        (
-          session as unknown as {
-            forceKillProcess: (p: unknown, l: string) => void;
-          }
-        ).forceKillProcess(null, oldMarker);
+        const session =
+          new PlaywrightMcpSession() as unknown as SessionInternals;
+        session.launch = { launchId: newMarker };
+        await session.shutDown({ launchId: oldMarker });
 
         await new Promise((r) => setTimeout(r, 400));
         expect(collectPidsByEnvMarker(ENV_KEY, oldMarker)).toEqual([]);
@@ -575,15 +618,6 @@ describe("collectPidsByEnvMarker — orphan reaping", () => {
 
   (hasProc ? it : it.skip)("does not match an unrelated marker value", () => {
     expect(collectPidsByEnvMarker(ENV_KEY, `absent-${Date.now()}`)).toEqual([]);
-  });
-
-  it("is a no-op when the session has no launch marker yet", () => {
-    const session = new PlaywrightMcpSession();
-    expect(() =>
-      (
-        session as unknown as { forceKillProcess: () => void }
-      ).forceKillProcess(),
-    ).not.toThrow();
   });
 });
 

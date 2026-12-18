@@ -6,6 +6,11 @@ export {
   parseMcpConfig,
 } from "./config";
 export {
+  type McpConnection,
+  type McpTransportConfig,
+  openMcpConnection,
+} from "./connection";
+export {
   createLocalMcpProvider,
   type LocalMcpProvider,
   type LocalMcpProviderOptions,
