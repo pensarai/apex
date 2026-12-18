@@ -11,7 +11,7 @@ import {
   ENDPOINT_TYPE_GUIDE,
   EndpointTypeEnum,
 } from "../attack-surface/schemas";
-import { resolveArtifactFs } from "./backends/resolve";
+import { isSandboxed, resolveArtifactFs } from "./backends/resolve";
 import { endpointAssetFileName } from "./endpointAssetFileName";
 import { generateThreatModelForEndpoint } from "./threatModelGenerator";
 import type { ToolContext } from "./types";
@@ -281,7 +281,9 @@ Each endpoint creates a JSON file in the assets directory for tracking and analy
         transport: input.transport,
         grpc: input.grpc,
         riskLevel: input.riskLevel,
-        filepath,
+        ...(isSandboxed(ctx) && !ctx.attackSurfaceArtifactsPath
+          ? {}
+          : { filepath }),
         businessLogic: businessLogic ?? undefined,
         threatModel: threatModel ?? undefined,
         pentestObjectives,

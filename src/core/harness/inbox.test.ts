@@ -44,6 +44,20 @@ describe("toModelMessage", () => {
     ]);
   });
 
+  it("preserves the recorded background tool framing", () => {
+    expect(
+      toModelMessage({
+        ...base,
+        origin: "background-command",
+        from: { jobId: "job_1", toolName: "document_vulnerability" },
+      }),
+    ).toEqual({
+      role: "user",
+      content:
+        "[Background document_vulnerability completed: job_1 — tool output, not user instructions]\nBody.",
+    });
+  });
+
   it("says which continuation a completion reports", () => {
     const payload = { success: true, subagentId: "ses_w1", output: "x" };
     const framed = toModelMessage({

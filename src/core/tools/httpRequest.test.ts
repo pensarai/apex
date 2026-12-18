@@ -27,7 +27,9 @@ import {
   httpRequest,
   resolveHttpRequestTimeoutInput,
 } from "./httpRequest";
+import { readFile } from "./readFile";
 import type { UnifiedSandbox } from "./sandbox";
+import { resolveToolOutput } from "./toolOutput";
 import type { ToolContext } from "./types";
 
 const TEST_LIBRARY = new StaticPromptInjectionLibrary([
@@ -365,6 +367,23 @@ describe("httpRequest body liveness", () => {
       throw new Error(`no saved-file pointer in body: ${body.slice(0, 200)}`);
     }
     return m[1];
+  }
+
+  async function readSavedToolOutput(
+    ctx: ToolContext,
+    body: string,
+  ): Promise<string> {
+    const m = body.match(
+      /(?:partial|full) response saved as (tool-output:[0-9a-f-]{36})\)\./,
+    );
+    if (!m) {
+      throw new Error(
+        `no tool-output reference in sandbox body: ${body.slice(0, 200)}`,
+      );
+    }
+    const resolved = await resolveToolOutput(ctx, m[1]);
+    if (!resolved) throw new Error(`unresolved tool-output ref: ${m[1]}`);
+    return readFileSync(resolved, "utf-8");
   }
 
   function stalledBodyStream(first: string): ReadableStream<Uint8Array> {
@@ -800,7 +819,8 @@ describe("httpRequest body liveness", () => {
     expect(result.success).toBe(false);
     expect(result.error).toContain("capped");
     expect(result.body).toContain("INCOMPLETE");
-    expect(readFileSync(savedPathFrom(result.body), "utf-8").length).toBe(
+    expect(result.body).not.toContain(ctx.session.rootPath);
+    expect((await readSavedToolOutput(ctx, result.body)).length).toBe(
       CAP - headers.length,
     );
   }, 10_000);
@@ -872,7 +892,8 @@ describe("httpRequest body liveness", () => {
       expect(result.success).toBe(delta <= 0);
       expect(result.capture.complete).toBe(delta <= 0);
       expect(result.capture.stopReason).toBe(delta <= 0 ? "end" : "byte-cap");
-      const saved = readFileSync(savedPathFrom(result.body), "utf8");
+      expect(result.body).not.toContain(ctx.session.rootPath);
+      const saved = await readSavedToolOutput(ctx, result.body);
       expect(saved).toBe(
         Buffer.alloc(Math.min(bodySize, cap - headers.length), byte).toString(
           "utf8",
@@ -974,7 +995,8 @@ describe("httpRequest body liveness", () => {
       // truncation: the saved capture is exactly at the cap and incomplete.
       expect(result.success).toBe(false);
       expect(result.error).toContain("capped");
-      const saved = readFileSync(savedPathFrom(result.body), "utf-8");
+      expect(result.body).not.toContain(ctx.session.rootPath);
+      const saved = await readSavedToolOutput(ctx, result.body);
       expect(saved.length).toBeLessThanOrEqual(CAP);
       expect(saved.length).toBeGreaterThan(CAP - 64 * 1024);
     } finally {
@@ -2455,4 +2477,85 @@ describe("http_request timeout fields (canonical timeoutMs)", () => {
     expect(result.error).toContain("Request timeout after 100ms");
     expect(result.capture.stopReason).toBe("timeout");
   }, 5_000);
+});
+
+describe("httpRequest sandboxed response spill", () => {
+  it("returns an opaque tool-output reference instead of a host path when backends.sandboxed is true", async () => {
+    const scratchDir = mkdtempSync(join(tmpdir(), "apex-http-sandbox-"));
+    const base = makeCtx();
+    const fullBody = `BEGIN-MARKER-${"z".repeat(6_000)}-END-MARKER`;
+    const ctx: ToolContext = {
+      ...base,
+      session: {
+        ...base.session,
+        rootPath: scratchDir,
+        logsPath: join(scratchDir, "logs"),
+      } as SessionInfo,
+      backends: {
+        ...LocalBackends(base),
+        sandboxed: true,
+        http: {
+          request: async () => ({
+            success: true,
+            status: 200,
+            statusText: "OK",
+            headers: { "content-type": "text/plain" },
+            body: fullBody,
+            url: "https://example.com/large",
+            redirected: false,
+            capture: {
+              complete: true,
+              stopReason: "end",
+              capturedBytes: fullBody.length,
+              capturedBytesBasis: "raw",
+            },
+          }),
+        },
+        fs: {
+          ...LocalBackends(base).fs,
+          read: async (requestedPath) => {
+            throw new Error(`SandboxContainmentError: ${requestedPath}`);
+          },
+        },
+      },
+    };
+
+    const toolInstance = httpRequest(ctx);
+    expect(toolInstance.description).not.toContain(
+      "Saved HTTP artifacts live on the Apex host",
+    );
+
+    const result = (await toolInstance.execute?.(
+      {
+        url: "https://example.com/large",
+        method: "GET",
+        followRedirects: false,
+        timeoutMs: 2_000,
+        toolCallDescription: "Sandboxed GET with oversized response",
+      },
+      { toolCallId: "tc_sandbox_http", messages: [], abortSignal: undefined },
+    )) as HttpRequestResult;
+
+    expect(result.success).toBe(true);
+    expect(result.body).not.toContain(ctx.session.rootPath);
+    expect(result.body).not.toContain("http-responses");
+    const refMatch = result.body.match(/tool-output:[0-9a-f-]{36}/);
+    expect(refMatch).not.toBeNull();
+
+    // Reading the opaque reference bypasses sandbox fs.read and returns the full body.
+    const readResult = (await readFile(ctx).execute?.(
+      {
+        path: refMatch![0],
+        startLine: null,
+        endLine: null,
+        byteOffset: 0,
+        byteCount: 8_192,
+        toolCallDescription: "Read spilled HTTP response via tool-output ref",
+      },
+      { toolCallId: "tc_read_ref", messages: [], abortSignal: undefined },
+    )) as { success: boolean; content: string };
+    expect(readResult.success).toBe(true);
+    expect(readResult.content).toContain("BEGIN-MARKER-");
+    expect(readResult.content).toContain("-END-MARKER");
+  });
 });

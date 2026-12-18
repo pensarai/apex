@@ -22,7 +22,7 @@ export {
   type ToolPolicyCall,
   ToolPolicyDeniedError,
 } from "./policy";
-export { resolveBackends } from "./resolve";
+export { isSandboxed, resolveBackends } from "./resolve";
 export type {
   ApplyPatchResult,
   BackgroundCommandBackend,
