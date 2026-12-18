@@ -145,10 +145,21 @@ function promptFor(
   });
 }
 
+/**
+ * Tags reasoning with the model that wrote it. The SDK keeps a block's last
+ * metadata, so a delta or end that carries none (a Bedrock end after the signed
+ * delta) is left without one rather than replacing the signature.
+ */
 function writtenBy<
   T extends { type: string; providerMetadata?: SharedV3ProviderOptions },
 >(part: T, modelId: AIModel): T {
-  if (!part.type.startsWith("reasoning")) return part;
+  if (
+    !part.type.startsWith("reasoning") ||
+    (part.type !== "reasoning" &&
+      part.type !== "reasoning-start" &&
+      part.providerMetadata === undefined)
+  )
+    return part;
   return {
     ...part,
     providerMetadata: {
