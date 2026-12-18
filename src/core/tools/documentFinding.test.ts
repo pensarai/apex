@@ -3683,6 +3683,7 @@ describe("documentVulnerability verification decisions", () => {
   it("redacts known secrets from the serialized candidate and PoC description", async () => {
     const ctx = {
       ...makeToolContext(rootPath),
+      target: "https://example.com/?token=synthetic-secret-value",
       secretValues: ["synthetic-secret-value"],
     };
     mockedJudgeFinding.mockResolvedValue({
@@ -3707,6 +3708,17 @@ describe("documentVulnerability verification decisions", () => {
     expect(readFileSync(candidatePath, "utf8")).not.toContain(
       "synthetic-secret-value",
     );
+    expect(readCandidateFile(rootPath, result.candidateId ?? "")).toMatchObject(
+      {
+        target: "https://example.com/?token=[REDACTED]",
+        targetIdentity: expect.stringMatching(/^[a-f0-9]{64}$/),
+      },
+    );
+    const retry = await document(ctx, { candidateId: result.candidateId });
+    expect(retry.candidateId).toBe(result.candidateId);
+    expect(
+      readCandidateFile(rootPath, result.candidateId ?? "").attempts,
+    ).toHaveLength(2);
     const script = join(rootPath, result.pocPath ?? "");
     expect(readFileSync(script, "utf8")).not.toContain(
       "synthetic-secret-value",
