@@ -437,6 +437,19 @@ export function carryReasoningSetting(
   return "default";
 }
 
+/** Tool repair runs with thinking off on Bedrock models that can turn it off. */
+export function disablesThinkingForToolRepair(
+  model: string,
+  customProviders?: CustomProviders,
+): boolean {
+  const capabilities = getReasoningCapabilities(model, customProviders);
+  return (
+    capabilities.transport === "bedrock" &&
+    !!capabilities.thinking &&
+    capabilities.canDisable
+  );
+}
+
 export function buildModelReasoningOptions(
   model: string,
   setting: ReasoningSetting,

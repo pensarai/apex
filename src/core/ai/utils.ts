@@ -67,6 +67,7 @@ import {
   fitMessagesToContext,
   splitResumeHistory,
 } from "./contextManagement";
+import { throttlingStatus } from "./errorStatus";
 import { mantleBaseUrl, mantleRegion, stripMantlePrefix } from "./mantle";
 import { getMaxOutputTokens, getModelInfo } from "./models";
 import { runWithNativeRolloutOperation } from "./native-rollout-evidence";
@@ -969,6 +970,8 @@ async function summarizeConversation(
 
 // Helper function to check if an error is related to context length
 export function checkIfContextLengthError(error: unknown): boolean {
+  // A throttled request is not an oversized one, whatever its message says about token limits.
+  if (throttlingStatus(error)) return false;
   const errObj =
     typeof error === "object" && error !== null
       ? (error as Record<string, unknown>)
