@@ -406,6 +406,51 @@ describe("streamResponse fallback model", () => {
     }
   });
 
+  it("keeps a signature streamed before the end of its reasoning block", async () => {
+    let calls = 0;
+    const primary = mockModel(OPUS, async () =>
+      ++calls === 1
+        ? streamOf([
+            { type: "reasoning-start", id: "r0" },
+            {
+              type: "reasoning-delta",
+              id: "r0",
+              delta: "thinking",
+              providerMetadata: { bedrock: { signature: "sig-1" } },
+            },
+            { type: "reasoning-end", id: "r0" },
+            {
+              type: "tool-call",
+              toolCallId: "tc_probe",
+              toolName: "probe",
+              input: JSON.stringify({ target: "a" }),
+            },
+            {
+              type: "finish",
+              finishReason: { unified: "tool-calls", raw: "tool_use" },
+              usage,
+            },
+          ])
+        : textStream("done"),
+    );
+    const { tools } = probeTool();
+
+    await drain(
+      streamResponse({
+        prompt: "p",
+        model: OPUS,
+        fallbackModel: GLM,
+        tools,
+        stopWhen: stepCountIs(3),
+        silent: true,
+      }),
+    );
+
+    expect(JSON.stringify(primary.mock.calls[1]?.[0].prompt)).toContain(
+      "sig-1",
+    );
+  });
+
   it("keeps the primary's legacy effort on the fallback", async () => {
     mockModel(
       GLM,
