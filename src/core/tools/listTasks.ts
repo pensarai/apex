@@ -35,6 +35,19 @@ type ListTasksResult = {
 };
 
 export function listTasksTool(ctx: ToolContext) {
+  if (ctx.plan) {
+    const plan = ctx.plan;
+    return tool({
+      description:
+        "Read your exact current progress plan, including after compaction or resume. This does not change the plan.",
+      inputSchema: z.object({}).strict(),
+      execute: async () => plan.read(),
+    });
+  }
+  return legacyListTasksTool(ctx);
+}
+
+export function legacyListTasksTool(ctx: ToolContext) {
   return tool({
     description: `List your testing tasks with status summaries.
 

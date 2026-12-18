@@ -419,6 +419,11 @@
       "import": "./build/lib/core/harness/defineAgent.js",
       "types": "./build/lib/core/harness/defineAgent.d.ts"
     },
+    "./harness/plan": {
+      "default": "./build/lib/core/harness/plan.js",
+      "import": "./build/lib/core/harness/plan.js",
+      "types": "./build/lib/core/harness/plan.d.ts"
+    },
     "./harness/subagentSpawner": {
       "default": "./build/lib/core/harness/subagentSpawner.js",
       "import": "./build/lib/core/harness/subagentSpawner.js",

@@ -23,6 +23,7 @@ const TOOL_POLICIES = {
   write_plan: "local_mutation",
   create_task: "local_mutation",
   update_task: "local_mutation",
+  update_plan: "local_mutation",
 } as const satisfies Record<string, RecordedToolPolicy>;
 
 // Own-property only: prototype chains would resolve "toString" and friends.

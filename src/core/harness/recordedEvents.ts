@@ -1,3 +1,4 @@
+import type { ToolResultPart } from "ai";
 import type { AgentEventBus, AgentEventMap } from "../eventBus";
 
 /** The bus events a run's harness trackers read. */
@@ -15,7 +16,11 @@ export type RecordedEventName = (typeof RECORDED_EVENT_NAMES)[number];
  * @public Console builds these from a session tree for a continued run.
  */
 export type RecordedEvent = {
-  [K in RecordedEventName]: { event: K; payload: AgentEventMap[K] };
+  [K in RecordedEventName]: {
+    event: K;
+    payload: AgentEventMap[K];
+    modelOutput?: ToolResultPart["output"];
+  };
 }[RecordedEventName];
 
 type Handlers = {
