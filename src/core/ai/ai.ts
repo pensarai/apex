@@ -1076,10 +1076,23 @@ function wrapStreamWithErrorHandler(
                   )
                 ).some(Boolean);
                 opts.abortSignal?.throwIfAborted();
-                const continuation = await opts.getTurnContinuation?.(
-                  steps,
-                  finish.finishReason,
-                );
+                const pendingBeforeCandidate =
+                  opts.getTurnContinuation &&
+                  !stopped &&
+                  (finish.finishReason === "stop" ||
+                    finish.finishReason === "length")
+                    ? ((await opts.getPendingMessages?.(true)) ?? [])
+                    : undefined;
+                opts.abortSignal?.throwIfAborted();
+                const continuation = pendingBeforeCandidate?.length
+                  ? {
+                      action: "continue" as const,
+                      messages: pendingBeforeCandidate,
+                    }
+                  : await opts.getTurnContinuation?.(
+                      steps,
+                      finish.finishReason,
+                    );
                 opts.abortSignal?.throwIfAborted();
                 settlingTurn = false;
                 const notifications =
@@ -1087,11 +1100,12 @@ function wrapStreamWithErrorHandler(
                     ? continuation.messages
                     : continuation?.action === "accept"
                       ? []
-                      : !stopped &&
-                          (finish.finishReason === "stop" ||
-                            finish.finishReason === "length")
-                        ? ((await opts.getPendingMessages?.(true)) ?? [])
-                        : [];
+                      : (pendingBeforeCandidate ??
+                        (!stopped &&
+                        (finish.finishReason === "stop" ||
+                          finish.finishReason === "length")
+                          ? ((await opts.getPendingMessages?.(true)) ?? [])
+                          : []));
                 if (
                   continuation === undefined &&
                   !stopped &&
@@ -2762,7 +2776,9 @@ function streamResponseWithinOperation(
       prepareStep: async (step) => {
         let stepMessages = projectFailedToolCalls(
           step.messages,
-          step.steps.flatMap((previous) => previous.toolCalls),
+          [...priorSteps, ...step.steps].flatMap(
+            (previous) => previous.toolCalls,
+          ),
         );
         const finalStep =
           !!finalStepTools?.length &&

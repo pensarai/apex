@@ -107,7 +107,11 @@ function makeAgent(extra: Partial<OffensiveSecurityAgentInput<void>> = {}) {
 }
 
 describe("managed command agent lifecycle", () => {
-  it("continues foreground work and wakes after a text-only answer with persisted results", async () => {
+  it.each([
+    false,
+    true,
+  ])("continues foreground work and wakes after a text-only answer with persisted results (hosted=%s)", async (hosted) => {
+    const host = vi.fn(async () => ({ action: "accept" as const }));
     let calls = 0;
     state.model = new MockLanguageModelV3({
       doStream: async ({ prompt }) => {
@@ -130,13 +134,14 @@ describe("managed command agent lifecycle", () => {
         return textResponse("Scan result received.");
       },
     });
-    const agent = makeAgent();
+    const agent = makeAgent(hosted ? { onTurnCandidate: host } : {});
     const delivered: InboundMessage[] = [];
     agent.eventBus.on("message-delivered", ({ message }) =>
       delivered.push(message),
     );
     await agent.consume();
     expect(calls).toBe(4);
+    expect(host).toHaveBeenCalledTimes(hosted ? 1 : 0);
     expect(await agent.streamResult.steps).toHaveLength(4);
     expect(await agent.streamResult.totalUsage).toMatchObject({
       inputTokens: 400,
@@ -208,7 +213,10 @@ describe("managed command agent lifecycle", () => {
     expect(calls).toBe(4);
   });
 
-  it("honors the step limit without waiting for or restarting on background completion", async () => {
+  it.each([
+    false,
+    true,
+  ])("honors the step limit without waiting for or restarting on background completion (hosted=%s)", async (hosted) => {
     let calls = 0;
     state.model = new MockLanguageModelV3({
       doStream: async () => {
@@ -216,7 +224,12 @@ describe("managed command agent lifecycle", () => {
         return command("slow", "sleep 30", true);
       },
     });
-    await makeAgent({ stopWhen: stepCountIs(1) }).consume();
+    await makeAgent({
+      stopWhen: stepCountIs(1),
+      ...(hosted
+        ? { onTurnCandidate: async () => ({ action: "accept" as const }) }
+        : {}),
+    }).consume();
     expect(calls).toBe(1);
   });
 
