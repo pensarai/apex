@@ -19,6 +19,7 @@ import {
   simulateStreamingMiddleware,
   streamText,
   type TextStreamPart,
+  type ToolResultPart,
   type ToolSet,
   wrapLanguageModel,
 } from "ai";
@@ -653,65 +654,96 @@ export function getProviderModel(
   return providerModel;
 }
 
+type TranscriptPart = Exclude<
+  Exclude<ModelMessage, { role: "system" }>["content"],
+  string
+>[number];
+
+function renderToolResultOutput(output: ToolResultPart["output"]): string {
+  switch (output.type) {
+    case "content":
+      return output.value
+        .map((item) =>
+          item.type === "text" ? item.text : `[${item.type} omitted]`,
+        )
+        .join("\n");
+    case "execution-denied":
+      return output.reason ?? "";
+    default:
+      return typeof output.value === "string"
+        ? output.value
+        : JSON.stringify(output.value);
+  }
+}
+
+function renderTranscriptPart(part: TranscriptPart): string | undefined {
+  switch (part.type) {
+    case "text":
+      return part.text;
+    case "tool-call":
+      return `Call ${part.toolName} (${part.toolCallId}): ${JSON.stringify(part.input)}`;
+    case "tool-result":
+      return `Result ${part.toolName} (${part.toolCallId}, ${part.output.type}): ${renderToolResultOutput(part.output)}`;
+    case "tool-approval-request":
+      return `Approval requested for ${part.toolCallId} (${part.approvalId})`;
+    case "tool-approval-response":
+      return `Approval ${part.approvalId}: ${part.approved ? "approved" : "denied"} ${part.reason ?? ""}`;
+    case "image":
+    case "file":
+      return `[${part.type} omitted]`;
+    default:
+      return undefined;
+  }
+}
+
+const SUMMARY_INPUT_SAFETY_MARGIN_TOKENS = 10_000;
+const SUMMARY_REQUEST_OVERHEAD_TOKENS = 1_000;
+const TRANSCRIPT_BYTES_PER_TOKEN = 4;
+
+function toolFreeTranscriptBudgetBytes(
+  contextTokens: number,
+  outputTokens: number,
+  fixedMessages: ModelMessage[],
+): number {
+  const transcriptTokens =
+    contextTokens -
+    outputTokens -
+    SUMMARY_INPUT_SAFETY_MARGIN_TOKENS -
+    SUMMARY_REQUEST_OVERHEAD_TOKENS -
+    estimateMessageTokens(fixedMessages);
+  return Math.max(0, transcriptTokens) * TRANSCRIPT_BYTES_PER_TOKEN;
+}
+
 function toolFreeSummaryHistory(
   history: ModelMessage[],
-  maxBytes: number,
   instruction: string,
+  contextTokens: number,
+  outputTokens: number,
+  systemPrompt?: string,
 ): ModelMessage[] {
   const system = history.filter((message) => message.role === "system");
+  const fixedMessages: ModelMessage[] = [
+    ...system,
+    { role: "user", content: instruction },
+  ];
+  if (systemPrompt)
+    fixedMessages.push({ role: "system", content: systemPrompt });
   const transcript = history
     .flatMap((message) => {
       if (message.role === "system") return [];
-      const lines: string[] = [];
-      if (typeof message.content === "string") {
-        lines.push(message.content);
-      } else {
-        for (const part of message.content) {
-          if (part.type === "text") {
-            lines.push(part.text);
-          } else if (part.type === "tool-call") {
-            lines.push(
-              `Call ${part.toolName} (${part.toolCallId}): ${JSON.stringify(part.input)}`,
-            );
-          } else if (part.type === "tool-result") {
-            const output = part.output;
-            const value =
-              output.type === "content"
-                ? output.value
-                    .map((item) =>
-                      item.type === "text"
-                        ? item.text
-                        : `[${item.type} omitted]`,
-                    )
-                    .join("\n")
-                : output.type === "execution-denied"
-                  ? (output.reason ?? "")
-                  : typeof output.value === "string"
-                    ? output.value
-                    : JSON.stringify(output.value);
-            lines.push(
-              `Result ${part.toolName} (${part.toolCallId}, ${output.type}): ${value}`,
-            );
-          } else if (part.type === "tool-approval-request") {
-            lines.push(
-              `Approval requested for ${part.toolCallId} (${part.approvalId})`,
-            );
-          } else if (part.type === "tool-approval-response") {
-            lines.push(
-              `Approval ${part.approvalId}: ${part.approved ? "approved" : "denied"} ${part.reason ?? ""}`,
-            );
-          } else if (part.type === "image" || part.type === "file") {
-            lines.push(`[${part.type} omitted]`);
-          }
-        }
-      }
+      const lines =
+        typeof message.content === "string"
+          ? [message.content]
+          : message.content
+              .map(renderTranscriptPart)
+              .filter((line) => line !== undefined);
       return lines.length > 0 ? [`${message.role}: ${lines.join("\n")}`] : [];
     })
     .join("\n\n");
   const data = boundedOutputPreview(
     transcript,
     "[Earlier transcript content omitted to fit the summary request.]",
-    maxBytes,
+    toolFreeTranscriptBudgetBytes(contextTokens, outputTokens, fixedMessages),
     Infinity,
   );
   return [
@@ -764,10 +796,7 @@ async function summarizeConversation(
     cacheBreakpoint && opts.system && head[0]?.role !== "system"
       ? withCachedSystemPrompt(opts.system, head, cacheBreakpoint)
       : head;
-  const summarizedMessages: ModelMessage[] = [
-    ...summaryBase,
-    { role: "user", content: summaryInstruction },
-  ];
+  const summarySystem = cacheBreakpoint ? undefined : opts.system;
   const summaryOutputTokens = Math.min(
     8_192,
     getMaxOutputTokens(
@@ -799,7 +828,7 @@ async function summarizeConversation(
   // Streamed: a one-shot request withholds headers for the whole generation, which
   // reads as a hung connection. Resolved here so callers keep the one-shot shape.
   const generateSummary = async (
-    history: ModelMessage[],
+    baseHistory: ModelMessage[],
     toolChoiceOverride?: "none",
     contextFraction = 1,
   ) => {
@@ -810,24 +839,13 @@ async function summarizeConversation(
       Object.keys(summaryTools).length > 0;
     // Without tools, providers can delete tool results and merge signed assistant turns.
     const requestHistory = hasTools
-      ? history
+      ? [...baseHistory, { role: "user" as const, content: summaryInstruction }]
       : toolFreeSummaryHistory(
-          history.slice(0, -1),
-          Math.max(
-            0,
-            (Math.floor(contextWindow * contextFraction) -
-              summaryOutputTokens -
-              11_000 -
-              estimateMessageTokens([
-                ...history.filter((message) => message.role === "system"),
-                { role: "user", content: summaryInstruction },
-                ...(!cacheBreakpoint && opts.system
-                  ? [{ role: "system" as const, content: opts.system }]
-                  : []),
-              ])) *
-              4,
-          ),
+          baseHistory,
           summaryInstruction,
+          Math.floor(contextWindow * contextFraction),
+          summaryOutputTokens,
+          summarySystem,
         );
     // streamText masks the real failure as AI_NoOutputGeneratedError; the ladder
     // below matches on the context-length error.
@@ -835,7 +853,7 @@ async function summarizeConversation(
     const result = streamText({
       model,
       providerOptions: summaryProviderOptions,
-      system: cacheBreakpoint ? undefined : opts.system,
+      system: summarySystem,
       allowSystemInMessages: true,
       messages: cacheBreakpoint
         ? withCachedLastMessage(requestHistory, cacheBreakpoint)
@@ -877,7 +895,7 @@ async function summarizeConversation(
   };
 
   const runSummary = (
-    history: ModelMessage[],
+    baseHistory: ModelMessage[],
     toolChoice?: "none",
     contextFraction?: number,
   ) =>
@@ -886,9 +904,9 @@ async function summarizeConversation(
       () =>
         opts.runContextCompaction
           ? opts.runContextCompaction(() =>
-              generateSummary(history, toolChoice, contextFraction),
+              generateSummary(baseHistory, toolChoice, contextFraction),
             )
-          : generateSummary(history, toolChoice, contextFraction),
+          : generateSummary(baseHistory, toolChoice, contextFraction),
     );
 
   const reportSummaryUsage = async (
@@ -928,7 +946,7 @@ async function summarizeConversation(
     } as unknown as Parameters<NonNullable<typeof opts.onStepFinish>>[0]);
   };
 
-  let usedHistory = summarizedMessages;
+  let usedBaseHistory = summaryBase;
   let usedFraction = 1;
   const startsWithTools =
     defaultSummaryToolChoice !== "none" &&
@@ -941,18 +959,17 @@ async function summarizeConversation(
       const fitted = fitMessagesToContext(summaryBase, {
         contextWindow: Math.floor(contextWindow * fraction),
         maxOutputTokens: summaryOutputTokens,
-        system: cacheBreakpoint ? undefined : opts.system,
-        overheadTokens: estimateToolsOverheadTokens(summaryTools) + 1_000,
+        system: summarySystem,
+        overheadTokens:
+          estimateToolsOverheadTokens(summaryTools) +
+          SUMMARY_REQUEST_OVERHEAD_TOKENS,
         sessionPath: opts.sessionPath,
       });
       if (!fitted.modified) continue;
-      usedHistory = [
-        ...fitted.messages,
-        { role: "user", content: summaryInstruction },
-      ];
+      usedBaseHistory = fitted.messages;
     }
     try {
-      summaryResult = await runSummary(usedHistory, undefined, fraction);
+      summaryResult = await runSummary(usedBaseHistory, undefined, fraction);
       usedFraction = fraction;
       break;
     } catch (error) {
@@ -966,7 +983,7 @@ async function summarizeConversation(
     (summaryResult.toolCalls?.length ?? 0) > 0 ||
     !summaryResult.text.trim()
   ) {
-    summaryResult = await runSummary(usedHistory, "none", usedFraction);
+    summaryResult = await runSummary(usedBaseHistory, "none", usedFraction);
     await reportSummaryUsage(summaryResult);
   }
   const { text: summary } = summaryResult;
