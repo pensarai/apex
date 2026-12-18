@@ -13,7 +13,7 @@ import {
 } from "./agentRunner";
 import { AgentMessageWriter } from "./messagePersistence";
 import { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
-import type { OffensiveSecurityAgentInput } from "./types";
+import type { OffensiveSecurityAgentInput, TurnCandidate } from "./types";
 
 const state: { model?: MockLanguageModelV3 } = {};
 vi.mock("../ai/utils", async () => ({
@@ -462,7 +462,7 @@ it("refuses host acceptance after a final local transcript write fails", async (
   }
 });
 
-it("does not resolve an unaccepted report after the continuation ends without resubmission", async () => {
+it("does not resolve an unaccepted report when natural continuations exhaust the budget", async () => {
   let attempts = 0;
   state.model = new MockLanguageModelV3({
     doStream: async () =>
@@ -506,8 +506,438 @@ it("does not resolve an unaccepted report after the continuation ends without re
       messages: [{ role: "user", content: "Revise the report" }],
     }),
   });
-  await expect(agent.consume()).rejects.toThrow("accepted");
+  await expect(agent.consume()).rejects.toThrow("turn limit exhausted");
+  expect(attempts).toBe(3);
   expect(resolve).not.toHaveBeenCalled();
+});
+
+function batchCall(calls: { id: string; name: string; input: unknown }[]) {
+  return {
+    stream: simulateReadableStream<LanguageModelV3StreamPart>({
+      chunks: [
+        { type: "stream-start", warnings: [] },
+        ...calls.map((call) => ({
+          type: "tool-call" as const,
+          toolCallId: call.id,
+          toolName: call.name,
+          input: JSON.stringify(call.input),
+        })),
+        {
+          type: "finish",
+          finishReason: { unified: "tool-calls", raw: "tool_calls" },
+          usage: {
+            inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+            outputTokens: { total: 1, text: 1, reasoning: undefined },
+          },
+        },
+      ],
+    }),
+  };
+}
+
+function naturalStop(reason: "stop" | "length" = "stop") {
+  return {
+    stream: simulateReadableStream<LanguageModelV3StreamPart>({
+      chunks: [
+        { type: "stream-start", warnings: [] },
+        { type: "text-start", id: "text" },
+        { type: "text-delta", id: "text", delta: "Current progress" },
+        { type: "text-end", id: "text" },
+        {
+          type: "finish",
+          finishReason: { unified: reason, raw: reason },
+          usage: {
+            inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+            outputTokens: { total: 1, text: 1, reasoning: undefined },
+          },
+        },
+      ],
+    }),
+  };
+}
+
+const finishTool = () =>
+  tool({
+    inputSchema: z.object({ answer: z.number() }),
+    execute: async (input) => input,
+  });
+
+it("retains a validated response for later explicit acceptance and allows both endings on the last step", async () => {
+  const rosters: string[][] = [];
+  const systems: unknown[] = [];
+  state.model = new MockLanguageModelV3({
+    doStream: async ({ tools, prompt }) => {
+      rosters.push(tools?.map((value) => value.name) ?? []);
+      systems.push(prompt.filter((message) => message.role === "system"));
+      return resultCall(
+        rosters.length,
+        rosters.length === 1 ? "response" : "finish",
+      );
+    },
+  });
+  const agent = makeAgent({
+    activeTools: ["response", "finish", "probe"],
+    runEndingTools: ["finish"],
+    extraTools: { finish: finishTool(), probe: finishTool() },
+    stopWhen: stepCountIs(2),
+    onTurnCandidate: async (candidate) =>
+      candidate.completedSteps === 1
+        ? {
+            action: "continue",
+            messages: [{ role: "user", content: "Confirm the saved result" }],
+          }
+        : { action: "accept", responseToolCallId: "candidate-1" },
+  });
+  await expect(agent.consume()).resolves.toEqual({ answer: 1 });
+  expect(rosters[0]).toEqual(
+    expect.arrayContaining(["response", "finish", "probe"]),
+  );
+  expect(rosters[1]).toEqual(expect.arrayContaining(["response", "finish"]));
+  expect(rosters[1]).not.toContain("probe");
+  expect(systems[1]).toEqual(systems[0]);
+});
+
+it.each([
+  "missing",
+  "candidate-1",
+])("refuses an unavailable response selection %s", async (selected) => {
+  let calls = 0;
+  state.model = new MockLanguageModelV3({
+    doStream: async () => resultCall(++calls),
+  });
+  const agent = makeAgent({
+    onTurnCandidate: async (candidate) =>
+      candidate.completedSteps === 1
+        ? {
+            action: "continue",
+            messages: [{ role: "user", content: "Revise the result" }],
+          }
+        : { action: "accept", responseToolCallId: selected },
+  });
+  await expect(agent.consume()).rejects.toThrow(
+    "unavailable structured response",
+  );
+  expect(calls).toBe(2);
+});
+
+it("never retains a response rejected by the configured validator", async () => {
+  const generate = vi.fn(async () => resultCall(1));
+  state.model = new MockLanguageModelV3({ doStream: generate });
+  const agent = makeAgent({
+    validateResponse: () => "Evidence is missing",
+    stopWhen: stepCountIs(1),
+    onTurnCandidate: async (candidate) => {
+      expect(candidate).toMatchObject({
+        kind: "tool",
+        result: { success: false },
+      });
+      return { action: "accept", responseToolCallId: "candidate-1" };
+    },
+  });
+  await expect(agent.consume()).rejects.toThrow(
+    "unavailable structured response",
+  );
+  expect(generate).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  { hosted: false, rejection: "schema" },
+  { hosted: true, rejection: "schema" },
+  { hosted: false, rejection: "semantic" },
+  { hosted: true, rejection: "semantic" },
+])("corrects a $rejection response refusal before default acceptance (hosted=$hosted)", async ({
+  hosted,
+  rejection,
+}) => {
+  let calls = 0;
+  state.model = new MockLanguageModelV3({
+    doStream: async () => {
+      calls++;
+      return calls === 1 && rejection === "schema"
+        ? batchCall([
+            {
+              id: "invalid",
+              name: "response",
+              input: { result: { answer: "invalid" } },
+            },
+          ])
+        : resultCall(calls);
+    },
+    doGenerate: async () => {
+      throw new Error("The repair did not produce a response");
+    },
+  });
+  const hook = vi.fn(async (candidate: TurnCandidate) => {
+    expect(candidate).toMatchObject({
+      kind: "response",
+      result: { answer: 2 },
+      completedSteps: 2,
+    });
+    return { action: "accept" as const };
+  });
+  const agent = makeAgent({
+    ...(hosted ? { onTurnCandidate: hook } : {}),
+    validateResponse: (result) =>
+      (result as { answer: number }).answer === 1
+        ? "Evidence is missing; correct the result"
+        : undefined,
+  });
+  await expect(agent.consume()).resolves.toEqual({ answer: 2 });
+  expect(calls).toBe(2);
+  expect(hook).toHaveBeenCalledTimes(hosted ? 1 : 0);
+});
+
+it("exposes every parallel settled outcome in call order before accepting a later standalone claim", async () => {
+  let calls = 0;
+  const seen: TurnCandidate[] = [];
+  state.model = new MockLanguageModelV3({
+    doStream: async () =>
+      ++calls === 1
+        ? batchCall([
+            {
+              id: "result",
+              name: "response",
+              input: { result: { answer: 42 } },
+            },
+            { id: "claim", name: "finish", input: { answer: 1 } },
+            { id: "failed-work", name: "probe", input: { answer: 1 } },
+          ])
+        : batchCall([
+            { id: "standalone", name: "finish", input: { answer: 2 } },
+          ]),
+  });
+  const agent = makeAgent({
+    activeTools: ["response", "finish", "probe"],
+    runEndingTools: ["finish"],
+    extraTools: {
+      finish: finishTool(),
+      probe: tool({
+        inputSchema: z.object({ answer: z.number() }),
+        execute: async (): Promise<string> => {
+          throw new Error("Probe failed");
+        },
+      }),
+    },
+    onTurnCandidate: async (candidate) => {
+      seen.push(candidate);
+      return candidate.batch.calls.length > 1
+        ? {
+            action: "continue",
+            messages: [
+              { role: "user", content: "Submit the claim separately" },
+            ],
+          }
+        : { action: "accept", responseToolCallId: "result" };
+    },
+  });
+  await expect(agent.consume()).resolves.toEqual({ answer: 42 });
+  expect(seen[0]?.batch).toMatchObject({
+    step: 1,
+    calls: [
+      { toolCallId: "result", outcome: { type: "result" } },
+      { toolCallId: "claim", outcome: { type: "result" } },
+      {
+        toolCallId: "failed-work",
+        outcome: {
+          type: "error",
+          error: { name: "Error", message: "Probe failed" },
+        },
+      },
+    ],
+  });
+  expect(seen[1]?.batch).toMatchObject({
+    step: 2,
+    calls: [{ toolCallId: "standalone" }],
+  });
+});
+
+it.each([
+  "throw",
+  "refuse",
+])("hands a %s ending outcome to the host without accepting it", async (mode) => {
+  let calls = 0;
+  const seen: TurnCandidate[] = [];
+  state.model = new MockLanguageModelV3({
+    doStream: async () => resultCall(++calls, "finish"),
+  });
+  const agent = makeAgent({
+    responseSchema: undefined,
+    activeTools: ["finish"],
+    runEndingTools: ["finish"],
+    extraTools: {
+      finish: tool({
+        inputSchema: z.object({ answer: z.number() }),
+        execute: async ({ answer }) => {
+          if (answer === 1) {
+            if (mode === "throw") throw new Error("Write failed");
+            return { recorded: false };
+          }
+          return { recorded: true };
+        },
+      }),
+    },
+    onTurnCandidate: async (candidate) => {
+      seen.push(candidate);
+      return candidate.completedSteps === 1
+        ? {
+            action: "continue",
+            messages: [
+              { role: "user", content: "Try after resolving the failure" },
+            ],
+          }
+        : { action: "accept" };
+    },
+  });
+  await agent.consume();
+  expect(calls).toBe(2);
+  expect(seen[0]).toMatchObject({
+    kind: "tool",
+    outcome:
+      mode === "throw"
+        ? { type: "error", error: { name: "Error", message: "Write failed" } }
+        : { type: "result", result: { recorded: false } },
+  });
+  expect(seen[1]).toMatchObject({
+    outcome: { type: "result", result: { recorded: true } },
+  });
+});
+
+it.each([
+  "stop",
+  "length",
+] as const)("offers a natural %s ending and honors acceptance without a correction turn", async (reason) => {
+  const generate = vi.fn(async () => naturalStop(reason));
+  state.model = new MockLanguageModelV3({ doStream: generate });
+  const hook = vi.fn(async (candidate: TurnCandidate) => {
+    expect(candidate).toMatchObject({
+      kind: "stop",
+      reason: "natural",
+      finishReason: reason,
+      text: "Current progress",
+      canContinue: true,
+      batch: { step: 1, calls: [] },
+    });
+    return { action: "accept" as const };
+  });
+  const agent = makeAgent({
+    onTurnCandidate: hook,
+    recoverIncompleteResponse: true,
+  });
+  await expect(agent.consume()).rejects.toThrow("without a validated response");
+  expect(generate).toHaveBeenCalledTimes(1);
+  expect(hook).toHaveBeenCalledTimes(1);
+});
+
+it("offers exhaustion without an ending tool and cannot extend the original cap", async () => {
+  const generate = vi.fn(async () => resultCall(1, "probe"));
+  state.model = new MockLanguageModelV3({ doStream: generate });
+  const agent = makeAgent({
+    responseSchema: undefined,
+    activeTools: ["probe"],
+    extraTools: { probe: finishTool() },
+    stopWhen: stepCountIs(1),
+    onTurnCandidate: async (candidate) => {
+      expect(candidate).toMatchObject({
+        kind: "stop",
+        reason: "limit",
+        canContinue: false,
+        batch: { step: 1, calls: [{ toolName: "probe" }] },
+      });
+      return {
+        action: "continue",
+        messages: [{ role: "user", content: "One more" }],
+      };
+    },
+  });
+  await expect(agent.consume()).rejects.toThrow("turn limit exhausted");
+  expect(generate).toHaveBeenCalledTimes(1);
+});
+
+it("keeps an accepted exhausted stop incomplete without adding a wrap-up turn", async () => {
+  const generate = vi.fn(async () => resultCall(1, "probe"));
+  state.model = new MockLanguageModelV3({ doStream: generate });
+  const agent = makeAgent({
+    activeTools: ["response", "probe"],
+    extraTools: { probe: finishTool() },
+    recoverIncompleteResponse: true,
+    stopWhen: stepCountIs(1),
+    onTurnCandidate: async (candidate) => {
+      expect(candidate).toMatchObject({
+        kind: "stop",
+        reason: "limit",
+        canContinue: false,
+      });
+      return { action: "accept" };
+    },
+  });
+  await expect(agent.consume()).rejects.toThrow("without a validated response");
+  expect(generate).toHaveBeenCalledTimes(1);
+});
+
+it("does not retain a validated response whose tool closure failed", async () => {
+  const generate = vi.fn(async () => resultCall(1));
+  state.model = new MockLanguageModelV3({ doStream: generate });
+  const agent = makeAgent({
+    toolExecutionContext: {
+      run: async (_call, execute) => execute(),
+      finish: async () => {
+        throw new Error("Tool commit failed");
+      },
+    },
+    onTurnCandidate: async (candidate) => {
+      expect(candidate).toMatchObject({
+        kind: "tool",
+        outcome: { type: "error", error: { message: "Tool commit failed" } },
+      });
+      return { action: "accept", responseToolCallId: "candidate-1" };
+    },
+  });
+  await expect(agent.consume()).rejects.toThrow(
+    "unavailable structured response",
+  );
+  expect(generate).toHaveBeenCalledTimes(1);
+});
+
+it("counts ordinary work before the final batch and preserves counts across host continuations", async () => {
+  let calls = 0;
+  const rosters: string[][] = [];
+  const seen: TurnCandidate[] = [];
+  state.model = new MockLanguageModelV3({
+    doStream: async ({ tools }) => {
+      rosters.push(tools?.map((value) => value.name) ?? []);
+      return resultCall(++calls, calls === 1 ? "probe" : "finish");
+    },
+  });
+  const agent = makeAgent({
+    responseSchema: undefined,
+    activeTools: ["probe", "finish"],
+    runEndingTools: ["finish"],
+    extraTools: { probe: finishTool(), finish: finishTool() },
+    stopWhen: stepCountIs(4),
+    onTurnCandidate: async (candidate) => {
+      seen.push(candidate);
+      return seen.length === 1
+        ? {
+            action: "continue",
+            messages: [{ role: "user", content: "Confirm the result" }],
+          }
+        : { action: "accept" };
+    },
+  });
+  await agent.consume();
+  expect(rosters[2]).toContain("probe");
+  expect(seen).toMatchObject([
+    {
+      completedSteps: 2,
+      toolCallCounts: { probe: 1, finish: 1 },
+      batch: { calls: [{ toolName: "finish" }] },
+    },
+    {
+      completedSteps: 3,
+      toolCallCounts: { probe: 1, finish: 2 },
+      batch: { calls: [{ toolName: "finish" }] },
+    },
+  ]);
 });
 
 it("refuses host acceptance when the final host callback rejects", async () => {

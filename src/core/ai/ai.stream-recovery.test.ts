@@ -1347,10 +1347,13 @@ it("does not retry a failed host continuation from its parent's earlier history"
     .mockImplementation(async () => textStream("Incorrect parent retry"));
   state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
   const getTurnContinuation = vi
-    .fn()
-    .mockResolvedValueOnce([
-      { role: "user", content: "Revise the original answer" },
-    ])
+    .fn<
+      NonNullable<Parameters<typeof streamResponse>[0]["getTurnContinuation"]>
+    >()
+    .mockResolvedValueOnce({
+      action: "continue",
+      messages: [{ role: "user", content: "Revise the original answer" }],
+    })
     .mockResolvedValue(undefined);
   const result = streamResponse({
     prompt: "synthetic input",
