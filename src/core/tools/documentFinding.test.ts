@@ -3766,6 +3766,24 @@ echo "execution succeeded"`,
     );
   });
 
+  it("preserves typed verdicts when a known secret equals an enum value", async () => {
+    const ctx = { ...makeToolContext(rootPath), secretValues: ["confirmed"] };
+    mockedJudgeFinding.mockResolvedValueOnce({
+      ...makeAcceptedJudgeResult(),
+      reasoning: "Saw confirmed in the response.",
+    });
+    expect(await document(ctx)).toMatchObject({
+      success: true,
+      decision: "confirmed",
+      finding: {
+        judge: {
+          decision: "confirmed",
+          reasoning: "Saw [REDACTED] in the response.",
+        },
+      },
+    });
+  });
+
   it("redacts the Judge observation before saving report JSON", async () => {
     const secret = "synthetic-observation-value";
     const ctx = { ...makeToolContext(rootPath), secretValues: [secret] };

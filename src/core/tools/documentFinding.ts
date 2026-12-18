@@ -678,12 +678,52 @@ In local unrecorded sessions this runs in the background: the jobId is a receipt
   });
 }
 
+const RESULT_TEXT_FIELDS = new Set([
+  "applicationName",
+  "candidateUpdateWarning",
+  "concerns",
+  "description",
+  "detail",
+  "effect",
+  "endpoint",
+  "error",
+  "evidence",
+  "host",
+  "impact",
+  "judgeConcerns",
+  "judgeObservation",
+  "judgeReasoning",
+  "limitations",
+  "matchedFinding",
+  "message",
+  "name",
+  "notes",
+  "observation",
+  "prerequisites",
+  "reasoning",
+  "references",
+  "remediation",
+  "stderr",
+  "stdout",
+  "target",
+  "title",
+  "toolEvidence",
+  "verificationSteps",
+  "vulnerabilityClass",
+]);
+
 function redactDocumentResult<T>(result: T, secrets?: string[]): T {
   if (!secrets?.length) return result;
   return JSON.parse(
-    JSON.stringify(result, (_, value) =>
-      typeof value === "string" ? redactSecretValues(value, secrets) : value,
-    ),
+    JSON.stringify(result, (key, value) => {
+      if (!RESULT_TEXT_FIELDS.has(key)) return value;
+      if (typeof value === "string") return redactSecretValues(value, secrets);
+      if (Array.isArray(value))
+        return value.map((item) =>
+          typeof item === "string" ? redactSecretValues(item, secrets) : item,
+        );
+      return value;
+    }),
   ) as T;
 }
 
