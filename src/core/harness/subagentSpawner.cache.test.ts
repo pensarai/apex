@@ -237,3 +237,15 @@ it("traces a continued child with the base prompt its first run traced, saved be
   expect(inits[1].systemPromptHash).toBe(inits[0].systemPromptHash);
   expect(inits[1].systemPrompt).not.toBe(readFileSync(systemFile(), "utf8"));
 });
+
+it("rebuilds the model's prompt, not the saved trace prompt, for a child whose system prompt is missing", async () => {
+  const { first } = await runAndContinue(() => {
+    rmSync(systemFile());
+    writeFileSync(
+      join(rootPath, "subagents", CHILD, "trace-system.txt"),
+      "STALE-TRACE-PROMPT",
+    );
+  });
+  expect(systemOf(first)).not.toContain("STALE-TRACE-PROMPT");
+  expect(probed()).toBe(true);
+});

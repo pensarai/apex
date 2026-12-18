@@ -556,7 +556,8 @@ export class OffensiveSecurityAgent<TResult = void> {
     this.requiresResponse = Boolean(input.responseSchema);
     this.abortSignal = input.abortSignal;
     this.streamIdFactory = input.streamIdFactory;
-    if (input.messages?.length) {
+    // A trace prompt only stands for a saved system prompt; a rebuilt one is traced as built.
+    if (input.messages?.length && input.systemPrompt !== undefined) {
       this.savedSystem = input.systemPrompt;
       this.savedTraceSystem = input.traceSystemPrompt;
     }
