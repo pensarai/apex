@@ -1194,7 +1194,7 @@ export class OffensiveSecurityAgent<TResult = void> {
         toolChoice: "auto",
         getFinalResponseMessages:
           input.recoverIncompleteResponse && input.responseSchema
-            ? (finishReason) => {
+            ? (finishReason, diagnostics) => {
                 if (this._responseToolFired || responseCorrections >= 2)
                   return [];
                 responseCorrections++;
@@ -1202,6 +1202,7 @@ export class OffensiveSecurityAgent<TResult = void> {
                   sessionId: this.busSessionId,
                   finishReason,
                   attempt: responseCorrections,
+                  ...diagnostics,
                 });
                 return [
                   {

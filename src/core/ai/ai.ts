@@ -1076,8 +1076,10 @@ function wrapStreamWithErrorHandler(
                     finish.finishReason === "other")
                 ) {
                   notifications.push(
-                    ...(opts.getFinalResponseMessages?.(finish.finishReason) ??
-                      []),
+                    ...(opts.getFinalResponseMessages?.(
+                      finish.finishReason,
+                      finishDiagnostics(steps.at(-1), opts.model),
+                    ) ?? []),
                   );
                 }
                 opts.abortSignal?.throwIfAborted();
@@ -1913,6 +1915,7 @@ export interface StreamResponseOpts {
   /** Bounded structured-output correction after a natural or truncated ending. */
   getFinalResponseMessages?: (
     finishReason: "stop" | "length" | "other",
+    diagnostics: ReturnType<typeof finishDiagnostics>,
   ) => ModelMessage[];
   messages?: Array<ModelMessage>;
   /** Tools the model may call on the step the stop conditions make its last. */
@@ -1989,6 +1992,23 @@ export interface StreamResponseOpts {
   _proactiveSummaryMayFit?: boolean;
   _proactiveSummaryFailures?: number;
   _initialPrompt?: string;
+}
+
+function finishDiagnostics(
+  step: StepResult<ToolSet> | undefined,
+  model: AIModel,
+) {
+  const rawFinishReason = step?.rawFinishReason;
+  return {
+    model,
+    rawFinishReason:
+      rawFinishReason && /^[a-z0-9_.:-]{1,64}$/i.test(rawFinishReason)
+        ? rawFinishReason
+        : null,
+    inputTokens: step?.usage.inputTokens ?? null,
+    outputTokens: step?.usage.outputTokens ?? null,
+    totalTokens: step?.usage.totalTokens ?? null,
+  };
 }
 
 const NATIVE_STREAM_RECOVERY = Symbol("native-stream-recovery");
@@ -2162,6 +2182,19 @@ function streamResponseWithinOperation(
   let pendingRepairUsage: NormalizedStepUsage | undefined;
   const onStepFinish: typeof userOnStepFinish = async (step) => {
     const stepUsage = normalizeStepUsage(step);
+    if (
+      step.finishReason === "other" &&
+      step.content.length === 0 &&
+      !step.usage.inputTokens &&
+      !step.usage.outputTokens &&
+      !step.usage.totalTokens
+    ) {
+      log.warn("Provider finished without content or token usage", {
+        sessionId,
+        finishReason: step.finishReason,
+        ...finishDiagnostics(step, opts.model),
+      });
+    }
     if (
       preparedInputEstimateTokens > 0 &&
       stepUsage.inputTokens > 0 &&

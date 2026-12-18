@@ -14,6 +14,7 @@ import {
 import { MockLanguageModelV3 } from "ai/test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { setLogSink } from "../logger/structured";
 import { createRunInferenceRecorder } from "../runtime/runInference";
 import type { RunModelStore } from "../runtime/runModelStore";
 import type { ModelRetryDecision } from "./inference-attempt";
@@ -41,6 +42,63 @@ const usage = {
   inputTokens: { total: 100, noCache: 100, cacheRead: 0, cacheWrite: 0 },
   outputTokens: { total: 10, text: 10, reasoning: undefined },
 };
+
+it("reports empty provider endings and passes metadata to structured recovery", async () => {
+  const captured: string[] = [];
+  const getFinalResponseMessages = vi.fn(() => []);
+  state.model = new MockLanguageModelV3({
+    modelId: MODEL,
+    doStream: async () =>
+      streamOf([
+        {
+          type: "finish",
+          finishReason: { unified: "other", raw: "provider_eof" },
+          usage: {
+            inputTokens: {
+              total: undefined,
+              noCache: undefined,
+              cacheRead: undefined,
+              cacheWrite: undefined,
+            },
+            outputTokens: {
+              total: undefined,
+              text: undefined,
+              reasoning: undefined,
+            },
+          },
+        },
+      ]),
+  });
+
+  setLogSink((line) => captured.push(line));
+  try {
+    const result = streamResponse({
+      model: MODEL,
+      prompt: "test prompt, not log metadata",
+      getFinalResponseMessages,
+    });
+    await drain(result);
+    expect(await result.finishReason).toBe("other");
+  } finally {
+    setLogSink(null);
+  }
+
+  const diagnostics = {
+    model: MODEL,
+    rawFinishReason: "provider_eof",
+    inputTokens: null,
+    outputTokens: null,
+    totalTokens: null,
+  };
+  expect(getFinalResponseMessages).toHaveBeenCalledExactlyOnceWith(
+    "other",
+    diagnostics,
+  );
+  expect(captured.map((line) => JSON.parse(line))).toContainEqual(
+    expect.objectContaining({ ...diagnostics, finishReason: "other" }),
+  );
+  expect(captured.join("\n")).not.toContain("test prompt, not log metadata");
+});
 
 function recordingRetries() {
   const retries: ModelRetryDecision[] = [];
