@@ -39,6 +39,22 @@ describe("isIndependentObservation", () => {
     ).toBe(false);
   });
 
+  it("accepts a key/value excerpt of a structured HTTP result", () => {
+    const records: VerifierToolRecord[] = [
+      {
+        input: { url: "https://app.example.test/api/users/42" },
+        output: {
+          status: 200,
+          body: { id: 42, email: "victim@example.test", role: "admin" },
+        },
+      },
+    ];
+    expect(
+      isIndependentObservation('"email":"victim@example.test"', records, []),
+    ).toBe(true);
+    expect(isIndependentObservation('"role": "admin"', records, [])).toBe(true);
+  });
+
   it("rejects an excerpt too short to identify the response", () => {
     expect(
       isIndependentObservation("200", [{ input: {}, output: "200" }], []),

@@ -54,9 +54,18 @@ function textLeaves(value: unknown, out: string[] = []): string[] {
   return out;
 }
 
+/** The text forms a verifier sees: string leaves, plus serialized JSON with its keys. */
+function renderings(value: unknown): string[] {
+  const forms = [textLeaves(value).join("\n")];
+  if (value && typeof value === "object") {
+    forms.push(JSON.stringify(value), JSON.stringify(value, null, 2));
+  }
+  return forms.map(normalize);
+}
+
 function appearsIn(quote: string, values: unknown[]): boolean {
   return values.some((value) =>
-    normalize(textLeaves(value).join("\n")).includes(quote),
+    renderings(value).some((form) => form.includes(quote)),
   );
 }
 
