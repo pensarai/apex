@@ -72,7 +72,7 @@ import {
   fitMessagesToContext,
   splitResumeHistory,
 } from "./contextManagement";
-import { throttlingStatus } from "./errorStatus";
+import { classifyModelError } from "./errorStatus";
 import { mantleBaseUrl, mantleRegion, stripMantlePrefix } from "./mantle";
 import { getMaxOutputTokens, getModelInfo } from "./models";
 import { runWithNativeRolloutOperation } from "./native-rollout-evidence";
@@ -1019,12 +1019,13 @@ async function summarizeConversation(
           usedFraction = fraction;
           break;
         } catch (fallbackError) {
-          if (!checkIfContextLengthError(fallbackError)) throw fallbackError;
+          if (classifyModelError(fallbackError) !== "context_overflow")
+            throw fallbackError;
           lastContextError = fallbackError;
           continue;
         }
       }
-      if (!checkIfContextLengthError(error)) throw error;
+      if (classifyModelError(error) !== "context_overflow") throw error;
       lastContextError = error;
     }
   }
@@ -1145,43 +1146,6 @@ function isThinkingBlockValidationError(error: unknown): boolean {
   );
 }
 
-// Helper function to check if an error is related to context length
-export function checkIfContextLengthError(error: unknown): boolean {
-  // A throttled request is not an oversized one, whatever its message says about token limits.
-  if (throttlingStatus(error)) return false;
-  const errObj =
-    typeof error === "object" && error !== null
-      ? (error as Record<string, unknown>)
-      : {};
-  const errorMessage = (
-    typeof errObj.message === "string" ? errObj.message : ""
-  ).toLowerCase();
-  const errorCode = String(
-    typeof errObj.code === "string" ? errObj.code : "",
-  ).toLowerCase();
-
-  // Reducing input cannot repair an invalid output-token request.
-  if (
-    errorMessage.includes(
-      "maximum tokens you requested exceeds the model limit",
-    )
-  )
-    return false;
-
-  return (
-    errorMessage.includes("context length") ||
-    errorMessage.includes("context_length") ||
-    errorMessage.includes("too long") ||
-    errorMessage.includes("token limit") ||
-    errorMessage.includes("maximum context") ||
-    errorMessage.includes("context_length_exceeded") ||
-    errorMessage.includes("tokens_exceeded") ||
-    errorMessage.includes("maximum token") ||
-    errorCode === "context_length_exceeded" ||
-    errorCode === "tokens_exceeded"
-  );
-}
-
 // Helper function to create a stream that shows summarization progress
 export function createSummarizationStream(
   messages: ModelMessage[],
@@ -1223,7 +1187,7 @@ export function createSummarizationStream(
           opts._compactionTrigger === "proactive" &&
           opts._proactiveSummaryMayFit &&
           (error instanceof CompactionRejectedError ||
-            checkIfContextLengthError(error))
+            classifyModelError(error) === "context_overflow")
         ) {
           didCompact = false;
           return streamResponse({

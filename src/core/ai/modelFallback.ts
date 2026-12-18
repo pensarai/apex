@@ -14,11 +14,10 @@ import {
   buildOpenRouterProviderOptions,
   buildOpenRouterStructuredProviderOptions,
   buildReasoningProviderOptions,
-  checkIfRateLimitError,
   mergeProviderOptions,
 } from "./ai";
 import { cacheBreakpointFor, withCachedLastMessage } from "./caching";
-import { httpErrorStatus } from "./errorStatus";
+import { classifyModelError, httpErrorStatus } from "./errorStatus";
 import { getMaxOutputTokens } from "./models";
 import {
   carryReasoningSetting,
@@ -288,7 +287,10 @@ export function withModelFallback(
         throttledCalls = 0;
         return servedBy(result, primaryModel);
       } catch (error) {
-        if (params.abortSignal?.aborted || !checkIfRateLimitError(error)) {
+        if (
+          params.abortSignal?.aborted ||
+          classifyModelError(error) !== "throttle"
+        ) {
           throttledCalls = 0;
           throw error;
         }
