@@ -111,7 +111,7 @@ export type {
   DomainSummary,
   ListDomainsResult,
 } from "./domains";
-export { createDomain, listDomains } from "./domains";
+export { addDomainAllowlistHosts, createDomain, listDomains } from "./domains";
 export type {
   IncidentDetail,
   IncidentEventPage,
