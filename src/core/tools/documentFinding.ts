@@ -1725,7 +1725,10 @@ ${finding.references ? `## References\n\n${finding.references}` : ""}
       if (staged && ctx.backends) {
         // A durable backend can redact read-back bytes; this scratch path was exclusively created for this call.
         try {
-          await staged(cleanupCtx).delete(path, { expected: content });
+          await staged(cleanupCtx).delete(path, {
+            expected: content,
+            cleanupAfterAbort: true,
+          });
         } catch (error) {
           log.warn("Could not remove staged finding artifact", { path, error });
         }

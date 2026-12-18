@@ -3788,6 +3788,41 @@ echo "execution succeeded"`,
     );
   });
 
+  it.each([
+    false,
+    true,
+  ])("checks scratch ownership after cancellation (edited: %s)", async (edited) => {
+    const secret = "synthetic-scratch-value";
+    const controller = new AbortController();
+    const base = {
+      ...makeToolContext(rootPath),
+      secretValues: [secret],
+      abortSignal: controller.signal,
+    };
+    const ctx = { ...base, backends: LocalBackends(base) };
+    let scratch = "";
+    mockedJudgeFinding.mockImplementationOnce(async () => {
+      const name = readdirSync(ctx.session.pocsPath).find((file) =>
+        file.startsWith(".execution-"),
+      );
+      expect(name).toBeDefined();
+      scratch = join(ctx.session.pocsPath, name ?? "");
+      expect(readFileSync(scratch, "utf8")).toContain(secret);
+      if (edited) writeFileSync(scratch, "A different file's contents.");
+      controller.abort();
+      return inconclusive("control-absent");
+    });
+    await document(ctx, { pocContent: `printf '%s' '${secret}'` });
+    expect(scratch).not.toBe("");
+    if (edited) {
+      expect(readFileSync(scratch, "utf8")).toBe(
+        "A different file's contents.",
+      );
+    } else {
+      expect(existsSync(scratch)).toBe(false);
+    }
+  });
+
   it("preserves typed verdicts when a known secret equals an enum value", async () => {
     const ctx = { ...makeToolContext(rootPath), secretValues: ["confirmed"] };
     mockedJudgeFinding.mockResolvedValueOnce({
