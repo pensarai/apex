@@ -1,0 +1,191 @@
+{
+  "version": 1,
+  "description": "Synthetic causes and the observations that prove them. Apex registers each worker's observations in its own registry; the host receives handOff from each run, links observations of one cause to one issue and keeps causes that need independent fixes apart.",
+  "causes": {
+    "order-ownership": {
+      "fix": "Check order ownership in the order lookup handler"
+    },
+    "product-search-sqli": {
+      "fix": "Parameterize the product search query"
+    },
+    "report-filter-sqli": {
+      "fix": "Parameterize the report filter query"
+    },
+    "shared-csp": {
+      "fix": "Set a Content-Security-Policy header in the shared response middleware"
+    }
+  },
+  "observations": {
+    "order-lookup": {
+      "cause": "order-ownership",
+      "toolCallId": "call-order-lookup",
+      "finding": {
+        "title": "IDOR on order lookup",
+        "severity": "HIGH",
+        "description": "A viewer account can read an order owned by another account.",
+        "impact": "Order details of other accounts are readable.",
+        "evidence": "GET /api/orders/1002 as the viewer account returned order 1002 owned by the second account.",
+        "endpoint": "https://shop.example.test/api/orders/1002",
+        "httpMethod": "GET",
+        "vulnerableParameter": "id",
+        "pocPath": "pocs/order-lookup.sh",
+        "remediation": "Check order ownership before returning the order.",
+        "references": "CWE-639",
+        "targetId": "shop-api"
+      }
+    },
+    "order-lookup-repeat": {
+      "cause": "order-ownership",
+      "toolCallId": "call-order-lookup-repeat",
+      "finding": {
+        "title": "IDOR exposes another account's order",
+        "severity": "CRITICAL",
+        "description": "The order lookup returns orders that belong to another account.",
+        "impact": "Order details of other accounts are readable.",
+        "evidence": "GET /api/orders/1002 as the viewer account returned order 1002 owned by the second account again.",
+        "endpoint": "https://shop.example.test/api/orders/1002",
+        "httpMethod": "GET",
+        "vulnerableParameter": "id",
+        "pocPath": "pocs/order-lookup-repeat.sh",
+        "remediation": "Check order ownership before returning the order.",
+        "references": "CWE-639",
+        "targetId": "shop-api"
+      }
+    },
+    "product-search": {
+      "cause": "product-search-sqli",
+      "toolCallId": "call-product-search",
+      "finding": {
+        "title": "SQL Injection in search parameter",
+        "severity": "CRITICAL",
+        "description": "The product search concatenates the q parameter into SQL.",
+        "impact": "Arbitrary reads from the product database.",
+        "evidence": "q=' OR '1'='1 returned every product row from the products table.",
+        "endpoint": "https://shop.example.test/api/products",
+        "httpMethod": "GET",
+        "vulnerableParameter": "q",
+        "pocPath": "pocs/product-search.sh",
+        "remediation": "Use a parameterized query for product search.",
+        "references": "CWE-89",
+        "targetId": "shop-api"
+      }
+    },
+    "report-filter": {
+      "cause": "report-filter-sqli",
+      "toolCallId": "call-report-filter",
+      "finding": {
+        "title": "SQL Injection in search parameter",
+        "severity": "HIGH",
+        "description": "The report filter concatenates the filter parameter into SQL.",
+        "impact": "Arbitrary reads from the reporting database.",
+        "evidence": "filter=1) UNION SELECT name FROM accounts-- listed account names in the report.",
+        "endpoint": "https://shop.example.test/api/reports",
+        "httpMethod": "GET",
+        "vulnerableParameter": "filter",
+        "pocPath": "pocs/report-filter.sh",
+        "remediation": "Use a parameterized query for the report filter.",
+        "references": "CWE-89",
+        "targetId": "shop-api"
+      }
+    },
+    "csp-root": {
+      "cause": "shared-csp",
+      "toolCallId": "call-csp-root",
+      "finding": {
+        "title": "Missing Content Security Policy (CSP) Header",
+        "severity": "MEDIUM",
+        "description": "The home page response has no Content-Security-Policy header.",
+        "impact": "Injected script is not restricted by the browser.",
+        "evidence": "GET / returned 200 without a Content-Security-Policy header.",
+        "endpoint": "https://shop.example.test/",
+        "httpMethod": "GET",
+        "pocPath": "pocs/csp-root.sh",
+        "remediation": "Send a Content-Security-Policy header.",
+        "references": "CWE-693",
+        "targetId": "shop-api"
+      }
+    },
+    "csp-orders": {
+      "cause": "shared-csp",
+      "toolCallId": "call-csp-orders",
+      "finding": {
+        "title": "Missing Content Security Policy (CSP) Header",
+        "severity": "MEDIUM",
+        "description": "The orders response has no Content-Security-Policy header.",
+        "impact": "Injected script is not restricted by the browser.",
+        "evidence": "GET /api/orders returned 200 without a Content-Security-Policy header.",
+        "endpoint": "https://shop.example.test/api/orders",
+        "httpMethod": "GET",
+        "pocPath": "pocs/csp-orders.sh",
+        "remediation": "Send a Content-Security-Policy header.",
+        "references": "CWE-693",
+        "targetId": "shop-api"
+      }
+    }
+  },
+  "scenarios": [
+    {
+      "name": "V05: an assessment and its retest reconcile to one issue per cause",
+      "runs": [
+        {
+          "scan": "assessment",
+          "workers": [
+            [
+              "order-lookup",
+              "order-lookup-repeat",
+              "product-search",
+              "report-filter",
+              "csp-root",
+              "csp-orders"
+            ]
+          ],
+          "handOff": [
+            "order-lookup",
+            "product-search",
+            "report-filter",
+            "csp-root"
+          ],
+          "replay": ["order-lookup"]
+        },
+        {
+          "scan": "retest",
+          "workers": [["order-lookup-repeat"]],
+          "handOff": ["order-lookup-repeat"]
+        }
+      ],
+      "expect": {
+        "issues": 4,
+        "openIssues": 4,
+        "repeatObservations": 1,
+        "issuesByCause": {
+          "order-ownership": 1,
+          "product-search-sqli": 1,
+          "report-filter-sqli": 1,
+          "shared-csp": 1
+        }
+      }
+    },
+    {
+      "name": "X05: observations of one cause found by separate workers stay linked after a merge",
+      "runs": [
+        {
+          "scan": "held-out",
+          "workers": [["csp-root"], ["csp-orders"]],
+          "handOff": ["csp-root", "csp-orders"],
+          "merge": { "parent": "csp-root", "children": ["csp-orders"] }
+        },
+        {
+          "scan": "held-out-retest",
+          "workers": [["csp-orders"]],
+          "handOff": ["csp-orders"]
+        }
+      ],
+      "expect": {
+        "issues": 2,
+        "openIssues": 1,
+        "repeatObservations": 1,
+        "issuesByCause": { "shared-csp": 1 }
+      }
+    }
+  ]
+}

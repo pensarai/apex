@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "control": "C05",
+  "hosts": [
+    { "hostId": "apex-local-mcp-separate", "stateMode": "isolated" },
+    { "hostId": "apex-local-mcp-inherited", "stateMode": "shared" },
+    { "hostId": "apex-sandbox-playwright", "stateMode": "shared" },
+    { "hostId": "console-toolboxd-forked", "stateMode": "cloned" },
+    { "hostId": "console-toolboxd-shared", "stateMode": "shared" },
+    { "hostId": "console-toolboxd-unseeded", "stateMode": "isolated" }
+  ],
+  "cases": [
+    {
+      "name": "identity mismatch at settlement",
+      "hostId": "apex-local-mcp-inherited",
+      "before": "A",
+      "after": "B",
+      "proposedVerdict": "verified",
+      "verdict": "blocked",
+      "failureKind": "identity_mismatch",
+      "executed": true
+    },
+    {
+      "name": "expired session at handoff",
+      "hostId": "apex-local-mcp-separate",
+      "before": "expired",
+      "after": "A",
+      "proposedVerdict": "denied",
+      "verdict": "blocked",
+      "failureKind": "expired_session",
+      "executed": false
+    },
+    {
+      "name": "missing clone at handoff",
+      "hostId": "console-toolboxd-forked",
+      "before": "missing_clone",
+      "after": "A",
+      "proposedVerdict": "denied",
+      "verdict": "blocked",
+      "failureKind": "missing_clone",
+      "executed": false
+    },
+    {
+      "name": "reconnected session at settlement",
+      "hostId": "console-toolboxd-forked",
+      "before": "A",
+      "after": "reconnected",
+      "proposedVerdict": "denied",
+      "verdict": "blocked",
+      "failureKind": "reconnected",
+      "executed": true
+    },
+    {
+      "name": "shared state cannot isolate concurrent actors",
+      "hostId": "console-toolboxd-shared",
+      "activeActor": "B",
+      "before": "A",
+      "after": "A",
+      "proposedVerdict": "verified",
+      "verdict": "blocked",
+      "failureKind": "isolation_unavailable",
+      "executed": false
+    },
+    {
+      "name": "probe unavailable",
+      "hostId": "apex-sandbox-playwright",
+      "before": "unavailable",
+      "after": "A",
+      "proposedVerdict": "denied",
+      "verdict": "blocked",
+      "failureKind": "probe_unavailable",
+      "executed": false
+    },
+    {
+      "name": "valid owner control",
+      "hostId": "console-toolboxd-unseeded",
+      "before": "A",
+      "after": "A",
+      "proposedVerdict": "verified",
+      "verdict": "verified",
+      "failureKind": null,
+      "executed": true
+    },
+    {
+      "name": "valid access denial",
+      "hostId": "apex-local-mcp-separate",
+      "before": "A",
+      "after": "A",
+      "proposedVerdict": "denied",
+      "verdict": "denied",
+      "failureKind": null,
+      "executed": true
+    }
+  ]
+}

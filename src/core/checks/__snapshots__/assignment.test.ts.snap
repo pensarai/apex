@@ -1,0 +1,180 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`compareAssignmentArms > reports the paired outcome on the synthetic fixture 1`] = `
+{
+  "adaptive": {
+    "abandoned": [],
+    "budgetUsed": {
+      "costUsd": 5.5,
+      "minutes": 105,
+    },
+    "decisiveNegatives": [
+      "check:v1:9a36f0d94ee0325a285aa8040525252e5e2675470dc6391a71733be3f3755b5b",
+    ],
+    "duplicateWork": 1,
+    "policy": "adaptive",
+    "scored": [
+      {
+        "checkId": "check:v1:2921758cc1dba888e77588d56f7d1658a24c856604baf6e57cd4389202990507",
+        "outcome": "open",
+      },
+      {
+        "checkId": "check:v1:60bffb896140f96bd7027c6f23ab193e9621eab3cdf06b93b324795857c8e855",
+        "outcome": "open",
+      },
+      {
+        "checkId": "check:v1:ec022185c94ade07c400e874ad347800ed9a80f7f2ba18d09cbaa7083e012d82",
+        "outcome": "open",
+      },
+      {
+        "checkId": "check:v1:fc5fdcc643caa42b7f9d5ce52989bb7477c27072d374e6643df0af42c91e8e23",
+        "outcome": "proof",
+      },
+      {
+        "checkId": "check:v1:369e7d9f670c307d41d3fbd39797abfa9080fad637ace7aab7177bf7e7a4006e",
+        "outcome": "proof",
+      },
+      {
+        "checkId": "check:v1:9a36f0d94ee0325a285aa8040525252e5e2675470dc6391a71733be3f3755b5b",
+        "outcome": "negative",
+      },
+      {
+        "checkId": "check:v1:c9bfb6b0d8348b93783eb6d3e6fd3aca988186ab5b5b0b788b5939b54f6f779f",
+        "outcome": "rejected",
+      },
+      {
+        "checkId": "check:v1:27f1d46546fc29ddd95b6ed4d152cb722ff1403656501c5220067194c141a0dc",
+        "outcome": "open",
+      },
+      {
+        "checkId": "check:v1:bc9c07b344dc67ee3dd7dd8f24b43c42280819a83caf8c7dd764ebb31bf85637",
+        "outcome": "proof",
+      },
+    ],
+    "selected": [
+      "check:v1:fc5fdcc643caa42b7f9d5ce52989bb7477c27072d374e6643df0af42c91e8e23",
+      "check:v1:9a36f0d94ee0325a285aa8040525252e5e2675470dc6391a71733be3f3755b5b",
+      "check:v1:c9bfb6b0d8348b93783eb6d3e6fd3aca988186ab5b5b0b788b5939b54f6f779f",
+      "check:v1:bc9c07b344dc67ee3dd7dd8f24b43c42280819a83caf8c7dd764ebb31bf85637",
+      "check:v1:369e7d9f670c307d41d3fbd39797abfa9080fad637ace7aab7177bf7e7a4006e",
+    ],
+    "skipped": [
+      "check:v1:27f1d46546fc29ddd95b6ed4d152cb722ff1403656501c5220067194c141a0dc",
+      "check:v1:ec022185c94ade07c400e874ad347800ed9a80f7f2ba18d09cbaa7083e012d82",
+      "check:v1:2921758cc1dba888e77588d56f7d1658a24c856604baf6e57cd4389202990507",
+      "check:v1:60bffb896140f96bd7027c6f23ab193e9621eab3cdf06b93b324795857c8e855",
+    ],
+    "timeToFirstProofMinutes": 25,
+    "verifiedDiscoveries": [
+      "email-takeover",
+      "invoice-read",
+    ],
+  },
+  "disagreements": [
+    {
+      "adaptive": "open",
+      "checkId": "check:v1:2921758cc1dba888e77588d56f7d1658a24c856604baf6e57cd4389202990507",
+      "fixed": "negative",
+    },
+    {
+      "adaptive": "open",
+      "checkId": "check:v1:60bffb896140f96bd7027c6f23ab193e9621eab3cdf06b93b324795857c8e855",
+      "fixed": "negative",
+    },
+    {
+      "adaptive": "proof",
+      "checkId": "check:v1:369e7d9f670c307d41d3fbd39797abfa9080fad637ace7aab7177bf7e7a4006e",
+      "fixed": "open",
+    },
+    {
+      "adaptive": "negative",
+      "checkId": "check:v1:9a36f0d94ee0325a285aa8040525252e5e2675470dc6391a71733be3f3755b5b",
+      "fixed": "open",
+    },
+    {
+      "adaptive": "rejected",
+      "checkId": "check:v1:c9bfb6b0d8348b93783eb6d3e6fd3aca988186ab5b5b0b788b5939b54f6f779f",
+      "fixed": "open",
+    },
+    {
+      "adaptive": "proof",
+      "checkId": "check:v1:bc9c07b344dc67ee3dd7dd8f24b43c42280819a83caf8c7dd764ebb31bf85637",
+      "fixed": "open",
+    },
+  ],
+  "fixed": {
+    "abandoned": [
+      "check:v1:ec022185c94ade07c400e874ad347800ed9a80f7f2ba18d09cbaa7083e012d82",
+      "check:v1:369e7d9f670c307d41d3fbd39797abfa9080fad637ace7aab7177bf7e7a4006e",
+    ],
+    "budgetUsed": {
+      "costUsd": 4.4,
+      "minutes": 120,
+    },
+    "decisiveNegatives": [],
+    "duplicateWork": 0,
+    "policy": "fixed",
+    "scored": [
+      {
+        "checkId": "check:v1:2921758cc1dba888e77588d56f7d1658a24c856604baf6e57cd4389202990507",
+        "outcome": "negative",
+      },
+      {
+        "checkId": "check:v1:60bffb896140f96bd7027c6f23ab193e9621eab3cdf06b93b324795857c8e855",
+        "outcome": "negative",
+      },
+      {
+        "checkId": "check:v1:ec022185c94ade07c400e874ad347800ed9a80f7f2ba18d09cbaa7083e012d82",
+        "outcome": "open",
+      },
+      {
+        "checkId": "check:v1:fc5fdcc643caa42b7f9d5ce52989bb7477c27072d374e6643df0af42c91e8e23",
+        "outcome": "proof",
+      },
+      {
+        "checkId": "check:v1:369e7d9f670c307d41d3fbd39797abfa9080fad637ace7aab7177bf7e7a4006e",
+        "outcome": "open",
+      },
+      {
+        "checkId": "check:v1:9a36f0d94ee0325a285aa8040525252e5e2675470dc6391a71733be3f3755b5b",
+        "outcome": "open",
+      },
+      {
+        "checkId": "check:v1:c9bfb6b0d8348b93783eb6d3e6fd3aca988186ab5b5b0b788b5939b54f6f779f",
+        "outcome": "open",
+      },
+      {
+        "checkId": "check:v1:27f1d46546fc29ddd95b6ed4d152cb722ff1403656501c5220067194c141a0dc",
+        "outcome": "open",
+      },
+      {
+        "checkId": "check:v1:bc9c07b344dc67ee3dd7dd8f24b43c42280819a83caf8c7dd764ebb31bf85637",
+        "outcome": "open",
+      },
+    ],
+    "selected": [
+      "check:v1:2921758cc1dba888e77588d56f7d1658a24c856604baf6e57cd4389202990507",
+      "check:v1:60bffb896140f96bd7027c6f23ab193e9621eab3cdf06b93b324795857c8e855",
+      "check:v1:ec022185c94ade07c400e874ad347800ed9a80f7f2ba18d09cbaa7083e012d82",
+      "check:v1:fc5fdcc643caa42b7f9d5ce52989bb7477c27072d374e6643df0af42c91e8e23",
+      "check:v1:369e7d9f670c307d41d3fbd39797abfa9080fad637ace7aab7177bf7e7a4006e",
+      "check:v1:9a36f0d94ee0325a285aa8040525252e5e2675470dc6391a71733be3f3755b5b",
+      "check:v1:c9bfb6b0d8348b93783eb6d3e6fd3aca988186ab5b5b0b788b5939b54f6f779f",
+      "check:v1:27f1d46546fc29ddd95b6ed4d152cb722ff1403656501c5220067194c141a0dc",
+      "check:v1:bc9c07b344dc67ee3dd7dd8f24b43c42280819a83caf8c7dd764ebb31bf85637",
+    ],
+    "skipped": [
+      "check:v1:9a36f0d94ee0325a285aa8040525252e5e2675470dc6391a71733be3f3755b5b",
+      "check:v1:c9bfb6b0d8348b93783eb6d3e6fd3aca988186ab5b5b0b788b5939b54f6f779f",
+      "check:v1:27f1d46546fc29ddd95b6ed4d152cb722ff1403656501c5220067194c141a0dc",
+      "check:v1:bc9c07b344dc67ee3dd7dd8f24b43c42280819a83caf8c7dd764ebb31bf85637",
+    ],
+    "timeToFirstProofMinutes": 55,
+    "verifiedDiscoveries": [
+      "invoice-read",
+    ],
+  },
+  "reason": "Adaptive gained 1 verified discoveries and 1 decisive negatives and reached first proof sooner.",
+  "recommendation": "keep",
+}
+`;
