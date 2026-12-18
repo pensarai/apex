@@ -6,12 +6,15 @@ import { join } from "node:path";
 import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
 import { simulateReadableStream } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { judgeFinding } from "../../findings/judge";
+import { createAgentFromConfig } from "../../harness/agentRunner";
 import { inProcessSubagentSpawner } from "../../harness/subagentSpawner";
 import type { SessionInfo } from "../../session";
 import { LocalBackends } from "../../tools/backends";
 import type { FindingJudgeInput } from "./types";
+
+vi.mock("../../harness/agentRunner", { spy: true });
 
 // A synthetic admin export: exposed, or patched to require a session. The
 // worker's narrative, PoC and the judge's scripted answer are identical in both.
@@ -47,6 +50,13 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  const factory = vi.mocked(createAgentFromConfig);
+  await Promise.all(
+    factory.mock.results.map((result) =>
+      result.type === "return" ? result.value.drained : undefined,
+    ),
+  );
+  factory.mockClear();
   await new Promise<void>((resolve) => server.close(() => resolve()));
   rmSync(rootPath, { recursive: true, force: true });
 });
