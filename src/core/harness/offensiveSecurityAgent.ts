@@ -345,6 +345,8 @@ export class OffensiveSecurityAgent<TResult = void> {
   private readonly probesRuntime: boolean;
   /** A continued run's system prompt as first sent; it is used as is, never rebuilt. */
   private readonly savedSystem?: string;
+  /** A continued run's trace prompt as first recorded, free of run-specific sections. */
+  private readonly savedTraceSystem?: string;
 
   /** The tool context whose runtime scope keys fact discovery and the sync fallback. */
   private readonly toolCtx: ToolContext;
@@ -525,9 +527,10 @@ export class OffensiveSecurityAgent<TResult = void> {
   constructor(input: OffensiveSecurityAgentInput<TResult>) {
     this.agentMode = AgentModeSchema.parse(input.mode ?? "default");
     // Before anything registers or subscribes, so a rejected input leaves nothing behind.
-    const suppliedContext = input.suppliedContext
-      ? parseSuppliedContext(input.suppliedContext)
-      : undefined;
+    const suppliedContext =
+      input.suppliedContext === undefined
+        ? undefined
+        : parseSuppliedContext(input.suppliedContext);
     this.usesOllama = input.model.startsWith("ollama:");
     this.hasConnectorTools = input.connectorTools !== undefined;
     if (this.usesOllama && input.authConfig?.ollama) {
@@ -553,7 +556,10 @@ export class OffensiveSecurityAgent<TResult = void> {
     this.requiresResponse = Boolean(input.responseSchema);
     this.abortSignal = input.abortSignal;
     this.streamIdFactory = input.streamIdFactory;
-    if (input.messages?.length) this.savedSystem = input.systemPrompt;
+    if (input.messages?.length) {
+      this.savedSystem = input.systemPrompt;
+      this.savedTraceSystem = input.traceSystemPrompt;
+    }
     this.contextRecorder = input.contextRecorder;
     this.userPrompt = input.prompt;
     this.eventBus = input.eventBus ?? new AgentEventBus();
@@ -1151,12 +1157,13 @@ export class OffensiveSecurityAgent<TResult = void> {
     this.createStream = (facts, connectors) => {
       // The detached resolver belongs to the stream owner, not its closing response tool.
       resolveInStreamContext = AsyncLocalStorage.snapshot();
-      // Hash only the base system prompt (excluding session workspace paths)
-      // so the hash is stable across runs with identical prompt versions. No
-      // step record can precede this init line: steps only originate from the
-      // stream created below.
+      // Hash only the base system prompt (excluding session workspace paths
+      // and supplied context) so the hash is stable across runs with identical
+      // prompt versions. A continuation never hashes its saved prompt, which
+      // carries those sections. No step record can precede this init line:
+      // steps only originate from the stream created below.
       const baseWithFacts =
-        this.savedSystem ??
+        this.savedTraceSystem ??
         assembleBaseSystemPrompt(facts, connectors?.promptSection ?? "");
       const system =
         this.savedSystem ?? baseWithFacts + suppliedSection + workspaceSection;
@@ -1165,6 +1172,7 @@ export class OffensiveSecurityAgent<TResult = void> {
         this.eventBus.emit("run-prompt", {
           text: input.prompt,
           system,
+          traceSystem: baseWithFacts,
           ...(suppliedContext
             ? { suppliedContext: suppliedContextReceipt(suppliedContext) }
             : {}),

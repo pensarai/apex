@@ -163,15 +163,18 @@ export function loadSubagentMessages(
   }
 }
 
-/** Saves the system prompt a subagent was first sent, beside its messages. */
+/** Saves the system prompt a subagent was first sent, and the one its trace recorded, beside its messages. */
 export function saveSubagentSystemPrompt(
   session: SessionInfo,
   key: string,
   system: string,
+  traceSystem?: string,
 ): void {
   const dir = join(session.rootPath, SUBAGENTS_DIR, key);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "system.txt"), system);
+  if (traceSystem !== undefined)
+    writeFileSync(join(dir, "trace-system.txt"), traceSystem);
 }
 
 /** The system prompt a subagent was first sent, or undefined for one saved before it was kept. */
@@ -180,6 +183,15 @@ export function loadSubagentSystemPrompt(
   key: string,
 ): string | undefined {
   const path = join(session.rootPath, SUBAGENTS_DIR, key, "system.txt");
+  return existsSync(path) ? readFileSync(path, "utf-8") : undefined;
+}
+
+/** The system prompt a subagent's trace recorded, or undefined for one saved before it was kept. */
+export function loadSubagentTraceSystemPrompt(
+  session: SessionInfo,
+  key: string,
+): string | undefined {
+  const path = join(session.rootPath, SUBAGENTS_DIR, key, "trace-system.txt");
   return existsSync(path) ? readFileSync(path, "utf-8") : undefined;
 }
 

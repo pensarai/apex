@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { streamText } from "ai";
@@ -16,6 +16,7 @@ import {
   type SuppliedContext,
   suppliedContextSection,
 } from "../harness/suppliedContext";
+import type { TraceRecord } from "../harness/trace";
 import type { SessionInfo } from "../session";
 import { startPentestLead } from "./pentestLead";
 import { startTargetedPentestAgent } from "./targetedPentest";
@@ -212,5 +213,107 @@ describe.each(PATHS)("supplied context on %s", (_name, start) => {
       }),
     ).toThrow("Invalid supplied context");
     expect(inboxFor(rejected.id)).toBeUndefined();
+  });
+
+  it.each([
+    ["null", null],
+    ["false", false],
+    ["zero", 0],
+    ["an empty string", ""],
+  ])("refuses %s instead of treating it as no context", (_label, value) => {
+    const rejected = { ...session(), id: "ses_rejected_falsy" };
+    expect(() =>
+      start({
+        target: "https://app.example.test",
+        objectives: ["x"],
+        model: "fixture-model",
+        session: rejected,
+        suppliedContext: value as never,
+      }),
+    ).toThrow("Invalid supplied context");
+    expect(inboxFor(rejected.id)).toBeUndefined();
+  });
+
+  describe("the diagnostic trace", () => {
+    const MARKERS = [
+      "rev-synthetic-42",
+      "MARKER-SUMMARY-91",
+      "MARKER-TRIGGER-17",
+      "MARKER-OPS-63",
+    ];
+
+    async function traceInit(
+      runSession: SessionInfo,
+      continuation?: { systemPrompt: string; traceSystemPrompt?: string },
+    ) {
+      const eventBus = new AgentEventBus();
+      const prompts: AgentEventMap["run-prompt"][] = [];
+      const emitted: TraceRecord[] = [];
+      eventBus.on("run-prompt", (event) => prompts.push(event));
+      eventBus.on("trace-record", (event) => emitted.push(event.record));
+      const handle = start({
+        target: "https://app.example.test",
+        objectives: [],
+        assessmentScope: SCOPE,
+        model: "fixture-model",
+        toolProtocol: "direct",
+        session: runSession,
+        eventBus,
+        subagentSpawner: noSpawns,
+        suppliedContext: SUPPLIED,
+        ...(continuation && {
+          ...continuation,
+          messages: [{ role: "user" as const, content: "Continue." }],
+        }),
+      });
+      await handle.result.catch(() => {});
+      await handle.drained;
+      const written = readFileSync(
+        join(runSession.rootPath, "trace.jsonl"),
+        "utf-8",
+      )
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line) as TraceRecord)
+        .filter((record) => record.type === "init");
+      const fromEvent = emitted.filter((record) => record.type === "init");
+      expect(fromEvent).toHaveLength(1);
+      expect(written).toEqual(fromEvent);
+      const init = fromEvent[0];
+      if (init?.type !== "init") throw new Error("No init record");
+      return { init, prompts, sent: observed.system };
+    }
+
+    function expectNoMarkers(init: { systemPrompt?: string }) {
+      expect(init.systemPrompt).toBeDefined();
+      for (const marker of MARKERS)
+        expect(init.systemPrompt).not.toContain(marker);
+    }
+
+    it("keeps supplied context out of the trace and its hash on fresh and continued runs", async () => {
+      const fresh = await traceInit(session());
+      expectNoMarkers(fresh.init);
+      const firstPrompt = fresh.prompts[0];
+      if (!firstPrompt?.traceSystem) throw new Error("No trace system");
+      expect(firstPrompt.traceSystem).toBe(fresh.init.systemPrompt);
+      expect(firstPrompt.system).toContain("MARKER-SUMMARY-91");
+
+      // Continued with what the first run emitted: the same trace prompt and hash.
+      const continued = await traceInit(session(), {
+        systemPrompt: firstPrompt.system,
+        traceSystemPrompt: firstPrompt.traceSystem,
+      });
+      expect(continued.sent).toBe(firstPrompt.system);
+      expectNoMarkers(continued.init);
+      expect(continued.init.systemPrompt).toBe(fresh.init.systemPrompt);
+      expect(continued.init.systemPromptHash).toBe(fresh.init.systemPromptHash);
+
+      // Continued from a saved prompt alone: the trace is rebuilt, never the saved prompt.
+      const savedOnly = await traceInit(session(), {
+        systemPrompt: firstPrompt.system,
+      });
+      expect(savedOnly.sent).toBe(firstPrompt.system);
+      expectNoMarkers(savedOnly.init);
+    });
   });
 });
