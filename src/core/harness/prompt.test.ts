@@ -145,3 +145,63 @@ describe("external finding policy prompts", () => {
     expect(prompt).not.toContain("document_vulnerability");
   });
 });
+
+describe("sandboxed workspace prompt guidance", () => {
+  const hostRoot = "/root/.pensar/executions/exec-123";
+  const session = {
+    rootPath: hostRoot,
+    findingsPath: `${hostRoot}/findings`,
+    pocsPath: `${hostRoot}/pocs`,
+    scratchpadPath: `${hostRoot}/scratchpad`,
+    logsPath: `${hostRoot}/logs`,
+    config: { codebasePath: "/workspace/repo" },
+  };
+
+  it("never emits host session or scratchpad paths when sandboxed", () => {
+    const withHelperRoot = buildSessionWorkspaceSection(
+      session,
+      "/workspace/repo",
+      ["execute_command", "read_file", "profile_codebase"],
+      "/workspace/repo/.pensar/subagents/sub_1/helpers",
+      "native",
+      { sandboxed: true },
+    );
+    expect(withHelperRoot).not.toContain(hostRoot);
+    expect(withHelperRoot).toContain(
+      "/workspace/repo/.pensar/subagents/sub_1/helpers",
+    );
+
+    const withProjectCwd = buildSessionWorkspaceSection(
+      session,
+      "/workspace/repo",
+      ["execute_command", "read_file", "profile_codebase", "update_file"],
+      undefined,
+      "native",
+      { sandboxed: true },
+    );
+    expect(withProjectCwd).not.toContain(hostRoot);
+    expect(withProjectCwd).toContain(".pensar/scratchpad");
+
+    const withReadOnlySource = buildSessionWorkspaceSection(
+      session,
+      "/workspace/repo",
+      ["execute_command", "read_file", "profile_codebase"],
+      undefined,
+      "native",
+      { sandboxed: true },
+    );
+    expect(withReadOnlySource).not.toContain(hostRoot);
+    expect(withReadOnlySource).toContain(".pensar/scratchpad");
+
+    const withExternalPolicy = buildSessionWorkspaceSection(
+      session,
+      "/workspace/repo",
+      ["execute_command", "read_file"],
+      undefined,
+      "external",
+      { sandboxed: true },
+    );
+    expect(withExternalPolicy).not.toContain(hostRoot);
+    expect(withExternalPolicy).toContain(".pensar/scratchpad");
+  });
+});
