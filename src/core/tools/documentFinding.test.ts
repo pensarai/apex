@@ -3632,6 +3632,28 @@ describe("documentVulnerability verification decisions", () => {
     expect(readdirSync(ctx.session.pocsPath).sort()).toEqual(files);
   });
 
+  it("rejects a candidate update after an intervening edit", async () => {
+    const base = makeToolContext(rootPath);
+    const backends = LocalBackends(base);
+    const ctx = { ...base, backends };
+    mockedJudgeFinding.mockResolvedValueOnce(inconclusive("control-absent"));
+    const first = await document(ctx);
+    const path = join(rootPath, "candidates", `${first.candidateId}.json`);
+    const original = readFileSync(path, "utf8");
+    const edited = `${original}\n`;
+    mockedJudgeFinding.mockImplementationOnce(async () => {
+      writeFileSync(path, edited);
+      return inconclusive("authentication-lost");
+    });
+    expect(
+      await document(ctx, { candidateId: first.candidateId }, "separate-call"),
+    ).toMatchObject({
+      success: false,
+      error: expect.stringContaining("File changed since it was read"),
+    });
+    expect(readFileSync(path, "utf8")).toBe(edited);
+  });
+
   it("returns the saved report when updating the candidate fails", async () => {
     const base = makeToolContext(rootPath);
     const local = LocalBackends(base);

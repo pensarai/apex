@@ -428,6 +428,8 @@ function candidatePath(ctx: ToolContext, candidateId: string): string {
   );
 }
 
+const candidateSourceBytes = new WeakMap<FindingCandidate, string>();
+
 async function readCandidate(
   ctx: ToolContext,
   candidateId: string,
@@ -442,6 +444,7 @@ async function readCandidate(
         "Stored candidate ID does not match the requested record",
       );
     }
+    candidateSourceBytes.set(candidate, read.content);
     return candidate;
   }
   if (read.notFound) return undefined;
@@ -477,6 +480,10 @@ async function writeCandidate(
 ): Promise<void> {
   const path = candidatePath(ctx, candidate.candidateId);
   const { secretValues } = ctx;
+  const expected = previous ? candidateSourceBytes.get(previous) : null;
+  if (expected === undefined) {
+    throw new Error("Candidate update requires the original record");
+  }
   const write = await writeArtifact(
     ctx,
     path,
@@ -512,7 +519,7 @@ async function writeCandidate(
       null,
       2,
     ),
-    previous ? { mode: "overwrite" } : { mode: "create", expected: null },
+    { mode: previous ? "overwrite" : "create", expected },
   );
   if (!write.success) throw new Error(write.error || `Failed to write ${path}`);
 }
