@@ -566,6 +566,49 @@ async function updateSummary(
   }
 }
 
+type FindingSummaryReport = Pick<Finding, "title" | "severity"> & {
+  sessionId: string;
+  target?: string;
+  cwes?: { id: string }[];
+  cvss: { scored: boolean; score: number };
+};
+
+async function reconcileFindingSummary(
+  ctx: ToolContext,
+  report: FindingSummaryReport,
+  mdFilename: string,
+): Promise<void> {
+  const summaryPath = artifactPath(
+    ctx,
+    artifactsRoot(ctx),
+    "findings-summary.md",
+  );
+  const cweTag = report.cwes?.length
+    ? ` (${report.cwes.map((c) => c.id).join(", ")})`
+    : "";
+  const cvssTag = report.cvss.scored
+    ? `(CVSS ${report.cvss.score})`
+    : "(estimated)";
+  const summaryEntry = `- [${report.severity}] ${cvssTag}${cweTag} ${report.title} - \`findings/${mdFilename}\`\n`;
+
+  await updateSummary(summaryPath, async () => {
+    const header = `# Findings Summary\n\n**Target:** ${report.target}  \n**Session:** ${report.sessionId}\n\n## All Findings\n\n`;
+    const summaryWrite = await appendArtifactSummary(
+      ctx,
+      summaryPath,
+      header,
+      summaryEntry,
+      `findings/${mdFilename}`,
+    );
+    if (!summaryWrite.success) {
+      log.warn("Failed to update findings-summary.md", {
+        error: summaryWrite.error,
+        sessionId: report.sessionId,
+      });
+    }
+  });
+}
+
 const FALLBACK_CVSS: CVSSScorerResult = {
   score: 5.0,
   severity: "MEDIUM",
@@ -900,6 +943,29 @@ async function runDocumentVulnerability(
       };
     }
     if (candidate?.findingId) {
+      if (/^[a-z0-9-]+$/.test(candidate.findingId)) {
+        const root = findingsRoot(ctx);
+        const mdFilename = `${candidate.findingId}.md`;
+        const fs = resolveArtifactFs(ctx);
+        const saved = await fs.readRaw(
+          artifactPath(ctx, root, `${candidate.findingId}.json`),
+        );
+        if (
+          saved.success &&
+          sameFindingReport(saved.content, session.id, candidate.title)
+        ) {
+          const report = JSON.parse(saved.content) as FindingSummaryReport;
+          const markdown = await fs.readRaw(
+            artifactPath(ctx, root, mdFilename),
+          );
+          if (
+            markdown.success &&
+            markdown.content.split("\n", 1)[0] === `# ${report.title}`
+          ) {
+            await reconcileFindingSummary(ctx, report, mdFilename);
+          }
+        }
+      }
       return {
         success: false,
         duplicate: true,
@@ -1655,35 +1721,7 @@ ${reportedFinding.references ? `## References\n\n${reportedFinding.references}` 
       if (!mdWrite.replayed) ownedArtifacts.set(mdPath, { content: markdown });
 
       if (isVulnerability) {
-        const summaryPath = artifactPath(
-          ctx,
-          artifactsRoot(ctx),
-          "findings-summary.md",
-        );
-        const cweTag = reportedFinding.cwes?.length
-          ? ` (${reportedFinding.cwes.map((c) => c.id).join(", ")})`
-          : "";
-        const cvssTag = reportedFinding.cvss.scored
-          ? `(CVSS ${reportedFinding.cvss.score})`
-          : "(estimated)";
-        const summaryEntry = `- [${reportedFinding.severity}] ${cvssTag}${cweTag} ${reportedFinding.title} - \`findings/${mdFilename}\`\n`;
-
-        await updateSummary(summaryPath, async () => {
-          const header = `# Findings Summary\n\n**Target:** ${session.targets[0]}  \n**Session:** ${session.id}\n\n## All Findings\n\n`;
-          const summaryWrite = await appendArtifactSummary(
-            ctx,
-            summaryPath,
-            header,
-            summaryEntry,
-            `findings/${mdFilename}`,
-          );
-          if (!summaryWrite.success) {
-            log.warn("Failed to update findings-summary.md", {
-              error: summaryWrite.error,
-              sessionId: session.id,
-            });
-          }
-        });
+        await reconcileFindingSummary(ctx, reportedFinding, mdFilename);
       }
     } catch (writeError: unknown) {
       if (isVulnerability && ctx.findingsRegistry) {

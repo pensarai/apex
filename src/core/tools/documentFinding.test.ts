@@ -158,7 +158,11 @@ function readCandidateFile(rootPath: string, candidateId: string) {
     status: string;
     findingId?: string;
     pocPath?: string;
-    attempts: { decision: string; unavailableReason?: string }[];
+    attempts: {
+      decision: string;
+      unavailableReason?: string;
+      writeId?: string;
+    }[];
   };
 }
 
@@ -4130,6 +4134,46 @@ echo "execution succeeded"`,
     expect(summary.split(posix.basename(first.filepath ?? "")).length - 1).toBe(
       1,
     );
+  });
+
+  it("reconciles the summary for a candidate already linked to a report", async () => {
+    const base = makeToolContext(rootPath);
+    const local = LocalBackends(base);
+    const ctx = { ...base, backends: local };
+    mockedJudgeFinding.mockResolvedValueOnce(inconclusive("control-absent"));
+    const candidate = await document(ctx, {}, "first-attempt");
+    mockedJudgeFinding.mockResolvedValueOnce(makeAcceptedJudgeResult());
+    const write = local.fs.write.bind(local.fs);
+    const unavailable = vi
+      .spyOn(local.fs, "write")
+      .mockImplementation((path, content, options) =>
+        path.endsWith("findings-summary.md")
+          ? Promise.resolve({
+              success: false,
+              error: "summary unavailable",
+              path,
+            })
+          : write(path, content, options),
+      );
+    const input = { candidateId: candidate.candidateId };
+    const first = await document(ctx, input, "confirm-candidate");
+    expect(first.success).toBe(true);
+    const summaryPath = join(rootPath, "findings-summary.md");
+    expect(existsSync(summaryPath)).toBe(false);
+    unavailable.mockRestore();
+
+    const calls = mockedJudgeFinding.mock.calls.length;
+    expect(await document(ctx, input, "confirm-candidate")).toMatchObject({
+      duplicate: true,
+      candidateId: candidate.candidateId,
+    });
+    expect(mockedJudgeFinding).toHaveBeenCalledTimes(calls);
+    await document(ctx, input, "confirm-candidate");
+    expect(
+      readFileSync(summaryPath, "utf8").split(
+        posix.basename(first.filepath ?? ""),
+      ).length - 1,
+    ).toBe(1);
   });
 
   it("writes a recovered summary entry from the saved report", async () => {
