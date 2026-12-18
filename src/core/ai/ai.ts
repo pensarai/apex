@@ -998,7 +998,25 @@ function wrapStreamWithErrorHandler(
   // Result fields must describe the attempt that produced the consumed
   // chunks, not the attempt that failed and was replaced.
   let finalAttempt: StreamTextResult<ToolSet, never> = originalStream;
-  let recoveredAttemptUsage: LanguageModelUsage | undefined;
+  const earlierSteps = () =>
+    (opts as InternalStreamResponseOpts)[ATTEMPT_STEPS] ?? [];
+  // A replacing attempt's totals count the work the attempt it replaced completed.
+  const afterEarlierSteps = async function* (
+    attempt: StreamTextResult<ToolSet, never>,
+  ) {
+    const earlier = sumUsage(earlierSteps().map((step) => step.usage));
+    for await (const chunk of attempt.fullStream) {
+      yield chunk.type === "finish" && earlier
+        ? {
+            ...chunk,
+            // A finish that carries no total keeps the earlier one.
+            totalUsage: chunk.totalUsage
+              ? combineUsage(earlier, chunk.totalUsage)
+              : earlier,
+          }
+        : chunk;
+    }
+  };
   let consumptionStarted = false;
   let settleAttempts!: () => void;
   const attemptsSettled = new Promise<void>((resolve) => {
@@ -1164,17 +1182,7 @@ function wrapStreamWithErrorHandler(
                     ],
                   });
                   finalAttempt = continued;
-                  for await (const chunk of continued.fullStream) {
-                    yield chunk.type === "finish"
-                      ? {
-                          ...chunk,
-                          totalUsage: combineUsage(
-                            finish.totalUsage,
-                            chunk.totalUsage,
-                          ),
-                        }
-                      : chunk;
-                  }
+                  yield* afterEarlierSteps(continued);
                 } else yield finish;
               }
             } catch (caughtError) {
@@ -1302,6 +1310,12 @@ function wrapStreamWithErrorHandler(
                 yield* errorTail;
               };
 
+              // A finalized step needs no resume, whatever retries remain.
+              if (!isCtxError && transportInterruption && budgetSpent) {
+                yield* endWithinBudget();
+                return;
+              }
+
               // Resume interrupted transport from accumulated messages after drain.
               if (
                 !isCtxError &&
@@ -1309,10 +1323,6 @@ function wrapStreamWithErrorHandler(
                 budget.idleResume < MAX_IDLE_RESUME_RETRIES &&
                 messagesContainer.current.length > 0
               ) {
-                if (budgetSpent) {
-                  yield* endWithinBudget();
-                  return;
-                }
                 const nextIdleCount = ++budget.idleResume;
                 await getInferenceRecorder(opts)?.retry({
                   authority: connectionReset
@@ -1339,28 +1349,8 @@ function wrapStreamWithErrorHandler(
                     ? { [TRANSPORT_RETRY_STEPS]: [...logicalSteps] }
                     : {}),
                 });
-                recoveredAttemptUsage = attemptSteps.reduce<
-                  LanguageModelUsage | undefined
-                >(
-                  (total, step) =>
-                    total ? combineUsage(total, step.usage) : step.usage,
-                  undefined,
-                );
                 finalAttempt = retriedStream;
-
-                for await (const chunk of retriedStream.fullStream) {
-                  yield connectionReset &&
-                  recoveredAttemptUsage &&
-                  chunk.type === "finish"
-                    ? {
-                        ...chunk,
-                        totalUsage: combineUsage(
-                          recoveredAttemptUsage,
-                          chunk.totalUsage,
-                        ),
-                      }
-                    : chunk;
-                }
+                yield* afterEarlierSteps(retriedStream);
                 return;
               }
 
@@ -1412,10 +1402,7 @@ function wrapStreamWithErrorHandler(
                 });
 
                 finalAttempt = retriedStream;
-
-                for await (const chunk of retriedStream.fullStream) {
-                  yield chunk;
-                }
+                yield* afterEarlierSteps(retriedStream);
                 return;
               }
 
@@ -1509,9 +1496,7 @@ function wrapStreamWithErrorHandler(
                       _restartDepth: postReactiveDepth + 1,
                     });
                     finalAttempt = retried;
-                    for await (const chunk of retried.fullStream) {
-                      yield chunk;
-                    }
+                    yield* afterEarlierSteps(retried);
                     return;
                   } catch (retryError) {
                     // Cancellations and anything but an overflow, the typed
@@ -1560,9 +1545,7 @@ function wrapStreamWithErrorHandler(
                     model,
                   );
                   finalAttempt = summarizationStream;
-                  for await (const chunk of summarizationStream.fullStream) {
-                    yield chunk;
-                  }
+                  yield* afterEarlierSteps(summarizationStream);
                 } catch (summarizeError) {
                   // Fall through to minimal restart for context or rejected-summary
                   // errors. For everything else — auth failures, network
@@ -1655,9 +1638,7 @@ function wrapStreamWithErrorHandler(
                     _restartDepth: postReactiveDepth + 1,
                   });
                   finalAttempt = fallback;
-                  for await (const chunk of fallback.fullStream) {
-                    yield chunk;
-                  }
+                  yield* afterEarlierSteps(fallback);
                 }
               } else {
                 if (!silent) {
@@ -1690,25 +1671,16 @@ function wrapStreamWithErrorHandler(
           ? attemptsSettled.then(async () => {
               if (finalAttempt === originalStream) return original();
               // A replacing attempt carries on from the original's completed work.
-              if (prop === "steps" || prop === "totalUsage") {
-                const earlier =
-                  (opts as InternalStreamResponseOpts)[ATTEMPT_STEPS] ?? [];
-                if (prop === "steps")
-                  return [
-                    ...earlier.filter(isCompletedStep),
-                    ...((await finalAttempt.steps) ?? []),
-                  ];
+              if (prop === "steps")
                 return [
-                  ...earlier.map((step) => step.usage),
+                  ...earlierSteps().filter(isCompletedStep),
+                  ...((await finalAttempt.steps) ?? []),
+                ];
+              if (prop === "totalUsage")
+                return sumUsage([
+                  ...earlierSteps().map((step) => step.usage),
                   await finalAttempt.totalUsage,
-                ].reduce<LanguageModelUsage | undefined>(
-                  (total, usage) =>
-                    total && usage
-                      ? combineUsage(total, usage)
-                      : (total ?? usage),
-                  undefined,
-                );
-              }
+                ]);
               return (
                 finalAttempt as unknown as Record<string | symbol, unknown>
               )[prop];
@@ -2101,6 +2073,16 @@ export function streamStepFinish(
   return (
     (opts as InternalStreamResponseOpts)[STREAM_STEP_FINISH] ??
     opts.onStepFinish
+  );
+}
+
+function sumUsage(
+  usages: Array<LanguageModelUsage | undefined>,
+): LanguageModelUsage | undefined {
+  return usages.reduce<LanguageModelUsage | undefined>(
+    (total, usage) =>
+      total && usage ? combineUsage(total, usage) : (total ?? usage),
+    undefined,
   );
 }
 
