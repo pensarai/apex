@@ -43,6 +43,11 @@ function normalize(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
+/** Key names and JSON punctuation identify no response, so a quote that only serialized JSON matches is measured by its values. */
+function identifyingLength(quote: string): number {
+  return quote.replace(/"[^"]*"\s*:/g, "").replace(/[{}[\]",:\s]/g, "").length;
+}
+
 function textLeaves(value: unknown, out: string[] = []): string[] {
   if (typeof value === "string") out.push(value);
   else if (typeof value === "number" || typeof value === "boolean")
@@ -55,17 +60,18 @@ function textLeaves(value: unknown, out: string[] = []): string[] {
 }
 
 /** The text forms a verifier sees: string leaves, plus serialized JSON with its keys. */
-function renderings(value: unknown): string[] {
+function renderings(value: unknown, withKeys: boolean): string[] {
   const forms = [textLeaves(value).join("\n")];
-  if (value && typeof value === "object") {
+  if (withKeys && value && typeof value === "object") {
     forms.push(JSON.stringify(value), JSON.stringify(value, null, 2));
   }
   return forms.map(normalize);
 }
 
 function appearsIn(quote: string, values: unknown[]): boolean {
+  const withKeys = identifyingLength(quote) >= MIN_OBSERVATION_CHARS;
   return values.some((value) =>
-    renderings(value).some((form) => form.includes(quote)),
+    renderings(value, withKeys).some((form) => form.includes(quote)),
   );
 }
 

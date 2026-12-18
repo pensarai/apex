@@ -52,7 +52,19 @@ describe("isIndependentObservation", () => {
     expect(
       isIndependentObservation('"email":"victim@example.test"', records, []),
     ).toBe(true);
-    expect(isIndependentObservation('"role": "admin"', records, [])).toBe(true);
+    expect(
+      isIndependentObservation('"email": "victim@example.test"', records, []),
+    ).toBe(true);
+  });
+
+  it("does not let key names pad a generic value past the length guard", () => {
+    const records: VerifierToolRecord[] = [
+      { input: {}, output: { status: 200, success: false } },
+    ];
+    expect(isIndependentObservation('"status":200', records, [])).toBe(false);
+    expect(isGroundedContradiction('"success": false', records, [])).toBe(
+      false,
+    );
   });
 
   it("rejects an excerpt too short to identify the response", () => {
