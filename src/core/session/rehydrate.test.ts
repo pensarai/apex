@@ -752,6 +752,10 @@ describe("rehydrateFromConsoleTree compaction boundary", () => {
             output: JSON.stringify({
               success: true,
               filepath: "/s/findings/f-17.md",
+              finding: {
+                title: "Finding 17",
+                judge: { findingType: "vulnerability" },
+              },
             }),
           },
           cleared: notice,
@@ -871,6 +875,10 @@ describe("rehydrateFromConsoleTree compaction boundary", () => {
                   output: JSON.stringify({
                     success: true,
                     filepath: "/s/findings/f-worker.md",
+                    finding: {
+                      title: "Worker finding",
+                      judge: { findingType: "vulnerability" },
+                    },
                   }),
                 },
               },
@@ -920,7 +928,14 @@ describe("rehydrateFromConsoleTree compaction boundary", () => {
     result(
       "call_wdoc",
       "document_vulnerability",
-      { success: true, filepath: "/s/findings/f-worker.md" },
+      {
+        success: true,
+        filepath: "/s/findings/f-worker.md",
+        finding: {
+          title: "Worker finding",
+          judge: { findingType: "vulnerability" },
+        },
+      },
       "ses_w1",
     );
 
@@ -935,7 +950,7 @@ describe("rehydrateFromConsoleTree compaction boundary", () => {
     expect(trackToolCalls(fresh, undefined, recorded).list()).toEqual(
       live.calls.list(),
     );
-    expect(recordedFindingTitles(recorded)).toEqual(["IDOR on /orders"]);
+    expect(recordedFindingTitles(recorded, id)).toEqual(["IDOR on /orders"]);
     expect(live.children.list()).toEqual([
       expect.objectContaining({
         subagentId: "ses_w1",

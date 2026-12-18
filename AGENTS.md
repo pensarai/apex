@@ -87,7 +87,9 @@ Bias to caution over speed on non-trivial work. Use judgment on trivial tasks.
 
 **Don't accumulate tech debt.** Solve today's problem in a way that won't trap tomorrow's solver. Pick the abstraction that fits and avoid shortcuts that compound silently.
 
-**Short-term fixes are okay if surfaced.** Sometimes a focused patch is the right call, not a migration — that's valid. But name what shortcut was taken and what the long-term path looks like, and ask whether to open a GitHub issue to track it.
+**Durable fixes only.** Fix the root cause at the layer that owns it, in a way that stays correct, readable and maintainable long term, even when that takes longer. No patch over the symptom, special case for one incident or shortcut that makes a failure look fixed. When the full fix is too large for one PR, land it in reviewable steps that each move toward it, and say in the PR what remains.
+
+**Test first, then prove it end to end.** Before changing code, reproduce the failure and write a test that fails without the fix. Before a fix is pushed for review, run the affected flow end to end: the CLI against a real test target, and, for code the console runs, a personal console dev stage with its `packages/apex` submodule on your branch. Put the results in the PR's Test Plan (run or job IDs, the logs that show the outcome). A small fix may skip deployed-stage E2E when focused regression tests fully cover the changed behavior and no live integration is needed to verify it (for example, adding a log field or accepting an optional field in a parser). The PR's Test Plan must state why the deploy was skipped. If nothing can exercise another change end to end, explain that limitation in the Test Plan.
 
 **Goal-driven execution.** Define success, loop until verified. Don't blindly follow steps.
 

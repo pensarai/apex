@@ -902,18 +902,19 @@ function readAppsFromAssetsDirectory(
         const data = JSON.parse(raw) as DocumentedEndpointRecord;
 
         const endpoint = assetRecordToEndpoint(data);
-        if (!endpoint) {
-          log.debug(
-            `readAssets: ${file}: failed schema validation (assetRecordToEndpoint returned null)`,
-          );
+        if (!endpoint.success) {
+          log.debug("readAssets: invalid endpoint artifact", {
+            filename: file,
+            issues: endpoint.issues,
+          });
           parseFailed++;
           continue;
         }
 
         if (isPageEndpoint(data)) {
-          pages.push(endpoint);
+          pages.push(endpoint.data);
         } else {
-          apiEndpoints.push(endpoint);
+          apiEndpoints.push(endpoint.data);
         }
       } catch {
         log.warn(
@@ -945,9 +946,7 @@ function readAppsFromAssetsDirectory(
  * Convert a {@link DocumentedEndpointRecord} (from document_endpoint) to an
  * {@link Endpoint} (for the whitebox result schema).
  */
-function assetRecordToEndpoint(
-  record: DocumentedEndpointRecord,
-): Endpoint | null {
+function assetRecordToEndpoint(record: DocumentedEndpointRecord) {
   const rawMethod = record.method;
   const method = Array.isArray(rawMethod)
     ? rawMethod.join(", ")
@@ -959,19 +958,23 @@ function assetRecordToEndpoint(
   const parsed = EndpointSchema.safeParse({
     method,
     path,
-    handler: record.handler,
+    handler: record.handler ?? undefined,
     file,
-    line: record.line,
-    authRequired: record.authRequired,
-    description: record.description,
+    line: record.line ?? undefined,
+    authRequired: record.authRequired ?? undefined,
+    description: record.description ?? undefined,
     pentestObjectives: record.pentestObjectives ?? [],
-    riskScore: record.riskScore,
-    threatModel: record.threatModel,
-    transport: record.transport,
-    grpc: record.grpc,
+    riskScore: record.riskScore ?? undefined,
+    threatModel: record.threatModel ?? undefined,
+    transport: record.transport ?? undefined,
+    grpc: record.grpc ?? undefined,
   });
 
-  return parsed.success ? parsed.data : null;
+  if (parsed.success) return parsed;
+  return {
+    success: false as const,
+    issues: parsed.error.issues.map(({ path, code }) => ({ path, code })),
+  };
 }
 
 /**
@@ -1622,7 +1625,7 @@ For new endpoints, use \`document_endpoint\` with:
 - \`file\` set to the source-code file (e.g., \`src/routes/users.ts\`) — this is NOT the route
 - \`line\`, \`handler\`, \`authRequired\` filled in
 
-For modified endpoints, update the existing JSON file via \`execute_command\`.
+For modified endpoints, update the existing JSON file via \`execute_command\`. Preserve the existing JSON schema: omit optional fields instead of setting them to null; keep \`authRequired\` boolean, \`line\` a number, and \`pentestObjectives\` an array of strings.
 For removed endpoints, delete the file via \`execute_command\`.
 
 **IMPORTANT: ONE entry per route path.** Do NOT create separate entries for different HTTP methods on the same path.
@@ -1745,6 +1748,17 @@ async function readIncrementalReconAssets(
       pages: [],
       apiEndpoints: [],
     };
+    const priorEndpoints = previousApp
+      ? [
+          ...previousApp.pages.map((endpoint) => ({ endpoint, page: true })),
+          ...previousApp.apiEndpoints.map((endpoint) => ({
+            endpoint,
+            page: false,
+          })),
+        ]
+      : [];
+    const fallbacks = new Set<(typeof priorEndpoints)[number]>();
+    const validPaths = new Set<string>();
     for (const file of await list(appPath)) {
       if (file === "app.json" || !file.endsWith(".json")) continue;
       if (file.includes("/") || file === "..")
@@ -1753,16 +1767,32 @@ async function readIncrementalReconAssets(
       const record = validate(
         z
           .object({
-            method: z.union([z.string(), z.array(z.string())]),
+            method: z.union([z.string(), z.array(z.string())]).nullish(),
             routePath: z.string(),
           })
           .passthrough(),
         await read(filePath),
         filePath,
       ) as DocumentedEndpointRecord;
-      const endpoint = assetRecordToEndpoint(record);
-      if (!endpoint)
-        throw new Error(`Invalid recon endpoint artifact: ${file}`);
+      const parsed = assetRecordToEndpoint(record);
+      if (!parsed.success) {
+        log.warn("Invalid recon endpoint artifact", {
+          filename: file,
+          issues: parsed.issues,
+        });
+        const prior =
+          priorEndpoints.find(
+            ({ endpoint }) =>
+              endpointAssetFileName(metadata.name, endpoint.path) === file,
+          ) ??
+          priorEndpoints.find(
+            ({ endpoint }) => endpoint.path === record.routePath,
+          );
+        if (prior) fallbacks.add(prior);
+        continue;
+      }
+      const endpoint = parsed.data;
+      validPaths.add(endpoint.path);
       const previous =
         previousApp &&
         [...previousApp.pages, ...previousApp.apiEndpoints].find(
@@ -1781,6 +1811,10 @@ async function readIncrementalReconAssets(
             : {}),
       };
       (isPageEndpoint(record) ? app.pages : app.apiEndpoints).push(restored);
+    }
+    for (const { endpoint, page } of fallbacks) {
+      if (!validPaths.has(endpoint.path))
+        (page ? app.pages : app.apiEndpoints).push(endpoint);
     }
     apps.push(app);
   }

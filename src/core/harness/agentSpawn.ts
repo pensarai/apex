@@ -244,6 +244,7 @@ export function nativeAgentDefinition(
     name: config.name,
     role: "worker",
     recoverIncompleteResponse: config.recoverIncompleteResponse,
+    citesToolCalls: config.citesToolCalls,
     createState: (opts) => {
       // A continued run replays its earlier events, which a compaction of its messages does not touch.
       const recorded = opts.recordedEvents;

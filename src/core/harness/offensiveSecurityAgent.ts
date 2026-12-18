@@ -88,6 +88,7 @@ import {
   type LiveChild,
   type SubagentSpawner,
 } from "./subagentSpawner";
+import { citingToolProtocol, withToolCallIds } from "./toolCallIds";
 import { wrapToolExecutionContext } from "./toolExecutionContext";
 import { ToolLifecycleTracker } from "./toolLifecycle";
 import { StepTraceWriter } from "./trace";
@@ -787,6 +788,12 @@ export class OffensiveSecurityAgent<TResult = void> {
       : { ...builtinTools };
 
     // Only approved calls may reach the execution journal.
+    // Apply toolCallId labeling before toolExecutionRecorder so journaled
+    // receipts keep their citation IDs across recovery and replay.
+    if (input.citesToolCalls) {
+      tools = withToolCallIds(tools);
+    }
+
     if (input.toolExecutionRecorder) {
       tools = wrapRecordedTools(tools, input.toolExecutionRecorder);
     }
@@ -906,7 +913,7 @@ export class OffensiveSecurityAgent<TResult = void> {
     const canonicalToolNames = Object.keys(tools);
     const runtimeProfile = resolveModelRuntimeProfile(
       input.model,
-      input.toolProtocol,
+      citingToolProtocol(input.citesToolCalls, input.toolProtocol),
     );
     let codeModeInstructions = "";
     if (runtimeProfile.protocol !== "direct") {
@@ -974,6 +981,9 @@ export class OffensiveSecurityAgent<TResult = void> {
         secretValues: toolCtx.secretValues,
       });
       let wrapped = connectors.tools;
+      if (input.citesToolCalls) {
+        wrapped = withToolCallIds(wrapped);
+      }
       if (input.toolExecutionRecorder) {
         wrapped = wrapRecordedTools(wrapped, input.toolExecutionRecorder);
       }

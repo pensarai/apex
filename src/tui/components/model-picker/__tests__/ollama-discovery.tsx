@@ -67,6 +67,17 @@ function Picker() {
   );
 }
 
+const nativeSetInterval = globalThis.setInterval;
+const discoveryPollInterval = 50;
+globalThis.setInterval = ((...args: Parameters<typeof setInterval>) => {
+  const [callback, delay, ...callbackArgs] = args;
+  return nativeSetInterval(
+    callback,
+    delay === 5_000 ? discoveryPollInterval : delay,
+    ...callbackArgs,
+  );
+}) as typeof setInterval;
+
 const setup = await testRender(
   <ConfigProvider config={{ responsibleUseAccepted: true }}>
     <AgentProvider>
@@ -133,6 +144,7 @@ try {
   assert.equal(selectedId, `ollama:${otherModel}`);
   assert.ok(!(await frame()).includes(otherModel));
 } finally {
+  globalThis.setInterval = nativeSetInterval;
   await act(async () => setup.renderer.destroy());
   await new Promise<void>((resolve, reject) => {
     server.close((error) => (error ? reject(error) : resolve()));

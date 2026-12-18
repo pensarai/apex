@@ -137,6 +137,108 @@ describe("normalizeBedrockToolInput & sanitizeBedrockPrompt", () => {
     expect(sanitizeBedrockPrompt(prompt)).toBe(prompt);
   });
 
+  it.each([
+    {
+      name: "unsigned reasoning",
+      content: [{ type: "reasoning", text: "thinking" }],
+    },
+    { name: "whitespace", content: [{ type: "text", text: "  \n  " }] },
+    {
+      name: "unsigned reasoning plus whitespace",
+      content: [
+        { type: "reasoning", text: "thinking" },
+        { type: "text", text: " " },
+      ],
+    },
+    { name: "no parts", content: [] },
+  ] satisfies {
+    name: string;
+    content: Extract<
+      LanguageModelV3Prompt[number],
+      { role: "assistant" }
+    >["content"];
+  }[])("omits an assistant turn containing $name between valid turns", ({
+    content,
+  }) => {
+    const before = {
+      role: "user",
+      content: [{ type: "text", text: "hi" }],
+    } as const;
+    const after = {
+      role: "user",
+      content: [{ type: "text", text: "again" }],
+    } as const;
+    const prompt: LanguageModelV3Prompt = [
+      { ...before, content: [...before.content] },
+      { role: "assistant", content },
+      { ...after, content: [...after.content] },
+    ];
+
+    expect(sanitizeBedrockPrompt(prompt)).toEqual([before, after]);
+  });
+
+  it("preserves mixed turns with text or a tool call, and their tool results", () => {
+    const reasoning = { type: "reasoning", text: "thinking" } as const;
+    const prompt: LanguageModelV3Prompt = [
+      {
+        role: "assistant",
+        content: [reasoning, { type: "text", text: "answer" }],
+      },
+      {
+        role: "assistant",
+        content: [
+          reasoning,
+          {
+            type: "tool-call",
+            toolCallId: "tc-1",
+            toolName: "search",
+            input: {},
+          },
+        ],
+      },
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "tc-1",
+            toolName: "search",
+            output: { type: "text", value: "result" },
+          },
+        ],
+      },
+    ];
+
+    expect(sanitizeBedrockPrompt(prompt)).toBe(prompt);
+  });
+
+  it("preserves signed and redacted reasoning-only turns", () => {
+    const prompt: LanguageModelV3Prompt = [
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "reasoning",
+            text: "thinking",
+            providerOptions: { bedrock: { signature: "signature" } },
+          },
+        ],
+      },
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "reasoning",
+            text: "",
+            providerOptions: { bedrock: { redactedData: "data" } },
+          },
+        ],
+      },
+    ];
+
+    expect(sanitizeBedrockPrompt(prompt)).toBe(prompt);
+  });
+
   it("sanitizes non-object tool-call inputs in assistant messages without mutating other parts", () => {
     const prompt: LanguageModelV3Prompt = [
       { role: "user", content: [{ type: "text", text: "run scan" }] },
