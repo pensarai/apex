@@ -18,7 +18,10 @@ import { scoreFindingWithCVSS } from "../../lib/cvss/scorer";
 import { targetedPentestWorkerConfig } from "../agents/targeted-pentest-worker/config";
 import { CredentialManager } from "../credentials";
 import { AgentEventBus, type AgentEventMap } from "../eventBus";
-import { type FindingJudgeResult, judgeFinding } from "../findings/judge";
+import {
+  judgeFinding,
+  type NormalizedFindingJudgeResult,
+} from "../findings/judge";
 import { nativeAgentDefinition } from "../harness/agentSpawn";
 import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
 import type { Finding } from "../harness/types";
@@ -731,7 +734,7 @@ describe("documentVulnerability judge handling", () => {
 // top-level sibling instead of nested under the invoking worker).
 // ---------------------------------------------------------------------------
 
-function makeAcceptedJudgeResult(): FindingJudgeResult {
+function makeAcceptedJudgeResult(): NormalizedFindingJudgeResult {
   return {
     decision: "confirmed",
     valid: true,
@@ -2533,7 +2536,7 @@ describe("background vulnerability validation", () => {
       (event: AgentEventMap["background-finding-documented"]) => void
     >
   >;
-  const verdict: FindingJudgeResult = {
+  const verdict: NormalizedFindingJudgeResult = {
     decision: "contradicted",
     valid: false,
     findingType: "vulnerability",
@@ -2578,7 +2581,7 @@ describe("background vulnerability validation", () => {
   }
 
   it("returns a receipt, releases the shell, and delivers a rejection once to its owner", async () => {
-    let release!: (value: FindingJudgeResult) => void;
+    let release!: (value: NormalizedFindingJudgeResult) => void;
     mockedJudgeFinding.mockImplementation(
       (_input, ctx) =>
         new Promise((resolve) => {
@@ -2898,7 +2901,7 @@ describe("background vulnerability validation", () => {
 
   it("keeps concurrently judged proofs with the same name separate", async () => {
     const paths: string[] = [];
-    const releases: Array<(value: FindingJudgeResult) => void> = [];
+    const releases: Array<(value: NormalizedFindingJudgeResult) => void> = [];
     mockedJudgeFinding.mockImplementation((input, ctx) => {
       paths.push(input.pocPath!);
       return new Promise((resolve) => {
@@ -3222,7 +3225,7 @@ describe("documentVulnerability verification decisions", () => {
       | "judge-timeout"
       | "authentication-lost"
       | "control-absent",
-  ): FindingJudgeResult {
+  ): NormalizedFindingJudgeResult {
     return {
       decision: "inconclusive",
       unavailableReason,
@@ -3239,7 +3242,7 @@ describe("documentVulnerability verification decisions", () => {
     };
   }
 
-  const contradicted: FindingJudgeResult = {
+  const contradicted: NormalizedFindingJudgeResult = {
     decision: "contradicted",
     observation: '{"error":"forbidden: session required"}',
     valid: false,
