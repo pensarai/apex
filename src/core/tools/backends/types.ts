@@ -124,6 +124,7 @@ export interface WriteOpts {
 export interface DeleteOpts {
   confineToCwd?: boolean;
   expected?: string;
+  cleanupAfterAbort?: boolean;
 }
 
 /**

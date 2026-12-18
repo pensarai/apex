@@ -241,11 +241,15 @@ export function LocalBackends(
 
     async delete(path: string, o?: DeleteOpts): Promise<void> {
       await checkPolicy("fs", "delete", { path });
-      const resolved = await resolveFilePath(ctx, path, {
+      const deletionContext =
+        o?.cleanupAfterAbort && o.expected !== undefined
+          ? { ...ctx, abortSignal: undefined }
+          : ctx;
+      const resolved = await resolveFilePath(deletionContext, path, {
         confineToCwd: o?.confineToCwd ?? true,
         followFinal: false,
       });
-      await deleteWorkspaceFile(ctx, resolved, {
+      await deleteWorkspaceFile(deletionContext, resolved, {
         expected: o?.expected,
         maxBytes: fileOptions.maxTextFileBytes,
       });
