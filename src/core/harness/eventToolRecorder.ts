@@ -23,21 +23,9 @@ export function createEventToolRecorder(
           toolName: call.toolName,
           input: call.args,
         });
-    } else if (record.event === "tool-result") {
-      const result = record.payload;
-      const call = calls.get(result.toolCallId);
-      if (call && (record.modelOutput || call.output === undefined))
-        call.output =
-          record.modelOutput ??
-          (typeof result.result === "string"
-            ? { type: "text", value: result.result }
-            : {
-                type: "json",
-                value: result.result as Extract<
-                  ToolResultPart["output"],
-                  { type: "json" }
-                >["value"],
-              });
+    } else if (record.event === "tool-result" && record.modelOutput) {
+      const call = calls.get(record.payload.toolCallId);
+      if (call) call.output = structuredClone(record.modelOutput);
     }
   }
   let failed: unknown;
