@@ -355,7 +355,9 @@ export class OffensiveSecurityAgent<TResult = void> {
   /** The structured result captured by the `response` tool, or `null` until it fires. */
   private _capturedResponse: TResult | null = null;
 
-  /** Set synchronously when `response` fires, ahead of any async `resolveResult`, to distinguish a clean finish from an abort. */
+  private readonly hostManagedTurns: boolean;
+
+  /** Set when a response is accepted, ahead of any async `resolveResult`, to distinguish a clean finish from an abort. */
   private _responseToolFired = false;
   private _runEndingToolFired = false;
   private responseValidationError: Error | undefined;
@@ -378,7 +380,7 @@ export class OffensiveSecurityAgent<TResult = void> {
   /** Rejects when the background drain errors, so a custom resolver racing `streamResult.response` isn't blocked by a wedged stream. */
   private _drainRejection: Promise<never> = new Promise<never>(() => {});
 
-  /** Settles when the background drain (including its synthetic-close finally) has fully finished. */
+  /** Finishes after teardown; rejects late errors that early response capture could not report. */
   public drained: Promise<void> = Promise.resolve();
 
   /** Identifier for this agent when it is running as a subagent. */
@@ -541,6 +543,7 @@ export class OffensiveSecurityAgent<TResult = void> {
     this._session = input.session;
     this.subagentId = input.subagentId;
     this.subagentName = input.subagentName;
+    this.hostManagedTurns = input.onTurnCandidate !== undefined;
     this.requiresResponse = Boolean(input.responseSchema);
     this.abortSignal = input.abortSignal;
     this.streamIdFactory = input.streamIdFactory;
@@ -825,50 +828,56 @@ export class OffensiveSecurityAgent<TResult = void> {
 
     // -- Response schema → auto capture / stop / resolve ----------------------
     let resolveInStreamContext: ReturnType<typeof AsyncLocalStorage.snapshot>;
+    const onTurnCandidate = input.onTurnCandidate;
+    let candidateResponse: { result: unknown; toolCallId: string } | undefined;
+    const captureResponse = (result: unknown) => {
+      this._responseToolFired = true;
+      this._responseToolResult = result;
+      if (RESPONSE_DEBUG) {
+        rlog.warn(
+          `[response-debug] response tool EXECUTED (captured) session=${this.busSessionId} ` +
+            `resultBytes=${responseArgBytes(result)} — happy path`,
+        );
+      }
+      // With a custom resolveResult (e.g. TargetedPentestAgent), the raw schema result must be funnelled through it before fulfilling consume()'s race.
+      const customResolve = input.resolveResult;
+      if (customResolve) {
+        void Promise.resolve()
+          .then(() => {
+            // Race .response against _drainRejection so a wedged stream can't hang a resolver awaiting it.
+            const sr = this.streamResult;
+            const guarded = Object.create(sr, {
+              response: {
+                get: () => Promise.race([sr.response, this._drainRejection]),
+              },
+            });
+            return resolveInStreamContext(customResolve, guarded, result);
+          })
+          .then((resolved) => {
+            this._capturedResponse = resolved;
+            this._resolveResponseCaptured(resolved);
+          })
+          .catch((err) => {
+            this._rejectResponseCaptured(err);
+          });
+        return;
+      }
+      this._capturedResponse = result as TResult;
+      this._resolveResponseCaptured(result as TResult);
+    };
     if (input.responseSchema) {
       tools = {
         ...tools,
         [RESPONSE_TOOL_NAME]: createResponseTool(
           input.responseSchema,
-          (result) => {
+          (result, options) => {
             if (this.backgroundJobs?.hasPending)
               throw new Error(
                 "Background jobs still have pending results. Continue independent work or end with a brief waiting message; completion notices arrive automatically. Submit your final response after incorporating those results.",
               );
-            this._responseToolFired = true;
-            this._responseToolResult = result;
-            if (RESPONSE_DEBUG) {
-              rlog.warn(
-                `[response-debug] response tool EXECUTED (captured) session=${this.busSessionId} ` +
-                  `resultBytes=${responseArgBytes(result)} — happy path`,
-              );
-            }
-            // With a custom resolveResult (e.g. TargetedPentestAgent), the raw schema result must be funnelled through it before fulfilling consume()'s race.
-            const customResolve = input.resolveResult;
-            if (customResolve) {
-              void Promise.resolve()
-                .then(() => {
-                  // Race .response against _drainRejection so a wedged stream can't hang a resolver awaiting it.
-                  const sr = this.streamResult;
-                  const guarded = Object.create(sr, {
-                    response: {
-                      get: () =>
-                        Promise.race([sr.response, this._drainRejection]),
-                    },
-                  });
-                  return resolveInStreamContext(customResolve, guarded, result);
-                })
-                .then((resolved) => {
-                  this._capturedResponse = resolved;
-                  this._resolveResponseCaptured(resolved);
-                })
-                .catch((err) => {
-                  this._rejectResponseCaptured(err);
-                });
-              return;
-            }
-            this._capturedResponse = result as TResult;
-            this._resolveResponseCaptured(result as TResult);
+            if (input.onTurnCandidate)
+              candidateResponse = { result, toolCallId: options.toolCallId };
+            else captureResponse(result);
           },
           input.validateResponse
             ? (result) => {
@@ -916,7 +925,9 @@ export class OffensiveSecurityAgent<TResult = void> {
     let stopWhen = input.stopWhen;
     if (input.responseSchema || input.runEndingTools?.length) {
       const responseStop: StopCondition<ToolSet> = () =>
-        this._responseToolFired || this._runEndingToolFired;
+        this._responseToolFired ||
+        this._runEndingToolFired ||
+        candidateResponse !== undefined;
       if (!stopWhen) {
         stopWhen = responseStop;
       } else if (Array.isArray(stopWhen)) {
@@ -1209,6 +1220,58 @@ export class OffensiveSecurityAgent<TResult = void> {
             : [],
         ),
         toolChoice: "auto",
+        getTurnContinuation: onTurnCandidate
+          ? async (steps) => {
+              if (!candidateResponse && !this._runEndingToolFired) return;
+              await input.toolExecutionRecorder?.flush();
+              const last = steps.at(-1);
+              const result = last?.toolResults.findLast((result) =>
+                candidateResponse
+                  ? result.toolCallId === candidateResponse.toolCallId
+                  : input.runEndingTools?.includes(result.toolName),
+              );
+              if (!result)
+                throw new Error(
+                  "Run-ending tool did not produce a settled result",
+                );
+              const conditions = input.stopWhen
+                ? Array.isArray(input.stopWhen)
+                  ? input.stopWhen
+                  : [input.stopWhen]
+                : [];
+              const canContinue = !(
+                await Promise.all(
+                  conditions.map((condition) =>
+                    condition({ steps: [...steps] }),
+                  ),
+                )
+              ).some(Boolean);
+              const decision = await onTurnCandidate({
+                kind: candidateResponse ? "response" : "tool",
+                toolName: result.toolName,
+                toolCallId: result.toolCallId,
+                input: result.input,
+                result: candidateResponse
+                  ? candidateResponse.result
+                  : result.output,
+                completedSteps: steps.length,
+                canContinue,
+              });
+              input.abortSignal?.throwIfAborted();
+              if (decision.action === "continue") {
+                if (!canContinue)
+                  throw new Error(
+                    "Agent turn limit exhausted; continuation is refused",
+                  );
+                if (decision.messages.length === 0)
+                  throw new Error("A continued candidate requires a message");
+                candidateResponse = undefined;
+                this._runEndingToolFired = false;
+                return decision.messages;
+              }
+              if (candidateResponse) captureResponse(candidateResponse.result);
+            }
+          : undefined,
         getFinalResponseMessages:
           input.recoverIncompleteResponse && input.responseSchema
             ? (finishReason) => {
@@ -1758,8 +1821,11 @@ export class OffensiveSecurityAgent<TResult = void> {
     // Lets a caller that aborts after capturing the result await the drain's finally (in-flight tool closes) before completing.
     this.drained = drain.then(
       () => {},
-      () => {},
+      (error) => {
+        if (this._responseToolFired) throw error;
+      },
     );
+    this.drained.catch(() => {});
 
     // Don't let drain's settle (reject OR resolve) mask an already-captured
     // response; unblock the resolver's streamResult.response wait either way.
@@ -1773,12 +1839,14 @@ export class OffensiveSecurityAgent<TResult = void> {
       })
       .catch((err) => {
         rejectDrain?.(err);
-        if (!this._responseToolFired) throw err;
+        if (!this._responseToolFired || this.hostManagedTurns) throw err;
         return this.responseCaptured;
       });
     guardedDrain.catch(() => {});
 
-    const result = await Promise.race([guardedDrain, this.responseCaptured]);
+    const result = await (this.hostManagedTurns
+      ? guardedDrain
+      : Promise.race([guardedDrain, this.responseCaptured]));
     // Free the browser on result capture; the drain can wedge and leak camoufox.
     await this.disconnectOwnedBrowser();
     return result;

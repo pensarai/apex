@@ -1,4 +1,4 @@
-import { tool } from "ai";
+import { type ToolExecutionOptions, tool } from "ai";
 import { z } from "zod";
 
 export const RESPONSE_TOOL_NAME = "response" as const;
@@ -12,7 +12,7 @@ export const RESPONSE_TOOL_NAME = "response" as const;
  */
 export function createResponseTool(
   responseSchema: z.ZodSchema,
-  onResult: (result: unknown) => void,
+  onResult: (result: unknown, options: ToolExecutionOptions) => void,
   validateResult?: (result: unknown) => string | undefined,
 ) {
   return tool({
@@ -22,10 +22,10 @@ export function createResponseTool(
     inputSchema: z.object({
       result: responseSchema,
     }),
-    execute: async ({ result }) => {
+    execute: async ({ result }, options) => {
       const feedback = validateResult?.(result);
       if (feedback) return { success: false, message: feedback };
-      onResult(result);
+      onResult(result, options);
       return { success: true, message: "Response submitted." };
     },
   });

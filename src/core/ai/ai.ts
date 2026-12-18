@@ -919,6 +919,7 @@ function wrapStreamWithErrorHandler(
   generationSpans?: GenerationSpanTracker,
   drainIdleStream?: (reason: unknown) => Promise<void>,
   settleAttempt?: () => Promise<void>,
+  settleStepEffects?: () => Promise<void>,
 ): StreamTextResult<ToolSet, never> {
   const budget = retryBudgetOf(opts);
   // Create a lazy getter for fullStream that wraps it with error handling
@@ -952,6 +953,7 @@ function wrapStreamWithErrorHandler(
           wrappedStream = (async function* () {
             consumptionStarted = true;
             let streamError: unknown;
+            let settlingTurn = false;
             const errorTail: TextStreamPart<ToolSet>[] = [];
             const currentStepToolCalls = new Set<string>();
             const pendingToolInputs = new Map<string, string>();
@@ -1036,7 +1038,9 @@ function wrapStreamWithErrorHandler(
 
                 if (
                   chunk.type === "finish" &&
-                  (opts.getPendingMessages || opts.getFinalResponseMessages)
+                  (opts.getPendingMessages ||
+                    opts.getFinalResponseMessages ||
+                    opts.getTurnContinuation)
                 )
                   finish = chunk;
                 else yield chunk;
@@ -1048,12 +1052,19 @@ function wrapStreamWithErrorHandler(
                 await Promise.resolve(originalStream.response).catch(() => {});
                 throw streamError;
               }
+              settlingTurn = true;
+              await settleStepEffects?.();
+              settlingTurn = false;
               if (finish) {
                 const conditions = opts.stopWhen
                   ? Array.isArray(opts.stopWhen)
                     ? opts.stopWhen
                     : [opts.stopWhen]
                   : [];
+                if (opts.getTurnContinuation) {
+                  settlingTurn = true;
+                  await originalStream.response;
+                }
                 const steps =
                   (opts as InternalStreamResponseOpts)[STREAM_STEPS] ?? [];
                 const stopped = (
@@ -1062,12 +1073,16 @@ function wrapStreamWithErrorHandler(
                   )
                 ).some(Boolean);
                 opts.abortSignal?.throwIfAborted();
+                const continuation = await opts.getTurnContinuation?.(steps);
+                opts.abortSignal?.throwIfAborted();
+                settlingTurn = false;
                 const notifications =
-                  !stopped &&
+                  continuation ??
+                  (!stopped &&
                   (finish.finishReason === "stop" ||
                     finish.finishReason === "length")
                     ? ((await opts.getPendingMessages?.(true)) ?? [])
-                    : [];
+                    : []);
                 if (
                   !stopped &&
                   notifications.length === 0 &&
@@ -1108,6 +1123,12 @@ function wrapStreamWithErrorHandler(
                 } else yield finish;
               }
             } catch (caughtError) {
+              // Host persistence failures are not inference failures and must never retry a model call.
+              if (
+                settlingTurn ||
+                (continuedAfterSuccess && opts.getTurnContinuation)
+              )
+                throw caughtError;
               // A tail-drain failure must not replace the provider error that
               // put the wrapper into drain mode.
               const error =
@@ -1910,6 +1931,10 @@ export interface StreamResponseOpts {
     wait: boolean,
     finalStep?: boolean,
   ) => Promise<ModelMessage[]>;
+  /** An awaited host boundary after the provider stream settles, including explicit stop conditions. */
+  getTurnContinuation?: (
+    steps: readonly StepResult<ToolSet>[],
+  ) => Promise<ModelMessage[] | undefined>;
   /** Bounded structured-output correction after a natural or truncated ending. */
   getFinalResponseMessages?: (
     finishReason: "stop" | "length" | "other",
@@ -2160,7 +2185,8 @@ function streamResponseWithinOperation(
   // provider metadata is never parsed twice.
   // Repair fires only on some replays, so its usage rides on the enclosing step's journaled record instead of taking its own stepSeq.
   let pendingRepairUsage: NormalizedStepUsage | undefined;
-  const onStepFinish: typeof userOnStepFinish = async (step) => {
+  let stepFailure: { error: unknown } | undefined;
+  const finishStep: typeof userOnStepFinish = async (step) => {
     const stepUsage = normalizeStepUsage(step);
     if (
       preparedInputEstimateTokens > 0 &&
@@ -2203,7 +2229,8 @@ function streamResponseWithinOperation(
       if (
         opts.harness === "general" ||
         opts.getPendingMessages ||
-        opts.getFinalResponseMessages
+        opts.getFinalResponseMessages ||
+        opts.getTurnContinuation
       )
         streamSteps.push(step);
       if (step.response?.messages) {
@@ -2237,6 +2264,15 @@ function streamResponseWithinOperation(
       addStepUsage(carried, stepUsage),
       resolveUsageSink(usageRecorder),
     );
+  };
+  const onStepFinish: typeof userOnStepFinish = async (step) => {
+    try {
+      await finishStep(step);
+    } catch (error) {
+      // SDK notify() swallows callback failures; a host must never accept uncommitted work.
+      stepFailure ??= { error };
+      throw error;
+    }
   };
   const providerModel =
     nativeRecovery?.model ??
@@ -2652,7 +2688,7 @@ function streamResponseWithinOperation(
       allowSystemInMessages: true,
       stopWhen: [
         ...spanningPriorSteps(stopWhen, priorSteps),
-        () => attemptFailed,
+        () => attemptFailed || !!stepFailure,
       ],
       toolChoice,
       tools: effectiveTools,
@@ -3093,6 +3129,11 @@ function streamResponseWithinOperation(
       generationSpans,
       drainIdleStream,
       settleAttempt,
+      async () => {
+        if (stepFailure) throw stepFailure.error;
+        await contextRecorder?.flush();
+        await getInferenceRecorder(opts)?.flush();
+      },
     );
   } catch (error) {
     // Check if the error is related to context length
