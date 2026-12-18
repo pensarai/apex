@@ -4274,6 +4274,30 @@ echo "execution succeeded"`,
     );
   });
 
+  it("records candidate history once per durable submission", async () => {
+    const base = makeToolContext(rootPath);
+    const ctx = { ...base, backends: LocalBackends(base) };
+    mockedJudgeFinding.mockResolvedValue(inconclusive("control-absent"));
+    const first = await document(ctx, {}, "first-submission");
+    const id = first.candidateId ?? "";
+    expect(first.verificationInconclusive).toBe(true);
+    const original = readCandidateFile(rootPath, id).attempts;
+    expect(original).toHaveLength(1);
+    expect(await document(ctx, {}, "first-submission")).toMatchObject({
+      verificationInconclusive: true,
+      candidateId: id,
+    });
+    expect(readCandidateFile(rootPath, id).attempts).toEqual(original);
+    expect(await document(ctx, {}, "second-submission")).toMatchObject({
+      verificationInconclusive: true,
+      candidateId: id,
+    });
+    const attempts = readCandidateFile(rootPath, id).attempts;
+    expect(attempts).toHaveLength(2);
+    expect(attempts[0]?.writeId).toEqual(expect.any(String));
+    expect(attempts[1]?.writeId).not.toBe(attempts[0]?.writeId);
+  });
+
   it("appends verification history when a repeat submission derives the same candidate ID", async () => {
     const ctx = makeToolContext(rootPath);
     mockedJudgeFinding
