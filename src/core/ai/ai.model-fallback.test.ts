@@ -9,6 +9,7 @@ import type {
 import {
   APICallError,
   type ModelMessage,
+  RetryError,
   type StepResult,
   simulateReadableStream,
   stepCountIs,
@@ -265,6 +266,90 @@ describe("streamResponse fallback model", () => {
     expect(await stream.text).toBe("served");
     expect(primary).toHaveBeenCalledTimes(3);
     expect(fallback.mock.calls.filter(([call]) => isSummary(call))).toEqual([]);
+  });
+
+  describe("an error wrapped by the SDK or another layer", () => {
+    const wrappers: Array<[string, (error: Error) => Error]> = [
+      [
+        "a RetryError",
+        (error) =>
+          new RetryError({
+            message: `Failed after 3 attempts. Last error: ${error.message}`,
+            reason: "maxRetriesExceeded",
+            errors: [rejected(429), error],
+          }),
+      ],
+      ["a cause", (error) => new Error(error.message, { cause: error })],
+    ];
+
+    it.each(
+      wrappers,
+    )("is a rate limit, not a context overflow, when %s holds a 429", async (_, wrap) => {
+      const primary = mockModel(
+        GLM,
+        throwing(() =>
+          wrap(
+            rejected(
+              429,
+              "Too many tokens: input token limit per minute exceeded",
+            ),
+          ),
+        ),
+      );
+      const fallback = mockModel(OPUS, async () => textStream("served"));
+
+      const text = await drain(
+        streamResponse({
+          prompt: "continue",
+          messages: [
+            { role: "user", content: "start" },
+            { role: "assistant", content: "noted" },
+            { role: "user", content: "continue" },
+          ],
+          model: GLM,
+          fallbackModel: OPUS,
+          silent: true,
+        }),
+      );
+
+      expect(text).toBe("served");
+      expect(primary).toHaveBeenCalledTimes(3);
+      expect(primary.mock.calls.filter(([call]) => isSummary(call))).toEqual(
+        [],
+      );
+      expect(fallback.mock.calls.filter(([call]) => isSummary(call))).toEqual(
+        [],
+      );
+    });
+
+    it.each(
+      wrappers,
+    )("is never retried or switched when %s holds a terminal 403", async (_, wrap) => {
+      const denied = Object.assign(
+        new Error("Too many requests, please wait before trying again"),
+        { name: "AccessDeniedException", $metadata: { httpStatusCode: 403 } },
+      );
+      const primary = mockModel(
+        GLM,
+        throwing(() => wrap(denied)),
+      );
+      const fallback = mockModel(OPUS, async () => textStream("served"));
+
+      await expect(
+        drain(
+          streamResponse({
+            prompt: "p",
+            model: GLM,
+            fallbackModel: OPUS,
+            silent: true,
+          }),
+        ),
+      ).rejects.toThrow("please wait");
+
+      expect(primary).toHaveBeenCalledTimes(1);
+      expect(fallback).not.toHaveBeenCalled();
+      expect(fallbackWarnings()).toEqual([]);
+    });
   });
 
   it("does not switch on a throttle after the stream started; it retries the primary as today", async () => {
