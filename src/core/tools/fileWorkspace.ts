@@ -10,10 +10,13 @@ import {
   unlink,
 } from "node:fs/promises";
 import path from "node:path";
+import { createLogger } from "../logger/structured";
+import { scopedLogger } from "../util/lazyLogger";
 import { remoteFileOperation } from "./fileWorkspaceRemote";
 import type { ToolContext } from "./types";
 
 const MAX_FILE_BYTES = 1024 * 1024;
+const log = scopedLogger(() => createLogger("file-workspace"));
 const localLocks = new Map<string, Promise<void>>();
 const sandboxLocks = new WeakMap<object, Map<string, Promise<void>>>();
 
@@ -345,6 +348,7 @@ export async function writeWorkspaceFile(
       path.dirname(target),
       `.${path.basename(target)}.${randomUUID()}.tmp`,
     );
+    let committed = false;
     try {
       const handle = await open(
         temporary,
@@ -363,9 +367,14 @@ export async function writeWorkspaceFile(
       ctx.abortSignal?.throwIfAborted();
       if (options.expected === null) await link(temporary, target);
       else await rename(temporary, target);
+      committed = true;
     } finally {
       await unlink(temporary).catch((error: unknown) => {
-        if (!isMissing(error)) throw error;
+        if (isMissing(error)) return;
+        if (!committed) throw error;
+        log.warn("Could not remove temporary name for a committed write", {
+          path: temporary,
+        });
       });
     }
   });
