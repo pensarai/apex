@@ -370,6 +370,7 @@ describe.each(
     );
     expect(t.executed).toEqual([]);
     expect(t.mainPrompts).toEqual([]);
+    expect(t.summaryRequests).toHaveLength(1);
   });
 
   it("keeps pending approvals on the primary-model-only path", async () => {
@@ -479,6 +480,7 @@ describe("latest user message across compaction", () => {
       PendingApprovalExceedsContextError,
     );
     expect(t.mainPrompts).toEqual([]);
+    expect(t.summaryRequests).toHaveLength(1);
   });
 
   it("stock: an oversized latest user message is summarized, not rejected", async () => {

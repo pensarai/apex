@@ -2,9 +2,11 @@ import { AsyncLocalStorage, AsyncResource } from "node:async_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AnthropicMessagesModelId } from "@ai-sdk/anthropic/internal";
 import type { OpenAIChatModelId } from "@ai-sdk/openai/internal";
-import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
+import type {
+  LanguageModelV3,
+  LanguageModelV3StreamPart,
+} from "@ai-sdk/provider";
 import {
-  APICallError,
   generateText,
   type LanguageModel,
   type LanguageModelMiddleware,
@@ -12,7 +14,6 @@ import {
   type ModelMessage,
   NoOutputGeneratedError,
   Output,
-  RetryError,
   type StepResult,
   type StopCondition,
   type StreamTextOnFinishCallback,
@@ -57,17 +58,25 @@ import {
   type CompactionTrigger,
 } from "./compactionTelemetry";
 import {
+  CompactionRejectedError,
+  ContextLengthError,
+  ContextLengthExhaustedError,
+  InStreamCompactionRequired,
+  LatestUserMessageExceedsContextError,
+  PendingApprovalExceedsContextError,
+} from "./contextErrors";
+import {
   type ClearedToolResult,
   estimateMessageTokens,
   estimateTokens,
   estimateToolsOverheadTokens,
-  type FitContextResult,
   fitMessagesToContext,
   prepareToolResults,
   splitResumeHistory,
   toolResultMaxBytes,
   truncateWithMarker,
 } from "./contextManagement";
+import { classifyModelError } from "./errorStatus";
 import { projectFailedToolCalls } from "./failedToolCallHistory";
 import { isIncompleteModelStreamError } from "./incompleteModelStream";
 import {
@@ -75,6 +84,11 @@ import {
   type InferenceRecorder,
   runWithInferenceRecorder,
 } from "./inference-attempt";
+import {
+  servingModelOf,
+  TOOL_REPAIR_CALL,
+  withModelFallback,
+} from "./modelFallback";
 import { ModelStreamDrainError } from "./modelStreamDrain";
 import {
   type ClaudeThinkingEffort,
@@ -83,15 +97,17 @@ import {
   prefersSequentialToolCalls,
 } from "./models";
 import {
+  type NativeRolloutModelContext,
   runWithNativeRolloutOperation,
   withNativeRolloutEvidenceModel,
 } from "./native-rollout-evidence";
 import { CONCENTRATE_GLM_5_3_MODEL_ID } from "./providers/concentrate";
 import { OPENAI_PRO_TIMEOUT_MS } from "./providers/openai-pro-fetch";
-import { PENSAR_SPEND_LIMIT_ERROR_CODE } from "./providers/pensar";
 import {
   buildModelReasoningOptions,
+  disablesThinkingForToolRepair,
   getReasoningCapabilities,
+  type ReasoningInput,
   type ReasoningProviderOptions,
   type ReasoningSetting,
   resolveReasoningSetting,
@@ -101,8 +117,6 @@ import { isStreamTransportError } from "./streamTransportError";
 import { unwrapStringifiedResponseResult } from "./stringifiedResponseResult";
 import {
   type AIAuthConfig,
-  CompactionRejectedError,
-  checkIfContextLengthError,
   createSummarizationStream,
   getProviderModel,
 } from "./utils";
@@ -389,86 +403,6 @@ export function getContextWindow(
   return getModelInfo(modelId).contextLength ?? 200_000;
 }
 
-function checkIfRateLimitError(error: unknown): boolean {
-  const errObj =
-    typeof error === "object" && error !== null
-      ? (error as Record<string, unknown>)
-      : {};
-
-  if (errObj.code === PENSAR_SPEND_LIMIT_ERROR_CODE) return false;
-  if (
-    typeof errObj.statusCode === "number" &&
-    [429, 503, 529].includes(errObj.statusCode)
-  ) {
-    return true;
-  }
-  // SDK RetryError (AI_RetryError) hides the cause behind lastError/errors
-  if (RetryError.isInstance(error)) {
-    const lastError = error.lastError;
-    if (
-      typeof lastError === "object" &&
-      lastError !== null &&
-      "code" in lastError &&
-      lastError.code === PENSAR_SPEND_LIMIT_ERROR_CODE
-    ) {
-      return false;
-    }
-    if (checkIfRateLimitError(lastError)) return true;
-    if (APICallError.isInstance(lastError) && !lastError.isRetryable)
-      return false;
-    return error.errors.some(checkIfRateLimitError);
-  }
-
-  // Check message — works for both Error instances and plain objects
-  // (Bedrock streaming errors are plain { message: "..." } records)
-  const errorMessage = (
-    typeof errObj.message === "string" ? errObj.message : ""
-  ).toLowerCase();
-  const errorCode = String(
-    typeof errObj.code === "string" ? errObj.code : "",
-  ).toLowerCase();
-  // AWS SDK errors surface the exception type via .name
-  const errorName = (
-    typeof errObj.name === "string" ? errObj.name : ""
-  ).toLowerCase();
-  // Bedrock HTTP-level errors include $metadata.httpStatusCode
-  const httpStatus =
-    typeof errObj.$metadata === "object" && errObj.$metadata !== null
-      ? (errObj.$metadata as Record<string, unknown>).httpStatusCode
-      : undefined;
-  // Stringified fallback for opaque error objects (e.g. Bedrock stream records)
-  const errorString =
-    errorMessage || errorName ? "" : String(error).toLowerCase();
-
-  return (
-    // Message-based detection
-    errorMessage.includes("too many tokens") ||
-    errorMessage.includes("rate limit") ||
-    errorMessage.includes("request rate") ||
-    errorMessage.includes("throttl") ||
-    errorMessage.includes("overloaded") ||
-    errorMessage.includes("too many requests") ||
-    errorMessage.includes("please wait") ||
-    errorMessage.includes("service unavailable") ||
-    // AWS SDK exception names (ThrottlingException, TooManyRequestsException)
-    errorName.includes("throttl") ||
-    errorName.includes("toomanyrequests") ||
-    errorName.includes("serviceunavailable") ||
-    // Error codes
-    errorCode === "rate_limit_exceeded" ||
-    errorCode === "throttling" ||
-    errorCode === "429" ||
-    // HTTP status from AWS SDK $metadata
-    httpStatus === 429 ||
-    httpStatus === 529 ||
-    httpStatus === 503 ||
-    // Fallback: stringified error for opaque Bedrock stream records
-    errorString.includes("throttl") ||
-    errorString.includes("too many") ||
-    errorString.includes("request rate")
-  );
-}
-
 // Injected into the system prompt for models that mis-parse parallel tool
 // calls (DeepSeek V3.1 on Bedrock). See prefersSequentialToolCalls.
 const SEQUENTIAL_TOOL_CALL_INSTRUCTION =
@@ -589,6 +523,14 @@ function getStreamIdleTimeoutMs(model: AIModel): number {
     : STREAM_IDLE_TIMEOUT_MS;
 }
 
+/** The idle limit of the model serving the stream now, which a fallback can take over during acquisition. */
+function streamIdleLimit(opts: StreamResponseOpts): number {
+  const shared = (opts as InternalStreamResponseOpts)[STREAM_FALLBACK_MODEL];
+  return getStreamIdleTimeoutMs(
+    (shared && servingModelOf(shared.providerModel)) ?? opts.model,
+  );
+}
+
 class StreamIdleTimeoutError extends Error {
   constructor(idleMs: number) {
     super(`Stream idle for ${Math.round(idleMs / 1000)}s — no chunks received`);
@@ -596,10 +538,15 @@ class StreamIdleTimeoutError extends Error {
   }
 }
 
+/** An idle limit, or one read again while a wait runs, since the model serving the stream can change. */
+type IdleLimit = number | (() => number);
+
 /**
  * Wraps an async iterable with a per-chunk idle timeout. If no chunk arrives
- * within `idleMs`, throws a {@link StreamIdleTimeoutError} so the caller can
- * resume the conversation from accumulated messages.
+ * within the idle limit, throws a {@link StreamIdleTimeoutError} so the caller
+ * can resume the conversation from accumulated messages. A changing limit is
+ * re-read at least every {@link STREAM_IDLE_TIMEOUT_MS} and counts from the
+ * wait's start.
  *
  * @param isIdleTimerActive Optional predicate evaluated before awaiting each
  *   chunk. When it returns `false` the timer is skipped for that chunk and we
@@ -609,9 +556,10 @@ class StreamIdleTimeoutError extends Error {
  */
 async function* withIdleTimeout<T>(
   stream: AsyncIterable<T>,
-  idleMs: number,
+  idleLimit: IdleLimit,
   isIdleTimerActive?: () => boolean,
 ): AsyncGenerator<T> {
+  const limit = typeof idleLimit === "number" ? () => idleLimit : idleLimit;
   const iterator = stream[Symbol.asyncIterator]();
   try {
     while (true) {
@@ -619,14 +567,24 @@ async function* withIdleTimeout<T>(
       let result: IteratorResult<T>;
       if (timerActive) {
         let timer: ReturnType<typeof setTimeout> | undefined;
+        let waited = 0;
         result = await Promise.race([
           iterator.next(),
           new Promise<never>((_, reject) => {
-            timer = setTimeout(
-              () => reject(new StreamIdleTimeoutError(idleMs)),
-              idleMs,
-            );
-            if (typeof timer === "object" && "unref" in timer) timer.unref();
+            const arm = () => {
+              const idleMs = limit();
+              if (waited >= idleMs) {
+                reject(new StreamIdleTimeoutError(idleMs));
+                return;
+              }
+              const step = Math.min(idleMs - waited, STREAM_IDLE_TIMEOUT_MS);
+              timer = setTimeout(() => {
+                waited += step;
+                arm();
+              }, step);
+              if (typeof timer === "object" && "unref" in timer) timer.unref();
+            };
+            arm();
           }),
         ]);
         clearTimeout(timer);
@@ -722,12 +680,6 @@ function createToolExecutionGate(): {
       }
     },
   };
-}
-
-class InStreamCompactionRequired extends Error {
-  constructor(readonly fitted: FitContextResult) {
-    super("In-stream compaction required before provider dispatch");
-  }
 }
 
 // Retry once after new tool output, then let fitting handle this turn.
@@ -961,7 +913,7 @@ function wrapStreamWithErrorHandler(
             try {
               for await (const chunk of withIdleTimeout(
                 originalStream.fullStream,
-                getStreamIdleTimeoutMs(opts.model),
+                () => streamIdleLimit(opts),
                 toolGate.shouldEnforceIdleTimeout,
               )) {
                 toolGate.observe(chunk);
@@ -1125,10 +1077,8 @@ function wrapStreamWithErrorHandler(
 
               // Check context length FIRST — these should never be retried
               // as-is; the prompt must be reduced via summarization.
-              const isCtxError =
-                error instanceof InStreamCompactionRequired ||
-                error instanceof CompactionRejectedError ||
-                checkIfContextLengthError(error);
+              const errorKind = classifyModelError(error);
+              const isCtxError = errorKind === "context_overflow";
               if (
                 opts.primaryModelOnly &&
                 (!opts.runContextCompaction || !isCtxError)
@@ -1298,7 +1248,7 @@ function wrapStreamWithErrorHandler(
 
               if (
                 !isCtxError &&
-                checkIfRateLimitError(error) &&
+                errorKind === "throttle" &&
                 budget.rateLimit < MAX_RATE_LIMIT_RETRIES
               ) {
                 const nextRetryCount = ++budget.rateLimit;
@@ -1438,23 +1388,14 @@ function wrapStreamWithErrorHandler(
                     }
                     return;
                   } catch (retryError) {
-                    // Always propagate the typed terminal error and
-                    // cancellations — these MUST escape the cascade
-                    // immediately. Currently `ContextLengthExhaustedError`
-                    // propagates only by accident (its message
-                    // "Context-length recovery exhausted…" uses a hyphen
-                    // that doesn't match any `checkIfContextLengthError`
-                    // pattern); the explicit `instanceof` and abort
-                    // checks are defensive against a future message-text
-                    // tweak that would otherwise silently swallow
-                    // recovery exhaustion. Mirrors the Layer 3
-                    // `summarizeError` catch below for symmetry.
+                    // Cancellations and anything but an overflow, the typed
+                    // `ContextLengthExhaustedError` included, escape the
+                    // cascade immediately.
                     if (
-                      retryError instanceof ContextLengthExhaustedError ||
                       (retryError instanceof Error &&
                         retryError.name === "AbortError") ||
                       opts.abortSignal?.aborted ||
-                      !checkIfContextLengthError(retryError)
+                      classifyModelError(retryError) !== "context_overflow"
                     ) {
                       throw retryError;
                     }
@@ -1507,14 +1448,10 @@ function wrapStreamWithErrorHandler(
                   // identically.
                   if (
                     opts.primaryModelOnly ||
-                    summarizeError instanceof ContextLengthExhaustedError ||
                     (summarizeError instanceof Error &&
                       summarizeError.name === "AbortError") ||
                     opts.abortSignal?.aborted ||
-                    !(
-                      checkIfContextLengthError(summarizeError) ||
-                      summarizeError instanceof CompactionRejectedError
-                    )
+                    classifyModelError(summarizeError) !== "context_overflow"
                   ) {
                     throw summarizeError;
                   }
@@ -1898,6 +1835,8 @@ export interface StreamResponseOpts {
   harness?: AgentHarness;
   /** Disables model repair and general recovery; compaction requires explicit admission. */
   primaryModelOnly?: boolean;
+  /** Serves this stream's calls once `model` is still rate limited or overloaded after two retries. */
+  fallbackModel?: AIModel;
   runContextCompaction?: <T>(work: () => Promise<T>) => Promise<T>;
   /** Session-local working state restored after compaction. */
   getContinuationContext?: () => string;
@@ -2000,6 +1939,9 @@ interface NativeStreamRecovery {
 
 const STREAM_RETRY_BUDGET = Symbol("stream-retry-budget");
 
+/** The fallback-wrapped model one logical stream shares, so a switch holds across every re-entry. */
+const STREAM_FALLBACK_MODEL = Symbol("stream-fallback-model");
+
 /** Shared by every re-entry of one logical stream; never across agents. */
 interface StreamRetryBudget {
   rateLimit: number;
@@ -2013,6 +1955,7 @@ const TRANSPORT_RETRY_STEPS = Symbol("transport-retry-steps");
 type InternalStreamResponseOpts = StreamResponseOpts & {
   [NATIVE_STREAM_RECOVERY]?: NativeStreamRecovery;
   [STREAM_RETRY_BUDGET]?: StreamRetryBudget;
+  [STREAM_FALLBACK_MODEL]?: { model: AIModel; providerModel: LanguageModelV3 };
   [STREAM_STEPS]?: StepResult<ToolSet>[];
   [TRANSPORT_RETRY_STEPS]?: StepResult<ToolSet>[];
 };
@@ -2056,6 +1999,47 @@ function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
     value !== null &&
     typeof (value as { then?: unknown }).then === "function"
   );
+}
+
+/** The provider model for `model`, re-sent to `fallbackModel` while `model` stays rate limited. */
+function servingProviderModel(
+  model: AIModel,
+  opts: ReasoningInput & {
+    fallbackModel?: AIModel;
+    authConfig?: AIAuthConfig;
+    sessionId?: string;
+  },
+  operationKind: NativeRolloutModelContext["operationKind"],
+): LanguageModelV3 {
+  const providerModel = (id: AIModel) =>
+    withNativeRolloutEvidenceModel(
+      withModelCallDiagnostics(getProviderModel(id, opts.authConfig)),
+      { requestedModelId: id, operationKind, sessionId: opts.sessionId },
+    );
+  const { fallbackModel } = opts;
+  if (fallbackModel === undefined) return providerModel(model);
+  return withModelFallback(providerModel(model), {
+    reasoning: opts.reasoning,
+    enableThinking: opts.enableThinking,
+    thinkingEffort: opts.thinkingEffort,
+    openAIReasoningEffort: opts.openAIReasoningEffort,
+    primaryModel: model,
+    fallbackModel,
+    createFallbackLanguageModel: () => providerModel(fallbackModel),
+    authConfig: opts.authConfig,
+    sessionId: opts.sessionId,
+  });
+}
+
+/** Usage is recorded against the model that served the call. */
+function servingModel(
+  model: AIModel,
+  fallbackModel: AIModel | undefined,
+  response: { modelId?: string } | undefined,
+): AIModel {
+  return fallbackModel !== undefined && response?.modelId === fallbackModel
+    ? fallbackModel
+    : model;
 }
 
 export function streamResponse(
@@ -2233,7 +2217,7 @@ function streamResponseWithinOperation(
     const carried = pendingRepairUsage;
     pendingRepairUsage = undefined;
     await emitUsage(
-      model,
+      servingModel(model, opts.fallbackModel, step.response),
       addStepUsage(carried, stepUsage),
       resolveUsageSink(usageRecorder),
     );
@@ -2241,14 +2225,17 @@ function streamResponseWithinOperation(
   const providerModel =
     nativeRecovery?.model ??
     (() => {
-      const baseProviderModel = withNativeRolloutEvidenceModel(
-        withModelCallDiagnostics(getProviderModel(model, authConfig)),
-        {
-          requestedModelId: model,
-          operationKind: "agent.stream",
-          sessionId,
-        },
-      );
+      const internal = opts as InternalStreamResponseOpts;
+      const shared = internal[STREAM_FALLBACK_MODEL];
+      const baseProviderModel =
+        shared?.model === model
+          ? shared.providerModel
+          : servingProviderModel(model, opts, "agent.stream");
+      if (opts.fallbackModel !== undefined)
+        internal[STREAM_FALLBACK_MODEL] = {
+          model,
+          providerModel: baseProviderModel,
+        };
       return languageModelMiddleware
         ? wrapLanguageModel({
             model: baseProviderModel,
@@ -2468,14 +2455,10 @@ function streamResponseWithinOperation(
     openRouterProviderOptions,
   );
 
-  const repairCapabilities = getReasoningCapabilities(
+  const disableRepairThinking = disablesThinkingForToolRepair(
     model,
     authConfig?.customProviders,
   );
-  const disableRepairThinking =
-    repairCapabilities.transport === "bedrock" &&
-    !!repairCapabilities.thinking &&
-    repairCapabilities.canDisable;
   const repairReasoningOptions = disableRepairThinking
     ? buildModelReasoningOptions(model, "disabled", {
         customProviders: authConfig?.customProviders,
@@ -2947,6 +2930,7 @@ function streamResponseWithinOperation(
                     // and runs the call without a durable step; the underlying
                     // provider ignores it.
                     pensarRuntime: { ephemeral: true },
+                    ...(opts.fallbackModel !== undefined && TOOL_REPAIR_CALL),
                   },
                   output: Output.object({
                     schema: tool.inputSchema, // Use the actual Zod schema from the tool
@@ -3096,7 +3080,8 @@ function streamResponseWithinOperation(
     );
   } catch (error) {
     // Check if the error is related to context length
-    const isContextLengthError = checkIfContextLengthError(error);
+    const isContextLengthError =
+      classifyModelError(error) === "context_overflow";
     if (
       opts.primaryModelOnly &&
       (!opts.runContextCompaction || !isContextLengthError)
@@ -3167,6 +3152,8 @@ export interface GenerateObjectOpts<T extends z.ZodType> {
   sessionId?: string;
   /** Stable operation id; defaults to `apex.structured.generate`. */
   operation?: AiTelemetryOperation;
+  /** Serves the call once `model` is still rate limited or overloaded after two retries. */
+  fallbackModel?: AIModel;
 }
 
 const MAX_OBJECT_RATE_LIMIT_RETRIES = 8;
@@ -3200,13 +3187,10 @@ async function generateObjectResponseWithinRecorder<T extends z.ZodType>(
     sessionId,
   } = opts;
 
-  const baseProviderModel = withNativeRolloutEvidenceModel(
-    withModelCallDiagnostics(getProviderModel(model, authConfig)),
-    {
-      requestedModelId: model,
-      operationKind: nativeRolloutOperation(opts.operation),
-      sessionId,
-    },
+  const baseProviderModel = servingProviderModel(
+    model,
+    opts,
+    nativeRolloutOperation(opts.operation),
   );
   const providerModel = languageModelMiddleware
     ? wrapLanguageModel({
@@ -3237,30 +3221,31 @@ async function generateObjectResponseWithinRecorder<T extends z.ZodType>(
         attempt++
       ) {
         try {
-          const { output, usage, providerMetadata } = await generateText({
-            model: providerModel,
-            output: Output.object({
-              schema,
-            }),
-            prompt,
-            system,
-            maxOutputTokens: maxTokens,
-            temperature,
-            providerOptions: mergeProviderOptions(
-              reasoningProviderOptions,
-              openRouterProviderOptions,
-            ),
-            maxRetries: 0,
-            abortSignal,
-            experimental_telemetry: createAiTelemetrySettings({
-              operation: opts.operation ?? "apex.structured.generate",
-              sessionId,
-              reasoning: {
-                requested: reasoning ?? "legacy-default",
-                parameters: JSON.stringify(reasoningProviderOptions ?? {}),
-              },
-            }),
-          });
+          const { output, usage, providerMetadata, response } =
+            await generateText({
+              model: providerModel,
+              output: Output.object({
+                schema,
+              }),
+              prompt,
+              system,
+              maxOutputTokens: maxTokens,
+              temperature,
+              providerOptions: mergeProviderOptions(
+                reasoningProviderOptions,
+                openRouterProviderOptions,
+              ),
+              maxRetries: 0,
+              abortSignal,
+              experimental_telemetry: createAiTelemetrySettings({
+                operation: opts.operation ?? "apex.structured.generate",
+                sessionId,
+                reasoning: {
+                  requested: reasoning ?? "legacy-default",
+                  parameters: JSON.stringify(reasoningProviderOptions ?? {}),
+                },
+              }),
+            });
 
           if (onTokenUsage && usage) {
             onTokenUsage(usage.inputTokens ?? 0, usage.outputTokens ?? 0);
@@ -3268,7 +3253,7 @@ async function generateObjectResponseWithinRecorder<T extends z.ZodType>(
 
           if (usage) {
             await emitUsage(
-              model,
+              servingModel(model, opts.fallbackModel, response),
               normalizeStepUsage({ usage, providerMetadata }),
               resolveUsageSink(usageRecorder),
             );
@@ -3291,7 +3276,8 @@ async function generateObjectResponseWithinRecorder<T extends z.ZodType>(
           }
           lastError = error;
 
-          if (checkIfContextLengthError(error)) {
+          const errorKind = classifyModelError(error);
+          if (errorKind === "context_overflow") {
             const msg = error instanceof Error ? error.message : String(error);
             throw new ContextLengthError(
               `Prompt exceeds model context window: ${msg}`,
@@ -3299,7 +3285,7 @@ async function generateObjectResponseWithinRecorder<T extends z.ZodType>(
           }
 
           if (
-            checkIfRateLimitError(error) &&
+            errorKind === "throttle" &&
             attempt < MAX_OBJECT_RATE_LIMIT_RETRIES
           ) {
             const delayMs = Math.min(1000 * 2 ** attempt, 60_000);
@@ -3329,47 +3315,11 @@ async function generateObjectResponseWithinRecorder<T extends z.ZodType>(
   );
 }
 
-class ContextLengthError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "ContextLengthError";
-  }
-}
-
-/**
- * Terminal: all recovery paths exhausted. The only context-length error
- * allowed to escape `streamResponse` — others are recoverable by design.
- */
-export class ContextLengthExhaustedError extends Error {
-  readonly restartDepth: number;
-  constructor(message: string, restartDepth: number) {
-    super(message);
-    this.name = "ContextLengthExhaustedError";
-    this.restartDepth = restartDepth;
-  }
-}
-
-/** Approved calls cannot be summarized away, so an oversized replay is terminal. */
-export class PendingApprovalExceedsContextError extends ContextLengthExhaustedError {
-  constructor(restartDepth: number) {
-    super(
-      "Pending tool approvals do not fit in the model's context window",
-      restartDepth,
-    );
-    this.name = "PendingApprovalExceedsContextError";
-  }
-}
-
-/** The latest user message is never paraphrased, so one the window cannot hold is terminal. */
-export class LatestUserMessageExceedsContextError extends ContextLengthExhaustedError {
-  constructor(restartDepth: number) {
-    super(
-      "The latest user message does not fit in the model's context window",
-      restartDepth,
-    );
-    this.name = "LatestUserMessageExceedsContextError";
-  }
-}
+export {
+  ContextLengthExhaustedError,
+  LatestUserMessageExceedsContextError,
+  PendingApprovalExceedsContextError,
+};
 
 /** Resume history for a compacted turn: undefined when nothing is replayed. */
 export function resumeMessagesWithPinned(

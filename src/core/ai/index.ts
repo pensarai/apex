@@ -36,6 +36,7 @@ export {
   streamResponse,
 } from "./ai";
 export { compactedHistoryNotice } from "./compactionPrompts";
+export { classifyModelError, type ModelErrorKind } from "./errorStatus";
 export { IncompleteModelStreamError } from "./incompleteModelStream";
 export type {
   InferenceAttempt,
@@ -54,6 +55,11 @@ export {
   getRecentModels,
   MAX_RECENT_MODELS,
 } from "./model-history";
+export {
+  type ModelFallbackOptions,
+  restoreModelFallback,
+  withModelFallback,
+} from "./modelFallback";
 export type {
   AgentToolProtocol,
   AgentToolProtocolPreference,

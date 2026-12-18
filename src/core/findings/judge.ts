@@ -42,6 +42,7 @@ export type FindingJudgeRuntimeContext = Pick<
   | "target"
   | "enableThinking"
   | "thinkingEffort"
+  | "fallbackModel"
   | "openAIReasoningEffort"
   | "reasoning"
   | "environmentVariables"
@@ -77,6 +78,7 @@ export async function judgeFinding(
     const agentInput = {
       finding: input,
       model: ctx.model,
+      fallbackModel: ctx.fallbackModel,
       session: ctx.session,
       authConfig: ctx.authConfig,
       abortSignal: ctx.abortSignal,
