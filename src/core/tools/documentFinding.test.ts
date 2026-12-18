@@ -3392,6 +3392,10 @@ describe("documentVulnerability verification decisions", () => {
     });
     expect(mockedJudgeFinding).toHaveBeenCalledTimes(2);
     expect(findingFiles(rootPath)).toHaveLength(1);
+    const summary = readFileSync(join(rootPath, "findings-summary.md"), "utf8");
+    expect(summary.split(`findings/${candidate.findingId}.md`).length - 1).toBe(
+      1,
+    );
   });
 
   it("preserves a saved finding's PoC and output when a same-name submission is cancelled", async () => {
