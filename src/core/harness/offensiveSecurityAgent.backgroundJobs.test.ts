@@ -2,12 +2,13 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
-import { simulateReadableStream, stepCountIs } from "ai";
+import { type ModelMessage, simulateReadableStream, stepCountIs } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { AgentEventBus, type BackgroundJobState } from "../eventBus";
 import type { FindingJudgeResult } from "../findings/judge";
+import { type InboundMessage, toModelMessage } from "./inbox";
 import { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
 import type { OffensiveSecurityAgentInput } from "./types";
 
@@ -130,6 +131,10 @@ describe("managed command agent lifecycle", () => {
       },
     });
     const agent = makeAgent();
+    const delivered: InboundMessage[] = [];
+    agent.eventBus.on("message-delivered", ({ message }) =>
+      delivered.push(message),
+    );
     await agent.consume();
     expect(calls).toBe(4);
     expect(await agent.streamResult.steps).toHaveLength(4);
@@ -145,6 +150,39 @@ describe("managed command agent lifecycle", () => {
     expect(messages).toContain("Background command completed");
     expect(messages).toContain("foreground-finished");
     expect(messages).toContain("Scan result received.");
+    expect(delivered).toHaveLength(1);
+    expect(delivered[0]).toMatchObject({
+      origin: "background-command",
+      from: { toolName: "command" },
+    });
+    const history = JSON.parse(messages) as ModelMessage[];
+    const notice = toModelMessage(delivered[0]);
+    expect(
+      history.filter((message) => message.content === notice.content),
+    ).toEqual([notice]);
+
+    let resumedPrompt = "";
+    state.model = new MockLanguageModelV3({
+      doStream: async ({ prompt }) => {
+        resumedPrompt = JSON.stringify(prompt);
+        return textResponse("Resumed.");
+      },
+    });
+    const resumed = makeAgent({ messages: history });
+    const redelivered = vi.fn();
+    resumed.eventBus.on("message-delivered", redelivered);
+    await resumed.consume();
+    expect(resumedPrompt.match(/Background command completed/g)).toHaveLength(
+      1,
+    );
+    expect(resumedPrompt).toContain(
+      JSON.stringify(notice.content).slice(1, -1),
+    );
+    expect(redelivered).not.toHaveBeenCalled();
+    const savedAgain = JSON.parse(
+      readFileSync(join(resumed.session.rootPath, "messages.json"), "utf8"),
+    ) as ModelMessage[];
+    expect(savedAgain.slice(0, history.length)).toEqual(history);
   });
 
   it("retains a completion injected between tool steps in later model context", async () => {

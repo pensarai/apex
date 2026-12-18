@@ -6,6 +6,7 @@ import { z } from "zod";
 import { createLogger } from "../logger/structured";
 import { planFilePath } from "../plan";
 import { scopedLogger } from "../util/lazyLogger";
+import { isSandboxed } from "./backends/resolve";
 import type { ToolContext } from "./types";
 
 const log = scopedLogger(() => createLogger("write_plan"));
@@ -22,7 +23,7 @@ const writePlanInputSchema = z.object({
 type WritePlanResult = {
   success: boolean;
   error: string;
-  path: string;
+  path?: string;
 };
 
 export function writePlan(ctx: ToolContext & { subagentId?: string }) {
@@ -49,7 +50,11 @@ Required plan sections:
       try {
         await writeFile(planPath, content, "utf-8");
         log.debug("done");
-        return { success: true, error: "", path: planPath };
+        return {
+          success: true,
+          error: "",
+          ...(isSandboxed(ctx) ? {} : { path: planPath }),
+        };
       } catch (err: unknown) {
         log.error("write failed", err instanceof Error ? err : undefined, {
           error: String(err),
@@ -57,7 +62,7 @@ Required plan sections:
         return {
           success: false,
           error: err instanceof Error ? err.message : String(err),
-          path: planPath,
+          ...(isSandboxed(ctx) ? {} : { path: planPath }),
         };
       }
     },

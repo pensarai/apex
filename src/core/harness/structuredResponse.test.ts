@@ -12,6 +12,7 @@ import { MockLanguageModelV3 } from "ai/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { streamResponse } from "../ai";
+import { setLogSink } from "../logger/structured";
 import type { SessionInfo } from "../session";
 import {
   createReportErrorTool,
@@ -58,6 +59,8 @@ afterEach(() => {
     rmSync(root, { recursive: true, force: true });
   observed.model = undefined;
   observed.useRecovery = false;
+  setLogSink(null);
+  vi.unstubAllEnvs();
 });
 
 function fixture(
@@ -155,6 +158,43 @@ function fixture(
 }
 
 describe("structured response through the SDK loop", () => {
+  it.each([
+    ["missing_response", "finish", false, undefined, 0],
+    ["schema_rejection", { result: {} }, false, "schema_rejection", 0],
+    [
+      "validation_rejection",
+      { result: { done: true } },
+      false,
+      "validation_rejection",
+      0,
+    ],
+    ["exhausted_correction", "finish", true, undefined, 2],
+  ] as const)("logs %s for an unvalidated ending without changing the failure", async (reason, first, recover, lastRejection, correctionsAttempted) => {
+    vi.stubEnv("PENSAR_LOG_FORMAT", "json");
+    const logs: string[] = [];
+    setLogSink((line) => logs.push(line));
+    observed.useRecovery = recover;
+    const f = fixture(
+      recover ? [first, "finish", "finish"] : [first, "finish"],
+      () => "Rejected fixture",
+      recover,
+    );
+
+    await expect(f.agent.consume()).rejects.toThrow(
+      "Structured agent ended without a validated response",
+    );
+    const events = logs
+      .filter((line) => line.includes("Structured response incomplete"))
+      .map((line) => JSON.parse(line));
+    expect(events).toEqual([
+      expect.objectContaining({
+        reason,
+        ...(lastRejection ? { lastRejection } : {}),
+        correctionsAttempted,
+      }),
+    ]);
+  });
+
   it("corrects a prose-only ending in the same conversation", async () => {
     const f = fixture(["finish", { result: { done: true } }], undefined, true);
     observed.useRecovery = true;

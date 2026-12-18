@@ -5,11 +5,15 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PerCommandShell } from "../perCommandShell";
+import { submitPlan } from "../submitPlan";
 import type { ToolContext } from "../types";
+import { writePlan } from "../writePlan";
 import { collectCommand } from "./collectCommand";
+import { CAPS, maybeSaveFullOutput } from "./helpers";
 import { LocalBackends } from "./local";
 import {
   appendArtifactSummary,
+  isSandboxed,
   resolveArtifactFs,
   resolveBackends,
   resolveProgramRunner,
@@ -302,5 +306,64 @@ describe("script transport resolution", () => {
         envVars: { PATH: "/custom/bin", APEX_ENV_MARKER: "per-call" },
       },
     ]);
+  });
+});
+
+describe("sandboxed tool output sanitization", () => {
+  it("identifies sandboxed contexts via backends.sandboxed or ctx.sandbox", async () => {
+    const ctx = await context();
+    expect(isSandboxed(ctx)).toBe(false);
+    expect(
+      isSandboxed({
+        ...ctx,
+        backends: { sandboxed: true } as ToolContext["backends"],
+      }),
+    ).toBe(true);
+    expect(
+      isSandboxed({
+        ...ctx,
+        sandbox: { type: "linux", execute: vi.fn() },
+      }),
+    ).toBe(true);
+  });
+
+  it("spills oversized command output to an opaque tool-output reference when sandboxed", async () => {
+    const base = await context();
+    const ctx: ToolContext = {
+      ...base,
+      session: {
+        ...base.session,
+        logsPath: join(base.session.rootPath, "logs"),
+      } as ToolContext["session"],
+      backends: { sandboxed: true } as ToolContext["backends"],
+    };
+    const oversized = "a".repeat(CAPS.EXEC_MAX_INLINE + 100);
+    const saved = maybeSaveFullOutput(oversized, ctx, "tc_cmd_spill");
+    expect(saved.file).toBeUndefined();
+    expect(saved.text).not.toContain(base.session.rootPath);
+    expect(saved.text).toMatch(/tool-output:[0-9a-f-]{36}/);
+  });
+
+  it("omits host plan path from write_plan and submit_plan when sandboxed", async () => {
+    const base = await context();
+    const ctx: ToolContext = {
+      ...base,
+      backends: { sandboxed: true } as ToolContext["backends"],
+    };
+    const written = (await writePlan(ctx).execute?.(
+      { content: "# Plan\n- Check auth", toolCallDescription: "Write plan" },
+      { toolCallId: "tc_plan_w", messages: [] },
+    )) as { success: boolean; path?: string };
+    expect(written.success).toBe(true);
+    expect(written.path).toBeUndefined();
+    expect(JSON.stringify(written)).not.toContain(base.session.rootPath);
+
+    const submitted = (await submitPlan(ctx).execute?.(
+      { toolCallDescription: "Submit plan" },
+      { toolCallId: "tc_plan_s", messages: [] },
+    )) as { success: boolean; path?: string };
+    expect(submitted.success).toBe(true);
+    expect(submitted.path).toBeUndefined();
+    expect(JSON.stringify(submitted)).not.toContain(base.session.rootPath);
   });
 });
