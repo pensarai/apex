@@ -1131,7 +1131,11 @@ function wrapStreamWithErrorHandler(
               ];
               if (!settlement)
                 throw new Error("Stream settlement state missing");
-              if (settlingTurn) settlement.failure ??= { error: caughtError };
+              if (
+                settlingTurn ||
+                (continuedAfterSuccess && opts.getTurnContinuation)
+              )
+                settlement.failure ??= { error: caughtError };
               if (settlement.failure) throw settlement.failure.error;
               // A tail-drain failure must not replace the provider error that
               // put the wrapper into drain mode.
