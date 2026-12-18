@@ -58,11 +58,18 @@ import {
   type CompactionTrigger,
 } from "./compactionTelemetry";
 import {
+  CompactionRejectedError,
+  ContextLengthError,
+  ContextLengthExhaustedError,
+  InStreamCompactionRequired,
+  LatestUserMessageExceedsContextError,
+  PendingApprovalExceedsContextError,
+} from "./contextErrors";
+import {
   type ClearedToolResult,
   estimateMessageTokens,
   estimateTokens,
   estimateToolsOverheadTokens,
-  type FitContextResult,
   fitMessagesToContext,
   prepareToolResults,
   splitResumeHistory,
@@ -110,7 +117,6 @@ import { isStreamTransportError } from "./streamTransportError";
 import { unwrapStringifiedResponseResult } from "./stringifiedResponseResult";
 import {
   type AIAuthConfig,
-  CompactionRejectedError,
   createSummarizationStream,
   getProviderModel,
 } from "./utils";
@@ -676,12 +682,6 @@ function createToolExecutionGate(): {
   };
 }
 
-class InStreamCompactionRequired extends Error {
-  constructor(readonly fitted: FitContextResult) {
-    super("In-stream compaction required before provider dispatch");
-  }
-}
-
 // Retry once after new tool output, then let fitting handle this turn.
 const MAX_PROACTIVE_SUMMARY_FAILURES = 2;
 
@@ -1078,10 +1078,7 @@ function wrapStreamWithErrorHandler(
               // Check context length FIRST — these should never be retried
               // as-is; the prompt must be reduced via summarization.
               const errorKind = classifyModelError(error);
-              const isCtxError =
-                error instanceof InStreamCompactionRequired ||
-                error instanceof CompactionRejectedError ||
-                errorKind === "context_overflow";
+              const isCtxError = errorKind === "context_overflow";
               if (
                 opts.primaryModelOnly &&
                 (!opts.runContextCompaction || !isCtxError)
@@ -1391,19 +1388,10 @@ function wrapStreamWithErrorHandler(
                     }
                     return;
                   } catch (retryError) {
-                    // Always propagate the typed terminal error and
-                    // cancellations — these MUST escape the cascade
-                    // immediately. Currently `ContextLengthExhaustedError`
-                    // propagates only by accident (its message
-                    // "Context-length recovery exhausted…" uses a hyphen
-                    // that doesn't match any `classifyModelError`
-                    // pattern); the explicit `instanceof` and abort
-                    // checks are defensive against a future message-text
-                    // tweak that would otherwise silently swallow
-                    // recovery exhaustion. Mirrors the Layer 3
-                    // `summarizeError` catch below for symmetry.
+                    // Cancellations and anything but an overflow, the typed
+                    // `ContextLengthExhaustedError` included, escape the
+                    // cascade immediately.
                     if (
-                      retryError instanceof ContextLengthExhaustedError ||
                       (retryError instanceof Error &&
                         retryError.name === "AbortError") ||
                       opts.abortSignal?.aborted ||
@@ -1460,15 +1448,10 @@ function wrapStreamWithErrorHandler(
                   // identically.
                   if (
                     opts.primaryModelOnly ||
-                    summarizeError instanceof ContextLengthExhaustedError ||
                     (summarizeError instanceof Error &&
                       summarizeError.name === "AbortError") ||
                     opts.abortSignal?.aborted ||
-                    !(
-                      classifyModelError(summarizeError) ===
-                        "context_overflow" ||
-                      summarizeError instanceof CompactionRejectedError
-                    )
+                    classifyModelError(summarizeError) !== "context_overflow"
                   ) {
                     throw summarizeError;
                   }
@@ -3332,47 +3315,11 @@ async function generateObjectResponseWithinRecorder<T extends z.ZodType>(
   );
 }
 
-class ContextLengthError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "ContextLengthError";
-  }
-}
-
-/**
- * Terminal: all recovery paths exhausted. The only context-length error
- * allowed to escape `streamResponse` — others are recoverable by design.
- */
-export class ContextLengthExhaustedError extends Error {
-  readonly restartDepth: number;
-  constructor(message: string, restartDepth: number) {
-    super(message);
-    this.name = "ContextLengthExhaustedError";
-    this.restartDepth = restartDepth;
-  }
-}
-
-/** Approved calls cannot be summarized away, so an oversized replay is terminal. */
-export class PendingApprovalExceedsContextError extends ContextLengthExhaustedError {
-  constructor(restartDepth: number) {
-    super(
-      "Pending tool approvals do not fit in the model's context window",
-      restartDepth,
-    );
-    this.name = "PendingApprovalExceedsContextError";
-  }
-}
-
-/** The latest user message is never paraphrased, so one the window cannot hold is terminal. */
-export class LatestUserMessageExceedsContextError extends ContextLengthExhaustedError {
-  constructor(restartDepth: number) {
-    super(
-      "The latest user message does not fit in the model's context window",
-      restartDepth,
-    );
-    this.name = "LatestUserMessageExceedsContextError";
-  }
-}
+export {
+  ContextLengthExhaustedError,
+  LatestUserMessageExceedsContextError,
+  PendingApprovalExceedsContextError,
+};
 
 /** Resume history for a compacted turn: undefined when nothing is replayed. */
 export function resumeMessagesWithPinned(

@@ -1,5 +1,14 @@
 import { APICallError, RetryError } from "ai";
 import { describe, expect, it } from "vitest";
+import {
+  CompactionRejectedError,
+  ContextLengthError,
+  ContextLengthExhaustedError,
+  InStreamCompactionRequired,
+  LatestUserMessageExceedsContextError,
+  PendingApprovalExceedsContextError,
+} from "./contextErrors";
+import type { FitContextResult } from "./contextManagement";
 import { classifyModelError, type ModelErrorKind } from "./errorStatus";
 import { PENSAR_SPEND_LIMIT_ERROR_CODE } from "./providers/pensar";
 
@@ -180,5 +189,45 @@ describe("classifyModelError", () => {
     expect(classifyModelError(wrap(apiError(429, "too long")))).toBe(
       "throttle",
     );
+  });
+
+  describe("an error Apex raised, by its type rather than its text", () => {
+    it.each<[string, Error, ModelErrorKind]>([
+      [
+        "ContextLengthExhaustedError",
+        new ContextLengthExhaustedError("context length token limit", 3),
+        "terminal",
+      ],
+      [
+        "PendingApprovalExceedsContextError",
+        new PendingApprovalExceedsContextError(1),
+        "terminal",
+      ],
+      [
+        "LatestUserMessageExceedsContextError",
+        new LatestUserMessageExceedsContextError(1),
+        "terminal",
+      ],
+      [
+        "InStreamCompactionRequired",
+        new InStreamCompactionRequired({} as FitContextResult),
+        "context_overflow",
+      ],
+      [
+        "CompactionRejectedError",
+        new CompactionRejectedError("summary rejected"),
+        "context_overflow",
+      ],
+      [
+        "ContextLengthError",
+        new ContextLengthError("Prompt exceeds model context window: x"),
+        "context_overflow",
+      ],
+    ])("classifies %s", (_, error, kind) => {
+      expect(classifyModelError(error)).toBe(kind);
+      expect(
+        classifyModelError(new Error("stream failed", { cause: error })),
+      ).toBe(kind);
+    });
   });
 });
