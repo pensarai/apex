@@ -89,9 +89,9 @@ const TASK_TOOL_NAMES = new Set(["create_task", "update_task", "list_tasks"]);
 
 type ToolResultPart = Record<string, unknown> & { type: "tool-result" };
 
-// The notice toolOutputForModel puts first; its reference already holds the full output.
+// The notice toolOutputForModel puts first (possibly after a `toolCallId:` line from withToolCallIds); its reference already holds the full output.
 const SAVED_OUTPUT_NOTICE =
-  /^Output truncated\. Full output saved as (tool-output:[0-9a-f-]{36})\./;
+  /^(?:toolCallId: [^\n]+\n)?Output truncated\. Full output saved as (tool-output:[0-9a-f-]{36})\./;
 
 function isClearable(part: unknown): part is ToolResultPart {
   const p = part as Record<string, unknown>;

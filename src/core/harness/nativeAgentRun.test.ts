@@ -123,6 +123,10 @@ const fakeDocument = tool({
   execute: async ({ title }) => ({
     success: true,
     filepath: `/session/findings/2026-12-08-${title}.md`,
+    finding: {
+      title,
+      judge: { findingType: "vulnerability" },
+    },
   }),
 });
 

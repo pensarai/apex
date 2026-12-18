@@ -89,6 +89,7 @@ import {
 } from "./native-rollout-evidence";
 import { CONCENTRATE_GLM_5_3_MODEL_ID } from "./providers/concentrate";
 import { OPENAI_PRO_TIMEOUT_MS } from "./providers/openai-pro-fetch";
+import { PENSAR_SPEND_LIMIT_ERROR_CODE } from "./providers/pensar";
 import {
   buildModelReasoningOptions,
   getReasoningCapabilities,
@@ -407,21 +408,34 @@ export function getContextWindow(
 }
 
 function checkIfRateLimitError(error: unknown): boolean {
+  const errObj =
+    typeof error === "object" && error !== null
+      ? (error as Record<string, unknown>)
+      : {};
+
+  if (errObj.code === PENSAR_SPEND_LIMIT_ERROR_CODE) return false;
   if (
-    APICallError.isInstance(error) &&
-    [429, 503, 529].includes(error.statusCode ?? 0)
+    typeof errObj.statusCode === "number" &&
+    [429, 503, 529].includes(errObj.statusCode)
   ) {
     return true;
   }
   // SDK RetryError (AI_RetryError) hides the cause behind lastError/errors
   if (RetryError.isInstance(error)) {
-    return [error.lastError, ...error.errors].some(checkIfRateLimitError);
+    const lastError = error.lastError;
+    if (
+      typeof lastError === "object" &&
+      lastError !== null &&
+      "code" in lastError &&
+      lastError.code === PENSAR_SPEND_LIMIT_ERROR_CODE
+    ) {
+      return false;
+    }
+    if (checkIfRateLimitError(lastError)) return true;
+    if (APICallError.isInstance(lastError) && !lastError.isRetryable)
+      return false;
+    return error.errors.some(checkIfRateLimitError);
   }
-
-  const errObj =
-    typeof error === "object" && error !== null
-      ? (error as Record<string, unknown>)
-      : {};
 
   // Check message — works for both Error instances and plain objects
   // (Bedrock streaming errors are plain { message: "..." } records)
@@ -1300,14 +1314,19 @@ function wrapStreamWithErrorHandler(
                 return;
               }
 
-              // Handle rate limit errors with exponential backoff retry
               if (
                 !isCtxError &&
                 checkIfRateLimitError(error) &&
                 budget.rateLimit < MAX_RATE_LIMIT_RETRIES
               ) {
                 const nextRetryCount = ++budget.rateLimit;
-                const delayMs = Math.min(1000 * nextRetryCount, 30000);
+                const backoffMs = Math.min(
+                  1000 * 2 ** (nextRetryCount - 1),
+                  30000,
+                );
+                const delayMs = Math.floor(
+                  (backoffMs / 2) * (1 + Math.random()),
+                );
                 const recorder = getInferenceRecorder(opts);
                 await recorder?.retry({
                   authority: "stream-rate-limit",
@@ -1322,10 +1341,12 @@ function wrapStreamWithErrorHandler(
                   );
                 }
 
-                if (recorder) {
-                  await delay(delayMs, undefined, { signal: opts.abortSignal });
-                } else {
-                  await new Promise((resolve) => setTimeout(resolve, delayMs));
+                await delay(delayMs, undefined, { signal: opts.abortSignal });
+                if (opts.abortSignal?.aborted) {
+                  throw (
+                    opts.abortSignal.reason ??
+                    new DOMException("The operation was aborted.", "AbortError")
+                  );
                 }
 
                 const retriedStream = streamResponse({
@@ -3308,10 +3329,12 @@ async function generateObjectResponseWithinRecorder<T extends z.ZodType>(
               maxRetries: MAX_OBJECT_RATE_LIMIT_RETRIES,
               delayMs,
             });
-            if (recorder) {
-              await delay(delayMs, undefined, { signal: abortSignal });
-            } else {
-              await new Promise((resolve) => setTimeout(resolve, delayMs));
+            await delay(delayMs, undefined, { signal: abortSignal });
+            if (abortSignal?.aborted) {
+              throw (
+                abortSignal.reason ??
+                new DOMException("The operation was aborted.", "AbortError")
+              );
             }
             continue;
           }

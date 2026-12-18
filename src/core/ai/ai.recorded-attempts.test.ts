@@ -479,7 +479,7 @@ describe("recorded attempts at the model boundary", () => {
         authority: "stream-rate-limit",
         count: 1,
         maxRetries: 20,
-        delayMs: 1000,
+        delayMs: expect.any(Number),
       },
     });
     const secondStartIndex = calls.findLastIndex(

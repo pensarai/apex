@@ -173,6 +173,8 @@ export type PatchResult = z.infer<typeof PatchResultSchema>;
  * Vulnerability details passed to the patching agent.
  */
 export interface VulnerabilityDetails {
+  /** The finding's id in Pensar, as its issue read tools take it; absent outside Pensar. */
+  issueId?: string;
   name: string;
   severity: string;
   description: string;
