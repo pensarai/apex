@@ -2609,9 +2609,12 @@ describe("background vulnerability validation", () => {
     expect(await jobs.notifications(false)).toEqual([]);
     release(verdict);
     const notices = await jobs.notifications(true, ctx);
-    expect(JSON.stringify(notices)).toContain(
-      "Background document_vulnerability completed",
-    );
+    expect(notices).toEqual([
+      expect.objectContaining({
+        origin: "background-command",
+        from: { jobId: receipt.jobId, toolName: "document_vulnerability" },
+      }),
+    ]);
     expect(JSON.stringify(notices)).toContain(verdict.reasoning);
     expect(jobs.status(receipt.jobId)).toMatchObject({
       judgeRejected: true,
@@ -2643,7 +2646,7 @@ describe("background vulnerability validation", () => {
       success: true,
       status: "completed",
     });
-    expect(String(notices[0].content)).toContain('"finding"');
+    expect(String(notices[0].text)).toContain('"finding"');
     expect(onDocumented).toHaveBeenCalledExactlyOnceWith({
       toolCallId: "verdict-call",
       sessionId: "worker-1",

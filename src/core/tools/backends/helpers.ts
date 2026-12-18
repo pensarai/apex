@@ -4,7 +4,9 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { agentLogsDir } from "../agentScratch";
 import type { UnifiedSandbox } from "../sandbox";
+import { persistToolOutput, readReferenceHint } from "../toolOutput";
 import type { ToolContext } from "../types";
+import { isSandboxed } from "./resolve";
 
 /** Readability limits and the inline output spill threshold. */
 export const CAPS = {
@@ -68,9 +70,28 @@ export function normalizeExecuteCommandTimeout(
 export function maybeSaveFullOutput(
   raw: string,
   ctx: ToolContext,
+  toolCallId?: string,
 ): { text: string; file?: string } {
   if (raw.length <= CAPS.EXEC_MAX_INLINE) {
     return { text: raw || "(no output)" };
+  }
+
+  if (isSandboxed(ctx)) {
+    if (toolCallId) {
+      try {
+        const reference = persistToolOutput(agentLogsDir(ctx), toolCallId, raw);
+        return {
+          text: `${raw.substring(0, CAPS.EXEC_MAX_INLINE)}...\n\n(truncated — full output saved as ${reference}). ${readReferenceHint(reference)}`,
+        };
+      } catch {
+        return {
+          text: `${raw.substring(0, CAPS.EXEC_MAX_INLINE)}...\n\n(truncated — failed to save full output)`,
+        };
+      }
+    }
+    return {
+      text: `${raw.substring(0, CAPS.EXEC_MAX_INLINE)}...\n\n(truncated — full output exceeds inline limit)`,
+    };
   }
 
   const outputDir = join(agentLogsDir(ctx), "cmd-output");

@@ -92,4 +92,33 @@ describe("create_attack_surface_report", () => {
     expect(result.diagramPath).toBeUndefined();
     expect(existsSync(join(ctx.session.rootPath, "topology.mmd"))).toBe(false);
   });
+
+  it("omits host resultsPath and diagramPath when backends.sandboxed is true", async () => {
+    const base = makeCtx();
+    const ctx: ToolContext = {
+      ...base,
+      backends: { sandboxed: true } as ToolContext["backends"],
+    };
+    await run(documentBoundary(ctx), {
+      name: "Private",
+      kind: "subnet",
+      evidence,
+    });
+    await run(documentComponent(ctx), {
+      ...component,
+      name: "Console Web",
+      kind: "application",
+      boundary: "Private",
+    });
+
+    const result = await run(createAttackSurfaceReport(ctx), report);
+    expect(result.success).toBe(true);
+    expect(result.resultsPath).toBeUndefined();
+    expect(result.diagramPath).toBeUndefined();
+    expect(JSON.stringify(result)).not.toContain(ctx.session.rootPath);
+    expect(
+      existsSync(join(ctx.session.rootPath, "attack-surface-results.json")),
+    ).toBe(true);
+    expect(existsSync(join(ctx.session.rootPath, "topology.mmd"))).toBe(true);
+  });
 });

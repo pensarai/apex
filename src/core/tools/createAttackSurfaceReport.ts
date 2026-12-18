@@ -2,6 +2,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tool } from "ai";
 import { z } from "zod";
+import { isSandboxed } from "./backends/resolve";
 import { readDocumentedTopology } from "./documentTopology";
 import { topologyToMermaid } from "./topologyMermaid";
 import type { ToolContext } from "./types";
@@ -77,8 +78,9 @@ Call this at the END of your analysis with:
 
       return {
         success: true,
-        resultsPath,
-        ...(diagramPath ? { diagramPath } : {}),
+        ...(isSandboxed(ctx)
+          ? {}
+          : { resultsPath, ...(diagramPath ? { diagramPath } : {}) }),
         summary: results.summary,
         message: `Attack surface analysis complete. ${results.summary.totalAssets} assets identified for penetration testing.`,
       };

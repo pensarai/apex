@@ -14,6 +14,7 @@ import {
   type SpecializedAgentInput,
 } from ".";
 import type { AgentDefinition } from "./defineAgent";
+import type { IncompleteStructuredResponse } from "./offensiveSecurityAgent";
 import type { SubagentSpawner } from "./subagentSpawner";
 import type { FindingPolicy, StreamIdFactory } from "./types";
 
@@ -166,9 +167,15 @@ export class AgentRuntime<
     this.disposeState = disposeState;
   }
 
-  override async consume(): Promise<TResult> {
+  override async consume(options: {
+    allowIncomplete: true;
+  }): Promise<TResult | IncompleteStructuredResponse>;
+  override async consume(): Promise<TResult>;
+  override async consume(options?: {
+    allowIncomplete: true;
+  }): Promise<TResult | IncompleteStructuredResponse> {
     try {
-      return await super.consume();
+      return options ? await super.consume(options) : await super.consume();
     } finally {
       this.disposeState();
     }
