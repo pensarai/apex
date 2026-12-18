@@ -330,7 +330,6 @@ pentest options:
   --cwd <path>             Source code path — enables whitebox attack surface
   --mode <mode>            Pentest mode: exfil (pivoting & flag extraction)
   --model <model>          AI model (default: auto-selected from configured provider)
-  --task-driven             Enable task-driven architecture (experimental)
   --external-findings      Return findings without Apex's in-run finding judge
   --prompt <text|@file>    Guidance for the pentest agent (inline text or @filepath)
   --threat-model <text|@file>  Threat model to guide the pentest (inline or @filepath)
@@ -409,7 +408,6 @@ async function runPentest() {
   const promptRaw = getArg("--prompt");
   const threatModelRaw = getArg("--threat-model");
   const enableThinking = hasFlag("--extended-thinking");
-  const taskDriven = hasFlag("--task-driven");
   const externalFindings = hasFlag("--external-findings");
   const evidenceOutput = nativeRolloutEvidenceOutput();
 
@@ -436,7 +434,7 @@ async function runPentest() {
 PENTEST ORCHESTRATION
 ${sep}
 Target:  ${target}${cwd ? `\nCwd:     ${cwd} (whitebox)` : ""}${exfilMode ? "\nMode:    exfil" : ""}
-Model:   ${model}${reasoning ? `\nReasoning: ${reasoning}` : ""}${taskDriven ? "\nTask-driven: enabled" : ""}${externalFindings ? "\nFindings: external evaluation" : ""}${headers ? `\nHeaders: ${Object.keys(headers).length} configured` : ""}${mcp ? `\nMCP:     ${mcp.summary}` : ""}
+Model:   ${model}${reasoning ? `\nReasoning: ${reasoning}` : ""}${externalFindings ? "\nFindings: external evaluation" : ""}${headers ? `\nHeaders: ${Object.keys(headers).length} configured` : ""}${mcp ? `\nMCP:     ${mcp.summary}` : ""}
 `);
 
   const session = await sessions.create({
@@ -449,7 +447,6 @@ Model:   ${model}${reasoning ? `\nReasoning: ${reasoning}` : ""}${taskDriven ? "
       ...(cwd ? { codebasePath: cwd } : {}),
       ...(exfilMode ? { exfilMode: true } : {}),
       ...(prompt ? { prompt } : {}),
-      ...(taskDriven ? { taskDriven: true } : {}),
       ...(evidenceOutput
         ? { nativeRolloutEvidence: { outputDirectory: evidenceOutput } }
         : {}),

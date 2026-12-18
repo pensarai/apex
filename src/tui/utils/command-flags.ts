@@ -206,7 +206,6 @@ export interface WebCommandFlags {
   threatModel?: string;
 
   // Task-driven mode (experimental — structured task tracking for training data)
-  taskDriven?: boolean;
 }
 
 /**
@@ -235,7 +234,6 @@ const webFlagSchema: FlagSchema = {
   sandbox: { type: "boolean" },
   prompt: { type: "string" },
   "threat-model": { type: "string" },
-  "task-driven": { type: "boolean" },
 };
 
 /**
@@ -343,7 +341,6 @@ export function parseWebFlags(args: string[]): WebCommandFlags {
     flags.threatModel = resolveThreatModelPrompt(String(raw.threatModel));
 
   // Task-driven mode
-  if (raw.taskDriven) flags.taskDriven = true;
 
   return flags;
 }

@@ -6,6 +6,7 @@ import {
 } from "../ai";
 import type { CredentialManager } from "../credentials";
 import type { AgentEventBus } from "../eventBus";
+import type { RecordedEvent } from "../harness/recordedEvents";
 import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
 import { RunPersistenceError } from "../runtime/persistenceError";
 import { composeRecordedExecution } from "../runtime/recordedExecution";
@@ -95,6 +96,19 @@ export async function runRecordedAgent(
   input: RecordedRunAgentInput,
 ): Promise<RecordedRunOutcome> {
   const spec = RecordedRunSpecSchema.parse(input.spec);
+  if (
+    spec.activeTools.some(
+      (name) => name === "create_task" || name === "update_task",
+    ) ||
+    (spec.activeTools.includes("list_tasks") &&
+      !spec.activeTools.includes("update_plan"))
+  ) {
+    const existing = await input.store.get(spec.runId);
+    if (!existing)
+      throw new Error(
+        "Legacy task tools are available only to already-admitted runs",
+      );
+  }
   const admission = await input.store.admit(spec);
   if (!admission.created) {
     return { started: false, record: admission.record };
@@ -374,9 +388,14 @@ async function executeRecordedRun(
             },
             allowDestructiveActions: spec.scope.allowDestructiveActions,
             allowRateLimitTesting: spec.scope.allowRateLimitTesting,
-            taskDriven: spec.activeTools.some((tool) =>
-              TASK_TOOL_NAMES.has(tool),
-            ),
+            taskToolsVersion:
+              !spec.activeTools.includes("update_plan") &&
+              spec.activeTools.some((tool) => TASK_TOOL_NAMES.has(tool))
+                ? 0
+                : 1,
+            taskDriven:
+              !spec.activeTools.includes("update_plan") &&
+              spec.activeTools.some((tool) => TASK_TOOL_NAMES.has(tool)),
             disableSubagents: true,
           },
           inheritEnvironmentConfig: false,
@@ -492,6 +511,40 @@ async function executeRecordedRun(
           clearInterval(stopPoll);
         });
       }, OPERATOR_REQUEST_POLL_MS);
+      const recordedEvents: RecordedEvent[] = continuation
+        ? (await input.store.listToolOperations(runId))
+            .sort((a, b) => a.sequence - b.sequence)
+            .flatMap((operation): RecordedEvent[] => {
+              const scope = {
+                sessionId: session.id,
+                toolCallId: operation.toolCallId,
+                toolName: operation.toolName,
+              };
+              const events: RecordedEvent[] = [
+                {
+                  event: "tool-call-complete",
+                  payload: { ...scope, args: operation.input },
+                },
+              ];
+              if (operation.state === "settled") {
+                if (!operation.output)
+                  throw new Error("Settled tool operation has no output");
+                const output = operation.output;
+                events.push({
+                  event: "tool-result",
+                  modelOutput: output,
+                  payload: {
+                    ...scope,
+                    result:
+                      output.type === "json" || output.type === "text"
+                        ? output.value
+                        : output,
+                  },
+                });
+              }
+              return events;
+            })
+        : [];
       result = await runWithInferenceRecorder(executionRecorder, () =>
         runOffensiveSecurityAgent({
           session,
@@ -507,6 +560,7 @@ async function executeRecordedRun(
               ? { system: spec.system }
               : {}),
           activeTools: spec.activeTools,
+          recordedEvents,
           // Override the SDK's one-step default; persisted limits gate dispatch.
           stopWhen: () => false,
           target: spec.target,

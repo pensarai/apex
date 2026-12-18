@@ -48,3 +48,27 @@ describe("explicit session configuration", () => {
     });
   });
 });
+
+describe("task contract admission", () => {
+  it("does not enable legacy mutation tools for a newly created session", async () => {
+    const session = await create({
+      name: "new run",
+      targets: ["https://example.com"],
+      config: { taskDriven: true },
+      inheritEnvironmentConfig: false,
+    });
+    expect(session.config?.taskToolsVersion).toBe(1);
+    expect(session.config?.taskDriven).toBe(false);
+  });
+
+  it("retains the explicitly selected old contract for already-admitted runs", async () => {
+    const session = await create({
+      name: "admitted legacy run",
+      targets: ["https://example.com"],
+      config: { taskToolsVersion: 0, taskDriven: true },
+      inheritEnvironmentConfig: false,
+    });
+    expect(session.config?.taskToolsVersion).toBe(0);
+    expect(session.config?.taskDriven).toBe(true);
+  });
+});

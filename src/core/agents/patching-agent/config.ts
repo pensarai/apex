@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { type ApexNames, defineAgentConfig } from "../../registry/agentConfig";
-import { PATCHING_SYSTEM_PROMPT } from "./prompts";
+import {
+  LEGACY_PATCHING_SYSTEM_PROMPT,
+  PATCHING_SYSTEM_PROMPT,
+} from "./prompts";
 import { patchingTask } from "./task";
 import {
   DependencyUpgradeDetailsSchema,
@@ -19,7 +22,7 @@ import {
  * Mirrors a Cursor / Claude Code coding loop: explore, research, todo,
  * multi-file edit, git self-check, verify, structured finalize.
  */
-export const PATCHING_TOOLS = [
+export const LEGACY_PATCHING_TOOLS = [
   "read_file",
   "list_files",
   "glob",
@@ -38,6 +41,13 @@ export const PATCHING_TOOLS = [
   "git_status",
   "git_diff",
   "execute_command",
+] as const;
+
+export const PATCHING_TOOLS = [
+  ...LEGACY_PATCHING_TOOLS.filter(
+    (name) => name !== "create_task" && name !== "update_task",
+  ),
+  "update_plan",
 ] as const;
 
 /** The patching agent's tools, ending in the `response` tool. */
@@ -135,5 +145,18 @@ export const patchingAgentConfig = defineAgentConfig<
   hooks: {
     cwd: (input) => input.cwd,
     validateResponse: (_input, answer) => validatePatchResult(answer),
+  },
+});
+
+export const legacyPatchingAgentConfig = defineAgentConfig<
+  ApexNames,
+  PatchingInput,
+  PatchResult
+>({
+  ...patchingAgentConfig,
+  tools: LEGACY_PATCHING_TOOLS,
+  prompt: {
+    system: LEGACY_PATCHING_SYSTEM_PROMPT,
+    task: (input, run) => patchingTask(input, run, true),
   },
 });

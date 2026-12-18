@@ -65,7 +65,6 @@ import {
 import {
   estimateMessageTokens,
   estimateToolsOverheadTokens,
-  extractTaskSummaryFromMessages,
   fitMessagesToContext,
   splitResumeHistory,
 } from "./contextManagement";
@@ -1015,14 +1014,7 @@ async function summarizeConversation(
     );
   }
 
-  // Preserve task state through summarization so the agent doesn't lose
-  // track of its task progress after context compaction.
-  const taskSummary = extractTaskSummaryFromMessages(messages);
-  const summaryWithTasks = [
-    summary,
-    taskSummary ? `Current task state: ${taskSummary}` : "",
-    opts.getContinuationContext?.(),
-  ]
+  const summaryWithContext = [summary, opts.getContinuationContext?.()]
     .filter(Boolean)
     .join("\n\n");
 
@@ -1034,12 +1026,12 @@ async function summarizeConversation(
   // The general harness always replays the latest user message, alone or inside the pinned tail.
   const enhancedPrompt =
     opts.harness === "general"
-      ? compactedHistoryNotice(summaryWithTasks)
+      ? compactedHistoryNotice(summaryWithContext)
       : originalLength > 100000
-        ? `Context: The previous conversation contained very long content that was summarized.\n\nSummary: ${summaryWithTasks}\n\nOriginal task: Please respond based on this summary.`
+        ? `Context: The previous conversation contained very long content that was summarized.\n\nSummary: ${summaryWithContext}\n\nOriginal task: Please respond based on this summary.`
         : opts.primaryModelOnly
-          ? `${originalPrompt}\n\nContinue the task using this conversation summary. Later user corrections in the summary take precedence over the original request:\n${summaryWithTasks}`
-          : `${opts.prompt}\n\nThe previous agent has summarized the conversation to pass to you to continue the task. Here is the summary: ${summaryWithTasks}`;
+          ? `${originalPrompt}\n\nContinue the task using this conversation summary. Later user corrections in the summary take precedence over the original request:\n${summaryWithContext}`
+          : `${opts.prompt}\n\nThe previous agent has summarized the conversation to pass to you to continue the task. Here is the summary: ${summaryWithContext}`;
   const resumeMessages = resumeMessagesWithPinned(
     enhancedPrompt,
     { latestUser, pinned },
@@ -1075,7 +1067,7 @@ async function summarizeConversation(
   // Notify callers that context was reset so they can discard stale history.
   opts.onSummarized?.({
     kind: "summary",
-    summary: summaryWithTasks,
+    summary: summaryWithContext,
     pinnedToolCallIds,
     prompt: enhancedPrompt,
     replayedLatestUser: latestUser !== undefined,

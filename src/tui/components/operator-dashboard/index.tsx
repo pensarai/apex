@@ -65,6 +65,7 @@ import {
   PLAN_MODE_TOOL_NAMES,
   SKILL_TOOL_NAMES,
 } from "../../../core/harness";
+import type { PlanSnapshot } from "../../../core/harness/plan";
 import { formatParseError, parseHeaderLine } from "../../../core/http/parse";
 import {
   isSensitiveHeaderName,
@@ -95,6 +96,7 @@ import {
 } from "../../../core/session/execution-metrics";
 import {
   convertModelMessagesToUI,
+  loadSessionEvents,
   type UIMessage,
 } from "../../../core/session/persistence";
 import {
@@ -119,6 +121,7 @@ import { MessageList } from "../chat/message-list";
 import { QuestionsForm } from "../chat/questions-form";
 import { collectScreenshotPaths, ScreenshotModal } from "../screenshot-modal";
 import { deriveApprovedActionLabel, isToolMessage } from "../shared";
+import { recordedPlanSnapshot } from "../shared/plan-state";
 import {
   recoverAbortedTranscript,
   rewriteToolResultOutput,
@@ -195,6 +198,7 @@ export default function OperatorDashboard({
   };
 }) {
   const { colors } = useTheme();
+  const [initialPlan, setInitialPlan] = useState<PlanSnapshot | null>(null);
   const { toast } = useToast();
   const [modelLoading, setModelLoading] = useState<PendingModelLoad | null>(
     null,
@@ -497,6 +501,9 @@ export default function OperatorDashboard({
             return mode;
           };
           setSession(s);
+          setInitialPlan(
+            recordedPlanSnapshot(loadSessionEvents(s.rootPath), s.id),
+          );
           goalRef.current = readGoalFile(s.rootPath);
           const resumeAction = getOperatorResumeAction(goalRef.current, s);
           resumeGoalRef.current = resumeAction === "continue-goal";
@@ -2278,6 +2285,7 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
       >
         <MessageList
           messages={messages}
+          initialPlan={initialPlan}
           modelLoading={modelLoading}
           isRunning={
             (status === "running" || status === "waiting") && !pendingQuestions

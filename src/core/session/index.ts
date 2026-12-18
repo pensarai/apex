@@ -313,6 +313,7 @@ const SessionConfigObject = z.object({
   prompt: z.string().optional(),
   /** Enable task-driven architecture — agents decompose objectives into tracked tasks (default: false) */
   taskDriven: z.boolean().optional(),
+  taskToolsVersion: z.union([z.literal(0), z.literal(1)]).optional(),
   /** Explicit per-invocation destination for native model-boundary evidence. */
   nativeRolloutEvidence: z
     .object({ outputDirectory: z.string().min(1) })
@@ -589,6 +590,11 @@ export async function create(input: CreateInputProps) {
     },
     config: {
       ...normalizedConfig,
+      taskToolsVersion: normalizedConfig?.taskToolsVersion ?? 1,
+      taskDriven:
+        normalizedConfig?.taskToolsVersion === 0
+          ? normalizedConfig.taskDriven
+          : false,
       mode: normalizedConfig?.mode || "auto",
       headers: snapshotHeaders,
       outcomeGuidance:

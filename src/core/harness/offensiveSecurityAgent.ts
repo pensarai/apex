@@ -674,18 +674,22 @@ export class OffensiveSecurityAgent<TResult = void> {
     }) => this.plan?.accept({ ...event, sessionId: this.busSessionId });
 
     // -- Task directory (per-agent tasks, opt-in via taskDriven config) -------
-    const taskDriven = input.session.config?.taskDriven ?? false;
+    const taskDriven =
+      input.session.config?.taskToolsVersion !== 1 &&
+      (input.session.config?.taskDriven ?? false);
     const tasksDir =
-      input.tasksDir ??
-      (taskDriven
-        ? input.subagentId
-          ? join(
-              input.session.rootPath,
-              "subagents",
-              `${input.subagentId}-tasks`,
-            )
-          : join(input.session.rootPath, "tasks")
-        : undefined);
+      input.session.config?.taskToolsVersion === 1
+        ? undefined
+        : (input.tasksDir ??
+          (taskDriven
+            ? input.subagentId
+              ? join(
+                  input.session.rootPath,
+                  "subagents",
+                  `${input.subagentId}-tasks`,
+                )
+              : join(input.session.rootPath, "tasks")
+            : undefined));
 
     // -- Tools ----------------------------------------------------------------
     const credentialManager =
