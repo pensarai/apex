@@ -3766,6 +3766,23 @@ echo "execution succeeded"`,
     );
   });
 
+  it("redacts the Judge observation before saving report JSON", async () => {
+    const secret = "synthetic-observation-value";
+    const ctx = { ...makeToolContext(rootPath), secretValues: [secret] };
+    mockedJudgeFinding.mockResolvedValueOnce({
+      ...makeAcceptedJudgeResult(),
+      observation: `Observed ${secret}`,
+    });
+    const result = await document(ctx);
+    expect(result.success).toBe(true);
+    const json = readFileSync(
+      (result.filepath ?? "").replace(/\.md$/, ".json"),
+      "utf8",
+    );
+    expect(json).not.toContain(secret);
+    expect(JSON.parse(json).judge.observation).toBe("Observed [REDACTED]");
+  });
+
   it("uses a redacted title in the report filename and the candidate's finding ID", async () => {
     const ctx = {
       ...makeToolContext(rootPath),
