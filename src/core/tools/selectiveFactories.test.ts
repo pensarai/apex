@@ -77,6 +77,8 @@ vi.mock("./email", async (importOriginal) => {
 });
 
 import { z } from "zod";
+import { AgentEventBus } from "../eventBus";
+import { createPlanProjection } from "../harness/plan";
 import type { executeCommand } from "./executeCommand";
 // Import AFTER the spies are registered.
 import {
@@ -134,6 +136,23 @@ const JUDGE_TOOLS = [
 ];
 
 describe("createAllTools (full construction)", () => {
+  it("adds progress tools only when a plan projection is present", () => {
+    const withoutPlan = createAllTools(makeCtx());
+    expect(withoutPlan).not.toHaveProperty("update_plan");
+    expect(withoutPlan).not.toHaveProperty("list_tasks");
+    const plan = createPlanProjection(new AgentEventBus(), "session");
+    try {
+      const withPlan = createAllTools(makeCtx({ plan }));
+      expect(withPlan).toHaveProperty("update_plan");
+      expect(withPlan).toHaveProperty("list_tasks");
+      expect(Object.keys(withPlan).length).toBe(
+        Object.keys(withoutPlan).length + 2,
+      );
+    } finally {
+      plan.dispose();
+    }
+  });
+
   it("constructs one tool per retained key — no discarded duplicates", () => {
     reset();
     const tools = createAllTools(makeCtx());

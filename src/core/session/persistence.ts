@@ -191,36 +191,41 @@ export function loadSessionEvents(
     ? join(rootPath, SUBAGENTS_DIR, key, "events.jsonl")
     : join(rootPath, "events.jsonl");
   const markerPath = `${path}.committed`;
-  if (existsSync(markerPath)) {
-    const minimumBytes = Number(readFileSync(markerPath, "utf-8"));
-    if (
-      !Number.isSafeInteger(minimumBytes) ||
-      minimumBytes <= 0 ||
+  const committedBytes = existsSync(markerPath)
+    ? Number(readFileSync(markerPath, "utf-8"))
+    : undefined;
+  if (
+    committedBytes !== undefined &&
+    (!Number.isSafeInteger(committedBytes) ||
+      committedBytes <= 0 ||
       !existsSync(path) ||
-      statSync(path).size < minimumBytes
-    )
-      throw new Error("The recorded session event log is missing or truncated");
-  }
+      statSync(path).size < committedBytes)
+  )
+    throw new Error("The recorded session event log is missing or truncated");
   if (!existsSync(path)) return [];
-  return readFileSync(path, "utf-8")
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => {
-      const record: unknown = JSON.parse(line);
-      if (
-        typeof record !== "object" ||
-        record === null ||
-        !("event" in record) ||
-        !["tool-call-complete", "tool-result", "message-delivered"].includes(
-          String(record.event),
-        ) ||
-        !("payload" in record) ||
-        typeof record.payload !== "object" ||
-        record.payload === null
-      )
-        throw new Error("Malformed recorded session event");
-      return record as RecordedEvent;
-    });
+  const records: RecordedEvent[] = [];
+  let offset = 0;
+  for (const line of readFileSync(path, "utf-8").split("\n")) {
+    offset += Buffer.byteLength(line) + 1;
+    if (!line) continue;
+    const record: unknown = JSON.parse(line);
+    if (
+      typeof record !== "object" ||
+      record === null ||
+      !("event" in record) ||
+      !["tool-call-complete", "tool-result", "message-delivered"].includes(
+        String(record.event),
+      ) ||
+      !("payload" in record) ||
+      typeof record.payload !== "object" ||
+      record.payload === null
+    )
+      throw new Error("Malformed recorded session event");
+    // Observations remain available; only the published prefix acknowledges effects.
+    if ("modelOutput" in record && offset > (committedBytes ?? 0)) continue;
+    records.push(record as RecordedEvent);
+  }
+  return records;
 }
 
 /**

@@ -63,6 +63,7 @@ export function createPlanProjection(
       typeof result === "object" &&
       result !== null &&
       (("success" in result && result.success === false) ||
+        ("blocked" in result && result.blocked === true) ||
         ("type" in result &&
           (result.type === "error-text" || result.type === "error-json")))
     )
