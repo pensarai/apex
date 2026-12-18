@@ -1225,17 +1225,17 @@ export class OffensiveSecurityAgent<TResult = void> {
                 mode: wait || finalStep || continuing ? "all" : "steer",
               });
               continuing = false;
-              const ready = [
+              const ready = this.deliver([
                 ...jobs,
-                ...this.deliver([
-                  ...this.heldInbound.splice(0),
-                  ...(inbound ?? []),
-                ]),
-              ];
+                ...this.heldInbound.splice(0),
+                ...(inbound ?? []),
+              ]);
               if (ready.length || !wait) return ready;
               // ponytail: waits on one source at a time, jobs first; a push during a job wait lands at the next boundary
               if (this.backgroundJobs?.hasPending)
-                return this.backgroundJobs.notifications(true, toolCtx);
+                return this.deliver(
+                  await this.backgroundJobs.notifications(true, toolCtx),
+                );
               return this.deliver(
                 (await this.inbox?.drain({
                   wait: true,

@@ -132,7 +132,7 @@ describe("background command tools", () => {
     const { run, jobs, ctx } = fixture();
     const job = await run({ command: "head -c 100000 /dev/zero | tr '\\0' x" });
     const notifications = await jobs.notifications(true, ctx);
-    const content = String(notifications[0].content);
+    const content = String(notifications[0].text);
     expect(content).toContain("tool-output:");
     expect(Buffer.byteLength(content)).toBeLessThan(52 * 1024);
     expect(jobs.status(job.jobId!).stdout).toHaveLength(100000);
