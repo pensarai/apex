@@ -367,8 +367,9 @@ it("keeps the step cap across multiple interrupted attempts", async () => {
       tools: { effect: { inputSchema: z.object({}), execute: effect } },
     }),
   );
-  expect(doStream).toHaveBeenCalledTimes(2);
-  expect(effect).toHaveBeenCalledTimes(1);
+  // The attempt that failed before any tool call is retried, not a step.
+  expect(doStream).toHaveBeenCalledTimes(3);
+  expect(effect).toHaveBeenCalledTimes(2);
 });
 
 it("retains a rejected submission in logical steps after recovery", async () => {

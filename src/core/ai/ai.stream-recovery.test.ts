@@ -34,7 +34,8 @@ vi.mock("node:timers/promises", async () => ({
   )),
   setTimeout: async () => undefined,
 }));
-const { generateObjectResponse, streamResponse } = await import("./ai");
+const { generateObjectResponse, runWithStepContext, streamResponse } =
+  await import("./ai");
 
 const MODEL = "claude-haiku-4-5";
 const usage = {
@@ -534,6 +535,96 @@ describe("stream recovery is one logical stream", () => {
     void result.fullStream;
 
     expect(await result.text).toBe("Unread");
+  });
+});
+
+describe("accounting across a compaction", () => {
+  const contextOverflow = () =>
+    new APICallError({
+      message: "prompt is too long: 300000 tokens > 200000 maximum",
+      url: "https://example.test",
+      requestBodyValues: {},
+      statusCode: 400,
+      isRetryable: false,
+    });
+  const isSummary = (prompt: unknown) =>
+    JSON.stringify(prompt).includes("Compact this conversation");
+
+  /** One tool step, then an overflow the provider streams after the request was accepted. */
+  function overflowAfterOneStep() {
+    let mainCalls = 0;
+    return new MockLanguageModelV3({
+      modelId: MODEL,
+      doStream: async ({ prompt }) => {
+        if (isSummary(prompt)) return textStream("summary");
+        if (++mainCalls === 1) return probeCall();
+        if (mainCalls === 2)
+          return streamOf([
+            { type: "stream-start", warnings: [] },
+            { type: "error", error: contextOverflow() },
+          ]);
+        return textStream("done");
+      },
+    });
+  }
+
+  const probe = () => ({
+    probe: {
+      inputSchema: z.object({ target: z.string() }),
+      execute: async () => "probed",
+    },
+  });
+
+  it("records the summary's usage once, in the run's step sequence", async () => {
+    state.model = overflowAfterOneStep();
+    const recorded: Array<[string, number | undefined]> = [];
+    const reported: string[] = [];
+
+    await runWithStepContext({ sessionId: "ses_summary" }, () =>
+      drain(
+        streamResponse({
+          prompt: "p",
+          model: MODEL,
+          tools: probe(),
+          stopWhen: stepCountIs(5),
+          silent: true,
+          onStepFinish: (step) => {
+            reported.push(step.response.id);
+          },
+          usageRecorder: async (model, _input, _output, context) => {
+            recorded.push([model, context?.stepSeq]);
+          },
+        }),
+      ),
+    );
+
+    expect(reported.filter((id) => id === "summarization")).toHaveLength(1);
+    expect(recorded).toHaveLength(3);
+    // The overflowed call holds seq 1 with no tokens; the summary is the next model call.
+    expect(recorded.map(([, stepSeq]) => stepSeq)).toEqual([0, 2, 3]);
+    expect(recorded.every(([model]) => model === MODEL)).toBe(true);
+  });
+
+  it("keeps the steps and usage completed before the compaction", async () => {
+    state.model = overflowAfterOneStep();
+
+    const stream = streamResponse({
+      prompt: "p",
+      model: MODEL,
+      tools: probe(),
+      stopWhen: stepCountIs(5),
+      silent: true,
+    });
+    await drain(stream);
+
+    const steps = await stream.steps;
+    expect(steps.map((step) => step.finishReason)).toEqual([
+      "tool-calls",
+      "stop",
+    ]);
+    expect(await stream.totalUsage).toEqual(
+      expect.objectContaining({ inputTokens: 200, outputTokens: 20 }),
+    );
   });
 });
 
