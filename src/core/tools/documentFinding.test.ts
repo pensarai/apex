@@ -4093,10 +4093,15 @@ echo "execution succeeded"`,
     const jsonPath = (first.filepath ?? "").replace(/\.md$/, ".json");
     const saved = JSON.parse(readFileSync(jsonPath, "utf8"));
     writeFileSync(jsonPath, JSON.stringify({ ...saved, severity: "LOW" }));
+    rmSync(first.filepath ?? "");
 
     const replay = await document(ctx, {}, "replayed-call");
 
     expect(replay.finding).toMatchObject({ severity: "LOW" });
+    expect(replay.message).toContain("Finding documented: [LOW]");
+    expect(readFileSync(first.filepath ?? "", "utf8")).toContain(
+      "**Severity:** LOW",
+    );
     const summary = readFileSync(join(rootPath, "findings-summary.md"), "utf8");
     expect(summary.split(posix.basename(first.filepath ?? "")).length - 1).toBe(
       1,

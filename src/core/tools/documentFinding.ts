@@ -1492,6 +1492,7 @@ async function runDocumentVulnerability(
       cwes: cvssResult.cwes,
       cvss: {
         scored: cvssWarning === undefined,
+        warning: cvssWarning && redactSecretValues(cvssWarning, knownSecrets),
         score: cvssResult.score,
         severity: cvssResult.severity,
         vectorString: cvssWarning ? "" : cvssResult.vectorString,
@@ -1519,6 +1520,10 @@ async function runDocumentVulnerability(
       },
     };
     let reportedFinding = findingWithMeta;
+    const reportWarningFor = (report: typeof findingWithMeta) =>
+      report.cvss.scored
+        ? undefined
+        : (report.cvss.warning ?? report.cvss.reasoning);
 
     const findingId = `${reportDatePrefix}${slugify(sanitizedTitle, 50)}-${reportSuffix}`;
     const jsonFilename = `${findingId}.json`;
@@ -1544,71 +1549,75 @@ async function runDocumentVulnerability(
           reportedFinding = JSON.parse(saved.content) as typeof findingWithMeta;
       } else ownedArtifacts.set(jsonPath, { content: jsonContent });
 
-      const cvssSection = cvssWarning
+      const reportWarning = reportWarningFor(reportedFinding);
+      const cvssSection = reportWarning
         ? `## CVSS 4.0 Assessment
 
-**Warning:** ${cvssWarning}
+**Warning:** ${reportWarning}
 
-**Score:** ${cvssResult.score} / 10.0 (${cvssResult.severity})
-**Score Type:** ${cvssResult.scoreType}`
+**Score:** ${reportedFinding.cvss.score} / 10.0 (${reportedFinding.cvss.severity})
+**Score Type:** ${reportedFinding.cvss.scoreType}`
         : `## CVSS 4.0 Assessment
 
-**Score:** ${cvssResult.score} / 10.0 (${cvssResult.severity})
-**Vector:** \`${cvssResult.vectorString}\`
-**Score Type:** ${cvssResult.scoreType}
+**Score:** ${reportedFinding.cvss.score} / 10.0 (${reportedFinding.cvss.severity})
+**Vector:** \`${reportedFinding.cvss.vectorString}\`
+**Score Type:** ${reportedFinding.cvss.scoreType}
 
-**Reasoning:** ${cvssResult.reasoning}`;
+**Reasoning:** ${reportedFinding.cvss.reasoning}`;
 
-      const cweSection = cvssResult.cwes?.length
+      const cweSection = reportedFinding.cwes?.length
         ? `## CWE Classification
 
-${cvssResult.cwes.map((cwe) => `- **${cwe.id}**${hasCanonicalName(cwe) ? `: ${cwe.name}` : ""} — ${cwe.reasoning}`).join("\n")}`
+${reportedFinding.cwes.map((cwe) => `- **${cwe.id}**${hasCanonicalName(cwe) ? `: ${cwe.name}` : ""} — ${cwe.reasoning}`).join("\n")}`
         : "";
 
-      const hasLargeEvidence = finding.evidenceFiles?.some(
+      const hasLargeEvidence = reportedFinding.evidenceFiles?.some(
         (ef) => ef.type === "raw-evidence",
       );
       const evidenceSection = hasLargeEvidence
         ? `## Evidence
 
 \`\`\`
-${finding.evidence.substring(0, 5_000)}
+${reportedFinding.evidence.substring(0, 5_000)}
 \`\`\`
 
 > Full evidence output: see evidence files below`
         : `## Evidence
 
 \`\`\`
-${finding.evidence}
+${reportedFinding.evidence}
 \`\`\``;
 
-      const evidenceFilesSection = finding.evidenceFiles?.length
+      const evidenceFilesSection = reportedFinding.evidenceFiles?.length
         ? `## Evidence Files
 
-${finding.evidenceFiles.map((ef) => `- **[${ef.type}]** \`${ef.path}\` — ${ef.description}`).join("\n")}`
+${reportedFinding.evidenceFiles.map((ef) => `- **[${ef.type}]** \`${ef.path}\` — ${ef.description}`).join("\n")}`
         : "";
 
       const headerLines = [
-        `**Severity:** ${cvssWarning ? `${finding.severity} (estimated)` : finding.severity}`,
-        `**CVSS 4.0 Score:** ${cvssWarning ? "N/A" : `${cvssResult.score} (${cvssResult.severity})`}`,
-        ...(cvssWarning ? [] : [`**Vector:** \`${cvssResult.vectorString}\``]),
-        `**Target:** ${session.targets[0]}`,
-        `**Endpoint:** ${finding.endpoint}`,
-        `**Date:** ${timestamp}`,
-        `**Session:** ${session.id}`,
+        `**Severity:** ${reportWarning ? `${reportedFinding.severity} (estimated)` : reportedFinding.severity}`,
+        `**CVSS 4.0 Score:** ${reportWarning ? "N/A" : `${reportedFinding.cvss.score} (${reportedFinding.cvss.severity})`}`,
+        ...(reportWarning
+          ? []
+          : [`**Vector:** \`${reportedFinding.cvss.vectorString}\``]),
+        `**Target:** ${reportedFinding.target}`,
+        `**Endpoint:** ${reportedFinding.endpoint}`,
+        `**Date:** ${reportedFinding.timestamp}`,
+        `**Session:** ${reportedFinding.sessionId}`,
       ];
 
-      const impactSection = demonstratedImpact
-        ? `**Verified effect:** ${finding.impact}`
-        : finding.impact;
+      const impactSection =
+        reportedFinding.judge.impactAssessment?.status === "demonstrated"
+          ? `**Verified effect:** ${reportedFinding.impact}`
+          : reportedFinding.impact;
 
-      const markdown = `# ${finding.title}
+      const markdown = `# ${reportedFinding.title}
 
 ${headerLines.join("  \n")}
 
 ## Description
 
-${finding.description}
+${reportedFinding.description}
 
 ## Impact
 
@@ -1620,13 +1629,13 @@ ${cweSection ? `${cweSection}\n\n` : ""}${evidenceSection}
 
 ${evidenceFilesSection ? `${evidenceFilesSection}\n\n` : ""}## POC
 
-Path: \`${finding.pocPath}\`
+Path: \`${reportedFinding.pocPath}\`
 
 ## Remediation
 
-${finding.remediation}
+${reportedFinding.remediation}
 
-${finding.references ? `## References\n\n${finding.references}` : ""}
+${reportedFinding.references ? `## References\n\n${reportedFinding.references}` : ""}
 
 ---
 
@@ -1699,12 +1708,14 @@ ${finding.references ? `## References\n\n${finding.references}` : ""}
       }
     }
     if (isVulnerability) ctx.documentedFindingTitles?.add(finding.title.trim());
-    const typeTag = isVulnerability
-      ? finding.severity
-      : judgeResult.findingType.toUpperCase();
-    const resultMessage = cvssWarning
-      ? `Finding documented: [${typeTag}] ${finding.title} (${cvssWarning})`
-      : `Finding documented: [${typeTag}] ${finding.title}`;
+    const typeTag =
+      reportedFinding.judge.findingType === "vulnerability"
+        ? reportedFinding.severity
+        : reportedFinding.judge.findingType.toUpperCase();
+    const reportWarning = reportWarningFor(reportedFinding);
+    const resultMessage = reportWarning
+      ? `Finding documented: [${typeTag}] ${reportedFinding.title} (${reportWarning})`
+      : `Finding documented: [${typeTag}] ${reportedFinding.title}`;
 
     return {
       success: true,
