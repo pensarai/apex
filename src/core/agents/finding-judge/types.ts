@@ -75,11 +75,11 @@ interface FindingJudgeVerificationDetails {
 
 export interface FindingJudgeResult extends FindingJudgeVerificationDetails {
   /** Whether the claim was observed, observed to be false, or could not be settled */
-  decision: VerificationDecision;
+  decision?: VerificationDecision;
   /** A verbatim excerpt of verifier tool output behind a confirmed or contradicted decision */
   observation?: string;
   /** Why verification could not settle the claim; set only when inconclusive */
-  unavailableReason?: VerificationUnavailableReason;
+  unavailableReason?: VerificationUnavailableReason | "none";
   /** Whether the finding should be persisted as an exploitable vulnerability */
   valid: boolean;
   /** Classification of the finding */
@@ -97,6 +97,11 @@ export interface FindingJudgeResult extends FindingJudgeVerificationDetails {
     model: string;
     stack?: string;
   };
+}
+
+export interface NormalizedFindingJudgeResult extends FindingJudgeResult {
+  decision: VerificationDecision;
+  unavailableReason?: VerificationUnavailableReason;
 }
 
 /** Reasons the judge itself can report; the caller sets timeouts, outages and failed grounding. */

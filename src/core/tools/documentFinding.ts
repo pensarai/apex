@@ -15,6 +15,7 @@ import {
   createJudgeFailureResult,
   type FindingJudgeInput,
   type FindingJudgeResult,
+  type NormalizedFindingJudgeResult,
   normalizeJudgeResult,
 } from "../findings/judge";
 import type {
@@ -404,7 +405,9 @@ async function writeCandidate(
   if (!write.success) throw new Error(write.error || `Failed to write ${path}`);
 }
 
-function candidateAttempt(judge: FindingJudgeResult): CandidateAttempt {
+function candidateAttempt(
+  judge: NormalizedFindingJudgeResult,
+): CandidateAttempt {
   return {
     at: new Date().toISOString(),
     decision: judge.decision,
@@ -824,7 +827,7 @@ async function runDocumentVulnerability(
       "Proof of concept completed. Finding Judge is validating the evidence…",
     );
     const spawner = ctx.subagentSpawner;
-    let judgeResult: FindingJudgeResult;
+    let judgeResult: NormalizedFindingJudgeResult;
     try {
       judgeResult = normalizeJudgeResult(
         await spawner.spawn<FindingJudgeResult>({

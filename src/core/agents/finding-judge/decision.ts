@@ -6,7 +6,7 @@ import {
   type VerificationUnavailableReason,
   type VerifierToolRecord,
 } from "../../findings/verification";
-import type { FindingJudgeResult } from "./types";
+import type { FindingJudgeResult, NormalizedFindingJudgeResult } from "./types";
 
 /** A judge answer as the model gave it, as grounded, or as journaled before decisions existed. */
 export type JudgeAnswer = Omit<
@@ -27,7 +27,9 @@ function unavailableReason(
   );
 }
 
-export function normalizeJudgeResult(result: JudgeAnswer): FindingJudgeResult {
+export function normalizeJudgeResult(
+  result: JudgeAnswer,
+): NormalizedFindingJudgeResult {
   const decision =
     result.decision ?? (result.valid ? "confirmed" : "contradicted");
   const observation = result.observation?.trim();
@@ -57,10 +59,10 @@ export function normalizeJudgeResult(result: JudgeAnswer): FindingJudgeResult {
  * returned becomes inconclusive, so a restated claim cannot decide itself.
  */
 export function groundJudgeDecision(
-  result: FindingJudgeResult,
+  result: NormalizedFindingJudgeResult,
   records: readonly VerifierToolRecord[],
   submittedArtifacts: readonly string[],
-): FindingJudgeResult {
+): NormalizedFindingJudgeResult {
   const observation = result.observation ?? "";
   const grounded =
     result.decision === "inconclusive" ||
