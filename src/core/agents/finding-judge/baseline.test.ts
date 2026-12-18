@@ -6,9 +6,12 @@ import { simulateReadableStream } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { describe, expect, it, vi } from "vitest";
 import { judgeFinding } from "../../findings/judge";
+import { createAgentFromConfig } from "../../harness/agentRunner";
 import type { SessionInfo } from "../../session";
 import fixtures from "./baseline.fixtures.json";
 import { FindingJudgeOutputSchema } from "./types";
+
+vi.mock("../../harness/agentRunner", { spy: true });
 
 type Fixture = (typeof fixtures)[number];
 type Runtime = Parameters<typeof judgeFinding>[1];
@@ -141,6 +144,13 @@ async function replay(fixture: Fixture, interrupt = false) {
     expect(modelCalls).toHaveBeenCalledTimes(2);
     return { result, usage, elapsedMs: performance.now() - started };
   } finally {
+    const factory = vi.mocked(createAgentFromConfig);
+    await Promise.all(
+      factory.mock.results.map((result) =>
+        result.type === "return" ? result.value.drained : undefined,
+      ),
+    );
+    factory.mockClear();
     rmSync(rootPath, { recursive: true, force: true });
   }
 }
