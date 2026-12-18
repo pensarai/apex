@@ -55,12 +55,52 @@ export interface SuppliedContextReceipt {
   sections: number;
 }
 
+const KNOWN_FIELDS = new Set([
+  "status",
+  "revision",
+  "sections",
+  "title",
+  "body",
+]);
+
+// Zod's own messages can quote the caller's keys and values; these name only schema fields and limits.
+function issueReason(issue: z.core.$ZodIssue): string {
+  const path = issue.path
+    .map((part) =>
+      typeof part === "number"
+        ? `[${part}]`
+        : `.${KNOWN_FIELDS.has(String(part)) ? String(part) : "?"}`,
+    )
+    .join("");
+  const field = `suppliedContext${path}`;
+  switch (issue.code) {
+    case "invalid_type":
+      return `${field} must be of type ${issue.expected}`;
+    case "too_small":
+      return `${field} is below its minimum of ${issue.minimum}`;
+    case "too_big":
+      return `${field} is above its maximum of ${issue.maximum}`;
+    case "invalid_format":
+      return `${field} is not in the expected format`;
+    case "unrecognized_keys":
+      return `${field} has a field the schema does not allow`;
+    case "invalid_union":
+    case "invalid_value":
+      return `${field} is not one of the allowed values`;
+    case "custom":
+      // Only this schema's own refinements raise these, with messages written here.
+      return `${field}: ${issue.message}`;
+    default:
+      return `${field} is invalid`;
+  }
+}
+
 /** Parses the caller's context; throws when it is malformed or over the limits. */
 export function parseSuppliedContext(value: unknown): SuppliedContext {
   const parsed = SuppliedContextSchema.safeParse(value);
   if (!parsed.success) {
     throw new Error(
-      `Invalid supplied context:\n${z.prettifyError(parsed.error)}`,
+      `Invalid supplied context: ${parsed.error.issues.map(issueReason).join("; ")}`,
     );
   }
   return parsed.data;

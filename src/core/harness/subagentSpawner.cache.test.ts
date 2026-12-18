@@ -215,3 +215,25 @@ it("rebuilds the system prompt for a child saved before it was kept", async () =
   expect(systemOf(first)).toBe(systemOf(last));
   expect(probed()).toBe(true);
 });
+
+it("traces a continued child with the base prompt its first run traced, saved beside its messages", async () => {
+  await runAndContinue();
+  const inits = readFileSync(
+    join(rootPath, "subagents", `${CHILD}.trace.jsonl`),
+    "utf8",
+  )
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line))
+    .filter((record) => record.type === "init");
+  expect(inits).toHaveLength(2);
+  expect(
+    readFileSync(
+      join(rootPath, "subagents", CHILD, "trace-system.txt"),
+      "utf8",
+    ),
+  ).toBe(inits[0].systemPrompt);
+  expect(inits[1].systemPrompt).toBe(inits[0].systemPrompt);
+  expect(inits[1].systemPromptHash).toBe(inits[0].systemPromptHash);
+  expect(inits[1].systemPrompt).not.toBe(readFileSync(systemFile(), "utf8"));
+});

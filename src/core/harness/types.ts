@@ -314,6 +314,9 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
   /** With `messages`: the system prompt the run was first sent, used as is instead of building one. */
   systemPrompt?: string;
 
+  /** With `systemPrompt`: the `traceSystem` its run first emitted, so the trace stays free of run-specific sections. */
+  traceSystemPrompt?: string;
+
   /** Caller-supplied context for this run, rendered once in the system prompt; never passed to children. */
   suppliedContext?: SuppliedContext;
 
@@ -629,6 +632,9 @@ export interface SpecializedAgentInput extends AgentHooks {
 
   /** With `messages`: the system prompt the run was first sent, used as is instead of building one. */
   systemPrompt?: string;
+
+  /** With `systemPrompt`: the `traceSystem` its run first emitted, so the trace stays free of run-specific sections. */
+  traceSystemPrompt?: string;
 
   /** Caller-supplied context for this run, rendered once in the system prompt; never passed to children. */
   suppliedContext?: SuppliedContext;

@@ -113,4 +113,55 @@ describe("supplied context", () => {
       "Invalid supplied context",
     );
   });
+
+  it.each([
+    ["null", null, "suppliedContext must be of type object"],
+    ["false", false, "suppliedContext must be of type object"],
+    ["zero", 0, "suppliedContext must be of type object"],
+    ["an empty string", "", "suppliedContext must be of type object"],
+    [
+      "an oversized body",
+      {
+        ...SUPPLIED,
+        sections: [
+          {
+            title: "x",
+            body: "a".repeat(SUPPLIED_CONTEXT_LIMITS.bodyChars + 1),
+          },
+        ],
+      },
+      `suppliedContext.sections[0].body is above its maximum of ${SUPPLIED_CONTEXT_LIMITS.bodyChars}`,
+    ],
+  ])("names the field and the rule for %s", (_name, value, reason) => {
+    expect(() => parseSuppliedContext(value)).toThrow(
+      `Invalid supplied context: ${reason}`,
+    );
+  });
+
+  it("never echoes the caller's keys or values in its error", () => {
+    const secret = "PRIVATE-MARKER-5521";
+    const value = {
+      status: "supplied",
+      revision: `rev ${secret}`,
+      sections: [{ title: "t", body: "b", [`${secret}-nested`]: secret }],
+      [`${secret}-top`]: secret,
+    };
+    let message = "";
+    try {
+      parseSuppliedContext(value);
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toBe(
+      "Invalid supplied context: suppliedContext.revision is not in the expected format; suppliedContext.sections[0] has a field the schema does not allow; suppliedContext has a field the schema does not allow",
+    );
+    expect(() => parseSuppliedContext({ status: secret })).toThrow(
+      "Invalid supplied context: suppliedContext.status is not one of the allowed values",
+    );
+    try {
+      parseSuppliedContext({ status: secret });
+    } catch (error) {
+      expect((error as Error).message).not.toContain(secret);
+    }
+  });
 });
