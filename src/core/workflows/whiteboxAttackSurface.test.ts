@@ -11,6 +11,7 @@ import { inheritRuntime } from "../harness/inheritRuntime";
 import * as idModule from "../id/id";
 import * as surfaceModule from "../integrations/surface";
 import type { SessionInfo } from "../session";
+import { endpointAssetFileName } from "../tools/endpointAssetFileName";
 import * as concurrencyModule from "../utils/concurrency";
 import {
   type ConcurrencyRunner,
@@ -21,6 +22,7 @@ import {
 
 const mocks = vi.hoisted(() => ({
   errorLog: vi.fn(),
+  warnLog: vi.fn(),
   codeAgentInputs: [] as Array<Record<string, unknown>>,
   consumeImpl: null as
     | ((input: Record<string, unknown>) => Promise<unknown>)
@@ -34,6 +36,7 @@ vi.mock("../logger/structured", async (importOriginal) => {
     createLogger: (...args: Parameters<typeof actual.createLogger>) => {
       const logger = actual.createLogger(...args);
       logger.error = mocks.errorLog;
+      logger.warn = mocks.warnLog;
       return logger;
     },
   };
@@ -124,6 +127,7 @@ beforeEach(() => {
 afterEach(() => {
   mocks.codeAgentInputs.length = 0;
   mocks.consumeImpl = null;
+  mocks.warnLog.mockClear();
   vi.restoreAllMocks();
   rmSync(rootPath, { recursive: true, force: true });
 });
@@ -778,6 +782,117 @@ it.each([
   ).rejects.toThrow(/enumeration|pagination/);
 });
 
+it("normalizes nullable fields and warns on invalid endpoint records without losing prior inventory", async () => {
+  const { LocalBackends } = await import("../tools/backends/local");
+  const { mkdirSync, writeFileSync } = await import("node:fs");
+  const assetsPath = join(rootPath, "assets");
+  const appPath = join(assetsPath, "api");
+  mkdirSync(appPath, { recursive: true });
+  const metadata = {
+    name: "API",
+    type: "api" as const,
+    framework: "Express",
+    description: "app",
+    location: "api",
+  };
+  const previousPage = {
+    method: "PAGE",
+    path: "/previous-page",
+    file: "page.ts",
+    pentestObjectives: ["keep page objective"],
+  };
+  const previousApi = {
+    method: "GET",
+    path: "/previous-api",
+    file: "api.ts",
+    pentestObjectives: [],
+  };
+  const seededFile = endpointAssetFileName(metadata.name, previousPage.path);
+  writeFileSync(join(appPath, "app.json"), JSON.stringify(metadata));
+  for (const [file, record] of Object.entries({
+    "asset_nullable.json": {
+      method: null,
+      routePath: "/nullable",
+      handler: null,
+      line: null,
+      authRequired: null,
+      description: null,
+      pentestObjectives: null,
+      riskScore: null,
+      threatModel: null,
+      transport: null,
+      grpc: null,
+    },
+    [seededFile]: {
+      method: "GET",
+      routePath: "/changed-path",
+      authRequired: "yes",
+    },
+    "asset_previous_api.json": {
+      method: "GET",
+      routePath: previousApi.path,
+      grpc: { serviceFqn: "sample.Service" },
+    },
+    "asset_new_invalid.json": {
+      method: "GET",
+      routePath: "/new-invalid",
+      line: "12",
+    },
+  })) {
+    writeFileSync(join(appPath, file), JSON.stringify(record));
+  }
+
+  const backends = LocalBackends({
+    session,
+    agentCwd: rootPath,
+    fileWorkspaceRoot: rootPath,
+    subagentSpawner: codeSpawner,
+  });
+  mocks.consumeImpl = async () => ({ changedApps: [] });
+  const result = await runWhiteboxAttackSurfaceWorkflow({
+    codebasePath: rootPath,
+    model: {} as AIModel,
+    session,
+    hooks: { backends },
+    incremental: {
+      assetsPath,
+      diffPath: join(rootPath, "diff"),
+      existingResult: {
+        repoType: "single-app",
+        packageManager: "bun",
+        apps: [
+          { ...metadata, pages: [previousPage], apiEndpoints: [previousApi] },
+        ],
+        summary: {
+          totalApps: 1,
+          totalPages: 1,
+          totalApiEndpoints: 1,
+          totalPentestObjectives: 1,
+        },
+      },
+    },
+  });
+  expect(result.apps[0]?.pages).toEqual([previousPage]);
+  expect(result.apps[0]?.apiEndpoints).toEqual(
+    expect.arrayContaining([
+      previousApi,
+      { method: "UNKNOWN", path: "/nullable", file: "", pentestObjectives: [] },
+    ]),
+  );
+  expect(result.apps[0]?.apiEndpoints).toHaveLength(2);
+  expect(mocks.warnLog).toHaveBeenCalledTimes(3);
+  for (const [filename, path] of [
+    [seededFile, ["authRequired"]],
+    ["asset_previous_api.json", ["grpc", "method"]],
+    ["asset_new_invalid.json", ["line"]],
+  ]) {
+    expect(mocks.warnLog).toHaveBeenCalledWith(
+      "Invalid recon endpoint artifact",
+      { filename, issues: [{ path, code: "invalid_type" }] },
+    );
+  }
+});
+
 it.each([
   ["unreadable", undefined, "Recon artifact read failed"],
   [
@@ -785,7 +900,14 @@ it.each([
     JSON.stringify({ routePath: 1 }),
     "Recon artifact failed validation",
   ],
-])("reports a %s incremental asset with a static message and the path as a property", async (_name, content, message) => {
+  ["non-JSON", "{", "Recon artifact is not valid JSON"],
+  [
+    "invalid app metadata",
+    "{}",
+    "Recon artifact failed validation",
+    "app.json",
+  ],
+])("reports a %s incremental asset with a static message and the path as a property", async (_name, content, message, file = "asset_0.json") => {
   const { LocalBackends } = await import("../tools/backends/local");
   const { mkdirSync, writeFileSync } = await import("node:fs");
   const ownedRoot = join(rootPath, "owned-sandbox-bad-asset");
@@ -801,7 +923,7 @@ it.each([
       location: "api",
     }),
   );
-  const assetPath = join(assetsPath, "api", "asset_0.json");
+  const assetPath = join(assetsPath, "api", file);
   const backends = LocalBackends({
     session,
     agentCwd: ownedRoot,
