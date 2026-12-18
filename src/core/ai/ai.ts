@@ -76,7 +76,7 @@ import {
   toolResultMaxBytes,
   truncateWithMarker,
 } from "./contextManagement";
-import { isSpendLimitError, throttlingStatus } from "./errorStatus";
+import { throttlingStatus } from "./errorStatus";
 import { projectFailedToolCalls } from "./failedToolCallHistory";
 import {
   IncompleteModelStreamError,
@@ -653,7 +653,6 @@ export function checkIfRateLimitError(error: unknown): boolean {
   // SDK RetryError (AI_RetryError) hides the cause behind lastError/errors
   if (RetryError.isInstance(error)) {
     const lastError = error.lastError;
-    if (isSpendLimitError(lastError)) return false;
     if (checkIfRateLimitError(lastError)) return true;
     if (APICallError.isInstance(lastError) && !lastError.isRetryable)
       return false;
