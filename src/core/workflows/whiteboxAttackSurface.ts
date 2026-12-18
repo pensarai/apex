@@ -198,6 +198,25 @@ export interface WhiteboxAttackSurfaceWorkflowInput {
   seams?: WorkflowSeams;
 }
 
+type ReconArtifactIssue = Pick<z.core.$ZodIssue, "path" | "code">;
+
+type InvalidReconArtifact = {
+  path: string;
+  issues: ReconArtifactIssue[];
+};
+
+export class WhiteboxReconIncompleteError extends Error {
+  readonly path: string;
+
+  constructor(
+    readonly artifacts: [InvalidReconArtifact, ...InvalidReconArtifact[]],
+  ) {
+    super("Recon artifact failed validation");
+    this.name = "WhiteboxReconIncompleteError";
+    this.path = artifacts[0].path;
+  }
+}
+
 interface IncrementalWhiteboxInput extends WhiteboxAttackSurfaceWorkflowInput {
   previousCommitSha: string;
   currentCommitSha: string;
@@ -602,19 +621,27 @@ export async function runWhiteboxAttackSurfaceWorkflow(
   }
 
   if (input.incremental) {
-    if (!hooks?.backends)
-      throw new Error("Incremental recon requires owned artifact backends");
-    const result = await readIncrementalReconAssets(
-      hooks.backends,
-      input.incremental.assetsPath,
-      input.incremental.existingResult,
-      abortSignal,
-    );
-    eventBus?.emit("subagent-complete", {
-      subagentId: WORKFLOW_UMBRELLA_ID,
-      status: "completed",
-    });
-    return result;
+    try {
+      if (!hooks?.backends)
+        throw new Error("Incremental recon requires owned artifact backends");
+      const result = await readIncrementalReconAssets(
+        hooks.backends,
+        input.incremental.assetsPath,
+        input.incremental.existingResult,
+        abortSignal,
+      );
+      eventBus?.emit("subagent-complete", {
+        subagentId: WORKFLOW_UMBRELLA_ID,
+        status: "completed",
+      });
+      return result;
+    } catch (error) {
+      eventBus?.emit("subagent-complete", {
+        subagentId: WORKFLOW_UMBRELLA_ID,
+        status: "failed",
+      });
+      throw error;
+    }
   }
 
   log.info(
@@ -762,22 +789,27 @@ export async function runWhiteboxAttackSurfaceWorkflow(
     throw error;
   }
 
-  eventBus?.emit("subagent-complete", {
-    subagentId: WORKFLOW_UMBRELLA_ID,
-    status: "completed",
-  });
-
   // =========================================================================
   // Phase 3: Read assets directory to build endpoint data
   // =========================================================================
 
   log.info(`Phase 3: reading assets from ${assetsPath}`);
 
-  const {
-    apps: parsedApps,
-    repoType,
-    packageManager,
-  } = readAppsFromAssetsDirectory(assetsPath, appsResult);
+  let inventory: ReturnType<typeof readAppsFromAssetsDirectory>;
+  try {
+    inventory = readAppsFromAssetsDirectory(assetsPath, appsResult);
+  } catch (error) {
+    eventBus?.emit("subagent-complete", {
+      subagentId: WORKFLOW_UMBRELLA_ID,
+      status: "failed",
+    });
+    throw error;
+  }
+  const { apps: parsedApps, repoType, packageManager } = inventory;
+  eventBus?.emit("subagent-complete", {
+    subagentId: WORKFLOW_UMBRELLA_ID,
+    status: "completed",
+  });
 
   for (const app of parsedApps) {
     log.debug(
@@ -857,6 +889,7 @@ function readAppsFromAssetsDirectory(
     `readAssets: found ${entries.length} entries in ${assetsPath}: [${entries.join(", ")}]`,
   );
   const apps: App[] = [];
+  const invalidArtifacts: InvalidReconArtifact[] = [];
 
   for (const entry of entries) {
     const entryPath = join(assetsPath, entry);
@@ -866,23 +899,16 @@ function readAppsFromAssetsDirectory(
     }
 
     const appJsonPath = join(entryPath, "app.json");
-    let metadata: AppMetadata;
-
-    if (existsSync(appJsonPath)) {
-      try {
-        metadata = JSON.parse(
-          readFileSync(appJsonPath, "utf-8"),
-        ) as AppMetadata;
-      } catch {
-        log.warn(
-          `readAssets: skipping app folder with unreadable app.json: ${entry}`,
-        );
-        continue;
-      }
-    } else {
+    if (!existsSync(appJsonPath)) {
       log.debug(`readAssets: skipping folder without app.json: ${entry}`);
       continue;
     }
+    const metadata = validateReconArtifact(
+      AppInfoSchema.safeParse(readLocalReconArtifact(appJsonPath)),
+      appJsonPath,
+      invalidArtifacts,
+    );
+    if (!metadata) continue;
 
     const pages: Endpoint[] = [];
     const apiEndpoints: Endpoint[] = [];
@@ -895,51 +921,91 @@ function readAppsFromAssetsDirectory(
       `readAssets: app "${metadata.name}" (${entry}): ${assetFiles.length} asset files`,
     );
 
-    let parseFailed = 0;
     for (const file of assetFiles) {
-      try {
-        const raw = readFileSync(join(entryPath, file), "utf-8");
-        const data = JSON.parse(raw) as DocumentedEndpointRecord;
-
-        const endpoint = assetRecordToEndpoint(data);
-        if (!endpoint.success) {
-          log.debug("readAssets: invalid endpoint artifact", {
-            filename: file,
-            issues: endpoint.issues,
-          });
-          parseFailed++;
-          continue;
-        }
-
-        if (isPageEndpoint(data)) {
-          pages.push(endpoint.data);
-        } else {
-          apiEndpoints.push(endpoint.data);
-        }
-      } catch {
-        log.warn(
-          `readAssets: skipping unreadable asset file: ${entry}/${file}`,
-        );
-        parseFailed++;
-      }
+      const path = join(entryPath, file);
+      const artifact = readReconEndpoint(
+        readLocalReconArtifact(path),
+        path,
+        invalidArtifacts,
+      );
+      if (artifact)
+        (artifact.page ? pages : apiEndpoints).push(artifact.endpoint);
     }
 
     log.debug(
-      `readAssets: app "${metadata.name}": ${pages.length} pages, ${apiEndpoints.length} API endpoints, ${parseFailed} failed`,
+      `readAssets: app "${metadata.name}": ${pages.length} pages, ${apiEndpoints.length} API endpoints`,
     );
 
     apps.push({
-      name: metadata.name,
-      type: (metadata.type as App["type"]) ?? "web_application",
-      framework: metadata.framework,
-      description: metadata.description,
-      location: metadata.location,
+      ...metadata,
       pages,
       apiEndpoints,
     });
   }
 
+  assertValidReconArtifacts(invalidArtifacts);
   return { apps, repoType, packageManager };
+}
+
+function parseReconArtifact(content: string, path: string): unknown {
+  try {
+    return JSON.parse(content);
+  } catch {
+    throw Object.assign(new Error("Recon artifact is not valid JSON"), {
+      path,
+    });
+  }
+}
+
+function readLocalReconArtifact(path: string): unknown {
+  let content: string;
+  try {
+    content = readFileSync(path, "utf-8");
+  } catch {
+    throw Object.assign(new Error("Recon artifact read failed"), { path });
+  }
+  return parseReconArtifact(content, path);
+}
+
+function validateReconArtifact<T>(
+  parsed: z.ZodSafeParseResult<T>,
+  path: string,
+  invalidArtifacts: InvalidReconArtifact[],
+): T | undefined {
+  if (parsed.success) return parsed.data;
+  const issues = parsed.error.issues.map(({ path, code }) => ({ path, code }));
+  invalidArtifacts.push({ path, issues });
+  log.warn("Invalid recon artifact", { path, issues });
+}
+
+function assertValidReconArtifacts([first, ...rest]: InvalidReconArtifact[]) {
+  if (first) throw new WhiteboxReconIncompleteError([first, ...rest]);
+}
+
+const ReconEndpointRecordSchema = z
+  .object({
+    method: z.union([z.string(), z.array(z.string())]).nullish(),
+    routePath: z.string(),
+  })
+  .passthrough();
+
+function readReconEndpoint(
+  raw: unknown,
+  path: string,
+  invalidArtifacts: InvalidReconArtifact[],
+) {
+  const record = validateReconArtifact(
+    ReconEndpointRecordSchema.safeParse(raw),
+    path,
+    invalidArtifacts,
+  ) as DocumentedEndpointRecord | undefined;
+  if (!record) return;
+  const endpoint = validateReconArtifact(
+    assetRecordToEndpoint(record),
+    path,
+    invalidArtifacts,
+  );
+  if (endpoint) return { endpoint, page: isPageEndpoint(record) };
 }
 
 /**
@@ -955,7 +1021,7 @@ function assetRecordToEndpoint(record: DocumentedEndpointRecord) {
   const path = record.routePath;
   const file = record.file ?? "";
 
-  const parsed = EndpointSchema.safeParse({
+  return EndpointSchema.safeParse({
     method,
     path,
     handler: record.handler ?? undefined,
@@ -969,12 +1035,6 @@ function assetRecordToEndpoint(record: DocumentedEndpointRecord) {
     transport: record.transport ?? undefined,
     grpc: record.grpc ?? undefined,
   });
-
-  if (parsed.success) return parsed;
-  return {
-    success: false as const,
-    issues: parsed.error.issues.map(({ path, code }) => ({ path, code })),
-  };
 }
 
 /**
@@ -1383,23 +1443,14 @@ export async function runIncrementalWhiteboxAttackSurfaceWorkflow(
       const isPage = app.pages.includes(ep);
       const filename = endpointAssetFileName(app.name, ep.path);
 
-      const { riskScore: _staleScore, threatModel, ...epWithoutMeta } = ep;
-      const assetData: Record<string, unknown> = {
-        assetName: ep.path,
-        assetType: "endpoint",
+      const { riskScore: _staleScore, ...endpoint } = ep;
+      const assetData = {
+        ...endpoint,
+        routePath: ep.path,
+        method: isPage ? "PAGE" : ep.method,
         appName: app.name,
         description: ep.description ?? `${ep.method} ${ep.path}`,
-        details: {
-          url: ep.path,
-          method: isPage ? "PAGE" : ep.method,
-          file: ep.file,
-          line: ep.line,
-          handler: ep.handler,
-          authRequired: ep.authRequired,
-        },
         riskLevel: "MEDIUM",
-        pentestObjectives: epWithoutMeta.pentestObjectives ?? [],
-        ...(threatModel ? { threatModel } : {}),
         discoveredAt: new Date().toISOString(),
         sessionId: session.id,
         target: "",
@@ -1477,8 +1528,10 @@ export async function runIncrementalWhiteboxAttackSurfaceWorkflow(
   });
 
   let agentResult: IncrementalResult;
+  let parsedApps: App[];
   try {
     agentResult = await agent.consume();
+    parsedApps = readAppsFromAssetsDirectory(assetsPath).apps;
     eventBus?.emit("subagent-complete", {
       subagentId: incrementalSubagentId,
       status: "completed",
@@ -1494,12 +1547,6 @@ export async function runIncrementalWhiteboxAttackSurfaceWorkflow(
   log.info(
     `Incremental agent finished: ${agentResult?.summary ?? "no summary"}`,
   );
-
-  // =========================================================================
-  // Phase 4: Read final assets directory and reconstruct result
-  // =========================================================================
-
-  const { apps: parsedApps } = readAppsFromAssetsDirectory(assetsPath);
 
   // =========================================================================
   // Phase 5: Carry forward existing risk scores for endpoints that were
@@ -1708,28 +1755,10 @@ async function readIncrementalReconAssets(
     const result = await fs.readRaw(path);
     if (!result.success)
       throw Object.assign(new Error("Recon artifact read failed"), { path });
-    try {
-      return JSON.parse(result.content);
-    } catch (cause) {
-      throw Object.assign(
-        new Error("Recon artifact is not valid JSON", { cause }),
-        { path },
-      );
-    }
-  };
-  const validate = <T extends z.ZodType>(
-    schema: T,
-    raw: unknown,
-    path: string,
-  ): z.output<T> => {
-    const parsed = schema.safeParse(raw);
-    if (parsed.success) return parsed.data;
-    throw Object.assign(
-      new Error("Recon artifact failed validation", { cause: parsed.error }),
-      { path, issueCount: parsed.error.issues.length },
-    );
+    return parseReconArtifact(result.content, path);
   };
   const apps: App[] = [];
+  const invalidArtifacts: InvalidReconArtifact[] = [];
   for (const directory of await list(assetsPath)) {
     if (!directory.endsWith("/")) continue;
     if (
@@ -1740,7 +1769,12 @@ async function readIncrementalReconAssets(
       throw new Error("Invalid recon artifact directory");
     const appPath = join(assetsPath, directory);
     const appJson = join(appPath, "app.json");
-    const metadata = validate(AppInfoSchema, await read(appJson), appJson);
+    const metadata = validateReconArtifact(
+      AppInfoSchema.safeParse(await read(appJson)),
+      appJson,
+      invalidArtifacts,
+    );
+    if (!metadata) continue;
     const previousApp = existing.apps.find((app) => app.name === metadata.name);
     const app: App = {
       ...previousApp,
@@ -1748,51 +1782,18 @@ async function readIncrementalReconAssets(
       pages: [],
       apiEndpoints: [],
     };
-    const priorEndpoints = previousApp
-      ? [
-          ...previousApp.pages.map((endpoint) => ({ endpoint, page: true })),
-          ...previousApp.apiEndpoints.map((endpoint) => ({
-            endpoint,
-            page: false,
-          })),
-        ]
-      : [];
-    const fallbacks = new Set<(typeof priorEndpoints)[number]>();
-    const validPaths = new Set<string>();
     for (const file of await list(appPath)) {
       if (file === "app.json" || !file.endsWith(".json")) continue;
       if (file.includes("/") || file === "..")
         throw new Error("Invalid recon artifact filename");
       const filePath = join(appPath, file);
-      const record = validate(
-        z
-          .object({
-            method: z.union([z.string(), z.array(z.string())]).nullish(),
-            routePath: z.string(),
-          })
-          .passthrough(),
+      const artifact = readReconEndpoint(
         await read(filePath),
         filePath,
-      ) as DocumentedEndpointRecord;
-      const parsed = assetRecordToEndpoint(record);
-      if (!parsed.success) {
-        log.warn("Invalid recon endpoint artifact", {
-          filename: file,
-          issues: parsed.issues,
-        });
-        const prior =
-          priorEndpoints.find(
-            ({ endpoint }) =>
-              endpointAssetFileName(metadata.name, endpoint.path) === file,
-          ) ??
-          priorEndpoints.find(
-            ({ endpoint }) => endpoint.path === record.routePath,
-          );
-        if (prior) fallbacks.add(prior);
-        continue;
-      }
-      const endpoint = parsed.data;
-      validPaths.add(endpoint.path);
+        invalidArtifacts,
+      );
+      if (!artifact) continue;
+      const { endpoint, page } = artifact;
       const previous =
         previousApp &&
         [...previousApp.pages, ...previousApp.apiEndpoints].find(
@@ -1810,14 +1811,11 @@ async function readIncrementalReconAssets(
             ? { riskScore: previous.riskScore }
             : {}),
       };
-      (isPageEndpoint(record) ? app.pages : app.apiEndpoints).push(restored);
-    }
-    for (const { endpoint, page } of fallbacks) {
-      if (!validPaths.has(endpoint.path))
-        (page ? app.pages : app.apiEndpoints).push(endpoint);
+      (page ? app.pages : app.apiEndpoints).push(restored);
     }
     apps.push(app);
   }
+  assertValidReconArtifacts(invalidArtifacts);
   return {
     ...existing,
     apps,
