@@ -113,6 +113,7 @@ const log = scopedLogger(() => createLogger("ai"));
 const RESPONSE_DEBUG =
   process.env.RESPONSE_DEBUG === "1" || process.env.RESPONSE_DEBUG === "true";
 const RESPONSE_TOOL_NAME = "response";
+const REPORT_ERROR_TOOL_NAME = "report_error";
 
 function nativeRolloutOperation(
   operation?: AiTelemetryOperation,
@@ -146,6 +147,67 @@ const REPAIR_FAIL_CLOSED_TOOLS: ReadonlySet<string> = new Set([
  */
 export function isRepairFailClosedTool(toolName: string): boolean {
   return REPAIR_FAIL_CLOSED_TOOLS.has(toolName);
+}
+
+/**
+ * Returns true when a `response` tool call carries no substantive fields for
+ * context-free repair to fix (empty string, invalid JSON, `{}`, or
+ * `{"result": {}}`). Repairing such calls would force the repair model to
+ * fabricate values without conversation history.
+ */
+export function isEmptyResponseRepairInput(
+  toolName: string,
+  rawInput: unknown,
+): boolean {
+  if (toolName !== RESPONSE_TOOL_NAME) return false;
+  let parsed: unknown = rawInput;
+  if (typeof parsed === "string") {
+    const trimmed = parsed.trim();
+    if (!trimmed) return true;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch {
+      return true;
+    }
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return true;
+  }
+  const entries = Object.entries(parsed as Record<string, unknown>);
+  if (entries.length === 0) return true;
+  if (entries.length === 1 && entries[0]?.[0] === "result") {
+    const inner = entries[0][1];
+    if (inner === null || inner === undefined) return true;
+    if (typeof inner === "string") return inner.trim().length === 0;
+    if (typeof inner === "object" && !Array.isArray(inner)) {
+      return Object.keys(inner as Record<string, unknown>).length === 0;
+    }
+  }
+  return false;
+}
+
+/**
+ * Explicit user notice injected on the final step when `finalStepTools`
+ * restricts active tools, so models do not keep attempting stripped tools or
+ * panic-fill placeholder values into `response`.
+ */
+export function buildFinalStepNotice(
+  finalStepTools: readonly string[],
+): string {
+  const hasReportError = finalStepTools.includes(REPORT_ERROR_TOOL_NAME);
+  if (hasReportError) {
+    return (
+      "This is your final step — all investigation tools are now unavailable. " +
+      `Call \`${RESPONSE_TOOL_NAME}\` only if evidence already collected supports a conclusive result. ` +
+      `If you could not complete verification, call \`${REPORT_ERROR_TOOL_NAME}\` explaining what prevented completion. ` +
+      "Never fill fields with placeholder text, fabricate evidence, or guess a conclusion."
+    );
+  }
+  return (
+    "This is your final step — all investigation tools are now unavailable. " +
+    "Submit your final result using the available response tool based strictly on evidence already collected. " +
+    "State any gaps explicitly; never fill fields with placeholder text or fabricate evidence."
+  );
 }
 
 export type AIModel = AnthropicMessagesModelId | OpenAIChatModelId | string; // For gateway and Bedrock model IDs
@@ -2772,6 +2834,15 @@ function streamResponseWithinOperation(
         // dispatch so prefill-forbidding models (e.g. Claude 4.6+) and
         // recorded transcripts never see a blank tail.
         stepMessages = stripTrailingEmptyAssistantMessages(stepMessages);
+        if (finalStep && finalStepTools?.length) {
+          stepMessages = [
+            ...stepMessages,
+            {
+              role: "user",
+              content: buildFinalStepNotice(finalStepTools),
+            },
+          ];
+        }
         if (contextRecorder) {
           recorderBase = structuredClone(stepMessages);
           // Full logical context each turn — accepted step outputs must
@@ -2879,6 +2950,15 @@ function streamResponseWithinOperation(
             return null;
           }
 
+          if (isEmptyResponseRepairInput(toolCall.toolName, toolCall.input)) {
+            if (!silent) {
+              log.warn(
+                `Tool-call repair skipped for empty "${toolCall.toolName}" input — failing closed to avoid fabricating fields.`,
+              );
+            }
+            return null;
+          }
+
           try {
             if (!silent) {
               log.debug(`Repairing tool call: ${toolCall.toolName}`, {
@@ -2962,6 +3042,7 @@ function streamResponseWithinOperation(
                     "",
                     "IMPORTANT: For enum fields like 'severity' or 'riskLevel', use ONLY the exact values from the enum (e.g., 'HIGH', 'CRITICAL', 'MEDIUM', 'LOW').",
                     "Do not add prefixes, suffixes, or formatting characters like '>', '-', '!', etc.",
+                    "Do not fabricate missing facts or fill missing fields with placeholder text.",
                   ].join("\n"),
                   abortSignal: attemptSignal,
                   experimental_telemetry: createAiTelemetrySettings({
