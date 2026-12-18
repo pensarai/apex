@@ -133,6 +133,7 @@ describe("run-prompt", () => {
       {
         text: "Work the target",
         system: systems[0],
+        traceSystem: expect.any(String),
         sessionId: PARENT,
         messageId: "message:-1",
         partId: "text-part:-1:0",
@@ -140,6 +141,11 @@ describe("run-prompt", () => {
     ]);
     expect(firstUserTurns).toEqual(["Work the target"]);
     expect(systems[0]).toEqual(expect.stringContaining("Workspace"));
+    // What the trace records: the system prompt without its run-specific workspace section.
+    expect(systems[0]).toEqual(
+      expect.stringContaining(seen[0]?.traceSystem ?? "-"),
+    );
+    expect(seen[0]?.traceSystem).not.toBe(systems[0]);
   });
 
   it.each([
@@ -157,6 +163,7 @@ describe("run-prompt", () => {
       {
         text: firstUserTurns[0],
         system: systems[0],
+        traceSystem: expect.any(String),
         subagentId: childId,
         sessionId: childId,
         messageId: expect.any(String),
