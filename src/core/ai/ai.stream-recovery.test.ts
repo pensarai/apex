@@ -122,6 +122,56 @@ describe("empty provider endings", () => {
     expect(captured.join("\n")).not.toContain("test prompt, not log metadata");
   });
 
+  it("preserves rejected submissions in steps after an empty ending retry", async () => {
+    const submit = vi.fn(async () => "accepted");
+    const doStream = vi
+      .fn()
+      .mockImplementationOnce(async () =>
+        streamOf([
+          {
+            type: "tool-call",
+            toolCallId: "rejected",
+            toolName: "submit_result",
+            input: "{}",
+          },
+          {
+            type: "finish",
+            finishReason: { unified: "tool-calls", raw: "tool_use" },
+            usage,
+          },
+        ]),
+      )
+      .mockImplementationOnce(async () => emptyOther())
+      .mockImplementationOnce(async () => textStream("Done"));
+    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+
+    const result = streamResponse({
+      model: MODEL,
+      prompt: "p",
+      silent: true,
+      getPendingMessages: async () => [],
+      stopWhen: stepCountIs(8),
+      tools: {
+        submit_result: {
+          inputSchema: z.object({ value: z.string() }),
+          execute: submit,
+        },
+      },
+    });
+    await drain(result);
+
+    expect(doStream).toHaveBeenCalledTimes(3);
+    expect(submit).not.toHaveBeenCalled();
+    expect(
+      (await result.steps).flatMap((step) => step.toolCalls),
+    ).toContainEqual(
+      expect.objectContaining({
+        toolCallId: "rejected",
+        toolName: "submit_result",
+      }),
+    );
+  });
+
   it("hands a persistent empty ending to structured recovery after six retries", async () => {
     const { recorder, retries } = recordingRetries();
     const getFinalResponseMessages = vi.fn(() => []);

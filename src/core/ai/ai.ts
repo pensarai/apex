@@ -1196,8 +1196,17 @@ function wrapStreamWithErrorHandler(
                       : undefined,
                 });
                 finalAttempt = retriedStream;
+                continuedAfterSuccess = true;
                 for await (const chunk of retriedStream.fullStream) {
-                  yield chunk;
+                  yield chunk.type === "finish" && finish
+                    ? {
+                        ...chunk,
+                        totalUsage: combineUsage(
+                          finish.totalUsage,
+                          chunk.totalUsage,
+                        ),
+                      }
+                    : chunk;
                 }
                 return;
               }
