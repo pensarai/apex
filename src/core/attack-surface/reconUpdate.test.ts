@@ -154,7 +154,10 @@ describe("scopeCommit", () => {
 });
 
 describe("runGeneralizedReconToReport with an update", () => {
-  it("skips the agent for a commit that cannot change the surface, and writes an empty change set", async () => {
+  it.each([
+    undefined,
+    false,
+  ])("preserves no-op update behavior with continueWithoutReport=%s", async (continueWithoutReport) => {
     const base = await baseline();
     const { next, input } = updateInput(base, {
       kind: "commit",
@@ -163,10 +166,14 @@ describe("runGeneralizedReconToReport with an update", () => {
       changedFiles: ["README.md", "docs/deploy.md"],
     });
     let ran = false;
-    const result = await runGeneralizedReconToReport(input, () => {
-      ran = true;
-      return { consume: async () => reported };
-    });
+    const result = await runGeneralizedReconToReport(
+      input,
+      () => {
+        ran = true;
+        return { consume: async () => reported };
+      },
+      { continueWithoutReport },
+    );
     expect(ran).toBe(false);
     expect(result.skipped).toMatch(/No surface-relevant change in a1\.\.b2/);
     expect(result.changeSet?.added).toEqual([]);
@@ -201,7 +208,10 @@ describe("runGeneralizedReconToReport with an update", () => {
     expect(result.skipped).toBeUndefined();
   });
 
-  it("seeds the baseline, briefs the agent on what to re-verify, and reports what it changed", async () => {
+  it.each([
+    undefined,
+    false,
+  ])("preserves baseline setup and change sets with continueWithoutReport=%s", async (continueWithoutReport) => {
     const base = await baseline();
     const { next, input } = updateInput(base, {
       kind: "commit",
@@ -210,34 +220,38 @@ describe("runGeneralizedReconToReport with an update", () => {
       changedFiles: ["apps/api/app.py", "infra/queues.ts"],
     });
     const seen: GeneralizedAttackSurfaceAgentInput[] = [];
-    const result = await runGeneralizedReconToReport(input, (i) => {
-      seen.push(i);
-      return {
-        consume: async () => {
-          // The agent sees the baseline already in its session…
-          expect(loadTopology(next.session.rootPath).components).toHaveLength(
-            2,
-          );
-          // …and makes the change the commit introduced.
-          await run(documentComponent(next), {
-            name: "Jobs",
-            kind: "queue",
-            boundary: "Private",
-            exposure: "private",
-            atStake: "Job payloads.",
-            trustAssumptions: [],
-            evidence: src("infra/queues.ts"),
-          });
-          await run(documentFlow(next), {
-            from: "Shop API",
-            to: "Jobs",
-            label: "enqueue",
-            evidence: src("apps/api/app.py"),
-          });
-          return reported;
-        },
-      };
-    });
+    const result = await runGeneralizedReconToReport(
+      input,
+      (i) => {
+        seen.push(i);
+        return {
+          consume: async () => {
+            // The agent sees the baseline already in its session…
+            expect(loadTopology(next.session.rootPath).components).toHaveLength(
+              2,
+            );
+            // …and makes the change the commit introduced.
+            await run(documentComponent(next), {
+              name: "Jobs",
+              kind: "queue",
+              boundary: "Private",
+              exposure: "private",
+              atStake: "Job payloads.",
+              trustAssumptions: [],
+              evidence: src("infra/queues.ts"),
+            });
+            await run(documentFlow(next), {
+              from: "Shop API",
+              to: "Jobs",
+              label: "enqueue",
+              evidence: src("apps/api/app.py"),
+            });
+            return reported;
+          },
+        };
+      },
+      { continueWithoutReport },
+    );
     expect(seen).toHaveLength(1);
     const brief = seen[0]?.updateBrief ?? "";
     expect(brief).toContain("## Update run");
