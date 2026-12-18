@@ -338,4 +338,40 @@ describe("compaction output references", () => {
       }),
     ).toThrow(/Referenced tool output is unavailable/);
   });
+
+  it("reuses the original saved-output reference when withToolCallIds prefixes the notice", async () => {
+    const root = await mkdtemp(
+      join(tmpdir(), "apex-compaction-tool-call-id-prefix-"),
+    );
+    roots.push(root);
+    const existingRef = "tool-output:11111111-2222-4333-8444-555555555555";
+    const prefixed = `toolCallId: toolu_abc123\nOutput truncated. Full output saved as ${existingRef}. Read it with read_file.\n${"x".repeat(TOOL_OUTPUT_MAX_BYTES)}`;
+    const messages: ModelMessage[] = [
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "toolu_abc123",
+            toolName: "execute_command",
+            output: { type: "text", value: prefixed },
+          },
+        ],
+      },
+    ];
+    const compacted = prepareToolResults(messages, {
+      maxBytes: TOOL_OUTPUT_MAX_BYTES,
+      sessionPath: root,
+    });
+    const text = resultText(compacted);
+    expect(text).toContain(existingRef);
+    const toolOutputDir = join(root, "logs", "tool-output");
+    let entries: string[] = [];
+    try {
+      entries = await readdir(toolOutputDir);
+    } catch {
+      entries = [];
+    }
+    expect(entries).toHaveLength(0);
+  });
 });

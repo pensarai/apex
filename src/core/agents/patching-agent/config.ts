@@ -44,6 +44,7 @@ export const PATCHING_TOOLS = [
 export const PATCHING_ACTIVE_TOOLS = [...PATCHING_TOOLS, "response"] as const;
 
 const VulnerabilityDetailsSchema: z.ZodType<VulnerabilityDetails> = z.object({
+  issueId: z.string().min(1).optional(),
   name: z.string(),
   severity: z.string(),
   description: z.string(),

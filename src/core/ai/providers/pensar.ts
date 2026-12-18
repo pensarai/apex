@@ -12,6 +12,7 @@ import { scopedLogger } from "../../util/lazyLogger";
 import { isMantleResponsesModelId } from "../mantle";
 import { StreamTelemetry, wallNow } from "../streamTelemetry";
 import { buildStreamingFetchSignal } from "../utils";
+import { readErrorResponseBody } from "./errorResponseBody";
 import { convertToBedrockFormat } from "./pensarFormatters";
 import { parseResponsesSSE } from "./pensarResponsesStream";
 import { signGatewayRequest } from "./pensarSigning";
@@ -23,6 +24,8 @@ import {
 } from "./pensarStreamUsage";
 
 const structuredLog = scopedLogger(() => createLogger("pensar"));
+
+export const PENSAR_SPEND_LIMIT_ERROR_CODE = "PENSAR_SPEND_LIMIT_EXCEEDED";
 
 function fmtArgs(args: unknown[]): string {
   return args
@@ -305,24 +308,48 @@ export function createPensarModel(
       );
 
       if (!response.ok) {
-        const errorBody = await response.text();
-        let errorMessage: string;
+        const { body: errorBody, cause } = await readErrorResponseBody(
+          response,
+          fetchSignal,
+        );
+        let data: unknown;
         try {
-          const parsed = JSON.parse(errorBody);
-          errorMessage = parsed.error || parsed.message || errorBody;
+          data = JSON.parse(errorBody);
         } catch {
-          errorMessage = errorBody;
+          // Upstream errors can also have a plain-text or empty body.
         }
+        const parsed =
+          typeof data === "object" && data !== null
+            ? (data as Record<string, unknown>)
+            : {};
+        const details =
+          typeof parsed.error === "object" && parsed.error !== null
+            ? (parsed.error as Record<string, unknown>)
+            : parsed;
+        const errorMessage =
+          (typeof parsed.error === "string" && parsed.error) ||
+          (typeof details.message === "string" && details.message) ||
+          errorBody;
+        const spendLimitReached =
+          response.status === 429 &&
+          typeof details.currentSpend === "number" &&
+          typeof details.limit === "number" &&
+          typeof details.remaining === "number";
         logError(`  SSE FAILED ${response.status}: ${errorMessage}`);
 
-        if (response.status === 402) {
-          throw new Error(
-            `Insufficient Pensar credits: ${errorMessage}. ` +
-              `Top up at https://console.pensar.dev`,
-          );
-        }
-        throw new Error(
-          `Pensar streaming error (${response.status}): ${errorMessage}`,
+        const message =
+          response.status === 402
+            ? `Insufficient Pensar credits: ${errorMessage}. Top up at https://console.pensar.dev`
+            : `Pensar streaming error (${response.status}): ${errorMessage}`;
+        throw Object.assign(
+          new Error(message, cause !== undefined ? { cause } : undefined),
+          {
+            statusCode: response.status,
+            data,
+            ...(spendLimitReached
+              ? { code: PENSAR_SPEND_LIMIT_ERROR_CODE, isRetryable: false }
+              : {}),
+          },
         );
       }
 

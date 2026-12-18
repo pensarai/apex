@@ -1107,4 +1107,11 @@ describe("native config capabilities", () => {
     );
     expect(resolved.target).toBe(INPUT.target);
   });
+
+  it("forwards citesToolCalls from the config to the agent definition", () => {
+    expect(
+      definitionOf({ citesToolCalls: true }).definition.citesToolCalls,
+    ).toBe(true);
+    expect(definitionOf({}).definition.citesToolCalls).toBeUndefined();
+  });
 });

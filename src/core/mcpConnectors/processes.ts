@@ -4,7 +4,7 @@ import {
   execFileSync,
   spawnSync,
 } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 // Absolute paths, so a binary of the same name in the working directory never runs.
@@ -159,11 +159,39 @@ function taskkillSync(pid: number, timeoutMs: number): boolean {
   }
 }
 
-/** {@link killProcesses} without blocking the event loop. */
+/**
+ * Each pid's start time, where the platform gives one cheaply (Linux), so a
+ * kill long after the listing can tell a reused pid from the process listed.
+ */
+export function processStarts(pids: number[]): Map<number, number> {
+  const starts = new Map<number, number>();
+  for (const pid of pids) {
+    const start = processStart(pid);
+    if (start !== undefined) starts.set(pid, start);
+  }
+  return starts;
+}
+
+/** Field 22 of `/proc/<pid>/stat`, after the parenthesised command name. */
+function processStart(pid: number): number | undefined {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const start = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]);
+    return Number.isFinite(start) ? start : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * {@link killProcesses} without blocking the event loop. A descendant whose
+ * start time no longer matches `starts` has exited and its pid been reused.
+ */
 export async function killProcessesAfterClose(
   child: ChildProcess | undefined,
   descendants: number[],
   timeoutMs: number,
+  starts: Map<number, number> = new Map(),
 ) {
   if (isRunning(child)) {
     if (process.platform === "win32" && child.pid) {
@@ -172,7 +200,11 @@ export async function killProcessesAfterClose(
       killChild(child);
     }
   }
-  killPids(descendants);
+  killPids(
+    descendants.filter(
+      (pid) => !starts.has(pid) || processStart(pid) === starts.get(pid),
+    ),
+  );
 }
 
 function taskkill(pid: number, timeoutMs: number): Promise<void> {

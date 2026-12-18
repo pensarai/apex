@@ -211,7 +211,7 @@ export interface NativeAgentConfig<
   limits: AgentLimits;
   /** With `output`: ask the model once more for the response when a run ends without one. */
   recoverIncompleteResponse?: boolean;
-  /** Each tool result shows its toolCallId, so the response can cite the calls it rests on. */
+  /** Each tool result shows its toolCallId so the response can cite the calls it rests on; tools run directly, since code-mode results carry no citable ID. */
   citesToolCalls?: boolean;
   /** With `output`: false drops the `report_error` tool and its stop. Default true. */
   reportError?: boolean;
