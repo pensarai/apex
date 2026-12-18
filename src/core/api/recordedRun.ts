@@ -504,13 +504,6 @@ async function executeRecordedRun(
           }
         }
       };
-      const stopPoll = setInterval(() => {
-        if (!messages) return;
-        applyOperatorRequests(messages).catch((error: unknown) => {
-          stopFailure ??= error;
-          clearInterval(stopPoll);
-        });
-      }, OPERATOR_REQUEST_POLL_MS);
       const recordedEvents: RecordedEvent[] = continuation
         ? (await input.store.listToolOperations(runId))
             .sort((a, b) => a.sequence - b.sequence)
@@ -545,41 +538,52 @@ async function executeRecordedRun(
               return events;
             })
         : [];
-      result = await runWithInferenceRecorder(executionRecorder, () =>
-        runOffensiveSecurityAgent({
-          session,
-          prompt: spec.prompt,
-          model: spec.model,
-          ...(continuation
-            ? {
-                system: continuation.baseSystem,
-                messages: continuation.messages,
-                systemPrompt: continuation.systemPrompt,
-              }
-            : spec.system
-              ? { system: spec.system }
+      const stopPoll = setInterval(() => {
+        if (!messages) return;
+        applyOperatorRequests(messages).catch((error: unknown) => {
+          stopFailure ??= error;
+          clearInterval(stopPoll);
+        });
+      }, OPERATOR_REQUEST_POLL_MS);
+      try {
+        result = await runWithInferenceRecorder(executionRecorder, () =>
+          runOffensiveSecurityAgent({
+            session,
+            prompt: spec.prompt,
+            model: spec.model,
+            ...(continuation
+              ? {
+                  system: continuation.baseSystem,
+                  messages: continuation.messages,
+                  systemPrompt: continuation.systemPrompt,
+                }
+              : spec.system
+                ? { system: spec.system }
+                : {}),
+            activeTools: spec.activeTools,
+            recordedEvents,
+            // Override the SDK's one-step default; persisted limits gate dispatch.
+            stopWhen: () => false,
+            target: spec.target,
+            agentCwd: spec.environment.cwd,
+            contextRecorder,
+            inferenceRecorder: executionRecorder,
+            toolExecutionRecorder: toolRecorder,
+            ...(input.authConfig ? { authConfig: input.authConfig } : {}),
+            ...(input.credentialManager
+              ? { credentialManager: input.credentialManager }
               : {}),
-          activeTools: spec.activeTools,
-          recordedEvents,
-          // Override the SDK's one-step default; persisted limits gate dispatch.
-          stopWhen: () => false,
-          target: spec.target,
-          agentCwd: spec.environment.cwd,
-          contextRecorder,
-          inferenceRecorder: executionRecorder,
-          toolExecutionRecorder: toolRecorder,
-          ...(input.authConfig ? { authConfig: input.authConfig } : {}),
-          ...(input.credentialManager
-            ? { credentialManager: input.credentialManager }
-            : {}),
-          ...(input.eventBus ? { eventBus: input.eventBus } : {}),
-          ...(abortSignal ? { abortSignal } : {}),
-          ...(inbox ? { inbox } : {}),
-          onAgentReady: (ready) => {
-            agent = ready;
-          },
-        }),
-      ).finally(() => clearInterval(stopPoll));
+            ...(input.eventBus ? { eventBus: input.eventBus } : {}),
+            ...(abortSignal ? { abortSignal } : {}),
+            ...(inbox ? { inbox } : {}),
+            onAgentReady: (ready) => {
+              agent = ready;
+            },
+          }),
+        );
+      } finally {
+        clearInterval(stopPoll);
+      }
       if (stopFailure) throw stopFailure;
       await control.dispose();
       await flushRecorders();
