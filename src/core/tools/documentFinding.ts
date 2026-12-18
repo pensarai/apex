@@ -797,7 +797,7 @@ async function runDocumentVulnerability(
 
   const ownedArtifacts = new Map<
     string,
-    { content: string; staged?: boolean }
+    { content: string; staged?: typeof resolveArtifactFs }
   >();
   const durableAttemptId =
     ctx.backends && toolCallId
@@ -932,17 +932,23 @@ async function runDocumentVulnerability(
 
     // Phase 1: Write & execute POC
     onProgress?.("Running proof of concept…");
-    const redactedPoc = {
+    const knownSecrets = [...(ctx.secretValues ?? []), ...(pocSecrets ?? [])];
+    const executionPoc = {
       ...poc,
-      pocName: redactSecretValues(poc.pocName, ctx.secretValues),
-      pocDescription: redactSecretValues(poc.pocDescription, ctx.secretValues),
+      pocName: redactSecretValues(poc.pocName, knownSecrets),
+      pocDescription: redactSecretValues(poc.pocDescription, knownSecrets),
     };
     let preparedPoc = preparePoc(
-      redactedPoc,
+      executionPoc,
       durableAttemptId ??
         (requestedCandidate || savedCandidate ? randomUUID() : undefined),
     );
-    let written = await writePoc(ctx, preparedPoc, replayable);
+    const retainedPoc = () => ({
+      ...preparedPoc,
+      pocContent: redactSecretValues(preparedPoc.pocContent, knownSecrets),
+    });
+    let retained = retainedPoc();
+    let written = await writePoc(ctx, retained, replayable);
     if (
       !written.success &&
       (
@@ -951,8 +957,9 @@ async function runDocumentVulnerability(
         )
       ).success
     ) {
-      preparedPoc = preparePoc(redactedPoc, randomUUID());
-      written = await writePoc(ctx, preparedPoc, false);
+      preparedPoc = preparePoc(executionPoc, randomUUID());
+      retained = retainedPoc();
+      written = await writePoc(ctx, retained, false);
     }
     if (!written.success) {
       throw new Error(
@@ -963,16 +970,17 @@ async function runDocumentVulnerability(
       ownedArtifacts.set(
         artifactPath(ctx, pocsRoot(ctx), preparedPoc.filename),
         {
-          content: preparedPoc.pocContent,
+          content: retained.pocContent,
         },
       );
     const pocResult = await executePoc(
       ctx,
       poc.pocType,
       preparedPoc,
+      retained.pocContent !== preparedPoc.pocContent,
+      (path, content, fs) => ownedArtifacts.set(path, { content, staged: fs }),
       pocEnv,
       pocSecrets,
-      (path, content) => ownedArtifacts.set(path, { content, staged: true }),
     );
 
     if (!pocResult.success) {
@@ -1664,12 +1672,19 @@ ${finding.references ? `## References\n\n${finding.references}` : ""}
     // runs keep them with the session.
     const cleanupCtx = { ...ctx, abortSignal: undefined };
     for (const [path, { content, staged }] of ownedArtifacts) {
-      if (staged || (!findingPersisted && !candidateKept)) {
+      if (staged && ctx.backends) {
+        // A durable backend can redact read-back bytes; this scratch path was exclusively created for this call.
+        try {
+          await staged(cleanupCtx).delete(path, { expected: content });
+        } catch (error) {
+          log.warn("Could not remove staged finding artifact", { path, error });
+        }
+      } else if (staged || (!findingPersisted && !candidateKept)) {
         await deleteArtifact(
           cleanupCtx,
           path,
           artifactHash(content),
-          staged ? resolveBackends(cleanupCtx).fs : undefined,
+          staged?.(cleanupCtx),
         );
       }
     }
@@ -1754,13 +1769,22 @@ async function executePoc(
   ctx: ToolContext,
   pocType: PocType,
   { filename, pocContent }: ReturnType<typeof preparePoc>,
+  needsPrivateCopy: boolean,
+  onStaged: (
+    path: string,
+    content: string,
+    fs: typeof resolveArtifactFs,
+  ) => void,
   envVars?: Record<string, string>,
   secrets?: string[],
-  onStaged?: (path: string, content: string) => void,
 ): Promise<PocExecResult> {
   const pocPath = artifactPath(ctx, pocsRoot(ctx), filename);
 
   let executionPath = pocPath;
+  const artifactFs = resolveArtifactFs(ctx, {
+    maxTextFileBytes: SCRIPT_SYNTAX_CHECK_MAX_BYTES,
+  });
+  let syntaxFs: typeof artifactFs | undefined = artifactFs;
   if (!ctx.backends && ctx.sandbox) {
     executionPath = stagedPocPath(ctx, filename);
     const fs = resolveBackends(ctx).fs;
@@ -1771,7 +1795,17 @@ async function executePoc(
     }
     if (!staged.success)
       throw new Error(staged.error || `Failed to stage PoC ${executionPath}`);
-    onStaged?.(executionPath, pocContent);
+    onStaged(executionPath, pocContent, (ctx) => resolveBackends(ctx).fs);
+    syntaxFs = undefined;
+  } else if (needsPrivateCopy) {
+    executionPath = artifactPath(ctx, pocsRoot(ctx), `.execution-${filename}`);
+    const staged = await artifactFs.write(executionPath, pocContent, {
+      mode: "create",
+      permissions: 0o600,
+    });
+    if (!staged.success)
+      throw new Error(staged.error || "Failed to stage private PoC");
+    onStaged(executionPath, pocContent, resolveArtifactFs);
   }
 
   // Check the executable's own staged bytes (the remote staged copy, not the
@@ -1785,12 +1819,7 @@ async function executePoc(
     runner: POC_RUNNERS[pocType],
     scriptPath: executionPath,
     abortSignal: ctx.abortSignal,
-    fs:
-      executionPath === pocPath
-        ? resolveArtifactFs(ctx, {
-            maxTextFileBytes: SCRIPT_SYNTAX_CHECK_MAX_BYTES,
-          })
-        : undefined,
+    fs: syntaxFs,
   });
   if (syntaxCheck.status === "invalid") {
     return { success: false, filename, syntaxCheck };
