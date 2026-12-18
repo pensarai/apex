@@ -350,6 +350,43 @@ describe("streamResponse fallback model", () => {
       expect(fallback).not.toHaveBeenCalled();
       expect(fallbackWarnings()).toEqual([]);
     });
+
+    it.each([
+      ["unwrapped", (error: Error) => error] as const,
+      ...wrappers,
+    ])("is never summarized or retried when a terminal 403 (%s) mentions a token limit", async (_, wrap) => {
+      const denied = new APICallError({
+        message: "Request denied: token limit for this key exceeded",
+        url: "https://example.test",
+        requestBodyValues: {},
+        statusCode: 403,
+        isRetryable: false,
+      });
+      const primary = mockModel(
+        GLM,
+        throwing(() => wrap(denied)),
+      );
+      const fallback = mockModel(OPUS, async () => textStream("served"));
+
+      await expect(
+        drain(
+          streamResponse({
+            prompt: "continue",
+            messages: [
+              { role: "user", content: "start" },
+              { role: "assistant", content: "noted" },
+              { role: "user", content: "continue" },
+            ],
+            model: GLM,
+            fallbackModel: OPUS,
+            silent: true,
+          }),
+        ),
+      ).rejects.toThrow("token limit");
+
+      expect(primary).toHaveBeenCalledTimes(1);
+      expect(fallback).not.toHaveBeenCalled();
+    });
   });
 
   it("does not switch on a throttle after the stream started; it retries the primary as today", async () => {
