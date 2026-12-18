@@ -3,7 +3,7 @@ export type AgentExecutionHandle<TResult> = {
   result: Promise<TResult>;
   /** Force-disconnect owned resources + await drain. Idempotent; never throws. */
   abortAndDrain: () => Promise<void>;
-  /** Settles when the background drain (span teardown included) completes. */
+  /** Completes after teardown; rejects when persistence fails after an early result. */
   drained: Promise<void>;
 };
 

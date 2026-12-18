@@ -916,6 +916,7 @@ function wrapStreamWithErrorHandler(
   opts: StreamResponseOpts,
   model: LanguageModel,
   silent?: boolean,
+  delegated = false,
   generationSpans?: GenerationSpanTracker,
   drainIdleStream?: (reason: unknown) => Promise<void>,
   settleAttempt?: () => Promise<void>,
@@ -1038,6 +1039,7 @@ function wrapStreamWithErrorHandler(
 
                 if (
                   chunk.type === "finish" &&
+                  !delegated &&
                   (opts.getPendingMessages ||
                     opts.getFinalResponseMessages ||
                     opts.getTurnContinuation)
@@ -1123,12 +1125,14 @@ function wrapStreamWithErrorHandler(
                 } else yield finish;
               }
             } catch (caughtError) {
-              // Host persistence failures are not inference failures and must never retry a model call.
-              if (
-                settlingTurn ||
-                (continuedAfterSuccess && opts.getTurnContinuation)
-              )
-                throw caughtError;
+              // Shared across recursive compaction/recovery wrappers; preserve the original host error.
+              const settlement = (opts as InternalStreamResponseOpts)[
+                STREAM_SETTLEMENT
+              ];
+              if (!settlement)
+                throw new Error("Stream settlement state missing");
+              if (settlingTurn) settlement.failure ??= { error: caughtError };
+              if (settlement.failure) throw settlement.failure.error;
               // A tail-drain failure must not replace the provider error that
               // put the wrapper into drain mode.
               const error =
@@ -1459,6 +1463,10 @@ function wrapStreamWithErrorHandler(
                     }
                     return;
                   } catch (retryError) {
+                    const failure = (opts as InternalStreamResponseOpts)[
+                      STREAM_SETTLEMENT
+                    ]?.failure;
+                    if (failure) throw failure.error;
                     // Always propagate the typed terminal error and
                     // cancellations — these MUST escape the cascade
                     // immediately. Currently `ContextLengthExhaustedError`
@@ -1518,6 +1526,10 @@ function wrapStreamWithErrorHandler(
                     yield chunk;
                   }
                 } catch (summarizeError) {
+                  const failure = (opts as InternalStreamResponseOpts)[
+                    STREAM_SETTLEMENT
+                  ]?.failure;
+                  if (failure) throw failure.error;
                   // Fall through to minimal restart for context or rejected-summary
                   // errors. For everything else — auth failures, network
                   // errors, abort signals, the typed terminal
@@ -2033,12 +2045,14 @@ interface StreamRetryBudget {
 
 /** Steps completed by every re-entry of one logical stream, so stop conditions span restarts. */
 const STREAM_STEPS = Symbol("stream-steps");
+const STREAM_SETTLEMENT = Symbol("stream-settlement");
 const TRANSPORT_RETRY_STEPS = Symbol("transport-retry-steps");
 
 type InternalStreamResponseOpts = StreamResponseOpts & {
   [NATIVE_STREAM_RECOVERY]?: NativeStreamRecovery;
   [STREAM_RETRY_BUDGET]?: StreamRetryBudget;
   [STREAM_STEPS]?: StepResult<ToolSet>[];
+  [STREAM_SETTLEMENT]?: { failure?: { error: unknown } };
   [TRANSPORT_RETRY_STEPS]?: StepResult<ToolSet>[];
 };
 
@@ -2117,6 +2131,7 @@ function streamResponseWithinOperation(
     // structured-output tool is included when listed and inert when omitted.
     ...resolveEffectiveTools(opts.tools, opts.activeTools),
   };
+  (opts as InternalStreamResponseOpts)[STREAM_SETTLEMENT] ??= {};
   (opts as InternalStreamResponseOpts)[STREAM_RETRY_BUDGET] ??= {
     rateLimit: 0,
     idleResume: 0,
@@ -2270,7 +2285,8 @@ function streamResponseWithinOperation(
       await finishStep(step);
     } catch (error) {
       // SDK notify() swallows callback failures; a host must never accept uncommitted work.
-      stepFailure ??= { error };
+      if (step.response?.id !== "tool-repair" || opts.getTurnContinuation)
+        stepFailure ??= { error };
       throw error;
     }
   };
@@ -2377,6 +2393,7 @@ function streamResponseWithinOperation(
       opts,
       providerModel,
       silent,
+      true,
     );
   }
 
@@ -2464,6 +2481,7 @@ function streamResponseWithinOperation(
       opts,
       providerModel,
       silent,
+      true,
     );
   }
 
@@ -3126,13 +3144,16 @@ function streamResponseWithinOperation(
       recoveryOpts,
       providerModel,
       silent,
+      false,
       generationSpans,
       drainIdleStream,
       settleAttempt,
       async () => {
         if (stepFailure) throw stepFailure.error;
-        await contextRecorder?.flush();
-        await getInferenceRecorder(opts)?.flush();
+        if (opts.getTurnContinuation) {
+          await contextRecorder?.flush();
+          await getInferenceRecorder(opts)?.flush();
+        }
       },
     );
   } catch (error) {
@@ -3173,6 +3194,7 @@ function streamResponseWithinOperation(
         opts,
         providerModel,
         silent,
+        true,
       );
     }
     if (!silent) {

@@ -11,6 +11,7 @@ import {
   type AgentFromConfigOptions,
   createAgentFromConfig,
 } from "./agentRunner";
+import { AgentMessageWriter } from "./messagePersistence";
 import { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
 import type { OffensiveSecurityAgentInput } from "./types";
 
@@ -440,4 +441,87 @@ it.each([
   );
   await expect(agent.consume()).resolves.toEqual({ answer: 1 });
   await expect(agent.drained).rejects.toBe(failure);
+});
+
+it("refuses host acceptance after a final local transcript write fails", async () => {
+  const failure = new Error("local transcript disk full");
+  const write = vi
+    .spyOn(AgentMessageWriter.prototype, "enqueueWrite")
+    .mockRejectedValue(failure);
+  const hook = vi.fn(async () => ({ action: "accept" as const }));
+  state.model = new MockLanguageModelV3({
+    doStream: async () => resultCall(1),
+  });
+  try {
+    await expect(makeAgent({ onTurnCandidate: hook }).consume()).rejects.toBe(
+      failure,
+    );
+    expect(hook).not.toHaveBeenCalled();
+  } finally {
+    write.mockRestore();
+  }
+});
+
+it("does not resolve an unaccepted report after the continuation ends without resubmission", async () => {
+  let attempts = 0;
+  state.model = new MockLanguageModelV3({
+    doStream: async () =>
+      ++attempts === 1
+        ? resultCall(1, "write_report")
+        : {
+            stream: simulateReadableStream<LanguageModelV3StreamPart>({
+              chunks: [
+                { type: "stream-start", warnings: [] },
+                {
+                  type: "finish",
+                  finishReason: { unified: "stop", raw: "stop" },
+                  usage: {
+                    inputTokens: {
+                      total: 1,
+                      noCache: 1,
+                      cacheRead: 0,
+                      cacheWrite: 0,
+                    },
+                    outputTokens: { total: 1, text: 1, reasoning: undefined },
+                  },
+                },
+              ],
+            }),
+          },
+  });
+  const resolve = vi.fn(async () => ({ report: "unaccepted" }));
+  const agent = makeAgent({
+    responseSchema: undefined,
+    activeTools: ["write_report"],
+    runEndingTools: ["write_report"],
+    extraTools: {
+      write_report: tool({
+        inputSchema: z.object({ answer: z.number() }),
+        execute: async (input) => input,
+      }),
+    },
+    resolveResult: resolve,
+    onTurnCandidate: async () => ({
+      action: "continue",
+      messages: [{ role: "user", content: "Revise the report" }],
+    }),
+  });
+  await expect(agent.consume()).rejects.toThrow("accepted");
+  expect(resolve).not.toHaveBeenCalled();
+});
+
+it("refuses host acceptance when the final host callback rejects", async () => {
+  const failure = new Error("finish persistence failed");
+  const hook = vi.fn(async () => ({ action: "accept" as const }));
+  state.model = new MockLanguageModelV3({
+    doStream: async () => resultCall(1),
+  });
+  const agent = makeAgent({
+    onTurnCandidate: hook,
+    onFinish: async () => {
+      throw failure;
+    },
+  });
+  await expect(agent.consume()).rejects.toBe(failure);
+  expect(hook).not.toHaveBeenCalled();
 });

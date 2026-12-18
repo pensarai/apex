@@ -356,6 +356,7 @@ export class OffensiveSecurityAgent<TResult = void> {
   private _capturedResponse: TResult | null = null;
 
   private readonly hostManagedTurns: boolean;
+  private candidateAcceptancePending = false;
 
   /** Set when a response is accepted, ahead of any async `resolveResult`, to distinguish a clean finish from an abort. */
   private _responseToolFired = false;
@@ -544,6 +545,9 @@ export class OffensiveSecurityAgent<TResult = void> {
     this.subagentId = input.subagentId;
     this.subagentName = input.subagentName;
     this.hostManagedTurns = input.onTurnCandidate !== undefined;
+    this.candidateAcceptancePending =
+      this.hostManagedTurns &&
+      Boolean(input.responseSchema || input.runEndingTools?.length);
     this.requiresResponse = Boolean(input.responseSchema);
     this.abortSignal = input.abortSignal;
     this.streamIdFactory = input.streamIdFactory;
@@ -830,6 +834,7 @@ export class OffensiveSecurityAgent<TResult = void> {
     let resolveInStreamContext: ReturnType<typeof AsyncLocalStorage.snapshot>;
     const onTurnCandidate = input.onTurnCandidate;
     let candidateResponse: { result: unknown; toolCallId: string } | undefined;
+    let finishFailure: { error: unknown } | undefined;
     const captureResponse = (result: unknown) => {
       this._responseToolFired = true;
       this._responseToolResult = result;
@@ -1222,7 +1227,9 @@ export class OffensiveSecurityAgent<TResult = void> {
         toolChoice: "auto",
         getTurnContinuation: onTurnCandidate
           ? async (steps) => {
+              if (finishFailure) throw finishFailure.error;
               if (!candidateResponse && !this._runEndingToolFired) return;
+              this.candidateAcceptancePending = true;
               await input.toolExecutionRecorder?.flush();
               const last = steps.at(-1);
               const result = last?.toolResults.findLast((result) =>
@@ -1269,6 +1276,7 @@ export class OffensiveSecurityAgent<TResult = void> {
                 this._runEndingToolFired = false;
                 return decision.messages;
               }
+              this.candidateAcceptancePending = false;
               if (candidateResponse) captureResponse(candidateResponse.result);
             }
           : undefined,
@@ -1400,9 +1408,18 @@ export class OffensiveSecurityAgent<TResult = void> {
                 legacyMessages(event.response.messages),
             );
             this.writer.setLatest(finalMessages);
-            await this.writer.enqueueWrite(finalMessages).catch(() => {});
+            await this.writer
+              .enqueueWrite(finalMessages)
+              .catch((error: unknown) => {
+                if (onTurnCandidate) finishFailure ??= { error };
+              });
           }
-          await input.onFinish?.(event);
+          try {
+            await input.onFinish?.(event);
+          } catch (error) {
+            if (!onTurnCandidate) throw error;
+            finishFailure ??= { error };
+          }
         },
         abortSignal: input.abortSignal,
         authConfig: input.authConfig,
@@ -1718,6 +1735,9 @@ export class OffensiveSecurityAgent<TResult = void> {
           { sessionId: this.busSessionId },
         );
       }
+
+      if (this.candidateAcceptancePending && !reportErrorCompleted)
+        throw new Error("Agent ended without an accepted turn candidate");
 
       if (this.resolveResult) {
         if (this._responseToolFired) {
