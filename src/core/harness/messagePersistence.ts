@@ -1,4 +1,5 @@
-import { appendFile, open, writeFile } from "node:fs/promises";
+import { appendFile, open, rename, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import type { ModelMessage } from "ai";
 import type { RecordedEvent } from "./recordedEvents";
 
@@ -92,6 +93,22 @@ export class AgentMessageWriter {
       try {
         await file.writeFile(line);
         await file.sync();
+        const marker = await open(`${path}.committed.tmp`, "w");
+        try {
+          await marker.writeFile(String((await file.stat()).size));
+          await marker.sync();
+        } finally {
+          await marker.close();
+        }
+        await rename(`${path}.committed.tmp`, `${path}.committed`);
+        if (process.platform !== "win32") {
+          const directory = await open(dirname(path), "r");
+          try {
+            await directory.sync();
+          } finally {
+            await directory.close();
+          }
+        }
       } finally {
         await file.close();
       }

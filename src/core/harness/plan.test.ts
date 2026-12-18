@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ModelMessage, type ToolExecutionOptions, tool } from "ai";
@@ -7,6 +7,7 @@ import { z } from "zod";
 import { fitMessagesToContext } from "../ai/contextManagement";
 import { AgentEventBus } from "../eventBus";
 import type { ToolExecutionRecorder } from "../runtime/runToolStore";
+import { loadSessionEvents } from "../session/persistence";
 import { createEventToolRecorder } from "./eventToolRecorder";
 import { AgentMessageWriter } from "./messagePersistence";
 import { createPlanProjection, planUpdateInputSchema } from "./plan";
@@ -118,7 +119,7 @@ describe("recorded progress plans", () => {
     const h = setup();
     const accepted = await h.call(
       "update_plan",
-      plan("Finish verification"),
+      plan("Finish verification " + "with evidence ".repeat(700)),
       "write",
     );
     const history: ModelMessage[] = [
@@ -143,7 +144,7 @@ describe("recorded progress plans", () => {
             toolName: "update_plan",
             output: {
               type: "text",
-              value: JSON.stringify(accepted) + " ".repeat(50_000),
+              value: JSON.stringify(accepted),
             },
           },
         ],
@@ -324,6 +325,17 @@ describe("recorded progress plans", () => {
     const accepted = await h.call("update_plan", plan("secret"), "accepted");
     expect(accepted).toEqual(h.projection.read());
     expect(h.projection.read().plan[0]?.step).toBe("[redacted]");
+  });
+
+  it("detects loss of the entire event log independently of compacted messages", async () => {
+    const h = setup();
+    await h.call("update_plan", plan("Keep this exact"), "write");
+    const rootPath = h.eventsPath.replace("/events.jsonl", "");
+    expect(loadSessionEvents(rootPath).length).toBeGreaterThan(0);
+    rmSync(h.eventsPath);
+    expect(() => loadSessionEvents(rootPath)).toThrow("missing or truncated");
+    writeFileSync(h.eventsPath, "");
+    expect(() => loadSessionEvents(rootPath)).toThrow("missing or truncated");
   });
 
   it("refuses to acknowledge when the durable event path cannot be written", async () => {

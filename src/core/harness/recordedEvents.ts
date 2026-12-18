@@ -20,6 +20,7 @@ export type RecordedEvent = {
     event: K;
     payload: AgentEventMap[K];
     modelOutput?: ToolResultPart["output"];
+    inputDigest?: string;
   };
 }[RecordedEventName];
 

@@ -40,6 +40,7 @@ import type { ApprovalGate } from "../operator";
 import { ApprovalDeniedError } from "../operator";
 import type { RunContextRecorder } from "../runtime/runContext";
 import { create as createSession, type SessionInfo } from "../session";
+import { loadSessionEvents } from "../session/persistence";
 import {
   ASK_USER_QUESTIONS_TOOL_NAME,
   BackgroundJobs,
@@ -653,18 +654,16 @@ export class OffensiveSecurityAgent<TResult = void> {
         this.writer.appendEvent({ event, payload } as RecordedEvent),
       );
     if (input.activeTools.includes("update_plan")) {
+      const recordedEvents =
+        input.recordedEvents ?? loadSessionEvents(messagesDir);
       this.plan = createPlanProjection(
         this.eventBus,
         this.busSessionId,
-        input.recordedEvents,
+        recordedEvents,
       );
       this.toolRecorder =
         input.toolExecutionRecorder ??
-        createEventToolRecorder(
-          this.writer,
-          this.busSessionId,
-          input.recordedEvents,
-        );
+        createEventToolRecorder(this.writer, this.busSessionId, recordedEvents);
     } else {
       this.toolRecorder = input.toolExecutionRecorder;
     }
@@ -2215,6 +2214,7 @@ export class OffensiveSecurityAgent<TResult = void> {
     await this.disposeOwnedShell().catch(() => {});
     await this.callbackListeners.stopAll().catch(() => {});
     await this.drained.catch(() => {});
+    this.plan?.dispose();
   }
 
   /**
