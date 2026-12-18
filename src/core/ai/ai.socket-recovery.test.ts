@@ -372,6 +372,38 @@ it("keeps the step cap across multiple interrupted attempts", async () => {
   expect(effect).toHaveBeenCalledTimes(2);
 });
 
+it("ends a finalized step that a reset interrupts after every resume is spent", async () => {
+  const effect = vi.fn(async () => "Saved");
+  const doStream = vi
+    .fn()
+    .mockResolvedValueOnce(streamOf([{ type: "error", error: reset() }]))
+    .mockResolvedValueOnce(streamOf([{ type: "error", error: reset() }]))
+    .mockResolvedValueOnce(streamOf([{ type: "error", error: reset() }]))
+    .mockImplementation(async () =>
+      streamOf([
+        {
+          type: "tool-call",
+          toolCallId: "saved",
+          toolName: "effect",
+          input: "{}",
+        },
+        { type: "error", error: reset() },
+      ]),
+    );
+  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  await drain(
+    streamResponse({
+      prompt: "p",
+      model: MODEL,
+      silent: true,
+      stopWhen: stepCountIs(1),
+      tools: { effect: { inputSchema: z.object({}), execute: effect } },
+    }),
+  );
+  expect(doStream).toHaveBeenCalledTimes(4);
+  expect(effect).toHaveBeenCalledTimes(1);
+});
+
 it("retains a rejected submission in logical steps after recovery", async () => {
   const doStream = vi
     .fn()

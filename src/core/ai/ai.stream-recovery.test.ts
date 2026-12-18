@@ -1024,7 +1024,9 @@ describe("accounting across a compaction", () => {
       stopWhen: stepCountIs(5),
       silent: true,
     });
-    await drain(stream);
+    let finish: unknown;
+    for await (const part of stream.fullStream)
+      if (part.type === "finish") finish = part.totalUsage;
 
     const steps = await stream.steps;
     expect(steps.map((step) => step.finishReason)).toEqual([
@@ -1034,6 +1036,7 @@ describe("accounting across a compaction", () => {
     expect(await stream.totalUsage).toEqual(
       expect.objectContaining({ inputTokens: 200, outputTokens: 20 }),
     );
+    expect(finish).toEqual(await stream.totalUsage);
   });
 });
 
