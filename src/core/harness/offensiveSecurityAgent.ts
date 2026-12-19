@@ -1167,28 +1167,7 @@ export class OffensiveSecurityAgent<TResult = void> {
         this.savedSystem ??
         assembleBaseSystemPrompt(facts, connectors?.promptSection ?? "");
       const system = this.savedSystem ?? baseWithFacts + workspaceSection;
-      this.eventBus.emit("system-prompt", {
-        system,
-        subagentId: this.subagentId,
-        sessionId: this.busSessionId,
-      });
-      // Step -1 precedes the first model step, so a durable replay mints the same ids.
-      if (!input.messages?.length)
-        this.eventBus.emit("run-prompt", {
-          text: input.prompt,
-          system,
-          subagentId: this.subagentId,
-          sessionId: this.busSessionId,
-          messageId:
-            this.streamIdFactory?.({ kind: "message", stepIndex: -1 }) ??
-            newMessageId(),
-          partId:
-            this.streamIdFactory?.({
-              kind: "text-part",
-              stepIndex: -1,
-              textPartIndex: 0,
-            }) ?? newPartId(),
-        });
+      let promptAnnounced = false;
       const streamTools = connectors
         ? { ...tools, ...connectors.tools }
         : tools;
@@ -1218,6 +1197,32 @@ export class OffensiveSecurityAgent<TResult = void> {
       return streamResponse({
         prompt: input.prompt,
         system,
+        onSystemPromptPrepared: (effectiveSystem) => {
+          if (promptAnnounced) return;
+          promptAnnounced = true;
+          this.eventBus.emit("system-prompt", {
+            system: effectiveSystem,
+            subagentId: this.subagentId,
+            sessionId: this.busSessionId,
+          });
+          // Step -1 precedes the first model step, so a durable replay mints the same ids.
+          if (!input.messages?.length)
+            this.eventBus.emit("run-prompt", {
+              text: input.prompt,
+              system: effectiveSystem,
+              subagentId: this.subagentId,
+              sessionId: this.busSessionId,
+              messageId:
+                this.streamIdFactory?.({ kind: "message", stepIndex: -1 }) ??
+                newMessageId(),
+              partId:
+                this.streamIdFactory?.({
+                  kind: "text-part",
+                  stepIndex: -1,
+                  textPartIndex: 0,
+                }) ?? newPartId(),
+            });
+        },
         harness: input.harness,
         model: input.model,
         messages: input.messages,

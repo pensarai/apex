@@ -2016,6 +2016,8 @@ export interface StreamResponseOpts {
   onSummarized?: (compaction: ContextCompaction) => void;
   /** Told each tool result cleared to free context and the text sent in its place, once, when it is decided. */
   onResultsCleared?: (cleared: ClearedToolResult[]) => void;
+  /** Effective system prompt after model policy, before provider cache formatting; re-entry may report it again. */
+  onSystemPromptPrepared?: (system: string) => void;
   /** The fitted context and prior generated-message count for transcript writers. */
   onContextPrepared?: (context: {
     messages: ModelMessage[];
@@ -2356,6 +2358,8 @@ function streamResponseWithinOperation(
     tools,
     model,
   );
+  if (systemWithToolPolicy !== undefined)
+    opts.onSystemPromptPrepared?.(systemWithToolPolicy);
 
   const contextWindow = getContextWindow(
     model,
