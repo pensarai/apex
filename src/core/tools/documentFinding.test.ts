@@ -22,7 +22,10 @@ import {
   judgeFinding,
 } from "../findings/judge";
 import { FindingsRegistry } from "../findings/registry";
-import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
+import {
+  childDeadlineResult,
+  inProcessSubagentSpawner,
+} from "../harness/subagentSpawner";
 import type { Finding } from "../harness/types";
 import { setLogSink } from "../logger/structured";
 import { buildPentestReport, renderJson, renderMarkdown } from "../report";
@@ -3265,6 +3268,8 @@ describe("documentVulnerability verification decisions", () => {
       success: false,
       verificationInconclusive: true,
       unavailableReason: reason,
+      title: makeDocumentInput().title,
+      endpoint: makeDocumentInput().endpoint,
     });
     expect(result.judgeRejected).toBeUndefined();
     expect(findingFiles(rootPath)).toEqual([]);
@@ -3276,6 +3281,32 @@ describe("documentVulnerability verification decisions", () => {
     expect(
       candidate.pocPath && existsSync(join(rootPath, candidate.pocPath)),
     ).toBe(true);
+  });
+
+  it("keeps a claim unverified when the judge stops at its time budget", async () => {
+    const ctx = {
+      ...makeToolContext(rootPath),
+      subagentSpawner: {
+        spawn: async () =>
+          childDeadlineResult({
+            agent: "finding-judge",
+            deadline: { timeMinutes: 10, onDeadline: "wrap-up" },
+            graceMs: 0,
+            cancelledToolCalls: 1,
+          }),
+      },
+    } as unknown as Parameters<typeof documentVulnerability>[0];
+
+    const result = await document(ctx);
+
+    expect(result).toMatchObject({
+      success: false,
+      verificationInconclusive: true,
+      decision: "inconclusive",
+      unavailableReason: "judge-timeout",
+    });
+    expect(result.judgeRejected).toBeUndefined();
+    expect(findingFiles(rootPath)).toEqual([]);
   });
 
   it("rejects a contradicted claim with the observation that contradicted it", async () => {
