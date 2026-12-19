@@ -1229,6 +1229,7 @@ export class OffensiveSecurityAgent<TResult = void> {
         tools: streamTools,
         activeTools: streamActiveTools,
         stopWhen,
+        remainingPrimarySteps: input.remainingPrimarySteps,
         finalStepTools: onTurnCandidate
           ? [
               ...new Set([

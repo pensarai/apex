@@ -966,3 +966,73 @@ it("refuses host acceptance when the final host callback rejects", async () => {
   await expect(agent.consume()).rejects.toBe(failure);
   expect(hook).not.toHaveBeenCalled();
 });
+
+it.each([
+  false,
+  true,
+])("offers the same last-step tools after cold resume as uninterrupted work (native=%s)", async (native) => {
+  const config: NativeAgentConfig = {
+    name: "remaining-step-fixture",
+    description: "Synthetic budget fixture",
+    tools: [],
+    skills: [],
+    limits: { steps: 3 },
+    reportError: false,
+    prompt: { system: "Fixed system", task: () => "Original task" },
+    output: z.object({ answer: z.number() }),
+  };
+  async function run(consumedBeforeStart: number) {
+    let consumed = consumedBeforeStart;
+    const rosters: string[][] = [];
+    state.model = new MockLanguageModelV3({
+      doStream: async ({ tools }) => {
+        rosters.push((tools ?? []).map((tool) => tool.name));
+        return resultCall(consumed + 1);
+      },
+    });
+    const agent = makeAgent(
+      {
+        activeTools: ["remember", "response"],
+        extraTools: {
+          remember: tool({
+            inputSchema: z.object({ note: z.string() }),
+            execute: async ({ note }) => note,
+          }),
+        },
+        remainingPrimarySteps: () => 3 - consumed,
+        usageRecorder: async (_model, _inputTokens, _outputTokens, context) => {
+          if (!context?.usageKind) consumed += 1;
+        },
+        onTurnCandidate: async () =>
+          consumed < 3
+            ? {
+                action: "continue",
+                messages: [{ role: "user", content: "Continue" }],
+              }
+            : { action: "accept" },
+        ...(consumedBeforeStart
+          ? {
+              messages: [
+                { role: "user", content: "Original task" },
+                { role: "assistant", content: "Two completed steps" },
+                { role: "user", content: "Continue" },
+              ],
+            }
+          : {}),
+      },
+      native ? config : undefined,
+    );
+    await expect(agent.consume()).resolves.toEqual({ answer: 3 });
+    await agent.drained;
+    expect(consumed).toBe(3);
+    return rosters;
+  }
+  const uninterrupted = await run(0);
+  const cold = await run(2);
+  expect(uninterrupted).toEqual([
+    ["remember", "response"],
+    ["remember", "response"],
+    ["response"],
+  ]);
+  expect(cold).toEqual([uninterrupted[2]]);
+});

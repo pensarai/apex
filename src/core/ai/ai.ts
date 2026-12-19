@@ -2032,6 +2032,7 @@ export interface StreamResponseOpts {
   messages?: Array<ModelMessage>;
   /** Tools the model may call on the step the stop conditions make its last. */
   finalStepTools?: string[];
+  remainingPrimarySteps?: () => number;
   stopWhen?:
     | StopCondition<NoInfer<ToolSet>>
     | StopCondition<NoInfer<ToolSet>>[];
@@ -2878,12 +2879,14 @@ function streamResponseWithinOperation(
         );
         const finalStep =
           !!finalStepTools?.length &&
-          (await isFinalStep(
-            stopWhen,
-            priorSteps,
-            step.steps,
-            !!opts.getTurnContinuation,
-          ));
+          ((opts.remainingPrimarySteps !== undefined &&
+            opts.remainingPrimarySteps() <= 1) ||
+            (await isFinalStep(
+              stopWhen,
+              priorSteps,
+              step.steps,
+              !!opts.getTurnContinuation,
+            )));
         if (opts.getPendingMessages) {
           const notifications = await opts.getPendingMessages(false, finalStep);
           if (notifications.length)
