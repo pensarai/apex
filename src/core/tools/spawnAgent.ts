@@ -20,6 +20,7 @@ import {
 } from "../harness/subagentSpawner";
 import type { AnyAgentConfig } from "../registry/agentConfig";
 import { assertUrlInScope, ScopeViolationError } from "./scopeGuard";
+import { AWAIT_BACKGROUND_COMPLETION } from "./sessions/spec";
 import { workerInheritsGrpc } from "./spawnPentestAgent";
 import type { ToolContext } from "./types";
 
@@ -159,7 +160,7 @@ ${agents.map(describeAgent).join("\n")}`,
         .boolean()
         .default(true)
         .describe(
-          "false runs it in the background: you get its session id at once and keep working. Its completion will be delivered to you as a message; do not sleep or poll for it. Read its progress with read_session when you need detail, and message it with send_message.",
+          `false runs it in the background: you get its session id at once and keep working. ${AWAIT_BACKGROUND_COMPLETION} Read its progress with read_session when you need detail, and message it with send_message.`,
         ),
       toolCallDescription: z
         .string()
@@ -303,8 +304,7 @@ ${agents.map(describeAgent).join("\n")}`,
           agent,
           subagentId: started.subagentId,
           sessionId: started.subagentId,
-          message:
-            "Running in the background. Its completion will be delivered to you as a message; do not sleep or poll for it. Read its progress with read_session(sessionId) when you need detail, and message it with send_message.",
+          message: `Running in the background. ${AWAIT_BACKGROUND_COMPLETION} Read its progress with read_session(sessionId) when you need detail, and message it with send_message.`,
         };
       }
 

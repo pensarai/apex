@@ -86,10 +86,11 @@ describe("session tool specs", () => {
     );
   });
 
-  it("tells the model completion arrives as a message and not to poll", () => {
+  it("tells the model completion arrives as a message, not to poll, and to end its turn instead", () => {
     for (const spec of [listSessionsSpec, readSessionSpec, sendMessageSpec]) {
-      expect(spec.description).toContain("completion to you as a message");
-      expect(spec.description).toContain("do not poll");
+      expect(spec.description).toContain("delivered to you as a message");
+      expect(spec.description).toContain("do not sleep or poll");
+      expect(spec.description).toContain("end your turn");
     }
     const spawn = spawnAgent({
       spawnableAgents: [
@@ -111,6 +112,7 @@ describe("session tool specs", () => {
     expect(wait?.default).toBe(true);
     expect(wait?.description).toContain("delivered to you as a message");
     expect(wait?.description).toContain("do not sleep or poll");
+    expect(wait?.description).toContain("end your turn");
   });
 });
 

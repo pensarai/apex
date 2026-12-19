@@ -31,8 +31,11 @@ const toolCallDescription = z
     "A concise, human-readable description of what this tool call is doing",
   );
 
-const NO_POLLING =
-  "A child you started in the background reports its completion to you as a message on its own; do not poll or sleep waiting for it.";
+/** What a parent does while a background child runs: the host resumes an agent that ended its turn when the next message arrives. */
+export const AWAIT_BACKGROUND_COMPLETION =
+  "Its completion will be delivered to you as a message; do not sleep or poll for it. When nothing is left to do until it reports, end your turn with a one-line status: you are resumed when the message arrives.";
+
+const NO_POLLING = `A child you started in the background reports to you on its own. ${AWAIT_BACKGROUND_COMPLETION}`;
 
 export const SessionRefSchema = z.object({
   id: z.string(),
