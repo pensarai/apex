@@ -952,8 +952,8 @@ try {
     process.argv = [process.argv[0], process.argv[1], ...args.slice(1)];
     await import("./cli/incidents");
   } else if (command === "issues") {
-    process.argv = [process.argv[0], process.argv[1], ...args.slice(1)];
-    await import("./cli/issues");
+    const { runIssuesCommand } = await import("./cli/issues");
+    await runIssuesCommand(args.slice(1));
   } else if (command === "knowledge") {
     process.argv = [process.argv[0], process.argv[1], ...args.slice(1)];
     await import("./cli/knowledge");

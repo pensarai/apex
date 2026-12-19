@@ -520,8 +520,7 @@ async function run(sub: string | undefined, args: string[]): Promise<void> {
   }
 }
 
-async function main(): Promise<void> {
-  const args = process.argv.slice(2);
+export async function runIssuesCommand(args: string[]): Promise<void> {
   const sub = args[0];
 
   // `--help` anywhere wins, so `pensar issues update --help` prints usage
@@ -549,5 +548,3 @@ async function main(): Promise<void> {
     return markCommandFailed();
   }
 }
-
-await main();
