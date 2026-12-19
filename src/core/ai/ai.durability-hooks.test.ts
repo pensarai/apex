@@ -4,6 +4,7 @@ import type {
   StreamTextOnStepFinishCallback,
   ToolSet,
 } from "ai";
+import { MockLanguageModelV3 } from "ai/test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
@@ -125,6 +126,48 @@ function streamCall(index: number) {
   };
 }
 
+async function providerFinish(
+  index: number,
+  event: Parameters<StreamTextOnStepFinishCallback<ToolSet>>[0],
+) {
+  const wrapper = mocks.wrapLanguageModel.mock.calls[index]?.[0];
+  if (!wrapper) throw new Error(`Missing provider wrapper ${index}`);
+  const actual = await vi.importActual<typeof import("ai")>("ai");
+  const model = actual.wrapLanguageModel({
+    ...wrapper,
+    model: new MockLanguageModelV3({
+      doStream: async () => ({
+        stream: new ReadableStream({
+          start(controller) {
+            controller.enqueue({
+              type: "finish",
+              finishReason: { unified: "stop", raw: "stop" },
+              usage: {
+                inputTokens: {
+                  total: event.usage.inputTokens,
+                  noCache: undefined,
+                  cacheRead: event.usage.inputTokenDetails?.cacheReadTokens,
+                  cacheWrite: event.usage.inputTokenDetails?.cacheWriteTokens,
+                },
+                outputTokens: {
+                  total: event.usage.outputTokens,
+                  text: undefined,
+                  reasoning: undefined,
+                },
+              },
+            });
+            controller.close();
+          },
+        }),
+      }),
+    }),
+  });
+  const result = await model.doStream({ prompt: [] });
+  const reader = result.stream.getReader();
+  while (!(await reader.read()).done) {}
+  await streamCall(index).onStepFinish(event);
+}
+
 function generateCall(index: number) {
   const call = mocks.generateText.mock.calls[index];
   if (!call) throw new Error(`Missing generateText call ${index}`);
@@ -194,7 +237,7 @@ describe("streamResponse durability hooks", () => {
       const globalUsage = vi.fn();
       onUsage(globalUsage);
       streamResponse({ model: "test-model", prompt: "hi" });
-      await streamCall(0).onStepFinish(step(11, 7));
+      await providerFinish(0, step(11, 7));
       expect(globalUsage).toHaveBeenCalledOnce();
       // Both the global callback and the per-run recorder receive the same
       // cache-aware context.
@@ -209,7 +252,7 @@ describe("streamResponse durability hooks", () => {
       const usageRecorder = vi.fn();
       onUsage(globalUsage);
       streamResponse({ model: "test-model", prompt: "hi", usageRecorder });
-      await streamCall(0).onStepFinish(step(11, 7));
+      await providerFinish(0, step(11, 7));
       expect(usageRecorder).toHaveBeenCalledOnce();
       expect(usageRecorder).toHaveBeenCalledWith("test-model", 11, 7, {
         cacheReadTokens: 0,
@@ -223,7 +266,7 @@ describe("streamResponse durability hooks", () => {
       streamResponse({ model: "test-model", prompt: "hi", usageRecorder });
       await runWithStepContext(
         { sessionId: "ses_durable", seedStepSeq: 4 },
-        () => Promise.resolve(streamCall(0).onStepFinish(step(11, 7))),
+        () => Promise.resolve(providerFinish(0, step(11, 7))),
       );
       expect(usageRecorder).toHaveBeenCalledWith("test-model", 11, 7, {
         sessionId: "ses_durable",
@@ -233,7 +276,7 @@ describe("streamResponse durability hooks", () => {
       });
     });
 
-    it("folds tool-repair usage into the enclosing step so a replay without repair keeps the same stepSeq", async () => {
+    it("does not rebill synthetic repair notifications after the primary provider receipt", async () => {
       const usageRecorder = vi.fn();
       streamResponse({ model: "test-model", prompt: "hi", usageRecorder });
       const repair = Object.assign(step(3, 2), {
@@ -241,10 +284,10 @@ describe("streamResponse durability hooks", () => {
       });
       await runWithStepContext({ sessionId: "ses_durable" }, async () => {
         await streamCall(0).onStepFinish(repair);
-        await streamCall(0).onStepFinish(step(11, 7));
+        await providerFinish(0, step(11, 7));
       });
       expect(usageRecorder).toHaveBeenCalledOnce();
-      expect(usageRecorder).toHaveBeenCalledWith("test-model", 14, 9, {
+      expect(usageRecorder).toHaveBeenCalledWith("test-model", 11, 7, {
         sessionId: "ses_durable",
         stepSeq: 0,
         cacheReadTokens: 0,
@@ -252,17 +295,22 @@ describe("streamResponse durability hooks", () => {
       });
     });
 
-    it("does not fire usage for zero-token steps", async () => {
+    it("reserves explicit recorder identity for zero-token primary steps", async () => {
       const usageRecorder = vi.fn();
       streamResponse({ model: "test-model", prompt: "hi", usageRecorder });
-      await streamCall(0).onStepFinish(step(0, 0));
-      expect(usageRecorder).not.toHaveBeenCalled();
+      await providerFinish(0, step(0, 0));
+      expect(usageRecorder).toHaveBeenCalledExactlyOnceWith(
+        "test-model",
+        0,
+        0,
+        { cacheReadTokens: 0, cacheWriteTokens: 0 },
+      );
     });
 
     it("passes the cached and uncached split to the recorder", async () => {
       const usageRecorder = vi.fn();
       streamResponse({ model: "test-model", prompt: "hi", usageRecorder });
-      await streamCall(0).onStepFinish(stepWithCache(11, 7, 4, 2));
+      await providerFinish(0, stepWithCache(11, 7, 4, 2));
       expect(usageRecorder).toHaveBeenCalledWith("test-model", 11, 7, {
         cacheReadTokens: 4,
         cacheWriteTokens: 2,
@@ -283,8 +331,8 @@ describe("streamResponse durability hooks", () => {
         usageRecorder: recorderB,
       });
       await Promise.all([
-        streamCall(0).onStepFinish(step(3, 5)),
-        streamCall(1).onStepFinish(step(13, 17)),
+        providerFinish(0, step(3, 5)),
+        providerFinish(1, step(13, 17)),
       ]);
       expect(recorderA).toHaveBeenCalledWith("model-a", 3, 5, {
         cacheReadTokens: 0,
@@ -470,7 +518,7 @@ describe("usage sink resolution", () => {
     const usageSink = vi.fn();
     streamResponse({ model: "test-model", prompt: "hi" });
     await runWithStepContext({ sessionId: "ses_als", usageSink }, () =>
-      Promise.resolve(streamCall(0).onStepFinish(step(11, 7))),
+      Promise.resolve(providerFinish(0, step(11, 7))),
     );
     expect(usageSink).toHaveBeenCalledWith("test-model", 11, 7, {
       sessionId: "ses_als",
@@ -487,7 +535,7 @@ describe("usage sink resolution", () => {
     onUsage(ambient);
     streamResponse({ model: "test-model", prompt: "hi", usageRecorder });
     await runWithStepContext({ sessionId: "ses_als", usageSink }, () =>
-      Promise.resolve(streamCall(0).onStepFinish(step(11, 7))),
+      Promise.resolve(providerFinish(0, step(11, 7))),
     );
     expect(usageRecorder).toHaveBeenCalledOnce();
     expect(usageSink).not.toHaveBeenCalled();
@@ -498,7 +546,7 @@ describe("usage sink resolution", () => {
     const ambient = vi.fn();
     onUsage(ambient);
     streamResponse({ model: "test-model", prompt: "hi" });
-    await streamCall(0).onStepFinish(step(11, 7));
+    await providerFinish(0, step(11, 7));
     expect(ambient).toHaveBeenCalledOnce();
   });
 
@@ -509,10 +557,10 @@ describe("usage sink resolution", () => {
     streamResponse({ model: "model-b", prompt: "b" });
     await Promise.all([
       runWithStepContext({ sessionId: "ses_a", usageSink: sinkA }, () =>
-        Promise.resolve(streamCall(0).onStepFinish(step(3, 5))),
+        Promise.resolve(providerFinish(0, step(3, 5))),
       ),
       runWithStepContext({ sessionId: "ses_b", usageSink: sinkB }, () =>
-        Promise.resolve(streamCall(1).onStepFinish(step(13, 17))),
+        Promise.resolve(providerFinish(1, step(13, 17))),
       ),
     ]);
     expect(sinkA).toHaveBeenCalledWith("model-a", 3, 5, {
@@ -553,7 +601,7 @@ describe("usage sink resolution", () => {
     streamResponse({ model: "test-model", prompt: "hi" });
     await runWithStepContext({ sessionId: "ses_outer", usageSink }, () =>
       runWithStepContext({ sessionId: "ses_inner", seedStepSeq: 9 }, () =>
-        Promise.resolve(streamCall(0).onStepFinish(step(11, 7))),
+        Promise.resolve(providerFinish(0, step(11, 7))),
       ),
     );
     expect(usageSink).toHaveBeenCalledWith("test-model", 11, 7, {

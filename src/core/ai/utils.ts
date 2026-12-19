@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createAmazonBedrock } from "@ai-sdk/amazon-bedrock";
 import { createBedrockMantle } from "@ai-sdk/amazon-bedrock/mantle";
 import { createAnthropic } from "@ai-sdk/anthropic";
@@ -43,6 +44,7 @@ import {
   mergeProviderOptions,
   modelSupportsImages,
   modelSupportsToolResultImages,
+  recordSummaryUsage as persistSummaryUsage,
   recordContextRestart,
   resumeMessagesWithPinned,
   type StreamResponseOpts,
@@ -903,7 +905,27 @@ async function summarizeConversation(
       // An error part still resolves these, with partial output; rethrowing keeps
       // the real provider failure instead of the generic rejection below.
       if (streamError !== undefined) throw streamError;
-      return { text, usage, finishReason, providerMetadata, toolCalls };
+      const usageKey = `summary:${createHash("sha256")
+        .update(
+          JSON.stringify([
+            opts.model,
+            summarySystem,
+            requestHistory,
+            toolChoice,
+            contextFraction,
+            opts._restartDepth ?? 0,
+            summaryProviderOptions,
+          ]),
+        )
+        .digest("hex")}`;
+      return {
+        text,
+        usage,
+        finishReason,
+        providerMetadata,
+        toolCalls,
+        usageKey,
+      };
     } catch (error) {
       throw streamError ?? error;
     }
@@ -927,7 +949,9 @@ async function summarizeConversation(
   const reportSummaryUsage = async (
     attempt: Awaited<ReturnType<typeof generateSummary>>,
   ): Promise<void> => {
-    if (!opts.onStepFinish || !attempt.usage) return;
+    if (!attempt.usage) return;
+    await persistSummaryUsage(opts, attempt, attempt.usageKey);
+    if (!opts.onStepFinish) return;
     const { usage, providerMetadata } = attempt;
     // An auxiliary usage event has no transcript; keep the large source history out of callbacks.
     await opts.onStepFinish({

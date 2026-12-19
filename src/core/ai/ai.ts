@@ -2,7 +2,10 @@ import { AsyncLocalStorage, AsyncResource } from "node:async_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AnthropicMessagesModelId } from "@ai-sdk/anthropic/internal";
 import type { OpenAIChatModelId } from "@ai-sdk/openai/internal";
-import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
+import type {
+  LanguageModelV3StreamPart,
+  LanguageModelV3Usage,
+} from "@ai-sdk/provider";
 import {
   APICallError,
   type FinishReason,
@@ -173,6 +176,8 @@ export type ThinkingEffort = ClaudeThinkingEffort;
 
 /** Per-step billing context attached to a usage report, attributing cost to a specific `(sessionId, stepSeq)`. */
 export interface UsageStepContext {
+  /** Auxiliary calls are accounted separately and do not consume a primary step. */
+  usageKind?: "repair" | "summary";
   sessionId?: string;
   stepSeq?: number;
 }
@@ -184,6 +189,8 @@ export interface UsageStepContext {
  * `uncachedInputTokens = inputTokens - cacheReadTokens - cacheWriteTokens`.
  */
 export interface UsageCallbackContext extends UsageStepContext {
+  /** Stable auxiliary identity within a step; hosts must include it in their ledger key. */
+  usageKey?: string;
   cacheReadTokens: number;
   cacheWriteTokens: number;
 }
@@ -321,34 +328,73 @@ export function takeStepContext(): UsageStepContext | undefined {
 /**
  * Report one finished model call to a usage sink. Advances `stepSeq` whenever
  * a sink is present (including zero-token steps) so the index stays aligned
- * with the AI SDK. Skips the callback itself when both token counts are 0.
+ * with the AI SDK. Explicit primary recorders can reserve identity for empty usage.
  */
 async function emitUsage(
   model: string,
   stepUsage: NormalizedStepUsage,
   sink: UsageRecorder | UsageCallback | null | undefined,
-): Promise<void> {
+  context?: UsageStepContext & { usageKey?: string },
+  includeEmpty = false,
+): Promise<UsageStepContext | undefined> {
   if (!sink) return;
-  const stepCtx = takeStepContext();
-  if (stepUsage.inputTokens <= 0 && stepUsage.outputTokens <= 0) return;
+  const stepCtx = context ?? takeStepContext();
+  if (
+    !includeEmpty &&
+    stepUsage.inputTokens <= 0 &&
+    stepUsage.outputTokens <= 0
+  )
+    return stepCtx;
   await sink(model, stepUsage.inputTokens, stepUsage.outputTokens, {
     ...stepCtx,
     cacheReadTokens: stepUsage.cacheReadTokens,
     cacheWriteTokens: stepUsage.cacheWriteTokens,
   });
+  return stepCtx;
 }
 
-function addStepUsage(
-  a: NormalizedStepUsage | undefined,
-  b: NormalizedStepUsage,
-): NormalizedStepUsage {
-  if (!a) return b;
-  return {
-    inputTokens: a.inputTokens + b.inputTokens,
-    outputTokens: a.outputTokens + b.outputTokens,
-    cacheReadTokens: a.cacheReadTokens + b.cacheReadTokens,
-    cacheWriteTokens: a.cacheWriteTokens + b.cacheWriteTokens,
-  };
+export async function recordSummaryUsage(
+  opts: StreamResponseOpts,
+  step: Parameters<typeof normalizeStepUsage>[0],
+  usageKey: string,
+): Promise<void> {
+  const context = stepContextStore.getStore();
+  try {
+    await emitUsage(
+      opts.model,
+      normalizeStepUsage(step),
+      resolveUsageSink(opts.usageRecorder),
+      {
+        sessionId: context?.sessionId,
+        stepSeq: context?.next,
+        usageKind: "summary",
+        usageKey,
+      },
+    );
+  } catch (error) {
+    const internalOpts = opts as InternalStreamResponseOpts;
+    internalOpts[STREAM_SETTLEMENT] ??= {};
+    const settlement = internalOpts[STREAM_SETTLEMENT];
+    settlement.failure ??= { error };
+    throw error;
+  }
+}
+
+function normalizeProviderUsage(input: {
+  usage: LanguageModelV3Usage;
+  providerMetadata?: Record<string, Record<string, unknown>>;
+}): NormalizedStepUsage {
+  return normalizeStepUsage({
+    usage: {
+      inputTokens: input.usage.inputTokens.total ?? 0,
+      outputTokens: input.usage.outputTokens.total ?? 0,
+      inputTokenDetails: {
+        cacheReadTokens: input.usage.inputTokens.cacheRead ?? 0,
+        cacheWriteTokens: input.usage.inputTokens.cacheWrite ?? 0,
+      },
+    },
+    providerMetadata: input.providerMetadata,
+  });
 }
 
 /** explicit recorder > ALS run sink > ambient {@link onUsage}. */
@@ -2166,7 +2212,10 @@ function streamResponseWithinOperation(
     // structured-output tool is included when listed and inert when omitted.
     ...resolveEffectiveTools(opts.tools, opts.activeTools),
   };
-  (opts as InternalStreamResponseOpts)[STREAM_SETTLEMENT] ??= {};
+  const internalOpts = opts as InternalStreamResponseOpts;
+  internalOpts[STREAM_SETTLEMENT] ??= {};
+  const settlement = internalOpts[STREAM_SETTLEMENT];
+  if (settlement.failure) throw settlement.failure.error;
   (opts as InternalStreamResponseOpts)[STREAM_RETRY_BUDGET] ??= {
     rateLimit: 0,
     idleResume: 0,
@@ -2228,13 +2277,8 @@ function streamResponseWithinOperation(
   let preparedInputEstimateTokens = 0;
   let inputSafetyMarginTokens = 10_000;
 
-  // Wrap onStepFinish to fire cache metrics and the usage callback for every
-  // step. Must be async so that callers returning a Promise (persistence,
-  // issue queuing, or the usage callback itself) are fully awaited before
-  // the AI SDK starts the next step. One normalization feeds both sinks —
-  // provider metadata is never parsed twice.
-  // Repair fires only on some replays, so its usage rides on the enclosing step's journaled record instead of taking its own stepSeq.
-  let pendingRepairUsage: NormalizedStepUsage | undefined;
+  // Provider usage must settle before executable tool calls leave the model boundary.
+  let primaryUsageContext: UsageStepContext | undefined;
   let stepFailure: { error: unknown } | undefined;
   const finishStep: typeof userOnStepFinish = async (step) => {
     const stepUsage = normalizeStepUsage(step);
@@ -2303,17 +2347,6 @@ function streamResponseWithinOperation(
     }
     // Preserve the SDK step's prototype getters (text, toolCalls, etc.).
     await userOnStepFinish?.(Object.assign(step, { contextWindow }));
-    if (step.response?.id === "tool-repair") {
-      pendingRepairUsage = addStepUsage(pendingRepairUsage, stepUsage);
-      return;
-    }
-    const carried = pendingRepairUsage;
-    pendingRepairUsage = undefined;
-    await emitUsage(
-      model,
-      addStepUsage(carried, stepUsage),
-      resolveUsageSink(usageRecorder),
-    );
   };
   const onStepFinish: typeof userOnStepFinish = async (step) => {
     try {
@@ -2663,16 +2696,64 @@ function streamResponseWithinOperation(
             },
           );
           const ownedReader = reader;
+          const deferredToolParts: LanguageModelV3StreamPart[] = [];
+          let deferTools = false;
           return {
             ...source,
             stream: new ReadableStream({
               async pull(controller) {
                 try {
-                  const next = await ownedReader.read();
-                  if (next.done) controller.close();
-                  else controller.enqueue(next.value);
+                  for (;;) {
+                    const next = await ownedReader.read();
+                    if (next.done) {
+                      if (deferredToolParts.length)
+                        throw new Error(
+                          "Model stream ended before reporting tool-call usage",
+                        );
+                      controller.close();
+                      return;
+                    }
+                    const part = next.value;
+                    if (part.type === "finish") {
+                      try {
+                        primaryUsageContext = await emitUsage(
+                          model,
+                          normalizeProviderUsage(part),
+                          resolveUsageSink(usageRecorder),
+                          undefined,
+                          !!(
+                            usageRecorder ??
+                            stepContextStore.getStore()?.usageSink
+                          ),
+                        );
+                      } catch (error) {
+                        stepFailure ??= { error };
+                        throw error;
+                      }
+                      for (const deferred of deferredToolParts)
+                        controller.enqueue(deferred);
+                      deferredToolParts.length = 0;
+                      controller.enqueue(part);
+                      return;
+                    }
+                    if (part.type === "error") {
+                      deferredToolParts.length = 0;
+                      controller.enqueue(part);
+                      continue;
+                    }
+                    deferTools ||= part.type.startsWith("tool-");
+                    if (deferTools) {
+                      deferredToolParts.push(part);
+                      continue;
+                    }
+                    controller.enqueue(part);
+                    return;
+                  }
                 } catch (error) {
-                  if (!isStreamTransportError(error)) throw error;
+                  if (stepFailure || !isStreamTransportError(error)) {
+                    stepFailure ??= { error };
+                    throw error;
+                  }
                   // Let the SDK finalize tool results before recovery reads its transcript.
                   controller.enqueue({ type: "error", error });
                   controller.close();
@@ -3034,7 +3115,31 @@ function streamResponseWithinOperation(
               { operationKind: "tool.repair", sessionId },
               () =>
                 generateText({
-                  model: providerModel,
+                  model: wrapLanguageModel({
+                    model: providerModel,
+                    middleware: {
+                      specificationVersion: "v3",
+                      wrapGenerate: async ({ doGenerate }) => {
+                        const result = await doGenerate();
+                        try {
+                          await emitUsage(
+                            model,
+                            normalizeProviderUsage(result),
+                            resolveUsageSink(usageRecorder),
+                            {
+                              ...primaryUsageContext,
+                              usageKind: "repair",
+                              usageKey: `repair:${toolCall.toolCallId}`,
+                            },
+                          );
+                        } catch (error) {
+                          stepFailure ??= { error };
+                          throw error;
+                        }
+                        return result;
+                      },
+                    },
+                  }),
                   maxOutputTokens: stepOutputTokens,
                   providerOptions: {
                     ...repairProviderOptions,
@@ -3077,11 +3182,6 @@ function streamResponseWithinOperation(
 
             attemptSignal.throwIfAborted();
 
-            // Report tool repair token usage if onStepFinish callback is
-            // provided. Awaited: the callback persists messages and records
-            // usage — a detached invocation would leak unhandled rejections
-            // into the tool loop. Provider metadata and cache details flow
-            // through so repair usage stays attributable.
             if (onStepFinish && repairUsage) {
               try {
                 await onStepFinish({
