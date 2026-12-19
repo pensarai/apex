@@ -2,6 +2,7 @@ import { z } from "zod";
 import { AttackPathSchema } from "../../lib/attack-path/types";
 import { CweEntrySchema, ValidatedCweEntrySchema } from "../../lib/cwe/types";
 import { EvidenceFileEntrySchema } from "../../lib/evidence/types";
+import { AssessmentResultViewSchema } from "../checks";
 
 export const PentestReportFindingSchema = z.object({
   title: z.string(),
@@ -19,6 +20,19 @@ export const PentestReportFindingSchema = z.object({
   rootCauseLead: z.boolean().optional(),
   evidenceFiles: z.array(EvidenceFileEntrySchema).optional(),
   attackPath: AttackPathSchema.optional(),
+});
+
+export const ReportCoverageSchema = z.object({
+  status: z.enum(["complete", "incomplete"]),
+  checks: z.array(
+    z.object({
+      checkId: z.string(),
+      target: z.string(),
+      objective: z.string(),
+      verdict: z.string(),
+      tested: z.boolean(),
+    }),
+  ),
 });
 
 export const PentestReportSchema = z.object({
@@ -39,10 +53,13 @@ export const PentestReportSchema = z.object({
       LOW: z.number(),
     }),
   }),
+  coverage: ReportCoverageSchema.optional(),
+  assessmentResult: AssessmentResultViewSchema.optional(),
   findings: z.array(PentestReportFindingSchema),
 });
 
 export const REPORT_VERSION = "1.0";
 
 export type PentestReport = z.infer<typeof PentestReportSchema>;
+export type ReportCoverage = z.infer<typeof ReportCoverageSchema>;
 export type PentestReportFinding = z.infer<typeof PentestReportFindingSchema>;

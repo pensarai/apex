@@ -197,6 +197,7 @@ function agentRunContext(
     documentedFindingTitles: new Set(
       recordedFindingTitles(opts.recordedEvents ?? [], opts.subagentId),
     ),
+    documentedFindingCheckIds: new Set<string>(),
     spawnedAgents: () => children?.list() ?? [],
     toolCalls: () => calls?.list() ?? [],
   };
@@ -378,6 +379,9 @@ export function nativeAgentDefinition(
     },
     documentedFindingTitles: (_opts, state) =>
       state.run.documentedFindingTitles,
+    documentedFindingCheckIds: (_opts, state) =>
+      state.run.documentedFindingCheckIds,
+    findingCheckId: (_opts, state) => hooks?.findingCheckId?.(input, state.run),
     dispose: (state) => {
       state.findings?.dispose();
       state.children?.dispose();

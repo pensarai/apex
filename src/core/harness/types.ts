@@ -25,6 +25,7 @@ import type {
   UsageRecorder,
 } from "../ai";
 import type { GrpcPentestContext } from "../attack-surface/grpcSchema";
+import type { ActorHandoffBinding } from "../checks";
 import type { CodeCellResult } from "../code-mode";
 import type { ConnectorToolProvider } from "../connectors";
 import type { CredentialManager, CredentialReference } from "../credentials";
@@ -50,7 +51,7 @@ import type { SmsInbox } from "../tools/smsInbox";
 import type { AgentInbox } from "./inbox";
 import type { RecordedEvent } from "./recordedEvents";
 import type { SubagentDepth } from "./subagentDepth";
-import type { SubagentSpawner } from "./subagentSpawner";
+import type { SubagentSpawner, WorkerBrowser } from "./subagentSpawner";
 
 // Backward-compatible Finding schema (toolCallDescription is optional for parsing old findings)
 export const ApexFindingObject = z.object({
@@ -85,6 +86,7 @@ export const ApexFindingObject = z.object({
   attackPath: AttackPathSchema.optional(),
   /** Selected assessment target the agent attributes the finding to. */
   targetId: z.string().optional(),
+  checkId: z.string().optional(),
   /**
    * Session credential IDs used to prove the finding. Empty means the POC
    * was unauthenticated. Defaults to [] so findings documented before
@@ -160,6 +162,7 @@ export interface ToolExecutionContext {
 }
 
 export interface AgentHooks {
+  actorHandoff?: ActorHandoffBinding<WorkerBrowser>;
   /** External grading omits Apex's finding tool and leaves acceptance to the caller. */
   findingPolicy?: FindingPolicy;
 
@@ -195,6 +198,9 @@ export interface AgentHooks {
 
   /** Recorded-run tool journal. Unset → tool executes are never wrapped. */
   toolExecutionRecorder?: ToolExecutionRecorder;
+
+  /** Host-written messages for this agent, read before each step; never inherited by spawned agents. */
+  harnessNotices?: () => Promise<ModelMessage[]>;
 
   /** Per-run usage recorder. Unset → the process-global usage callback fires as today. */
   usageRecorder?: UsageRecorder;
@@ -376,6 +382,9 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
   /** Cap on live background children, from the owning config's `limits.subagentConcurrency`. */
   subagentConcurrency?: number;
 
+  /** The user's application context for this run; forwarded into the {@link ToolContext} so `spawn_agent` passes it to every child that takes `context`. */
+  applicationContext?: string;
+
   /**
    * Transport for inbound SMS reads. Forwarded into the {@link ToolContext};
    * unset → the Console agent API over HTTP, which needs sandbox dispatch.
@@ -399,6 +408,8 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
 
   /** Collects titles of findings documented by this agent and its spawned workers. */
   documentedFindingTitles?: Set<string>;
+  documentedFindingCheckIds?: Set<string>;
+  findingCheckId?: string;
 
   /**
    * Shared attack surface registry for cross-agent asset dedup.
@@ -741,6 +752,9 @@ export interface SpecializedAgentInput extends AgentHooks {
 
   /** Cap on live background children, from the owning config's `limits.subagentConcurrency`. */
   subagentConcurrency?: number;
+
+  /** Application context forwarded to {@link OffensiveSecurityAgentInput}. */
+  applicationContext?: string;
 }
 
 /**

@@ -553,13 +553,12 @@ describe("FindingsRegistry", () => {
       expect(check.matchType).toBe("application-wide");
     });
 
-    it("detects SQL injection on /api/products then /api/orders as duplicate (same stem)", async () => {
+    it("keeps SQL injection on /api/products and /api/orders apart despite the same stem", async () => {
       const registry = new FindingsRegistry();
       await registry.register(sqlInjectionProducts);
 
       const check = registry.isDuplicate(sqlInjectionOrders);
-      expect(check.duplicate).toBe(true);
-      expect(check.matchType).toBe("application-wide");
+      expect(check.duplicate).toBe(false);
     });
 
     it("does NOT flag reflected XSS and stored XSS as duplicates (different stems)", async () => {
@@ -906,9 +905,10 @@ describe("FindingsRegistry", () => {
       const registry = new FindingsRegistry();
       await registry.register(sqlInjectionProducts);
       await registry.register(sqlInjectionProductsId); // duplicate
-      await registry.register(sqlInjectionOrders); // app-wide dup
+      await registry.register(missingCspRoot);
+      await registry.register(missingCspApi); // app-wide dup
 
-      expect(registry.size).toBe(1);
+      expect(registry.size).toBe(2);
     });
   });
 });

@@ -1,9 +1,11 @@
 import type { AttackPath } from "../../../lib/attack-path/types";
 import { hasCanonicalName } from "../../../lib/cwe/types";
+import type { AssessmentResultView } from "../../checks";
 import type { PentestReport, PentestReportFinding } from "../schemas";
 
 export function renderMarkdown(report: PentestReport): string {
-  const { metadata, findings, summary } = report;
+  const { metadata, findings, summary, coverage, assessmentResult } = report;
+  const untested = coverage?.checks.filter((check) => !check.tested) ?? [];
 
   const header = [
     `# Pentest Report — ${metadata.target}`,
@@ -13,14 +15,30 @@ export function renderMarkdown(report: PentestReport): string {
     `**Model:** ${metadata.model}  `,
     `**Mode:** ${metadata.mode}`,
     "",
-    `**Findings:** ${summary.totalFindings}`,
+    `**Findings:** ${assessmentResult?.findings.length ?? summary.totalFindings}`,
     "",
+    ...(assessmentResult
+      ? renderAssessmentResult(assessmentResult)
+      : coverage?.status === "incomplete"
+        ? [
+            `**Status:** Incomplete. ${untested.length} of ${coverage.checks.length} assigned checks were not tested, so a missing finding there is not a negative result.`,
+            "",
+            ...untested.map(
+              (check) =>
+                `- ${check.target}: ${check.objective} (${check.verdict})`,
+            ),
+            "",
+          ]
+        : []),
   ];
 
   if (findings.length === 0) {
+    if (assessmentResult) return header.join("\n");
     return [
       ...header,
-      "No findings were identified during this assessment.",
+      coverage?.status === "incomplete"
+        ? "No findings were recorded before the assessment stopped."
+        : "No findings were identified during this assessment.",
       "",
     ].join("\n");
   }
@@ -30,6 +48,43 @@ export function renderMarkdown(report: PentestReport): string {
     .join("\n");
 
   return [...header, body].join("\n");
+}
+
+function renderAssessmentResult(result: AssessmentResultView): string[] {
+  const { revisionScope: scope, historicalCoverage: history } = result;
+  return [
+    `**Status:** ${result.statusLabel}`,
+    "",
+    result.headline,
+    "",
+    `**Revision scope (${result.revision}):** ${scope.requested.length} requested, ${scope.excluded.length} excluded, ${scope.attempted.length} attempted, ${scope.settled.length} settled, ${scope.remaining.length} remaining`,
+    `**Historical coverage:** ${history.settledCheckIds.length} settled checks across ${history.priorRevisions.length} prior revisions`,
+    ...(history.note ? [history.note] : []),
+    `**Report delivery:** ${result.reportDelivery.label} (${result.reportDelivery.state})`,
+    "",
+    ...(result.openChecks.length
+      ? [
+          "## Open required checks",
+          "",
+          ...result.openChecks.map(
+            ({ operationId, checkId, verdict, blocker }) =>
+              `- ${operationId} (${checkId}): ${verdict}${blocker ? ` — ${blocker}` : ""}`,
+          ),
+          "",
+        ]
+      : []),
+    ...(result.findings.length
+      ? [
+          "## Recorded finding results",
+          "",
+          ...result.findings.map(
+            ({ causeId, title, checkIds, retestStatus, fixVerified }) =>
+              `- ${title ?? causeId} (${checkIds.join(", ")}): ${retestStatus}; fix verified: ${fixVerified ? "yes" : "no"}`,
+          ),
+          "",
+        ]
+      : []),
+  ];
 }
 
 function renderFinding(

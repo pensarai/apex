@@ -20,6 +20,11 @@ import type {
 import { getModelSettings, runWithNativeRolloutSession } from "../ai";
 import type { GrpcPentestContext } from "../attack-surface/grpcSchema";
 import {
+  type ActorHandoffBinding,
+  ActorHandoffCoordinator,
+  guardActorHandoff,
+} from "../checks";
+import {
   type ConnectorToolProvider,
   type ConnectorToolSelection,
   selectConnectorTools,
@@ -42,6 +47,7 @@ import {
 import type { SkillsRegistry } from "../skills/registry";
 import type { PlaywrightMcpSession, UnifiedSandbox } from "../tools";
 import type { CallbackBackend, ToolBackends } from "../tools/backends/types";
+import { sandboxActorHandoffCoordinator } from "../tools/sandboxPlaywright";
 import { scopedLogger } from "../util/lazyLogger";
 import { runWithBoundedConcurrency } from "../utils/concurrency";
 import {
@@ -77,6 +83,25 @@ import type {
 } from "./types";
 
 const log = scopedLogger(() => createLogger("subagent-spawner"));
+
+export type WorkerBrowser = PlaywrightMcpSession | UnifiedSandbox | undefined;
+
+const inheritedBrowserGuards = new WeakMap<
+  PlaywrightMcpSession,
+  ActorHandoffCoordinator
+>();
+const separateBrowserGuard = new ActorHandoffCoordinator({
+  hostId: "apex-local-mcp-separate",
+});
+
+function inheritedBrowserGuard(session: PlaywrightMcpSession) {
+  let guard = inheritedBrowserGuards.get(session);
+  if (!guard) {
+    guard = new ActorHandoffCoordinator({ hostId: "apex-local-mcp-inherited" });
+    inheritedBrowserGuards.set(session, guard);
+  }
+  return guard;
+}
 
 /** Registry key selecting which child agent {@link SubagentSpawner.spawn} builds. */
 export type SubagentType =
@@ -269,6 +294,8 @@ export interface SpawnOptions<TResult = unknown> {
 
   /** Harness inherited from the parent runtime. */
   runtime: SpawnRuntime;
+
+  actorHandoff?: ActorHandoffBinding<WorkerBrowser>;
 
   /**
    * Which of the parent's connector tools the child gets. Unset → the config's
@@ -637,6 +664,8 @@ type ChildRuntime = SpawnRuntime & {
 
 interface AgentHandle<TResult> {
   run: () => Promise<TResult>;
+  browserSession?: PlaywrightMcpSession;
+  retainBrowser?: (run: () => Promise<TResult>) => Promise<TResult>;
   /** Background stream drain, when the child exposes one. */
   drained?: () => Promise<void>;
   /** After the drain: whether the child's last save of its history failed. */
@@ -915,7 +944,9 @@ async function runNativeChild(
   return {
     run: () => agent.consume(),
     drained: () => agent.drained,
+    browserSession: agent.browserSession,
     saveFailed: () => agent.historySaveFailed,
+    retainBrowser: agent.retainBrowserUntil?.bind(agent),
   };
 }
 
@@ -1370,6 +1401,7 @@ class InProcessSubagentSpawner implements SubagentSpawner {
           };
         }
 
+        let inheritedBrowser = childRuntime.browserSession;
         if (named && agents) {
           // A pentest worker with no shared browser reattaches the one its scope owns.
           if (
@@ -1383,6 +1415,7 @@ class InProcessSubagentSpawner implements SubagentSpawner {
                 subagentName: opts.subagentName,
               }),
             };
+          inheritedBrowser = childRuntime.browserSession;
           handle = await runNativeChild(
             named,
             agents,
@@ -1404,6 +1437,7 @@ class InProcessSubagentSpawner implements SubagentSpawner {
                 }
               : typed;
           const runner = RUNNERS[spec.type] as unknown as AnyRunner;
+          if (spec.type === "pentest") inheritedBrowser = spec.browserSession;
           handle = await runner(spec, childRuntime);
         }
 
@@ -1420,7 +1454,7 @@ class InProcessSubagentSpawner implements SubagentSpawner {
 
         const run = handle.run;
         deadline?.start();
-        const consumed =
+        const consume = () =>
           opts.parentToolCallId && parentSessionId
             ? runWithNativeRolloutSession(
                 {
@@ -1431,11 +1465,40 @@ class InProcessSubagentSpawner implements SubagentSpawner {
                 run,
               )
             : run();
-        const result = (
-          deadline
-            ? await settleDeadline(consumed, deadline, opts.runtime.abortSignal)
-            : await consumed
-        ) as TResult;
+        const settle = () => {
+          const consumed = consume();
+          return deadline
+            ? settleDeadline(consumed, deadline, opts.runtime.abortSignal)
+            : consumed;
+        };
+        const binding = opts.actorHandoff;
+        const childHandle = handle;
+        const result = (await (binding
+          ? (() => {
+              const sandbox = childRuntime.sandbox;
+              const coordinator = sandbox
+                ? sandboxActorHandoffCoordinator(sandbox)
+                : inheritedBrowser
+                  ? inheritedBrowserGuard(inheritedBrowser)
+                  : separateBrowserGuard;
+              const browser =
+                sandbox ?? inheritedBrowser ?? childHandle.browserSession;
+              const probe = binding.probe;
+              const guarded = () =>
+                guardActorHandoff(
+                  binding,
+                  (execute) =>
+                    coordinator.runCheckWithActorGuard({
+                      checkKey: binding.checkKey,
+                      expectedActorRef: binding.expectedActorRef,
+                      probe: probe && (() => probe(browser)),
+                      execute,
+                    }),
+                  settle,
+                );
+              return childHandle.retainBrowser?.(guarded) ?? guarded();
+            })()
+          : settle())) as TResult;
         await opts.onConsumed?.(result);
         if (opts.drainGraceMs != null) {
           await drainBounded(handle.drained?.(), opts.drainGraceMs);

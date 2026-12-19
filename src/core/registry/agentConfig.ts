@@ -95,6 +95,7 @@ export interface AgentRunContext {
   documentedFindingIds(): readonly string[];
   /** Titles of findings this run documented, including those its workers returned. */
   documentedFindingTitles: Set<string>;
+  documentedFindingCheckIds?: Set<string>;
   /** Children this run spawned by name so far, with the findings each documented. */
   spawnedAgents(): readonly SpawnedAgentResult[];
   /** Tool calls this run made so far that returned a result, children's excluded. */
@@ -135,6 +136,7 @@ export interface AgentLimits {
 /** The code a config cannot express as data. `run` is absent only outside a run (e.g. a parent's scope check). */
 export interface AgentHooks<I, O, R extends AgentRunContext = AgentRunContext> {
   target?(input: I, run?: R): string | undefined;
+  findingCheckId?(input: I, run: R): string | undefined;
   browserEngine?(input: I, run?: R): BrowserEngine | undefined;
   cwd?(input: I, run?: R): string | undefined;
   fileRoot?(input: I, run?: R): string | undefined;

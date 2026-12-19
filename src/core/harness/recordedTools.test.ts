@@ -475,6 +475,7 @@ vi.mock("zod", () => {
 });
 
 vi.mock("../tools", async () => ({
+  pendingMessages: (await import("../tools/backgroundJobs")).pendingMessages,
   BackgroundJobs: (await import("../tools/backgroundJobs")).BackgroundJobs,
   createToolsForNames: () => ({}),
   createResponseTool: () => ({}),
