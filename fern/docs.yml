@@ -44,7 +44,7 @@ tabs:
   blog:
     display-name: Blog
     icon: fa-regular fa-newspaper
-    href: https://pensarai.com/blog
+    href: https://pensar.dev/blog
   apex:
     display-name: Apex
     icon: fa-regular fa-laptop
