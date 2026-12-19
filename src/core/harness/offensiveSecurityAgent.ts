@@ -1167,6 +1167,11 @@ export class OffensiveSecurityAgent<TResult = void> {
         this.savedSystem ??
         assembleBaseSystemPrompt(facts, connectors?.promptSection ?? "");
       const system = this.savedSystem ?? baseWithFacts + workspaceSection;
+      this.eventBus.emit("system-prompt", {
+        system,
+        subagentId: this.subagentId,
+        sessionId: this.busSessionId,
+      });
       // Step -1 precedes the first model step, so a durable replay mints the same ids.
       if (!input.messages?.length)
         this.eventBus.emit("run-prompt", {
