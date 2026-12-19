@@ -988,6 +988,17 @@ async function summarizeConversation(
       usedFraction = fraction;
       break;
     } catch (error) {
+      if (startsWithTools && isThinkingBlockValidationError(error)) {
+        try {
+          summaryResult = await runSummary(usedBaseHistory, "none", fraction);
+          usedFraction = fraction;
+          break;
+        } catch (fallbackError) {
+          if (!checkIfContextLengthError(fallbackError)) throw fallbackError;
+          lastContextError = fallbackError;
+          continue;
+        }
+      }
       if (!checkIfContextLengthError(error)) throw error;
       lastContextError = error;
     }
@@ -1093,6 +1104,20 @@ async function summarizeConversation(
     _proactiveSummaryFailures: 0,
   });
   return resumed;
+}
+
+function isThinkingBlockValidationError(error: unknown): boolean {
+  const errObj =
+    typeof error === "object" && error !== null
+      ? (error as Record<string, unknown>)
+      : {};
+  const errorMessage = (
+    typeof errObj.message === "string" ? errObj.message : ""
+  ).toLowerCase();
+  return (
+    errorMessage.includes("thinking") &&
+    errorMessage.includes("cannot be modified")
+  );
 }
 
 // Helper function to check if an error is related to context length
