@@ -85,10 +85,14 @@ export async function appendArtifactSummary(
   path: string,
   header: string,
   entry: string,
+  /** Text that identifies an entry already recorded, so a durable replay adds it once. */
+  entryKey = entry,
 ): Promise<WriteResult> {
   if (ctx.backends) {
     const fs = resolveArtifactFs(ctx);
     const existing = await fs.readRaw(path);
+    if (existing.success && existing.content.includes(entryKey))
+      return { success: true, error: "", path };
     return fs.write(
       path,
       (existing.success ? existing.content : header) + entry,

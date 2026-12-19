@@ -1,5 +1,18 @@
 import { z } from "zod";
-import { type ApexNames, defineAgentConfig } from "../../registry/agentConfig";
+import {
+  type VerifierToolRecord,
+  verifierToolRecords,
+} from "../../findings/verification";
+import {
+  type AgentRunContext,
+  type ApexNames,
+  defineAgentConfig,
+} from "../../registry/agentConfig";
+import {
+  groundJudgeDecision,
+  type JudgeAnswer,
+  normalizeJudgeResult,
+} from "./decision";
 import { buildFindingJudgePrompt, findingJudgeSystemPrompt } from "./prompts";
 import {
   type FindingJudgeAgentOutput,
@@ -10,6 +23,33 @@ import {
 export interface FindingJudgeConfigInput {
   finding: FindingJudgeInput;
   target?: string;
+}
+
+export interface FindingJudgeRun extends AgentRunContext {
+  /** Every tool call this judge made, in order, for grounding its decision. */
+  toolRecords: VerifierToolRecord[];
+}
+
+function requireRun(run: FindingJudgeRun | undefined): FindingJudgeRun {
+  if (!run) throw new Error("finding-judge needs its run context");
+  return run;
+}
+
+export function validateJudgeAnswer(answer: JudgeAnswer): string | undefined {
+  if (answer.decision === "inconclusive") {
+    if (answer.unavailableReason === "none")
+      return "Set unavailableReason to why verification could not settle the claim.";
+    if (answer.valid)
+      return "valid must be false when decision is inconclusive.";
+    return undefined;
+  }
+  if (answer.unavailableReason !== "none")
+    return "Set unavailableReason to 'none' unless decision is inconclusive.";
+  if (!answer.observation?.trim())
+    return `Quote in observation the exact tool output behind the ${answer.decision} decision, or set decision to inconclusive.`;
+  if (answer.valid && answer.decision !== "confirmed")
+    return "valid can be true only when decision is confirmed.";
+  return undefined;
 }
 
 const FindingJudgeConfigInputSchema = z.object({
@@ -39,7 +79,8 @@ const FindingJudgeConfigInputSchema = z.object({
 export const findingJudgeConfig = defineAgentConfig<
   ApexNames,
   FindingJudgeConfigInput,
-  FindingJudgeAgentOutput
+  FindingJudgeAgentOutput,
+  FindingJudgeRun
 >({
   name: "finding-judge",
   description:
@@ -73,6 +114,26 @@ export const findingJudgeConfig = defineAgentConfig<
     },
   },
   hooks: {
+    setup: (_input, run) => ({ ...run, toolRecords: [] }),
+    onStepFinish: (_input, run, next) => async (step) => {
+      run.toolRecords.push(...verifierToolRecords(step));
+      await next?.(step);
+    },
+    validateResponse: (_input, answer) => validateJudgeAnswer(answer),
+    resolveResult: (input, answer, _stream, run) =>
+      answer &&
+      groundJudgeDecision(
+        normalizeJudgeResult(answer),
+        requireRun(run).toolRecords,
+        [
+          input.finding.pocScript,
+          input.finding.pocOutput.stdout,
+          input.finding.pocOutput.stderr,
+          input.finding.claim.evidence,
+        ],
+        input.finding.pocPath,
+        requireRun(run).session,
+      ),
     target: (input, run) =>
       input.finding.target ?? input.target ?? run?.session.targets[0],
     subagentId: (_input, run) => run.subagentId ?? "finding-judge",

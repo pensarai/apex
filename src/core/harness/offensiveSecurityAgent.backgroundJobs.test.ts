@@ -7,7 +7,7 @@ import { MockLanguageModelV3 } from "ai/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { AgentEventBus, type BackgroundJobState } from "../eventBus";
-import type { FindingJudgeResult } from "../findings/judge";
+import type { NormalizedFindingJudgeResult as FindingJudgeResult } from "../findings/judge";
 import { type InboundMessage, toModelMessage } from "./inbox";
 import { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
 import type { OffensiveSecurityAgentInput } from "./types";
@@ -312,6 +312,7 @@ describe("background verdict agent lifecycle", () => {
           setTimeout(
             () =>
               release!({
+                decision: "contradicted",
                 valid: false,
                 findingType: "vulnerability",
                 confidence: 0.9,

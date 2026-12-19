@@ -72,11 +72,13 @@ export class BackgroundJobs {
         job.toolName && result
           ? result.judgeRejected
             ? "rejected"
-            : result.duplicate
-              ? "duplicate"
-              : result.success
-                ? "accepted"
-                : undefined
+            : result.verificationInconclusive
+              ? "inconclusive"
+              : result.duplicate
+                ? "duplicate"
+                : result.success
+                  ? "accepted"
+                  : undefined
           : undefined,
     });
   }
