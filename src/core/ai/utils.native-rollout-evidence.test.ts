@@ -14,11 +14,13 @@ const mocks = vi.hoisted(() => {
   } = {};
   return {
     state,
+    recordSummaryUsage: vi.fn(async () => {}),
     streamText: vi.fn((input: { model: LanguageModelV3 }) => {
       if (!state.callOptions) throw new Error("missing fixture call options");
       const called = input.model.doStream(state.callOptions);
       return {
         text: called.then(() => "bounded summary"),
+        response: called.then(() => ({ id: "summary-response" })),
         usage: called.then(() => ({
           inputTokens: 2,
           outputTokens: 1,
@@ -57,6 +59,7 @@ vi.mock("./ai", () => ({
   getContextWindow: vi.fn(() => 128_000),
   mergeProviderOptions: vi.fn(() => undefined),
   recordContextRestart: vi.fn(async () => {}),
+  recordSummaryUsage: mocks.recordSummaryUsage,
   resumeMessagesWithPinned: vi.fn(() => undefined),
   streamResponse: mocks.streamResponse,
 }));
@@ -142,6 +145,13 @@ describe("summarization native rollout evidence boundary", () => {
 
     expect(mocks.streamText).toHaveBeenCalledOnce();
     expect(mocks.streamResponse).toHaveBeenCalledOnce();
+    expect(mocks.recordSummaryUsage).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ sessionId: "ses_summary_boundary" }),
+      expect.objectContaining({
+        usage: { inputTokens: 2, outputTokens: 1, totalTokens: 3 },
+      }),
+      expect.stringMatching(/^summary:/),
+    );
     expect(envelopes.map((entry) => entry.operationKind)).toEqual([
       "context.summarize",
       "agent.stream",

@@ -151,7 +151,11 @@ it.each([
   expect(execute).not.toHaveBeenCalled();
 });
 
-it("awaits the primary receipt before starting any tool", async () => {
+it.each([
+  "complete",
+  "abort",
+] as const)("awaits the primary receipt and respects %s before starting any tool", async (outcome) => {
+  const abort = new AbortController();
   const recording = deferred();
   const saved = deferred();
   const execute = vi.fn(async () => "done");
@@ -185,6 +189,7 @@ it("awaits the primary receipt before starting any tool", async () => {
       const stream = streamResponse({
         model: "claude-haiku-4-5",
         prompt: "Synthetic persistence barrier.",
+        abortSignal: abort.signal,
         usageRecorder: record,
         tools: { hold: { inputSchema: z.object({}), execute } },
         silent: true,
@@ -195,9 +200,16 @@ it("awaits the primary receipt before starting any tool", async () => {
   );
   await recording.promise;
   expect(execute).not.toHaveBeenCalled();
+  if (outcome === "abort")
+    abort.abort(new DOMException("Stopped during usage write", "AbortError"));
+  const completed =
+    outcome === "abort"
+      ? expect(consume).rejects.toBe(abort.signal.reason)
+      : expect(consume).resolves.toBeUndefined();
   saved.resolve();
-  await consume;
-  expect(execute).toHaveBeenCalledOnce();
+  await completed;
+  expect(record).toHaveBeenCalledOnce();
+  expect(execute).toHaveBeenCalledTimes(outcome === "abort" ? 0 : 1);
 });
 
 it.each([
@@ -239,6 +251,7 @@ it.each([
         },
       ],
       finishReason: { unified: "stop" as const, raw: "stop" },
+      response: { id: "repair-response" },
       usage: repairUsage,
       warnings: [],
     };
@@ -311,7 +324,7 @@ it.each([
         sessionId: "session-usage",
         stepSeq: 7,
         usageKind: "repair",
-        usageKey: "repair:call-repair",
+        usageKey: `repair:${JSON.stringify(["call-repair", "repair-response"])}`,
         cacheReadTokens: 8,
         cacheWriteTokens: 2,
       },
@@ -436,7 +449,7 @@ it.each([
       sessionId: "session-usage",
       stepSeq: 2,
       usageKind: "summary",
-      usageKey: expect.stringMatching(/^summary:[a-f0-9]{64}$/),
+      usageKey: expect.stringMatching(/^summary:\[/),
       cacheReadTokens: 100,
       cacheWriteTokens: 10,
     });
@@ -451,4 +464,126 @@ it.each([
     cacheReadTokens: 100,
     cacheWriteTokens: 10,
   });
+});
+
+it("streams non-executable tool input before the provider finishes", async () => {
+  const inputSeen = deferred();
+  const finish = deferred();
+  const execute = vi.fn(async () => "done");
+  const record = vi.fn<UsageRecorder>(async () => {});
+  state.model = new MockLanguageModelV3({
+    doStream: async () => ({
+      stream: new ReadableStream<LanguageModelV3StreamPart>({
+        async start(controller) {
+          controller.enqueue({
+            type: "tool-input-start",
+            id: "call-live",
+            toolName: "hold",
+          });
+          controller.enqueue({
+            type: "tool-input-delta",
+            id: "call-live",
+            delta: "{}",
+          });
+          await finish.promise;
+          controller.enqueue({ type: "tool-input-end", id: "call-live" });
+          controller.enqueue({
+            type: "tool-call",
+            toolCallId: "call-live",
+            toolName: "hold",
+            input: "{}",
+          });
+          controller.enqueue({
+            type: "finish",
+            finishReason: { unified: "tool-calls", raw: "tool_use" },
+            usage,
+          });
+          controller.close();
+        },
+      }),
+    }),
+  });
+  const stream = streamResponse({
+    model: "claude-haiku-4-5",
+    prompt: "Synthetic input liveness.",
+    silent: true,
+    usageRecorder: record,
+    tools: { hold: { inputSchema: z.object({}), execute } },
+  });
+  const consumed = (async () => {
+    for await (const part of stream.fullStream) {
+      if (part.type === "tool-input-delta") inputSeen.resolve();
+    }
+  })();
+  try {
+    await Promise.race([
+      inputSeen.promise,
+      new Promise((_, reject) =>
+        setTimeout(
+          () => reject(new Error("Tool input liveness was withheld")),
+          500,
+        ),
+      ),
+    ]);
+    expect(record).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
+  } finally {
+    finish.resolve();
+    await consumed;
+  }
+  expect(record).toHaveBeenCalledOnce();
+  expect(execute).toHaveBeenCalledOnce();
+});
+
+it("keeps provider-executed call metadata before its result", async () => {
+  const execute = vi.fn(async () => "must not execute locally");
+  const record = vi.fn<UsageRecorder>(async () => {});
+  state.model = new MockLanguageModelV3({
+    doStream: async () => ({
+      stream: new ReadableStream<LanguageModelV3StreamPart>({
+        start(controller) {
+          controller.enqueue({
+            type: "tool-call",
+            toolCallId: "provider-call",
+            toolName: "lookup",
+            input: '{"key":"fixture"}',
+            providerExecuted: true,
+          });
+          controller.enqueue({
+            type: "tool-result",
+            toolCallId: "provider-call",
+            toolName: "lookup",
+            result: "found",
+          });
+          controller.enqueue({
+            type: "finish",
+            finishReason: { unified: "stop", raw: "stop" },
+            usage,
+          });
+          controller.close();
+        },
+      }),
+    }),
+  });
+  const stream = streamResponse({
+    model: "claude-haiku-4-5",
+    prompt: "Synthetic provider result.",
+    silent: true,
+    usageRecorder: record,
+    tools: { lookup: { inputSchema: z.object({ key: z.string() }), execute } },
+  });
+  const parts = [];
+  for await (const part of stream.fullStream) parts.push(part);
+  expect(parts).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        type: "tool-result",
+        toolCallId: "provider-call",
+        input: { key: "fixture" },
+        output: "found",
+      }),
+    ]),
+  );
+  expect(execute).not.toHaveBeenCalled();
+  expect(record).toHaveBeenCalledOnce();
 });

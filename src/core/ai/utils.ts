@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { createAmazonBedrock } from "@ai-sdk/amazon-bedrock";
 import { createBedrockMantle } from "@ai-sdk/amazon-bedrock/mantle";
 import { createAnthropic } from "@ai-sdk/anthropic";
@@ -894,30 +893,19 @@ async function summarizeConversation(
     });
     try {
       // Awaited together so no rejection goes unobserved.
-      const [text, usage, finishReason, providerMetadata, toolCalls] =
+      const [text, usage, finishReason, providerMetadata, toolCalls, response] =
         await Promise.all([
           result.text,
           result.usage,
           result.finishReason,
           result.providerMetadata,
           result.toolCalls,
+          result.response,
         ]);
       // An error part still resolves these, with partial output; rethrowing keeps
       // the real provider failure instead of the generic rejection below.
       if (streamError !== undefined) throw streamError;
-      const usageKey = `summary:${createHash("sha256")
-        .update(
-          JSON.stringify([
-            opts.model,
-            summarySystem,
-            requestHistory,
-            toolChoice,
-            contextFraction,
-            opts._restartDepth ?? 0,
-            summaryProviderOptions,
-          ]),
-        )
-        .digest("hex")}`;
+      const usageKey = `summary:${JSON.stringify([opts.model, response.id])}`;
       return {
         text,
         usage,

@@ -267,7 +267,7 @@ it("awaits tool closure and usage before asking the host to accept", async () =>
     },
   });
   await expect(agent.consume()).resolves.toEqual({ answer: 1 });
-  expect(order).toEqual(["tool closed", "usage recorded", "host", "resolved"]);
+  expect(order).toEqual(["usage recorded", "tool closed", "host", "resolved"]);
 });
 
 it("keeps restored tracker state through host continuations without re-emitting recorded events", async () => {
@@ -408,39 +408,50 @@ it("does not retry a failed host acknowledgment from a continued turn", async ()
   expect(calls).toBe(2);
 });
 
-it.each([
-  "transcript",
-  "usage",
-])("keeps early legacy response capture but exposes its late %s persistence failure through drained", async (kind) => {
-  const failure = new Error(`${kind} commit failed`);
+it("keeps early legacy response capture but exposes its late transcript persistence failure through drained", async () => {
+  const failure = new Error("transcript commit failed");
   state.model = new MockLanguageModelV3({
     doStream: async () => resultCall(1),
   });
   let failed = false;
-  const agent = makeAgent(
-    kind === "usage"
-      ? {
-          usageRecorder: async () => {
-            throw failure;
-          },
+  const agent = makeAgent({
+    contextRecorder: {
+      checkpoint: async ({ messages }) => {
+        if (messages.some((message) => message.role === "tool")) {
+          failed = true;
+          throw failure;
         }
-      : {
-          contextRecorder: {
-            checkpoint: async ({ messages }) => {
-              if (messages.some((message) => message.role === "tool")) {
-                failed = true;
-                throw failure;
-              }
-            },
-            flush: async () => {
-              if (failed) throw failure;
-            },
-            latest: () => undefined,
-          },
-        },
-  );
+      },
+      flush: async () => {
+        if (failed) throw failure;
+      },
+      latest: () => undefined,
+    },
+  });
   await expect(agent.consume()).resolves.toEqual({ answer: 1 });
   await expect(agent.drained).rejects.toBe(failure);
+});
+
+it("rejects legacy response capture before tool execution when completed usage cannot persist", async () => {
+  const failure = new Error("usage commit failed");
+  const executeTool = vi.fn();
+  state.model = new MockLanguageModelV3({
+    doStream: async () => resultCall(1),
+  });
+  const agent = makeAgent({
+    usageRecorder: async () => {
+      throw failure;
+    },
+    toolExecutionContext: {
+      run: async (call, execute) => {
+        executeTool(call);
+        return execute();
+      },
+    },
+  });
+  await expect(agent.consume()).rejects.toBe(failure);
+  await expect(agent.drained).resolves.toBeUndefined();
+  expect(executeTool).not.toHaveBeenCalled();
 });
 
 it("refuses host acceptance after a final local transcript write fails", async () => {

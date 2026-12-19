@@ -36,6 +36,7 @@ import {
   resolveCustomModel,
 } from "../config/customProviders";
 import { type HoonifyModel, resolveHoonifyModel } from "../hoonify";
+import { newAttemptId } from "../id/id";
 import { createLogger } from "../logger/structured";
 import {
   type AiTelemetryOperation,
@@ -2697,7 +2698,7 @@ function streamResponseWithinOperation(
           );
           const ownedReader = reader;
           const deferredToolParts: LanguageModelV3StreamPart[] = [];
-          let deferTools = false;
+          const usageSink = resolveUsageSink(usageRecorder);
           return {
             ...source,
             stream: new ReadableStream({
@@ -2730,6 +2731,7 @@ function streamResponseWithinOperation(
                         stepFailure ??= { error };
                         throw error;
                       }
+                      attemptSignal.throwIfAborted();
                       for (const deferred of deferredToolParts)
                         controller.enqueue(deferred);
                       deferredToolParts.length = 0;
@@ -2741,8 +2743,17 @@ function streamResponseWithinOperation(
                       controller.enqueue(part);
                       continue;
                     }
-                    deferTools ||= part.type.startsWith("tool-");
-                    if (deferTools) {
+                    if (
+                      usageSink &&
+                      ((part.type === "tool-call" && !part.providerExecuted) ||
+                        ((part.type === "tool-result" ||
+                          part.type === "tool-approval-request") &&
+                          deferredToolParts.some(
+                            (pending) =>
+                              pending.type === "tool-call" &&
+                              pending.toolCallId === part.toolCallId,
+                          )))
+                    ) {
                       deferredToolParts.push(part);
                       continue;
                     }
@@ -3121,6 +3132,8 @@ function streamResponseWithinOperation(
                       specificationVersion: "v3",
                       wrapGenerate: async ({ doGenerate }) => {
                         const result = await doGenerate();
+                        const responseId =
+                          result.response?.id ?? newAttemptId();
                         try {
                           await emitUsage(
                             model,
@@ -3129,14 +3142,17 @@ function streamResponseWithinOperation(
                             {
                               ...primaryUsageContext,
                               usageKind: "repair",
-                              usageKey: `repair:${toolCall.toolCallId}`,
+                              usageKey: `repair:${JSON.stringify([toolCall.toolCallId, responseId])}`,
                             },
                           );
                         } catch (error) {
                           stepFailure ??= { error };
                           throw error;
                         }
-                        return result;
+                        return {
+                          ...result,
+                          response: { ...result.response, id: responseId },
+                        };
                       },
                     },
                   }),
