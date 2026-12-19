@@ -183,7 +183,7 @@ navigation:
 navbar-links:
   - type: secondary
     text: Support
-    url: mailto:team@pensarai.com
+    url: mailto:team@pensar.dev
   - type: filled
     rightIcon: arrow-right
     text: Console
