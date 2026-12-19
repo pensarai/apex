@@ -5,6 +5,7 @@ import type { OpenAIChatModelId } from "@ai-sdk/openai/internal";
 import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
 import {
   APICallError,
+  type FinishReason,
   generateText,
   type LanguageModel,
   type LanguageModelMiddleware,
@@ -1075,17 +1076,38 @@ function wrapStreamWithErrorHandler(
                   )
                 ).some(Boolean);
                 opts.abortSignal?.throwIfAborted();
-                const continuation = await opts.getTurnContinuation?.(steps);
-                opts.abortSignal?.throwIfAborted();
-                settlingTurn = false;
-                const notifications =
-                  continuation ??
-                  (!stopped &&
+                const pendingBeforeCandidate =
+                  opts.getTurnContinuation &&
+                  !stopped &&
                   (finish.finishReason === "stop" ||
                     finish.finishReason === "length")
                     ? ((await opts.getPendingMessages?.(true)) ?? [])
-                    : []);
+                    : undefined;
+                opts.abortSignal?.throwIfAborted();
+                const continuation = pendingBeforeCandidate?.length
+                  ? {
+                      action: "continue" as const,
+                      messages: pendingBeforeCandidate,
+                    }
+                  : await opts.getTurnContinuation?.(
+                      steps,
+                      finish.finishReason,
+                    );
+                opts.abortSignal?.throwIfAborted();
+                settlingTurn = false;
+                const notifications =
+                  continuation?.action === "continue"
+                    ? continuation.messages
+                    : continuation?.action === "accept"
+                      ? []
+                      : (pendingBeforeCandidate ??
+                        (!stopped &&
+                        (finish.finishReason === "stop" ||
+                          finish.finishReason === "length")
+                          ? ((await opts.getPendingMessages?.(true)) ?? [])
+                          : []));
                 if (
+                  continuation === undefined &&
                   !stopped &&
                   notifications.length === 0 &&
                   (finish.finishReason === "stop" ||
@@ -1950,7 +1972,12 @@ export interface StreamResponseOpts {
   /** An awaited host boundary after the provider stream settles, including explicit stop conditions. */
   getTurnContinuation?: (
     steps: readonly StepResult<ToolSet>[],
-  ) => Promise<ModelMessage[] | undefined>;
+    finishReason: FinishReason,
+  ) => Promise<
+    | { action: "accept" }
+    | { action: "continue"; messages: ModelMessage[] }
+    | undefined
+  >;
   /** Bounded structured-output correction after a natural or truncated ending. */
   getFinalResponseMessages?: (
     finishReason: "stop" | "length" | "other",
@@ -2081,8 +2108,10 @@ async function isFinalStep(
   stopWhen: StreamResponseOpts["stopWhen"],
   priorSteps: StepResult<ToolSet>[],
   steps: StepResult<ToolSet>[],
+  hostContinuation: boolean,
 ): Promise<boolean> {
-  const last = steps.at(-1);
+  const last =
+    steps.at(-1) ?? (hostContinuation ? priorSteps.at(-1) : undefined);
   if (stopWhen === undefined || !last) return false;
   const probe = [...steps, last];
   const results = await Promise.all(
@@ -2747,11 +2776,18 @@ function streamResponseWithinOperation(
       prepareStep: async (step) => {
         let stepMessages = projectFailedToolCalls(
           step.messages,
-          step.steps.flatMap((previous) => previous.toolCalls),
+          [...priorSteps, ...step.steps].flatMap(
+            (previous) => previous.toolCalls,
+          ),
         );
         const finalStep =
           !!finalStepTools?.length &&
-          (await isFinalStep(stopWhen, priorSteps, step.steps));
+          (await isFinalStep(
+            stopWhen,
+            priorSteps,
+            step.steps,
+            !!opts.getTurnContinuation,
+          ));
         if (opts.getPendingMessages) {
           const notifications = await opts.getPendingMessages(false, finalStep);
           if (notifications.length)
@@ -3076,6 +3112,7 @@ function streamResponseWithinOperation(
                   StreamTextOnStepFinishCallback<ToolSet>
                 >[0]);
               } catch (callbackError) {
+                if (stepFailure) throw stepFailure.error;
                 if (isDrainFailure(callbackError)) throw callbackError;
                 if (!silent) {
                   log.warn("Error reporting tool repair usage", {
@@ -3085,6 +3122,7 @@ function streamResponseWithinOperation(
               }
             }
 
+            if (stepFailure) throw stepFailure.error;
             attemptSignal.throwIfAborted();
             if (repairedArgs === undefined || repairedArgs === null) {
               if (!silent) {
@@ -3096,6 +3134,7 @@ function streamResponseWithinOperation(
             }
             return { ...toolCall, input: JSON.stringify(repairedArgs) };
           } catch (repairError) {
+            if (stepFailure) throw stepFailure.error;
             if (isDrainFailure(repairError)) throw repairError;
             attemptSignal.throwIfAborted();
             if (!silent) {

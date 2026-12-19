@@ -156,6 +156,8 @@ it("lets the host reject an inactive claim and continue ordinary work without ch
       goalHost: {
         load: async () => null,
         onTurnCandidate: async (candidate) => {
+          if (candidate.kind === "stop")
+            throw new Error("Expected an ending tool");
           candidates.push(candidate.toolName);
           expect(candidate.canContinue).toBe(true);
           if (candidate.toolName === "update_goal") {
