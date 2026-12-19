@@ -378,8 +378,7 @@ function formatIssueRead(value: unknown, indent = ""): string {
   return String(value).replace(/\n/g, `\n${indent}`);
 }
 
-async function main(): Promise<void> {
-  const args = process.argv.slice(2);
+export async function runIssuesCommand(args: string[]): Promise<void> {
   const sub = args[0];
 
   // `--help` anywhere wins, so `pensar issues update --help` prints usage
@@ -490,5 +489,3 @@ async function main(): Promise<void> {
     return markCommandFailed();
   }
 }
-
-await main();
