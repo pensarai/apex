@@ -1324,3 +1324,43 @@ it("aborts during rate-limit retry backoff without starting another provider cal
   );
   expect(doStream).toHaveBeenCalledTimes(1);
 });
+
+it("does not retry a failed host continuation from its parent's earlier history", async () => {
+  const effect = vi.fn(async () => "written");
+  const failure = Object.assign(new Error("Incomplete model stream"), {
+    name: "IncompleteModelStreamError",
+  });
+  const doStream = vi
+    .fn()
+    .mockResolvedValueOnce(textStream("Candidate"))
+    .mockResolvedValueOnce(
+      streamOf([
+        {
+          type: "tool-call",
+          toolCallId: "revision-write",
+          toolName: "effect",
+          input: "{}",
+        },
+        { type: "error", error: failure },
+      ]),
+    )
+    .mockImplementation(async () => textStream("Incorrect parent retry"));
+  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  const getTurnContinuation = vi
+    .fn()
+    .mockResolvedValueOnce([
+      { role: "user", content: "Revise the original answer" },
+    ])
+    .mockResolvedValue(undefined);
+  const result = streamResponse({
+    prompt: "synthetic input",
+    model: MODEL,
+    silent: true,
+    getTurnContinuation,
+    tools: { effect: { inputSchema: z.object({}), execute: effect } },
+  });
+  await expect(drain(result)).rejects.toBe(failure);
+  expect(doStream).toHaveBeenCalledTimes(2);
+  expect(effect).toHaveBeenCalledTimes(1);
+  expect(getTurnContinuation).toHaveBeenCalledTimes(1);
+});

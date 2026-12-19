@@ -159,7 +159,26 @@ export interface ToolExecutionContext {
   finish?(call: ToolExecutionCall): Promise<void>;
 }
 
+export interface TurnCandidate {
+  kind: "response" | "tool";
+  toolName: string;
+  toolCallId: string;
+  input: unknown;
+  result: unknown;
+  completedSteps: number;
+  canContinue: boolean;
+}
+
+export type TurnCandidateDecision =
+  | { action: "accept" }
+  | { action: "continue"; messages: ModelMessage[] };
+
 export interface AgentHooks {
+  /** Awaited after the candidate's model stream, tools and usage settle; never call the agent's drain from this hook. */
+  onTurnCandidate?: (
+    candidate: TurnCandidate,
+  ) => Promise<TurnCandidateDecision>;
+
   /** External grading omits Apex's finding tool and leaves acceptance to the caller. */
   findingPolicy?: FindingPolicy;
 
