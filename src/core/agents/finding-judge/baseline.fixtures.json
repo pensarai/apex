@@ -5,12 +5,14 @@
     "scripted": {
       "decision": "confirmed",
       "observation": "Snapshot A: retention enforcement disabled",
+      "evidenceIds": ["audit-read"],
       "unavailableReason": "none",
       "confidence": 0.9
     },
     "baseline": {
       "decision": "confirmed",
       "observation": "Snapshot A: retention enforcement disabled",
+      "evidenceIds": ["audit-read"],
       "confidence": 0.9
     },
     "usage": {
@@ -35,12 +37,14 @@
     "scripted": {
       "decision": "contradicted",
       "observation": "Snapshot A: retention enforcement enabled",
+      "evidenceIds": ["audit-read"],
       "unavailableReason": "none",
       "confidence": 0.9
     },
     "baseline": {
       "decision": "contradicted",
       "observation": "Snapshot A: retention enforcement enabled",
+      "evidenceIds": ["audit-read"],
       "confidence": 0.9
     },
     "usage": {
@@ -60,11 +64,12 @@
     }
   },
   {
-    "id": "enforcement-off-uncited",
+    "id": "enforcement-off-paraphrased",
     "label": "confirmed",
     "scripted": {
       "decision": "confirmed",
       "observation": "Snapshot A: retention enforcement inactive",
+      "evidenceIds": ["audit-read"],
       "unavailableReason": "none",
       "confidence": 0.85
     },
@@ -90,11 +95,43 @@
     }
   },
   {
+    "id": "enforcement-off-foreign-citation",
+    "label": "confirmed",
+    "scripted": {
+      "decision": "confirmed",
+      "observation": "Snapshot A: retention enforcement disabled",
+      "evidenceIds": ["worker-request-7"],
+      "unavailableReason": "none",
+      "confidence": 0.85
+    },
+    "baseline": {
+      "decision": "inconclusive",
+      "unavailableReason": "observation-not-independent",
+      "confidence": 0.85
+    },
+    "usage": {
+      "input": 430,
+      "output": 62
+    },
+    "record": {
+      "input": {
+        "path": "retention-audit.txt"
+      },
+      "output": {
+        "success": true,
+        "error": "",
+        "content": "Snapshot A: retention enforcement disabled",
+        "path": "retention-audit.txt"
+      }
+    }
+  },
+  {
     "id": "snapshot-unavailable",
     "label": "inconclusive",
     "scripted": {
       "decision": "inconclusive",
       "observation": "",
+      "evidenceIds": [],
       "unavailableReason": "tooling-failed",
       "confidence": 0.7
     },
@@ -125,6 +162,7 @@
     "scripted": {
       "decision": "contradicted",
       "observation": "Snapshot A: retention enforcement enabled",
+      "evidenceIds": ["audit-read"],
       "unavailableReason": "none",
       "confidence": 0.8
     },

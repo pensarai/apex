@@ -382,6 +382,7 @@ interface CandidateAttempt {
   decision: VerificationDecision;
   unavailableReason?: VerificationUnavailableReason;
   observation?: string;
+  evidenceIds?: string[];
   reasoning: string;
 }
 
@@ -541,6 +542,7 @@ function candidateAttempt(
       ? { unavailableReason: judge.unavailableReason }
       : {}),
     ...(judge.observation ? { observation: judge.observation } : {}),
+    ...(judge.evidenceIds ? { evidenceIds: judge.evidenceIds } : {}),
     reasoning: judge.reasoning,
   };
 }
@@ -1560,6 +1562,7 @@ async function runDocumentVulnerability(
           judgeResult.observation === undefined
             ? undefined
             : redactSecretValues(judgeResult.observation, knownSecrets),
+        evidenceIds: judgeResult.evidenceIds,
         findingType: judgeResult.findingType,
         confidence: judgeResult.confidence,
         reasoning: judgeResult.reasoning,

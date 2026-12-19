@@ -139,9 +139,15 @@ async function replay(fixture: Fixture, interrupt = false) {
         },
       },
     );
+    // An answer grounding would downgrade is sent back once for a re-quote.
+    const requoted =
+      !interrupt &&
+      fixture.scripted.decision !== "inconclusive" &&
+      fixture.baseline.decision === "inconclusive";
+    const calls = requoted ? 3 : 2;
     expect(read).toHaveBeenCalledTimes(1);
-    expect(modelCalls).toHaveBeenCalledTimes(2);
-    return { result, usage, elapsedMs: performance.now() - started };
+    expect(modelCalls).toHaveBeenCalledTimes(calls);
+    return { result, usage, calls, elapsedMs: performance.now() - started };
   } finally {
     const factory = vi.mocked(createAgentFromConfig);
     await Promise.all(
@@ -172,11 +178,11 @@ describe("offline Finding Judge baseline", () => {
       output: number;
     }[] = [];
     for (const fixture of fixtures) {
-      const { result, usage, elapsedMs } = await replay(fixture);
+      const { result, usage, calls, elapsedMs } = await replay(fixture);
       expect(result).toMatchObject(fixture.baseline);
       expect(usage).toEqual({
-        input: 2 * fixture.usage.input,
-        output: 2 * fixture.usage.output,
+        input: calls * fixture.usage.input,
+        output: calls * fixture.usage.output,
       });
       rows.push({
         label: fixture.label,

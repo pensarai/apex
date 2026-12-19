@@ -187,6 +187,7 @@ const confirmLeak = () => ({
   ...answer,
   decision: "confirmed",
   observation: LEAK,
+  evidenceIds: ["request-export"],
   unavailableReason: "none",
 });
 
@@ -388,6 +389,7 @@ describe("finding judge grounds its decision in its own tool output", () => {
         findingType: "expected-behavior",
         decision: "contradicted",
         observation: DENIED,
+        evidenceIds: ["request-export"],
         unavailableReason: "none",
       };
     });
@@ -406,6 +408,7 @@ describe("finding judge grounds its decision in its own tool output", () => {
       ...answer,
       decision: "inconclusive",
       observation: "",
+      evidenceIds: [],
       unavailableReason,
     }));
 

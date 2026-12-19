@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  settlingEvidence,
   type VerifierToolRecord,
   verifierToolRecords,
 } from "../../findings/verification";
@@ -8,6 +9,7 @@ import {
   type ApexNames,
   defineAgentConfig,
 } from "../../registry/agentConfig";
+import type { SessionInfo } from "../../session";
 import {
   groundJudgeDecision,
   type JudgeAnswer,
@@ -28,7 +30,14 @@ export interface FindingJudgeConfigInput {
 export interface FindingJudgeRun extends AgentRunContext {
   /** Every tool call this judge made, in order, for grounding its decision. */
   toolRecords: VerifierToolRecord[];
+  /** Ungrounded answers sent back for a re-quote; capped so a judge that can't quote ends inconclusive. */
+  groundingRejections: number;
+  /** Steps finished so far, so a re-quote is only asked for while a step remains to answer it. */
+  stepsTaken: number;
 }
+
+const MAX_GROUNDING_REJECTIONS = 1;
+const JUDGE_STEP_LIMIT = 60;
 
 function requireRun(run: FindingJudgeRun | undefined): FindingJudgeRun {
   if (!run) throw new Error("finding-judge needs its run context");
@@ -45,7 +54,45 @@ export function validateJudgeAnswer(answer: JudgeAnswer): string | undefined {
     return "Set unavailableReason to 'none' unless decision is inconclusive.";
   if (!answer.observation?.trim())
     return `Quote in observation the exact tool output behind the ${answer.decision} decision, or set decision to inconclusive.`;
+  if (!answer.evidenceIds?.length)
+    return `Cite in evidenceIds the toolCallId of each tool call whose output contains the observation, or set decision to inconclusive.`;
   return undefined;
+}
+
+/** Rejects a settling answer whose observation no cited call returned, so the judge can re-quote before it is downgraded. */
+export function validateGroundedAnswer(
+  answer: JudgeAnswer,
+  records: readonly VerifierToolRecord[],
+  submittedArtifacts: readonly string[],
+  pocPath?: string,
+  session?: SessionInfo,
+): string | undefined {
+  const invalid = validateJudgeAnswer(answer);
+  if (
+    invalid ||
+    (answer.decision !== "confirmed" && answer.decision !== "contradicted")
+  )
+    return invalid;
+  const settledBy = settlingEvidence(
+    answer.decision,
+    answer.observation ?? "",
+    answer.evidenceIds ?? [],
+    records,
+    submittedArtifacts,
+    pocPath,
+    session,
+  );
+  if (settledBy.length > 0) return undefined;
+  return "None of the calls in evidenceIds returned your observation verbatim. Copy observation exactly from one cited call's output: one contiguous excerpt of at least one full line, not a summary and not fragments joined from different lines or calls. Cite that call, or set decision to inconclusive.";
+}
+
+function submittedArtifacts(finding: FindingJudgeInput): string[] {
+  return [
+    finding.pocScript,
+    finding.pocOutput.stdout,
+    finding.pocOutput.stderr,
+    finding.claim.evidence,
+  ];
 }
 
 const FindingJudgeConfigInputSchema = z.object({
@@ -95,7 +142,8 @@ export const findingJudgeConfig = defineAgentConfig<
   connectors: "none",
   output: FindingJudgeOutputSchema,
   reportError: false,
-  limits: { steps: 60 },
+  citesToolCalls: true,
+  limits: { steps: JUDGE_STEP_LIMIT },
   prompt: {
     build: (input, run) => {
       if (!run) throw new Error("finding-judge needs its run context");
@@ -110,23 +158,41 @@ export const findingJudgeConfig = defineAgentConfig<
     },
   },
   hooks: {
-    setup: (_input, run) => ({ ...run, toolRecords: [] }),
+    setup: (_input, run) => ({
+      ...run,
+      toolRecords: [],
+      groundingRejections: 0,
+      stepsTaken: 0,
+    }),
     onStepFinish: (_input, run, next) => async (step) => {
+      run.stepsTaken += 1;
       run.toolRecords.push(...verifierToolRecords(step));
       await next?.(step);
     },
-    validateResponse: (_input, answer) => validateJudgeAnswer(answer),
+    validateResponse: (input, answer, run) => {
+      const judgeRun = requireRun(run);
+      const feedback = validateGroundedAnswer(
+        answer,
+        judgeRun.toolRecords,
+        submittedArtifacts(input.finding),
+        input.finding.pocPath,
+        judgeRun.session,
+      );
+      if (!feedback || validateJudgeAnswer(answer)) return feedback;
+      if (
+        judgeRun.groundingRejections >= MAX_GROUNDING_REJECTIONS ||
+        judgeRun.stepsTaken + 1 >= JUDGE_STEP_LIMIT
+      )
+        return undefined;
+      judgeRun.groundingRejections += 1;
+      return feedback;
+    },
     resolveResult: (input, answer, _stream, run) =>
       answer &&
       groundJudgeDecision(
         normalizeJudgeResult(answer),
         requireRun(run).toolRecords,
-        [
-          input.finding.pocScript,
-          input.finding.pocOutput.stdout,
-          input.finding.pocOutput.stderr,
-          input.finding.claim.evidence,
-        ],
+        submittedArtifacts(input.finding),
         input.finding.pocPath,
         requireRun(run).session,
       ),
