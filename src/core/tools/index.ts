@@ -294,6 +294,7 @@ import { stopAgent } from "./stopAgent";
 import { submitPlan } from "./submitPlan";
 import type { ToolContext } from "./types";
 import { updateFile } from "./updateFile";
+import { updatePlanTool } from "./updatePlan";
 import { updateTask } from "./updateTask";
 import { webSearch } from "./webSearch";
 import {
@@ -932,7 +933,15 @@ export const TOOL_REGISTRY = [
     toolset: "observability",
   },
 
-  // Task decomposition tools (conditional — only when tasksDir is configured)
+  {
+    name: "update_plan",
+    factory: updatePlanTool,
+    available: (ctx) => Boolean(ctx.plan),
+    effect: "write",
+    toolset: "planning",
+  },
+
+  // Legacy task tools retain their admitted-run contract.
   {
     name: "create_task",
     factory: createTask,
@@ -950,7 +959,7 @@ export const TOOL_REGISTRY = [
   {
     name: "list_tasks",
     factory: listTasksTool,
-    available: (ctx) => Boolean(ctx.tasksDir),
+    available: (ctx) => Boolean(ctx.plan || ctx.tasksDir),
     effect: "read",
     toolset: "planning",
   },

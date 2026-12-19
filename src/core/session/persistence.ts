@@ -183,6 +183,51 @@ export function loadSubagentSystemPrompt(
   return existsSync(path) ? readFileSync(path, "utf-8") : undefined;
 }
 
+export function loadSessionEvents(
+  rootPath: string,
+  key?: string,
+): RecordedEvent[] {
+  const path = key
+    ? join(rootPath, SUBAGENTS_DIR, key, "events.jsonl")
+    : join(rootPath, "events.jsonl");
+  const markerPath = `${path}.committed`;
+  const committedBytes = existsSync(markerPath)
+    ? Number(readFileSync(markerPath, "utf-8"))
+    : undefined;
+  if (
+    committedBytes !== undefined &&
+    (!Number.isSafeInteger(committedBytes) ||
+      committedBytes <= 0 ||
+      !existsSync(path) ||
+      statSync(path).size < committedBytes)
+  )
+    throw new Error("The recorded session event log is missing or truncated");
+  if (!existsSync(path)) return [];
+  const records: RecordedEvent[] = [];
+  let offset = 0;
+  for (const line of readFileSync(path, "utf-8").split("\n")) {
+    offset += Buffer.byteLength(line) + 1;
+    if (!line) continue;
+    const record: unknown = JSON.parse(line);
+    if (
+      typeof record !== "object" ||
+      record === null ||
+      !("event" in record) ||
+      !["tool-call-complete", "tool-result", "message-delivered"].includes(
+        String(record.event),
+      ) ||
+      !("payload" in record) ||
+      typeof record.payload !== "object" ||
+      record.payload === null
+    )
+      throw new Error("Malformed recorded session event");
+    // Observations remain available; only the published prefix acknowledges effects.
+    if ("modelOutput" in record && offset > (committedBytes ?? 0)) continue;
+    records.push(record as RecordedEvent);
+  }
+  return records;
+}
+
 /**
  * The events a subagent's runs recorded, oldest first: none for one that
  * recorded none, undefined when the log cannot be read.
@@ -191,13 +236,8 @@ export function loadSubagentEvents(
   session: SessionInfo,
   key: string,
 ): RecordedEvent[] | undefined {
-  const path = join(session.rootPath, SUBAGENTS_DIR, key, "events.jsonl");
-  if (!existsSync(path)) return [];
   try {
-    return readFileSync(path, "utf-8")
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as RecordedEvent);
+    return loadSessionEvents(session.rootPath, key);
   } catch {
     return undefined;
   }

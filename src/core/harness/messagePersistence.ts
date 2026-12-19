@@ -1,4 +1,12 @@
-import { appendFile, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  open,
+  readFile,
+  rename,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { dirname } from "node:path";
 import type { ModelMessage } from "ai";
 import type { RecordedEvent } from "./recordedEvents";
 
@@ -30,6 +38,7 @@ export class AgentMessageWriter {
   private readonly path: string | null;
   private readonly eventsPath: string | null;
   private eventLost = false;
+  private eventBytes = 0;
 
   private pending: ModelMessage[] | null = null;
   private tail: Promise<void> = Promise.resolve();
@@ -74,11 +83,91 @@ export class AgentMessageWriter {
       this.eventLost = true;
       return;
     }
-    this.tail = this.tail.then(() =>
-      appendFile(path, line).catch(() => {
+    this.tail = this.tail.then(async () => {
+      try {
+        await this.validateEventLog(path);
+        await appendFile(path, line);
+        this.eventBytes += Buffer.byteLength(line);
+      } catch {
         this.eventLost = true;
-      }),
-    );
+      }
+    });
+  }
+
+  private async validateEventLog(path: string): Promise<void> {
+    if (this.eventLost) throw new Error("The recorded event log is incomplete");
+    let committedBytes = 0;
+    try {
+      committedBytes = Number(await readFile(`${path}.committed`, "utf8"));
+      if (!Number.isSafeInteger(committedBytes) || committedBytes <= 0)
+        throw new Error("Invalid recorded event commit boundary");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    let size = 0;
+    try {
+      size = (await stat(path)).size;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+    if (size < Math.max(committedBytes, this.eventBytes))
+      throw new Error("The recorded event log is missing or truncated");
+    // Never promote a receipt left after a failed marker publication.
+    const checkedBytes = Math.max(committedBytes, this.eventBytes);
+    if (size > checkedBytes) {
+      const file = await open(path, "r");
+      try {
+        const tail = Buffer.alloc(size - checkedBytes);
+        await file.read(tail, 0, tail.length, checkedBytes);
+        for (const line of tail.toString("utf8").split("\n").filter(Boolean)) {
+          const record = JSON.parse(line);
+          if (record.modelOutput)
+            throw new Error(
+              "The recorded event log has an unpublished receipt",
+            );
+        }
+      } finally {
+        await file.close();
+      }
+    }
+    this.eventBytes = size;
+  }
+
+  async commitEvent(record: RecordedEvent): Promise<void> {
+    const path = this.eventsPath;
+    if (!path) throw new Error("A recorded tool requires an event log");
+    const line = `${JSON.stringify(record)}\n`;
+    const write = this.tail.then(async () => {
+      await this.validateEventLog(path);
+      const file = await open(path, "a");
+      try {
+        await file.writeFile(line);
+        await file.sync();
+        this.eventBytes = (await file.stat()).size;
+        const marker = await open(`${path}.committed.tmp`, "w");
+        try {
+          await marker.writeFile(String(this.eventBytes));
+          await marker.sync();
+        } finally {
+          await marker.close();
+        }
+        await rename(`${path}.committed.tmp`, `${path}.committed`);
+        if (process.platform !== "win32") {
+          const directory = await open(dirname(path), "r");
+          try {
+            await directory.sync();
+          } finally {
+            await directory.close();
+          }
+        }
+      } finally {
+        await file.close();
+      }
+    });
+    this.tail = write.catch(() => {
+      this.eventLost = true;
+    });
+    await write;
   }
 
   /** True when the last write that settled failed, so the file on disk is not the latest history. */
