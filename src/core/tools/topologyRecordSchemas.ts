@@ -234,6 +234,18 @@ export const threatFields = {
     .describe(
       "Where the attack starts, concretely enough to send a request to: a host plus method and route, and the parameter, header, cookie, or field involved — e.g. 'POST https://app.example.com/api/v1/orders, body.accountId'. For a non-HTTP surface: the queue, bucket, function URL, or API call.",
     ),
+  routes: z
+    .array(z.string())
+    .optional()
+    .describe(
+      "For a weakness that repeats across routes — object ownership, role or function-level checks, mass assignment, one injection family — every route it must be checked on, each as method plus path (e.g. 'PUT /api/Addresses/:id'). The pentest checks each resource's routes as its own objective. Omit for a threat with one entry point.",
+    ),
+  volumetric: z
+    .boolean()
+    .optional()
+    .describe(
+      "True when testing it needs high request volume: brute force, credential stuffing, flooding, or getting past a rate limit.",
+    ),
   scenario: z
     .string()
     .describe(
