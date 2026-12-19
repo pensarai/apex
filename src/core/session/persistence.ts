@@ -1014,6 +1014,7 @@ interface ConsoleMessageRow {
   sequence: number;
   stepSeq: number | null;
   data: unknown;
+  providerOptions?: ModelMessage["providerOptions"];
   createdAt: string | Date;
 }
 
@@ -1136,7 +1137,15 @@ function consoleMessageToModelMessages(
       .filter((p) => p.type === "text")
       .map((p) => (p.data as TextPartData | null)?.text ?? "")
       .join("");
-    return [{ role: message.role, content: text } as ModelMessage];
+    return [
+      {
+        role: message.role,
+        content: text,
+        ...(message.providerOptions && {
+          providerOptions: message.providerOptions,
+        }),
+      },
+    ];
   }
 
   const assistantContent: Array<Record<string, unknown>> = [];
