@@ -497,6 +497,52 @@ describe("generateFingerprint", () => {
 // ---------------------------------------------------------------------------
 
 describe("FindingsRegistry", () => {
+  describe("loadFindings refresh (sibling dedup)", () => {
+    it("dedups a finding a sibling persisted after the registry was built", async () => {
+      const sibling = makeFinding({
+        title: "SQL Injection in /api/products Search Parameter",
+        endpoint: "https://target.com/api/products",
+      });
+      // Registry seeded empty; the sibling's finding only becomes visible
+      // through loadFindings, standing in for a committed cross-worker row.
+      let committed: Finding[] = [];
+      const registry = FindingsRegistry.fromFindings([], {
+        loadFindings: async () => committed,
+      });
+      committed = [sibling];
+      const result = await registry.register(makeFinding({ ...sibling }));
+      expect(result.duplicate).toBe(true);
+    });
+
+    it("without loadFindings, the registry only knows its seed", async () => {
+      const registry = FindingsRegistry.fromFindings([]);
+      const result = await registry.register(sqlInjectionProducts);
+      expect(result.duplicate).toBe(false);
+    });
+
+    it("does not grow its candidate set on repeated registers", async () => {
+      const sibling = makeFinding({
+        title: "Reflected XSS in /search",
+        endpoint: "https://target.com/search",
+      });
+      const registry = FindingsRegistry.fromFindings([], {
+        loadFindings: async () => [sibling],
+      });
+      await registry.register(
+        makeFinding({ title: "unrelated A", endpoint: "https://target.com/a" }),
+      );
+      await registry.register(
+        makeFinding({ title: "unrelated B", endpoint: "https://target.com/b" }),
+      );
+      // The sibling was indexed once, not once per register call.
+      expect(
+        registry
+          .getFindings()
+          .filter((f) => f.title === "Reflected XSS in /search"),
+      ).toHaveLength(1);
+    });
+  });
+
   describe("exact endpoint + vuln class dedup", () => {
     it("detects duplicate when same endpoint + same vuln class", async () => {
       const registry = new FindingsRegistry();

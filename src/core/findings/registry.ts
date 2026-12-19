@@ -340,6 +340,14 @@ export interface FindingsRegistryOptions {
   languageModelMiddleware?: LanguageModelMiddleware | LanguageModelMiddleware[];
   /** Per-run usage recorder for the registry's LLM calls. */
   usageRecorder?: UsageRecorder;
+  /**
+   * Loads findings persisted for this run since the registry was built, so a
+   * sibling worker's committed finding is deduplicated against. Called at the
+   * start of every {@link FindingsRegistry.register}. The host journals the
+   * read, so a replay sees the same snapshot. Omitted: no refresh, which keeps
+   * the original register() behaviour (the registry only knows its seed).
+   */
+  loadFindings?: () => Promise<readonly Finding[]>;
 }
 
 // ---------------------------------------------------------------------------
@@ -388,6 +396,7 @@ export class FindingsRegistry implements FindingsRegistryOps {
     | LanguageModelMiddleware
     | LanguageModelMiddleware[];
   private usageRecorder?: UsageRecorder;
+  private loadFindings?: () => Promise<readonly Finding[]>;
 
   // Simple async mutex: a chain of promises. Each register() call
   // appends to the chain so concurrent callers serialise naturally.
@@ -396,6 +405,7 @@ export class FindingsRegistry implements FindingsRegistryOps {
   constructor(opts?: FindingsRegistryOptions) {
     this.model = opts?.model;
     this.reasoning = opts?.reasoning;
+    this.loadFindings = opts?.loadFindings;
     this.authConfig = opts?.authConfig;
     this.abortSignal = opts?.abortSignal;
     this.sessionId = opts?.sessionId;
@@ -526,10 +536,32 @@ export class FindingsRegistry implements FindingsRegistryOps {
    * Returns the dedup check result. If the finding is a duplicate it is
    * **not** added to the registry.
    */
+  /**
+   * Pulls findings persisted for this run since the registry was built (a
+   * sibling worker's committed finding) and indexes any the registry has not
+   * seen, so the duplicate tiers below compare against them. The read is
+   * awaited outside the mutex; indexing takes the mutex so the maps stay
+   * consistent with concurrent registrations.
+   */
+  private async refreshPersisted(): Promise<void> {
+    if (!this.loadFindings) return;
+    const persisted = await this.loadFindings();
+    if (persisted.length === 0) return;
+    await new Promise<void>((resolve) => {
+      this.mutex = this.mutex.then(() => {
+        for (const prior of persisted) {
+          if (!this.isDuplicate(prior).duplicate) this.indexFinding(prior);
+        }
+        resolve();
+      });
+    });
+  }
+
   async register(finding: Finding): Promise<DuplicateCheckResult> {
     log.debug(
       `register: checking "${finding.title}" endpoint="${finding.endpoint}"`,
     );
+    await this.refreshPersisted();
 
     // -- Fast path: Tier 1+2 inside the mutex ----------------------------
     const fastResult = await new Promise<DuplicateCheckResult | null>(
