@@ -628,14 +628,15 @@ describe.each(HARNESSES)("summary request ($label)", ({
   it.each([
     "tool-call",
     "empty",
-  ] as const)("asks again with tool choice none only after the model returned %s", async (behavior) => {
+  ] as const)("retries without tools only after the model returned %s", async (behavior) => {
     const { t, main } = await overflow(behavior);
     expect(t.summaryRequests).toHaveLength(2);
     const [first, retry] = t.summaryRequests;
     expect(first.toolChoice).toEqual(main.toolChoice);
-    expect(retry.toolChoice).toEqual({ type: "none" });
-    expect(retry.tools).toEqual(main.tools);
-    expect(retry.prompt).toEqual(first.prompt);
+    expect(retry.tools).toBeUndefined();
+    expect(retry.prompt[0]).toEqual(first.prompt[0]);
+    expect(retry.prompt.map(({ role }) => role)).toEqual(["system", "user"]);
+    expect(promptText(lastOf(retry))).toContain("Result read (r1, text): ok");
   });
 
   it("summarizes only the head and still replays pending approvals", async () => {
