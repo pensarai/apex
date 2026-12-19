@@ -56,13 +56,9 @@ export function createRunInbox(options: {
       const mode = drainMode(opts);
       for (;;) {
         const out = await take(mode, opts.signal);
-        if (
-          out.length ||
-          !opts.wait ||
-          !hasLiveChildren() ||
-          opts.signal?.aborted
-        )
-          return out;
+        if (out.length || !opts.wait || opts.signal?.aborted) return out;
+        // A child that finished after the snapshot has posted its report by now.
+        if (!hasLiveChildren()) return take(mode, opts.signal);
         await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
       }
     },
