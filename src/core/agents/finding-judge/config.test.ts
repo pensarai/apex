@@ -60,6 +60,10 @@ describe("finding judge config — golden prompt/toolset", () => {
       "grep",
       "web_search",
       "get_page",
+      "browser_navigate",
+      "browser_snapshot",
+      "browser_evaluate",
+      "browser_screenshot",
       "response",
     ]);
   });
