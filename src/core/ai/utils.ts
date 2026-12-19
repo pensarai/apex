@@ -705,13 +705,20 @@ function toolFreeTranscriptBudgetBytes(
   outputTokens: number,
   fixedMessages: ModelMessage[],
 ): number {
-  const transcriptTokens =
+  const availableInputTokens = Math.max(
+    0,
     contextTokens -
-    outputTokens -
-    SUMMARY_INPUT_SAFETY_MARGIN_TOKENS -
-    SUMMARY_REQUEST_OVERHEAD_TOKENS -
-    estimateMessageTokens(fixedMessages);
-  return Math.max(0, transcriptTokens) * TRANSCRIPT_BYTES_PER_TOKEN;
+      outputTokens -
+      SUMMARY_REQUEST_OVERHEAD_TOKENS -
+      estimateMessageTokens(fixedMessages),
+  );
+  const safetyMarginTokens = Math.min(
+    SUMMARY_INPUT_SAFETY_MARGIN_TOKENS,
+    Math.floor(availableInputTokens / 2),
+  );
+  return (
+    (availableInputTokens - safetyMarginTokens) * TRANSCRIPT_BYTES_PER_TOKEN
+  );
 }
 
 function toolFreeSummaryHistory(
@@ -737,15 +744,23 @@ function toolFreeSummaryHistory(
           : message.content
               .map(renderTranscriptPart)
               .filter((line) => line !== undefined);
-      return lines.length > 0 ? [`${message.role}: ${lines.join("\n")}`] : [];
+      const content = lines.join("\n");
+      return content.trim() ? [`${message.role}: ${content}`] : [];
     })
     .join("\n\n");
+  const omissionMarker =
+    "[Earlier transcript content omitted to fit the summary request.]";
   const data = boundedOutputPreview(
     transcript,
-    "[Earlier transcript content omitted to fit the summary request.]",
+    omissionMarker,
     toolFreeTranscriptBudgetBytes(contextTokens, outputTokens, fixedMessages),
     Infinity,
   );
+  if (omissionMarker.startsWith(data.trim())) {
+    throw new CompactionRejectedError(
+      "No historical transcript fits in the tool-free summary request",
+    );
+  }
   return [
     ...system,
     {

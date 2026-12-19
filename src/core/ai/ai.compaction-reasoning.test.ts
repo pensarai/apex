@@ -5,10 +5,15 @@ import {
   tool,
   wrapLanguageModel,
 } from "ai";
+import { MockLanguageModelV3 } from "ai/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { StreamResponseOpts } from "./ai";
-import { createSummarizationStream, getProviderModel } from "./utils";
+import {
+  CompactionRejectedError,
+  createSummarizationStream,
+  getProviderModel,
+} from "./utils";
 
 const model = "global.anthropic.claude-opus-4-6-v1";
 const authConfig = { bedrock: { apiKey: "fixture", region: "us-east-1" } };
@@ -169,5 +174,71 @@ describe("tool-free compaction with signed Bedrock reasoning", () => {
     expect(JSON.stringify(resumedPrompts)).toContain("signature-pending");
     expect(JSON.stringify(resumedPrompts)).toContain("unread result");
     expect(await result.text).toBe("continued");
+  });
+});
+
+describe("tool-free summary budget", () => {
+  it.each([
+    false,
+    true,
+  ])("keeps source evidence on a 16K model unless fixed messages exhaust the window (exhausted: %s)", async (exhausted) => {
+    const doStream = vi.fn(async () => ({
+      stream: simulateReadableStream({ chunks: textResponse("summary") }),
+    }));
+    const onSummarized = vi.fn();
+    const provider = new MockLanguageModelV3({ doStream });
+    const result = createSummarizationStream(
+      [
+        { role: "user", content: "Collect evidence" },
+        ...toolStep("first", "historical tool evidence"),
+        { role: "user", content: "Continue" },
+      ],
+      {
+        model: "custom:fixture:small",
+        authConfig: {
+          customProviders: {
+            fixture: {
+              baseUrl: "https://example.invalid/v1",
+              models: [
+                {
+                  id: "small",
+                  contextLength: 16_384,
+                  maxOutputTokens: 8_192,
+                },
+              ],
+            },
+          },
+        },
+        system: exhausted ? "x".repeat(32_768) : undefined,
+        prompt: "Continue",
+        onSummarized,
+        silent: true,
+        languageModelMiddleware: {
+          specificationVersion: "v3",
+          wrapStream: async () => ({
+            stream: simulateReadableStream({
+              chunks: textResponse("continued"),
+            }),
+          }),
+        },
+      },
+      provider,
+    );
+    const drain = async () => {
+      for await (const _part of result.fullStream) {
+        // Consume the summary and continuation.
+      }
+    };
+    if (exhausted) {
+      await expect(drain()).rejects.toBeInstanceOf(CompactionRejectedError);
+      expect(doStream).not.toHaveBeenCalled();
+      expect(onSummarized).not.toHaveBeenCalled();
+    } else {
+      await drain();
+      expect(JSON.stringify(provider.doStreamCalls[0]?.prompt)).toContain(
+        "historical tool evidence",
+      );
+      expect(onSummarized).toHaveBeenCalledOnce();
+    }
   });
 });
