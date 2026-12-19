@@ -151,4 +151,128 @@ describe("ensureValidToken", () => {
       expect(statSync(configFile).mode & 0o777).toBe(0o600);
     },
   );
+
+  it("does not block config updates or undo logout while a refresh is in flight", async () => {
+    const expired = { accessToken: jwt(-60), refreshToken: "refresh_1" };
+    writeStoredConfig(expired);
+
+    let releaseWorkOS!: () => void;
+    let workOSReached!: () => void;
+    const workOSStarted = new Promise<void>((resolve) => {
+      workOSReached = resolve;
+    });
+    const workOSGate = new Promise<void>((resolve) => {
+      releaseWorkOS = resolve;
+    });
+
+    vi.mocked(fetch).mockImplementation(async (url) => {
+      if (String(url).endsWith("/api/cli/config")) {
+        return Response.json({ workosClientId: "client_123" });
+      }
+      workOSReached();
+      await workOSGate;
+      return Response.json({
+        access_token: jwt(3600),
+        refresh_token: "refresh_stale_rotation",
+      });
+    });
+
+    const { ensureValidToken } = await freshTokenModule();
+    const { config: freshConfig } = await import("../config");
+
+    const refreshPromise = ensureValidToken(expired);
+    await workOSStarted;
+
+    // Logout and settings writes take config.lock only, so they finish while
+    // auth-refresh.lock is still held across the WorkOS network call.
+    await freshConfig.update({
+      accessToken: null,
+      refreshToken: null,
+      theme: "light",
+    });
+    expect(readStoredConfig()).toMatchObject({
+      accessToken: null,
+      refreshToken: null,
+      theme: "light",
+    });
+
+    releaseWorkOS();
+    const result = await refreshPromise;
+
+    expect(result).toBeNull();
+    expect(readStoredConfig()).toMatchObject({
+      accessToken: null,
+      refreshToken: null,
+      theme: "light",
+    });
+  });
+
+  it("does not clobber a newer login that completes while a refresh is in flight", async () => {
+    const expired = { accessToken: jwt(-60), refreshToken: "refresh_1" };
+    writeStoredConfig(expired);
+
+    let releaseWorkOS!: () => void;
+    let workOSReached!: () => void;
+    const workOSStarted = new Promise<void>((resolve) => {
+      workOSReached = resolve;
+    });
+    const workOSGate = new Promise<void>((resolve) => {
+      releaseWorkOS = resolve;
+    });
+
+    vi.mocked(fetch).mockImplementation(async (url) => {
+      if (String(url).endsWith("/api/cli/config")) {
+        return Response.json({ workosClientId: "client_123" });
+      }
+      workOSReached();
+      await workOSGate;
+      return Response.json({
+        access_token: jwt(3600),
+        refresh_token: "refresh_old_rotation",
+      });
+    });
+
+    const { ensureValidToken } = await freshTokenModule();
+    const { config: freshConfig } = await import("../config");
+
+    const refreshPromise = ensureValidToken(expired);
+    await workOSStarted;
+
+    const newerAccessToken = jwt(3600);
+    await freshConfig.update({
+      accessToken: newerAccessToken,
+      refreshToken: "refresh_new_login",
+    });
+
+    releaseWorkOS();
+    const result = await refreshPromise;
+
+    expect(result).toEqual({ token: newerAccessToken, type: "workos" });
+    expect(readStoredConfig()).toMatchObject({
+      accessToken: newerAccessToken,
+      refreshToken: "refresh_new_login",
+    });
+  });
+
+  it("recovers after invalid_grant if another process rotated the stored tokens", async () => {
+    const expired = { accessToken: jwt(-60), refreshToken: "refresh_1" };
+    writeStoredConfig(expired);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const rotated = jwt(3600);
+
+    vi.mocked(fetch).mockImplementation(async (url) => {
+      if (String(url).endsWith("/api/cli/config")) {
+        return Response.json({ workosClientId: "client_123" });
+      }
+      // Simulate an older unlocked process rotating the token while our request was in flight.
+      writeStoredConfig({ accessToken: rotated, refreshToken: "refresh_2" });
+      return Response.json({ error: "invalid_grant" }, { status: 400 });
+    });
+
+    const { ensureValidToken } = await freshTokenModule();
+    const result = await ensureValidToken(expired);
+
+    expect(result).toEqual({ token: rotated, type: "workos" });
+    expect(errors).not.toHaveBeenCalled();
+  });
 });

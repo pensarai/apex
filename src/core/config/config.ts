@@ -96,6 +96,7 @@ function configPaths() {
     folder,
     file: path.join(folder, "config.json"),
     lock: path.join(folder, "config.lock"),
+    refreshLock: path.join(folder, "auth-refresh.lock"),
   };
 }
 
@@ -110,11 +111,56 @@ async function writeConfigFile(file: string, config: Partial<Config>) {
   }
 }
 
-/** Run `fn` holding the config lock shared by every pensar process. */
-export async function withConfigLock<T>(fn: () => Promise<T>): Promise<T> {
+// Held only around local config read-modify-write — never across network calls.
+async function withConfigLock<T>(fn: () => Promise<T>): Promise<T> {
   const { folder, lock } = configPaths();
   await fs.mkdir(folder, { recursive: true, mode: 0o700 });
   return withFileLock(lock, fn);
+}
+
+/** Run `fn` holding the auth-refresh lock shared by every pensar process. */
+export async function withAuthRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
+  const { folder, refreshLock } = configPaths();
+  await fs.mkdir(folder, { recursive: true, mode: 0o700 });
+  return withFileLock(refreshLock, fn);
+}
+
+/**
+ * Persist rotated WorkOS tokens only if the stored refresh token still matches
+ * the one that was exchanged. Prevents an in-flight refresh from undoing a
+ * concurrent logout or clobbering a newer login.
+ */
+export async function commitRefreshedTokens(
+  expectedRefreshToken: string,
+  next: { accessToken: string; refreshToken: string },
+): Promise<{ saved: boolean; accessToken: string | null }> {
+  const { file } = configPaths();
+  return withConfigLock(async () => {
+    const exists = await fs
+      .access(file)
+      .then(() => true)
+      .catch(() => false);
+    const currentConfig: Partial<Config> = exists
+      ? JSON.parse(await fs.readFile(file, "utf8"))
+      : DEFAULT_CONFIG;
+    if (currentConfig.refreshToken !== expectedRefreshToken) {
+      return {
+        saved: false,
+        accessToken: currentConfig.accessToken ?? null,
+      };
+    }
+    const newConfig = stripRetiredSettings({
+      ...currentConfig,
+      accessToken: next.accessToken,
+      refreshToken: next.refreshToken,
+    });
+    delete newConfig.ollama;
+    delete newConfig.hoonifyModels;
+    delete newConfig.hoonifyCatalogError;
+    delete newConfig.basetenCatalogError;
+    await writeConfigFile(file, newConfig);
+    return { saved: true, accessToken: next.accessToken };
+  });
 }
 
 /** The stored WorkOS tokens, read straight from disk without provider discovery. */

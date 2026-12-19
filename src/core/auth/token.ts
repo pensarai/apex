@@ -37,8 +37,9 @@ export function isTokenExpired(
 // Refresh ahead of expiry so a long command does not start with a token about to lapse.
 const REFRESH_WINDOW_SECONDS = 5 * 60;
 const REQUEST_TIMEOUT_MS = 10_000;
-// Generous, since aborting after WorkOS rotates the token loses the new one,
-// but shorter than config lock waiters' 60s so logout and settings saves still land.
+// Bounded below the 60s refresh-lock waiter timeout so a hung socket cannot
+// starve other refreshing processes indefinitely; config writes use a separate
+// lock and never wait on this request.
 const REFRESH_EXCHANGE_TIMEOUT_MS = 45_000;
 
 /**
@@ -101,8 +102,20 @@ async function refreshAccessToken(
     );
 
     if (!response.ok) {
+      const code = await refreshErrorCode(response);
+      if (response.status === 400 && code === "invalid_grant") {
+        // Recover if an older unlocked CLI process or concurrent login rotated the token.
+        const latest = await config.readStoredTokens();
+        if (
+          latest.refreshToken !== refreshToken &&
+          latest.accessToken &&
+          !isTokenExpired(latest.accessToken)
+        ) {
+          return latest.accessToken;
+        }
+      }
       console.error(
-        `[pensar] Could not refresh your Pensar Console session (${await refreshErrorCode(response)}). Run \`pensar login\` to sign in again.`,
+        `[pensar] Could not refresh your Pensar Console session (${code}). Run \`pensar login\` to sign in again.`,
       );
       return null;
     }
@@ -112,12 +125,16 @@ async function refreshAccessToken(
       refresh_token: string;
     };
 
-    await config.update({
+    const committed = await config.commitRefreshedTokens(refreshToken, {
       accessToken: data.access_token,
       refreshToken: data.refresh_token,
     });
-
-    return data.access_token;
+    if (committed.saved) {
+      return data.access_token;
+    }
+    return committed.accessToken && !isTokenExpired(committed.accessToken)
+      ? committed.accessToken
+      : null;
   } catch (err) {
     console.error("[pensar] Token refresh error:", err);
     return null;
@@ -128,12 +145,14 @@ let inFlightRefresh: Promise<string | null> | null = null;
 
 /**
  * WorkOS refresh tokens are single-use, so every pensar process refreshes under
- * the config lock and first re-reads the store: another process may already
- * have rotated the token, and spending the old one again would fail.
+ * a dedicated refresh lock and first re-reads the store: another process may
+ * already have rotated the token, and spending the old one again would fail.
+ * General config writes use a separate lock so logout and settings saves never
+ * wait on a slow WorkOS response.
  */
 function refreshStoredToken(): Promise<string | null> {
   inFlightRefresh ??= config
-    .withConfigLock(async () => {
+    .withAuthRefreshLock(async () => {
       const stored = await config.readStoredTokens();
       if (
         stored.accessToken &&
