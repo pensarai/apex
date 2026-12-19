@@ -1,5 +1,7 @@
 // What the old agents/specialized/patching path exported, without the removed PatchingAgent class.
 export {
+  LEGACY_PATCHING_TOOLS,
+  legacyPatchingAgentConfig,
   PATCHING_ACTIVE_TOOLS,
   PATCHING_TOOLS,
   PatchingInputSchema,

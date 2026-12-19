@@ -6,6 +6,7 @@
  */
 
 import { type RGBA, StyledText, type TextChunk } from "@opentui/core";
+import { planSnapshotSchema } from "../../../core/harness/plan";
 import { isObfuscationEnabled, obfuscate } from "../../../core/obfuscation";
 import type { ThemeColors } from "../../theme";
 import { highlightCode } from "./syntax-highlight";
@@ -679,7 +680,31 @@ function getResultSummaryRaw(
         }
         break;
       }
+      case "update_plan": {
+        const parsed = planSnapshotSchema.safeParse(result);
+        if (!parsed.success)
+          return { text: "Plan update failed", isError: true };
+        const snapshot = parsed.data;
+        const completed = snapshot.plan.filter(
+          (item) => item.status === "completed",
+        ).length;
+        const current = snapshot.plan.find(
+          (item) => item.status === "in_progress",
+        )?.step;
+        return {
+          text:
+            snapshot.plan.length === 0
+              ? "Plan cleared"
+              : `${completed}/${snapshot.plan.length} complete${current ? ` · ${current}` : ""}`,
+          isError: false,
+          fullText: snapshot.plan
+            .map((item) => `[${item.status}] ${item.step}`)
+            .join("\n"),
+        };
+      }
       case "list_tasks": {
+        if (planSnapshotSchema.safeParse(result).success)
+          return getResultSummaryRaw(result, "update_plan", args, colors);
         if (typeof result === "object" && result !== null) {
           const obj = result as Record<string, unknown>;
           if (obj.success === false) {

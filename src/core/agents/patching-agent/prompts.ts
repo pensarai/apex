@@ -1,3 +1,4 @@
+import { PLAN_GUIDANCE } from "../../tools/updatePlan";
 import type {
   ContextSourceStatus,
   VulnerabilityContextSource,
@@ -115,7 +116,7 @@ const REQUIREMENTS = `# Requirements
 /**
  * Build the patching agent system prompt.
  */
-export function buildSystemPrompt(): string {
+export function buildSystemPrompt(legacyTasks = false): string {
   return [
     PREAMBLE,
     "",
@@ -125,7 +126,9 @@ export function buildSystemPrompt(): string {
     "",
     ORIENT_STEP,
     "",
-    TASK_STEP,
+    legacyTasks
+      ? TASK_STEP
+      : `2. **Track progress**:\n   - Use update_plan to replace the current list. ${PLAN_GUIDANCE}`,
     "",
     UNDERSTAND_STEP,
     "",
@@ -150,6 +153,7 @@ export function buildSystemPrompt(): string {
 }
 
 export const PATCHING_SYSTEM_PROMPT = buildSystemPrompt();
+export const LEGACY_PATCHING_SYSTEM_PROMPT = buildSystemPrompt(true);
 
 // ---------------------------------------------------------------------------
 // User prompt builder
@@ -159,6 +163,7 @@ export const PATCHING_SYSTEM_PROMPT = buildSystemPrompt();
 export const PROJECT_INSTRUCTIONS_TAG = "project_instructions";
 
 export interface BuildPatchingPromptOptions {
+  legacyTasks?: boolean;
   /**
    * Sandbox mode: host-read instructions are unavailable, so emit guidance to
    * read the repo's instructions file with native read_file from the actual
@@ -363,7 +368,9 @@ export function buildPatchingPrompt(
     "Follow the autonomous coding-agent process in your system prompt:",
     "",
     "1. **Orient Yourself** — read the project instructions above in full (conventions and rules, not just the build/lint/test commands), then glob/list_files and the package manifests",
-    "2. **Track Work with Tasks** — create_task for the steps you will take",
+    opts?.legacyTasks
+      ? "2. **Track Work with Tasks** — create_task for the steps you will take"
+      : "2. **Track progress** — update_plan for meaningful multi-step work; use list_tasks after compaction or resume",
     "3. **Understand the Vulnerability** — analyze description, CWE, dataflow; research if needed",
     "4. **Review the Code** — read_file, grep, run_code_query",
     "5. **Plan Your Fix** — state the plan; keep tasks in sync",
@@ -382,7 +389,9 @@ export function buildPatchingPrompt(
     "- Lint, type-check, and tests pass after the patch",
     "- The POC fails after patching (if one was provided)",
     "",
-    "Begin by creating your task list, then orient yourself: read the project",
+    opts?.legacyTasks
+      ? "Begin by creating your task list, then orient yourself: read the project"
+      : "Begin by orienting yourself: read the project",
     "documentation and package.json, explore the repository, and read the vulnerable file(s).",
   );
 

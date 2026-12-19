@@ -49,6 +49,7 @@ export function resolvePatchingAgentsMd(
 export function patchingTask(
   input: PatchingInput,
   run: AgentRunContext | undefined,
+  legacyTasks = false,
 ): string {
   if (!run) throw new Error("patching-agent needs a run context");
   const sandboxed = Boolean(run.backends?.sandboxed || run.sandbox);
@@ -56,6 +57,6 @@ export function patchingTask(
     input.vulnerability,
     input.cwd,
     resolvePatchingAgentsMd(input.cwd, sandboxed),
-    { runtimeInstructions: sandboxed },
+    { runtimeInstructions: sandboxed, legacyTasks },
   );
 }

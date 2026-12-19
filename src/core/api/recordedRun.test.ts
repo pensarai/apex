@@ -218,6 +218,25 @@ describe("admission commits before any session creation or inference", () => {
   });
 });
 
+describe("legacy task tool admission", () => {
+  it.each([
+    ["create_task", "list_tasks"],
+    ["list_tasks"],
+  ])("rejects new runs using legacy tools %j before admission", async (...activeTools) => {
+    const { store } = makeStore();
+    await expect(
+      runRecordedAgent({
+        spec: baseSpec(tempCwd(), {
+          activeTools,
+        }),
+        store,
+      }),
+    ).rejects.toThrow("already-admitted");
+    expect(calls).not.toContain("admit");
+    expect(sessionCreate).not.toHaveBeenCalled();
+  });
+});
+
 describe("operator send now", () => {
   it("interrupts the running agent once for a promoted undelivered message", async () => {
     const { store } = makeStore();
@@ -482,7 +501,7 @@ describe("the admitted, normalized spec drives execution", () => {
     const raw = baseSpec(cwd, {
       runId: "run_normalized_01",
       system: "custom system prompt",
-      activeTools: ["http_request", "create_task", "list_tasks"],
+      activeTools: ["http_request", "update_plan", "list_tasks"],
       scope: {
         version: 1,
         allowedHosts: ["127.0.0.1"],
@@ -517,7 +536,8 @@ describe("the admitted, normalized spec drives execution", () => {
       },
       allowDestructiveActions: false,
       allowRateLimitTesting: false,
-      taskDriven: true,
+      taskDriven: false,
+      taskToolsVersion: 1,
       disableSubagents: true,
     });
 
@@ -527,7 +547,7 @@ describe("the admitted, normalized spec drives execution", () => {
     expect(agentInput.system).toBe("custom system prompt");
     expect(agentInput.activeTools).toEqual([
       "http_request",
-      "create_task",
+      "update_plan",
       "list_tasks",
     ]);
     expect(agentInput.target).toBe("http://127.0.0.1:8080");

@@ -84,7 +84,9 @@ function requireSessionConsistency(
       "session does not disable subagents as recorded runs require",
     );
   }
-  const taskDriven = spec.activeTools.some((tool) => TASK_TOOL_NAMES.has(tool));
+  const taskDriven =
+    !spec.activeTools.includes("update_plan") &&
+    spec.activeTools.some((tool) => TASK_TOOL_NAMES.has(tool));
   if ((config.taskDriven ?? false) !== taskDriven) {
     throw blocker("session task-driven flag does not match the admitted tools");
   }

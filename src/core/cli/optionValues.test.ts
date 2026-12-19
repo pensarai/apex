@@ -99,7 +99,11 @@ describe("flagIsSet", () => {
 
   it("finds the flags src/cli.ts checks", () => {
     expect(flags).toEqual(
-      expect.arrayContaining(["--task-driven", "--no-global-headers", "-p"]),
+      expect.arrayContaining([
+        "--extended-thinking",
+        "--no-global-headers",
+        "-p",
+      ]),
     );
   });
 

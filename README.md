@@ -106,8 +106,8 @@ Run pentests without the TUI for scripting, CI, or evalgate integration:
 # Basic pentest
 pensar pentest --target https://example.com
 
-# With extended thinking and task-driven mode
-pensar pentest --target https://example.com --extended-thinking --task-driven
+# With extended thinking
+pensar pentest --target https://example.com --extended-thinking
 
 # Whitebox (with source code access)
 pensar pentest --target https://example.com --cwd ./my-app
@@ -116,17 +116,16 @@ pensar pentest --target https://example.com --cwd ./my-app
 pensar targeted-pentest --target https://example.com --objective "Test authentication bypass"
 ```
 
-| Flag                           | Command                   | Description                                    |
-| ------------------------------ | ------------------------- | ---------------------------------------------- |
-| `--target <url>`               | pentest, targeted-pentest | Target URL (required)                          |
-| `--cwd <path>`                 | pentest                   | Source code path for whitebox mode             |
-| `--mode <mode>`                | pentest                   | `exfil` for pivoting and flag extraction       |
-| `--model <model>`              | pentest, targeted-pentest | AI model (default: auto-selected)              |
-| `--extended-thinking`          | pentest                   | Enable extended thinking for supported models  |
-| `--task-driven`                | pentest                   | Enable task-driven architecture (experimental) |
-| `--prompt <text\|@file>`       | pentest                   | Custom guidance for the agent                  |
-| `--threat-model <text\|@file>` | pentest                   | Threat model to guide testing                  |
-| `--objective <text>`           | targeted-pentest          | Testing objective (repeatable)                 |
+| Flag                           | Command                   | Description                                   |
+| ------------------------------ | ------------------------- | --------------------------------------------- |
+| `--target <url>`               | pentest, targeted-pentest | Target URL (required)                         |
+| `--cwd <path>`                 | pentest                   | Source code path for whitebox mode            |
+| `--mode <mode>`                | pentest                   | `exfil` for pivoting and flag extraction      |
+| `--model <model>`              | pentest, targeted-pentest | AI model (default: auto-selected)             |
+| `--extended-thinking`          | pentest                   | Enable extended thinking for supported models |
+| `--prompt <text\|@file>`       | pentest                   | Custom guidance for the agent                 |
+| `--threat-model <text\|@file>` | pentest                   | Threat model to guide testing                 |
+| `--objective <text>`           | targeted-pentest          | Testing objective (repeatable)                |
 
 ### Ollama (local models)
 
