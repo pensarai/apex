@@ -332,6 +332,8 @@ pentest options:
   --model <model>          AI model (default: auto-selected from configured provider)
   --task-driven             Enable task-driven architecture (experimental)
   --external-findings      Return findings without Apex's in-run finding judge
+  --tool-selection         Give workers only the tools their check needs (evaluation arm)
+  --evidence-retrieval     Hand workers long evidence by reference, read on demand (evaluation arm)
   --prompt <text|@file>    Guidance for the pentest agent (inline text or @filepath)
   --threat-model <text|@file>  Threat model to guide the pentest (inline or @filepath)
   --header "Name: Value"   Custom HTTP header (repeatable)
@@ -345,6 +347,8 @@ pentest options:
 targeted-pentest options:
   --target <url>          (required) Target URL / domain / IP
   --objective <text>      (required, repeatable) Testing objective
+  --tool-selection        Give workers only the tools their check needs (evaluation arm)
+  --evidence-retrieval    Hand workers long evidence by reference, read on demand (evaluation arm)
   --model <model>         AI model (default: auto-selected from configured provider)
   --header "Name: Value"  Custom HTTP header (repeatable)
   --headers-from <file>   Load headers from a JSON object or Name:Value file
@@ -411,6 +415,8 @@ async function runPentest() {
   const enableThinking = hasFlag("--extended-thinking");
   const taskDriven = hasFlag("--task-driven");
   const externalFindings = hasFlag("--external-findings");
+  const toolSelection = hasFlag("--tool-selection");
+  const evidenceRetrieval = hasFlag("--evidence-retrieval");
   const evidenceOutput = nativeRolloutEvidenceOutput();
 
   // Resolve and combine threat model + prompt
@@ -450,6 +456,8 @@ Model:   ${model}${reasoning ? `\nReasoning: ${reasoning}` : ""}${taskDriven ? "
       ...(exfilMode ? { exfilMode: true } : {}),
       ...(prompt ? { prompt } : {}),
       ...(taskDriven ? { taskDriven: true } : {}),
+      ...(toolSelection ? { toolSelection: true } : {}),
+      ...(evidenceRetrieval ? { evidenceRetrieval: true } : {}),
       ...(evidenceOutput
         ? { nativeRolloutEvidence: { outputDirectory: evidenceOutput } }
         : {}),
@@ -539,6 +547,8 @@ async function runTargetedPentest() {
 
   const target = getArgRequired("--target");
   const objectives = getAllArgs("--objective");
+  const toolSelection = hasFlag("--tool-selection");
+  const evidenceRetrieval = hasFlag("--evidence-retrieval");
   const evidenceOutput = nativeRolloutEvidenceOutput();
 
   const pensarConfig = await appConfig.get();
@@ -568,9 +578,15 @@ ${objectivesList}
   const session = await sessions.create({
     name: "Targeted Pentest",
     targets: [target],
-    ...(headers !== undefined || evidenceOutput || reasoning !== undefined
+    ...(headers !== undefined ||
+    evidenceOutput ||
+    reasoning !== undefined ||
+    toolSelection ||
+    evidenceRetrieval
       ? {
           config: {
+            ...(toolSelection ? { toolSelection: true } : {}),
+            ...(evidenceRetrieval ? { evidenceRetrieval: true } : {}),
             ...(reasoning !== undefined
               ? { modelReasoning: { model, setting: reasoning } }
               : {}),

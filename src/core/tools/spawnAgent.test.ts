@@ -710,4 +710,24 @@ describe("spawn_agent", () => {
       expect(start).toHaveBeenCalledTimes(1);
     });
   });
+
+  it("passes the run's application context to a child that takes context", async () => {
+    const { run, spawn } = fixture(undefined, {
+      applicationContext: "Account A owns record rec-a-1.",
+    });
+    await run({
+      agent: "worker",
+      task: "Test IDOR",
+      input: { target: "https://app.example.test/r", context: "Lead notes." },
+    });
+    await run({ agent: "reviewer", task: "Review" });
+    const [worker, reviewer] = spawn.mock.calls.map((call) => call[0].spec);
+    expect(worker).toMatchObject({
+      input: {
+        target: "https://app.example.test/r",
+        context: "Account A owns record rec-a-1.\n\nLead notes.",
+      },
+    });
+    expect(reviewer).toMatchObject({ input: undefined });
+  });
 });
