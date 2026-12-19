@@ -81,6 +81,26 @@ const ReconstructionSchema = z
     restartedModelAttempts: z.array(z.string().min(1)),
     deniedToolCalls: z.array(z.string().min(1)),
     discardedUncommitted: z.boolean(),
+    repeatedReadCalls: z
+      .array(
+        z
+          .object({
+            toolCallId: z.string().min(1),
+            inputDigest: z.string().regex(/^[a-f0-9]{64}$/),
+          })
+          .strict(),
+      )
+      .optional(),
+    receiptSettledToolCalls: z
+      .array(
+        z
+          .object({
+            toolCallId: z.string().min(1),
+            operationId: z.string().min(1),
+          })
+          .strict(),
+      )
+      .optional(),
   })
   .strict();
 

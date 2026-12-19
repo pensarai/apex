@@ -63,6 +63,7 @@ import {
   estimateToolsOverheadTokens,
   type FitContextResult,
   fitMessagesToContext,
+  harnessUserMessage,
   prepareToolResults,
   splitResumeHistory,
   toolResultMaxBytes,
@@ -185,6 +186,8 @@ export interface UsageStepContext {
 export interface UsageCallbackContext extends UsageStepContext {
   cacheReadTokens: number;
   cacheWriteTokens: number;
+  /** The provider reported no token counts for at least one call in this step; the zeros are unknown, not free. */
+  usageMissing?: true;
 }
 
 /** Callback for reporting token usage from AI operations. */
@@ -222,6 +225,7 @@ export interface NormalizedStepUsage {
   outputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
+  usageMissing?: true;
 }
 
 /**
@@ -270,6 +274,10 @@ export function normalizeStepUsage(step: {
     outputTokens,
     cacheReadTokens: cacheRead,
     cacheWriteTokens: cacheWrite,
+    ...(step.usage?.inputTokens === undefined &&
+    step.usage?.outputTokens === undefined
+      ? { usageMissing: true as const }
+      : {}),
   };
 }
 
@@ -320,7 +328,8 @@ export function takeStepContext(): UsageStepContext | undefined {
 /**
  * Report one finished model call to a usage sink. Advances `stepSeq` whenever
  * a sink is present (including zero-token steps) so the index stays aligned
- * with the AI SDK. Skips the callback itself when both token counts are 0.
+ * with the AI SDK. Skips the callback itself when both token counts are 0,
+ * unless the provider reported no usage, which is forwarded as `usageMissing`.
  */
 async function emitUsage(
   model: string,
@@ -329,11 +338,17 @@ async function emitUsage(
 ): Promise<void> {
   if (!sink) return;
   const stepCtx = takeStepContext();
-  if (stepUsage.inputTokens <= 0 && stepUsage.outputTokens <= 0) return;
+  if (
+    !stepUsage.usageMissing &&
+    stepUsage.inputTokens <= 0 &&
+    stepUsage.outputTokens <= 0
+  )
+    return;
   await sink(model, stepUsage.inputTokens, stepUsage.outputTokens, {
     ...stepCtx,
     cacheReadTokens: stepUsage.cacheReadTokens,
     cacheWriteTokens: stepUsage.cacheWriteTokens,
+    ...(stepUsage.usageMissing ? { usageMissing: true as const } : {}),
   });
 }
 
@@ -347,6 +362,9 @@ function addStepUsage(
     outputTokens: a.outputTokens + b.outputTokens,
     cacheReadTokens: a.cacheReadTokens + b.cacheReadTokens,
     cacheWriteTokens: a.cacheWriteTokens + b.cacheWriteTokens,
+    ...(a.usageMissing || b.usageMissing
+      ? { usageMissing: true as const }
+      : {}),
   };
 }
 
@@ -855,7 +873,7 @@ export function normalizeResumeMessages(
   const trimmed = stripTrailingEmptyAssistantMessages(messages);
   const last = trimmed.at(-1);
   if (last?.role === "assistant" && !hasAssistantToolCall(last)) {
-    return [...trimmed, { role: "user", content: "Continue." }];
+    return [...trimmed, harnessUserMessage("Continue.")];
   }
   return trimmed;
 }
@@ -1986,6 +2004,8 @@ export interface StreamResponseOpts {
   /** Shared only by continuations of this stream, never across agents. */
   _compaction?: { last?: CompactionLink; clearedToolResults?: Set<string> };
   _compactionTrigger?: CompactionTrigger;
+  /** The stream's own step handler, so a summary's usage reaches the run's usage sink. */
+  _summaryStepFinish?: StreamResponseOpts["onStepFinish"];
   _proactiveSummaryMayFit?: boolean;
   _proactiveSummaryFailures?: number;
   _initialPrompt?: string;
@@ -2238,6 +2258,7 @@ function streamResponseWithinOperation(
       resolveUsageSink(usageRecorder),
     );
   };
+  opts._summaryStepFinish = onStepFinish;
   const providerModel =
     nativeRecovery?.model ??
     (() => {
@@ -2996,9 +3017,9 @@ function streamResponseWithinOperation(
                   toolResults: [],
                   finishReason: "stop",
                   usage: {
-                    inputTokens: repairUsage.inputTokens ?? 0,
-                    outputTokens: repairUsage.outputTokens ?? 0,
-                    totalTokens: repairUsage.totalTokens ?? 0,
+                    inputTokens: repairUsage.inputTokens,
+                    outputTokens: repairUsage.outputTokens,
+                    totalTokens: repairUsage.totalTokens,
                     ...(repairUsage.inputTokenDetails
                       ? { inputTokenDetails: repairUsage.inputTokenDetails }
                       : {}),
@@ -3266,13 +3287,11 @@ async function generateObjectResponseWithinRecorder<T extends z.ZodType>(
             onTokenUsage(usage.inputTokens ?? 0, usage.outputTokens ?? 0);
           }
 
-          if (usage) {
-            await emitUsage(
-              model,
-              normalizeStepUsage({ usage, providerMetadata }),
-              resolveUsageSink(usageRecorder),
-            );
-          }
+          await emitUsage(
+            model,
+            normalizeStepUsage({ usage, providerMetadata }),
+            resolveUsageSink(usageRecorder),
+          );
 
           // zod v4: the AI SDK's `Output.object` no longer carries the schema's
           // inferred type through `output` (it widens to `unknown`), so restore it

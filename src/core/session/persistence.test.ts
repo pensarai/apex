@@ -10,12 +10,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ModelMessage } from "ai";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { readCheck, reduceCheck } from "../checks";
 import { newSessionId } from "../id/id";
 import { getResumeMessages, normalizeMessages } from "./index";
 import {
   type AgentManifestEntry,
+  areAllSwarmTargetsCompleted,
   buildManifestEntries,
   convertModelMessagesToUI,
+  deriveSwarmCheck,
   finalizeManifest,
   getCompletedAgentIds,
   loadSubagentObjectiveResults,
@@ -1279,5 +1282,256 @@ describe("swarm manifest — stable ses_ ids", () => {
     expect(worker).toBeDefined();
     // Without the manifest lookup this would fall back to a generic filename label.
     expect(worker?.name).toBe("Pentest Agent 1");
+  });
+
+  it("buildManifestEntries attaches a verified check:v1 record and structured objectives/grpc", () => {
+    const grpcTarget: SwarmTarget = {
+      name: "AccountService",
+      target: "grpc://api.example.com/acct.v1.AccountService/GetAccount",
+      objectives: ["Check access", "Verify BOLA"],
+      grpc: {
+        transport: "grpc",
+        serviceFqn: "acct.v1.AccountService",
+        method: "GetAccount",
+      },
+    };
+    const [entry] = buildManifestEntries([grpcTarget]);
+    expect(entry.checkId).toMatch(/^check:v1:[a-f0-9]{64}$/);
+    expect(entry.check?.checkId).toBe(entry.checkId);
+    expect(readCheck(entry.check).state).toBe("known");
+    expect(entry.objectives).toEqual(["Check access", "Verify BOLA"]);
+    expect(entry.grpc).toEqual(grpcTarget.grpc);
+  });
+
+  it("reconcileManifestOnResume matches by durable checkId even when targets are reordered", () => {
+    const first = buildManifestEntries(targets);
+    const persisted: AgentManifestEntry[] = [
+      {
+        ...first[0],
+        status: "completed",
+        completedAt: new Date().toISOString(),
+      },
+      { ...first[1], status: "running" },
+    ];
+    const reordered: SwarmTarget[] = [
+      { name: "New", target: "https://app/new", objectives: ["ssrf"] },
+      targets[1],
+      targets[0],
+    ];
+    const reconciled = reconcileManifestOnResume(
+      persisted,
+      buildManifestEntries(reordered),
+    );
+    expect(reconciled[0].id).not.toBe(first[0].id);
+    expect(reconciled[0].id).not.toBe(first[1].id);
+    expect(reconciled[0].status).toBe("running");
+    expect(reconciled[1].id).toBe(first[1].id);
+    expect(reconciled[1].status).toBe("running");
+    expect(reconciled[2].id).toBe(first[0].id);
+    expect(reconciled[2].status).toBe("completed");
+  });
+
+  it("reconcileManifestOnResume does NOT reuse a completed entry when objectives change at the same target (including delimiter collisions)", () => {
+    const firstTarget: SwarmTarget = {
+      target: "https://example.com/api",
+      objectives: ["Check access", "a; b", "c"],
+    };
+    const delimiterCollisionTarget: SwarmTarget = {
+      target: "https://example.com/api",
+      objectives: ["Check access", "a", "b; c"],
+    };
+    const reorderedObjectivesTarget: SwarmTarget = {
+      target: "https://example.com/api",
+      objectives: ["c", "Check access", "a; b"],
+    };
+    const [first] = buildManifestEntries([firstTarget]);
+    const persisted: AgentManifestEntry[] = [
+      { ...first, status: "completed", completedAt: new Date().toISOString() },
+    ];
+
+    for (const next of [delimiterCollisionTarget, reorderedObjectivesTarget]) {
+      const [reconciled] = reconcileManifestOnResume(
+        persisted,
+        buildManifestEntries([next]),
+      );
+      expect(reconciled.id).not.toBe(first.id);
+      expect(reconciled.status).toBe("running");
+      expect(reconciled.checkId).not.toBe(first.checkId);
+    }
+  });
+
+  it("reconcileManifestOnResume does NOT reuse an entry when gRPC context changes at the same authority", () => {
+    const getMethod: SwarmTarget = {
+      target: "grpc://api.example.com",
+      objectives: ["Test auth"],
+      grpc: {
+        transport: "grpc",
+        serviceFqn: "acct.v1.AccountService",
+        method: "GetAccount",
+      },
+    };
+    const exportMethod: SwarmTarget = {
+      target: "grpc://api.example.com",
+      objectives: ["Test auth"],
+      grpc: {
+        transport: "grpc",
+        serviceFqn: "acct.v1.AccountService",
+        method: "ExportAccount",
+      },
+    };
+    const [first] = buildManifestEntries([getMethod]);
+    const persisted: AgentManifestEntry[] = [
+      { ...first, status: "completed", completedAt: new Date().toISOString() },
+    ];
+    const [reconciled] = reconcileManifestOnResume(
+      persisted,
+      buildManifestEntries([exportMethod]),
+    );
+    expect(reconciled.id).not.toBe(first.id);
+    expect(reconciled.status).toBe("running");
+    expect(reconciled.checkId).not.toBe(first.checkId);
+  });
+
+  it("reconcileManifestOnResume does NOT reuse a stale entry across fixture epochs or changed actor/resource assignments", () => {
+    const epoch0: SwarmTarget = {
+      target: "http://127.0.0.1:4100/export/rec-B",
+      objectives: ["Test export.A->B"],
+      checkAssignment: {
+        actorId: "actor-A",
+        resourceId: "rec-B",
+        operationId: "export.read",
+        revision: "epoch-0",
+      },
+    };
+    const epoch1: SwarmTarget = {
+      ...epoch0,
+      checkAssignment: { ...epoch0.checkAssignment, revision: "epoch-1" },
+    };
+    const changedActor: SwarmTarget = {
+      ...epoch0,
+      checkAssignment: {
+        ...epoch0.checkAssignment,
+        actorId: "actor-B",
+        resourceId: "rec-A",
+      },
+    };
+
+    const [first] = buildManifestEntries([epoch0]);
+    const persisted: AgentManifestEntry[] = [
+      { ...first, status: "completed", completedAt: new Date().toISOString() },
+    ];
+
+    for (const next of [epoch1, changedActor]) {
+      const [reconciled] = reconcileManifestOnResume(
+        persisted,
+        buildManifestEntries([next]),
+      );
+      expect(reconciled.id).not.toBe(first.id);
+      expect(reconciled.status).toBe("running");
+      expect(reconciled.checkId).not.toBe(first.checkId);
+      const staleCheckId = first.checkId ?? "";
+
+      // An event carrying the stale checkId is rejected by the shared reducer.
+      const reduced = reduceCheck(reconciled.check, [
+        {
+          version: 1,
+          kind: "attempt",
+          eventId: "stale-start",
+          checkId: staleCheckId,
+          attemptId: "attempt-0",
+          state: "started",
+        },
+      ]);
+      expect(reduced.state).toBe("known");
+      expect(reduced.complete).toBe(false);
+      if (reduced.state === "known") {
+        expect(reduced.issues).toEqual([
+          { eventId: "stale-start", code: "assignment-mismatch" },
+        ]);
+      }
+    }
+  });
+
+  it("reconcileManifestOnResume ignores legacy manifests without a verified check record", () => {
+    const legacy: AgentManifestEntry[] = [
+      {
+        id: "ses_legacy_completed",
+        sessionId: "ses_legacy_completed",
+        name: "Pentest Agent 1",
+        target: targets[0].target,
+        vulnerabilityClass: targets[0].objectives[0],
+        objective: targets[0].objectives.join("; "),
+        status: "completed",
+        spawnedAt: "2025-01-01T00:00:00.000Z",
+        completedAt: "2025-01-01T00:05:00.000Z",
+      },
+    ];
+    const fresh = buildManifestEntries([targets[0]]);
+    const reconciled = reconcileManifestOnResume(legacy, fresh);
+    expect(reconciled[0].id).toBe(fresh[0].id);
+    expect(reconciled[0].status).toBe("running");
+
+    // A tampered checkId also fails verification and cannot match.
+    const tampered: AgentManifestEntry[] = [
+      {
+        ...fresh[0],
+        id: "ses_tampered",
+        status: "completed",
+        checkId: `check:v1:${"0".repeat(64)}`,
+      },
+    ];
+    const afterTampered = reconcileManifestOnResume(
+      tampered,
+      buildManifestEntries([targets[0]]),
+    );
+    expect(afterTampered[0].id).not.toBe("ses_tampered");
+    expect(afterTampered[0].status).toBe("running");
+  });
+
+  it("reconcileManifestOnResume matches duplicate identical assignments one-to-one", () => {
+    const duplicate = [targets[0], targets[0]];
+    const [first] = buildManifestEntries([targets[0]]);
+    const persisted: AgentManifestEntry[] = [
+      { ...first, status: "completed", completedAt: new Date().toISOString() },
+    ];
+    const fresh = buildManifestEntries(duplicate);
+    const reconciled = reconcileManifestOnResume(persisted, fresh);
+    expect(reconciled[0].id).toBe(first.id);
+    expect(reconciled[0].status).toBe("completed");
+    expect(reconciled[1].id).toBe(fresh[1].id);
+    expect(reconciled[1].status).toBe("running");
+  });
+
+  it("areAllSwarmTargetsCompleted requires a distinct verified completed check per target", () => {
+    const first = buildManifestEntries(targets);
+    const completedManifest: AgentManifestEntry[] = first.map((e) => ({
+      ...e,
+      status: "completed",
+      completedAt: new Date().toISOString(),
+    }));
+
+    expect(areAllSwarmTargetsCompleted(completedManifest, targets)).toBe(true);
+    expect(
+      areAllSwarmTargetsCompleted(completedManifest, [targets[1], targets[0]]),
+    ).toBe(true);
+    expect(
+      areAllSwarmTargetsCompleted(completedManifest, [
+        { ...targets[0], objectives: ["different objective"] },
+        targets[1],
+      ]),
+    ).toBe(false);
+    expect(
+      areAllSwarmTargetsCompleted(
+        [{ ...completedManifest[0] }],
+        [targets[0], targets[0]],
+      ),
+    ).toBe(false);
+    expect(
+      areAllSwarmTargetsCompleted(
+        [{ ...completedManifest[0], check: undefined, checkId: undefined }],
+        [targets[0]],
+      ),
+    ).toBe(false);
+    expect(deriveSwarmCheck(targets[0]).checkId).toBe(first[0].checkId);
   });
 });
