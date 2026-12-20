@@ -11,8 +11,15 @@ export interface GatewayValidateResult {
   gatewayUrl?: string;
 }
 
+export interface ValidateGatewayOptions {
+  token?: string;
+  workspaceId?: string | null;
+  gatewayUrl?: string;
+  persist?: boolean;
+}
+
 /**
- * Validate the current auth session against the Pensar Gateway and return
+ * Validate an auth session against the Pensar Gateway and return
  * workspace + credit information.
  *
  * Resolves the gateway URL from config (server-issued) with a fallback to the
@@ -20,30 +27,42 @@ export interface GatewayValidateResult {
  * for all token types.
  *
  * If the response includes updated gateway config (signingKey / gatewayUrl),
- * persists them automatically.
+ * persists them automatically unless `options.persist` is false.
  *
  * @returns null when the user is not authenticated.
  * @throws  on network / HTTP errors.
  */
-export async function validateGateway(): Promise<GatewayValidateResult | null> {
-  const cfg = await config.get();
+export async function validateGateway(
+  options?: ValidateGatewayOptions,
+): Promise<GatewayValidateResult | null> {
+  let tokenResult: { token: string; type: "workos" | "legacy" } | null;
+  let workspaceId: string | null | undefined;
+  let gatewayUrl: string;
 
-  const tokenResult = await ensureValidToken({
-    accessToken: cfg.accessToken,
-    refreshToken: cfg.refreshToken,
-    pensarAPIKey: cfg.pensarAPIKey,
-    workspaceId: cfg.workspaceId,
-  });
+  if (options?.token) {
+    tokenResult = { token: options.token, type: "legacy" };
+    workspaceId = options.workspaceId;
+    gatewayUrl = options.gatewayUrl || getPensarGatewayUrl();
+  } else {
+    const cfg = await config.get();
+    tokenResult = await ensureValidToken({
+      accessToken: cfg.accessToken,
+      refreshToken: cfg.refreshToken,
+      pensarAPIKey: cfg.pensarAPIKey,
+      workspaceId: cfg.workspaceId,
+    });
+    workspaceId = cfg.workspaceId;
+    gatewayUrl = options?.gatewayUrl || cfg.gatewayUrl || getPensarGatewayUrl();
+  }
 
   if (!tokenResult) return null;
 
-  const gatewayUrl = cfg.gatewayUrl || getPensarGatewayUrl();
   const send = (token: string) => {
     const headers: Record<string, string> = {
       Authorization: `Bearer ${token}`,
     };
-    if (cfg.workspaceId) {
-      headers["X-Workspace-Id"] = cfg.workspaceId;
+    if (workspaceId) {
+      headers["X-Workspace-Id"] = workspaceId;
     }
     return fetch(`${gatewayUrl}/gateway/validate`, {
       method: "GET",
@@ -55,7 +74,7 @@ export async function validateGateway(): Promise<GatewayValidateResult | null> {
 
   if (response.status === 401 && tokenResult.type === "workos") {
     const refreshed = await refreshTokenAfterUnauthorized(tokenResult.token, {
-      workspaceId: cfg.workspaceId,
+      workspaceId,
     });
     if (refreshed) {
       await response.body?.cancel().catch(() => {});
@@ -69,7 +88,7 @@ export async function validateGateway(): Promise<GatewayValidateResult | null> {
 
   const result = (await response.json()) as GatewayValidateResult;
 
-  if (result.signingKey || result.gatewayUrl) {
+  if (options?.persist !== false && (result.signingKey || result.gatewayUrl)) {
     await config.update({
       gatewaySigningKey: result.signingKey ?? undefined,
       gatewayUrl: result.gatewayUrl ?? undefined,

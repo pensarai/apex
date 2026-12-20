@@ -111,7 +111,100 @@ describe("pensar login --with-api-key", () => {
       workspaceSlug: "windmill",
       gatewaySigningKey: "signing_ws_1",
     });
-    expect(storedConfig().gatewayUrl).toBeUndefined();
+    expect(storedConfig().gatewayUrl).toBeNull();
+  });
+
+  it("keeps credential, workspace, and signing key from one workspace when logins overlap", async () => {
+    const KEY_WINDMILL = "pensar_windmill_key";
+    const KEY_ORCHARD = "pensar_orchard_key";
+    let releaseWindmillGateway!: () => void;
+    const windmillGatewayHeld = new Promise<void>((resolve) => {
+      releaseWindmillGateway = resolve;
+    });
+    let windmillGatewayStarted!: () => void;
+    const windmillGatewayRequested = new Promise<void>((resolve) => {
+      windmillGatewayStarted = resolve;
+    });
+
+    const raceServer = createServer(async (request, response) => {
+      const auth = request.headers.authorization ?? "";
+      if (auth === `Bearer ${KEY_WINDMILL}`) {
+        if (request.url === "/auth/validate") {
+          response.writeHead(200, { "Content-Type": "application/json" });
+          response.end(
+            JSON.stringify({
+              workspace: {
+                id: "ws_windmill",
+                name: "Windmill",
+                slug: "windmill",
+              },
+            }),
+          );
+          return;
+        }
+        windmillGatewayStarted();
+        await windmillGatewayHeld;
+        response.writeHead(200, { "Content-Type": "application/json" });
+        response.end(
+          JSON.stringify({
+            credits: { balance: 10 },
+            signingKey: "signing_windmill",
+          }),
+        );
+        return;
+      }
+      if (auth === `Bearer ${KEY_ORCHARD}`) {
+        const body =
+          request.url === "/auth/validate"
+            ? {
+                workspace: {
+                  id: "ws_orchard",
+                  name: "Orchard",
+                  slug: "orchard",
+                },
+              }
+            : { credits: { balance: 20 }, signingKey: "signing_orchard" };
+        response.writeHead(200, { "Content-Type": "application/json" });
+        response.end(JSON.stringify(body));
+        return;
+      }
+      response.writeHead(401).end();
+    });
+
+    await new Promise<void>((resolve) =>
+      raceServer.listen(0, "127.0.0.1", resolve),
+    );
+    const prevApiUrl = apiUrl;
+    apiUrl = `http://127.0.0.1:${(raceServer.address() as AddressInfo).port}`;
+
+    try {
+      const windmillLogin = runLogin(["--with-api-key"], KEY_WINDMILL);
+      await windmillGatewayRequested;
+
+      const orchardResult = await runLogin(["--with-api-key"], KEY_ORCHARD);
+      expect(orchardResult.status).toBe(0);
+      expect(storedConfig()).toMatchObject({
+        pensarAPIKey: KEY_ORCHARD,
+        workspaceId: "ws_orchard",
+        workspaceSlug: "orchard",
+        gatewaySigningKey: "signing_orchard",
+      });
+
+      releaseWindmillGateway();
+      const windmillResult = await windmillLogin;
+      expect(windmillResult.status).toBe(0);
+
+      // Final config must belong entirely to one workspace (no mixed key/workspace/signingKey).
+      expect(storedConfig()).toMatchObject({
+        pensarAPIKey: KEY_WINDMILL,
+        workspaceId: "ws_windmill",
+        workspaceSlug: "windmill",
+        gatewaySigningKey: "signing_windmill",
+      });
+    } finally {
+      apiUrl = prevApiUrl;
+      await new Promise((resolve) => raceServer.close(resolve));
+    }
   });
 
   it("accepts the flag after the login subcommand", async () => {

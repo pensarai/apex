@@ -304,18 +304,23 @@ async function loginWithApiKey(): Promise<void> {
     workspace?: { id: string; name: string; slug: string };
   };
 
-  // An API key replaces any browser session; the gateway signing key and URL are re-issued for it.
+  const gateway = await validateGateway({
+    token: apiKey,
+    workspaceId: workspace?.id ?? null,
+    persist: false,
+  }).catch(() => null);
+
+  // An API key replaces any browser session; save credential, workspace, and
+  // gateway metadata together so overlapping logins cannot mix workspaces.
   await config.update({
     pensarAPIKey: apiKey,
     accessToken: null,
     refreshToken: null,
-    gatewaySigningKey: null,
-    gatewayUrl: null,
+    gatewaySigningKey: gateway?.signingKey ?? null,
+    gatewayUrl: gateway?.gatewayUrl ?? null,
     workspaceId: workspace?.id ?? null,
     workspaceSlug: workspace?.slug ?? null,
   });
-
-  const gateway = await validateGateway().catch(() => null);
 
   console.log("✓ Connected to Pensar Console with an API key");
   if (workspace) {
