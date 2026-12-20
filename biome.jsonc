@@ -108,6 +108,10 @@
                 "message": "Import from the offSecAgent barrel (index), not its internals."
               },
               {
+                "group": ["**/core/journal/*", "!**/core/journal/index"],
+                "message": "Import from the core/journal barrel (index), not its internals."
+              },
+              {
                 "group": [
                   "**/core/tools/*",
                   "!**/core/tools/index",

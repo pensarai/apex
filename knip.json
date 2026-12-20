@@ -11,6 +11,7 @@
     "src/core/tools/backends/index.ts",
     "scripts/**/*.ts",
     "src/core/harness/index.ts",
+    "src/core/journal/index.ts",
     "src/core/tools/index.ts",
     "src/lib/cvss/index.ts",
     "src/core/ai/index.ts",
