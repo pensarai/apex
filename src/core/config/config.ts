@@ -189,9 +189,15 @@ async function readWithKeyringSecrets(
 ): Promise<Partial<Config>> {
   const keyring = await credentialKeyring();
   if (!keyring) return read();
-  const overlay = (stored: Partial<Config>) => {
+  const overlay = (
+    stored: Partial<Config>,
+    options?: { preserveFileSecrets?: boolean },
+  ) => {
     const merged = { ...stored };
     for (const field of SECRET_FIELDS) {
+      if (options?.preserveFileSecrets && field in stored) {
+        continue;
+      }
       merged[field] = keyring.get(field);
     }
     return merged;
@@ -210,11 +216,13 @@ async function readWithKeyringSecrets(
       return overlay(stored);
     });
   } catch (error) {
-    // A read-only config directory can't hold the lock, and nothing can write to it either.
+    // A read-only config directory can't hold the lock, so migration never ran;
+    // preserve any secrets present in the file instead of overwriting them with
+    // empty keyring entries.
     if (!READ_ONLY_ERRORS.has((error as NodeJS.ErrnoException).code ?? "")) {
       throw error;
     }
-    return overlay(await read());
+    return overlay(await read(), { preserveFileSecrets: true });
   }
 }
 

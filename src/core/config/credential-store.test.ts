@@ -175,6 +175,34 @@ describe("credential storage", () => {
     },
   );
 
+  it.skipIf(process.getuid?.() === 0)(
+    "preserves file credentials from a read-only config directory when the keyring is empty",
+    async () => {
+      mkdirSync(path.join(homeDirectory, ".pensar"));
+      writeFileSync(
+        configFile(),
+        JSON.stringify({
+          responsibleUseAccepted: true,
+          pensarAPIKey: "pensar_ro_key",
+          gatewaySigningKey: "signing_ro",
+        }),
+      );
+      chmodSync(path.join(homeDirectory, ".pensar"), 0o500);
+
+      try {
+        const config = await loadConfig("auto");
+        const loaded = await config.get();
+
+        expect(loaded.pensarAPIKey).toBe("pensar_ro_key");
+        expect(loaded.gatewaySigningKey).toBe("signing_ro");
+        expect(loaded.accessToken).toBeNull();
+        expect(keychain.size).toBe(0);
+      } finally {
+        chmodSync(path.join(homeDirectory, ".pensar"), 0o700);
+      }
+    },
+  );
+
   it("removes keyring entries on logout", async () => {
     const config = await loadConfig("auto");
     await config.init();
