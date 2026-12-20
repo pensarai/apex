@@ -32,7 +32,7 @@ const toolCallDescription = z
   );
 
 const NO_POLLING =
-  "A child you started in the background reports its completion to you as a message on its own; do not poll or sleep waiting for it.";
+  "A child you started in the background reports its completion to you as a message on its own; do not poll or sleep waiting for it. To wait for it, end your step with no tool call; your run sleeps until the next message arrives.";
 
 export const SessionRefSchema = z.object({
   id: z.string(),
