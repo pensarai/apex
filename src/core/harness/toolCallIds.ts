@@ -1,5 +1,4 @@
 import type { ToolResultPart, ToolSet } from "ai";
-import type { AgentToolProtocolPreference } from "../ai/modelRuntime";
 import { defaultModelOutput } from "./recordedTools";
 
 type ModelOutput = ToolResultPart["output"];
@@ -103,12 +102,4 @@ export function withToolCallIds(tools: ToolSet): ToolSet {
       ];
     }),
   ) as ToolSet;
-}
-
-/** Code mode returns nested results inside an exec cell, where they carry no citable ID, so a citing agent runs its tools directly. */
-export function citingToolProtocol(
-  citesToolCalls: boolean | undefined,
-  preference: AgentToolProtocolPreference | undefined,
-): AgentToolProtocolPreference | undefined {
-  return citesToolCalls ? "direct" : preference;
 }

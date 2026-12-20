@@ -90,7 +90,7 @@ import {
   type LiveChild,
   type SubagentSpawner,
 } from "./subagentSpawner";
-import { citingToolProtocol, withToolCallIds } from "./toolCallIds";
+import { withToolCallIds } from "./toolCallIds";
 import { wrapToolExecutionContext } from "./toolExecutionContext";
 import { ToolLifecycleTracker } from "./toolLifecycle";
 import { StepTraceWriter } from "./trace";
@@ -930,7 +930,7 @@ export class OffensiveSecurityAgent<TResult = void> {
     const canonicalToolNames = Object.keys(tools);
     const runtimeProfile = resolveModelRuntimeProfile(
       input.model,
-      citingToolProtocol(input.citesToolCalls, input.toolProtocol),
+      input.toolProtocol,
     );
     let codeModeInstructions = "";
     if (runtimeProfile.protocol !== "direct") {
@@ -953,6 +953,7 @@ export class OffensiveSecurityAgent<TResult = void> {
         eventBus: this.eventBus,
         sessionId: this.busSessionId,
         subagentId: this.subagentId,
+        citesToolCalls: input.citesToolCalls,
         getMessageId: () => this.currentMessageId ?? undefined,
         getToolPartId: (toolCallId) =>
           input.streamIdFactory?.({ kind: "tool-part", toolCallId }) ??

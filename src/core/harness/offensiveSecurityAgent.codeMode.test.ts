@@ -457,6 +457,38 @@ describe("agent code mode", () => {
     ).rejects.toThrow("disposed");
   });
 
+  it("preserves code mode for citing agents and surfaces nested toolCallIds", async () => {
+    const probe = tool({
+      inputSchema: z.object({ path: z.string() }),
+      execute: async ({ path }) => ({ status: 200, path }),
+    });
+    const { request } = makeAgent({
+      toolProtocol: "schema-code",
+      citesToolCalls: true,
+      activeTools: ["probe"],
+      extraTools: { probe },
+      nestedTools: ["probe"],
+    });
+    expect(request.activeTools).toContain("exec");
+    expect(request.activeTools).toContain("wait");
+
+    const cell = await execute(request.tools, "exec", {
+      code: 'const res = await tools.call("probe", { path: "/health" }); text({ id: res.toolCallId, status: res.status });',
+    });
+    expect(cell.status).toBe("completed");
+    expect(JSON.parse(cell.output)).toEqual({
+      id: "exec_test:nested:1",
+      status: 200,
+    });
+    expect(cell.evidence).toEqual([
+      {
+        toolCallId: "exec_test:nested:1",
+        toolName: "probe",
+        status: "succeeded",
+      },
+    ]);
+  });
+
   it("preserves the direct mode opt-out", () => {
     const echo = tool({ inputSchema: z.object({}), execute: async () => "ok" });
     const { request } = makeAgent({
