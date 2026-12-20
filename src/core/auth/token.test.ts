@@ -275,6 +275,41 @@ describe("ensureValidToken", () => {
     expect(result).toEqual({ token: rotated, type: "workos" });
     expect(errors).not.toHaveBeenCalled();
   });
+
+  it("caps the refresh buffer for short-lived 5-minute WorkOS access tokens", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const jwtWithIat = (iat: number, exp: number) => {
+      const encode = (value: object) =>
+        Buffer.from(JSON.stringify(value)).toString("base64url");
+      return `${encode({ alg: "RS256" })}.${encode({ iat, exp })}.sig`;
+    };
+
+    const fresh5MinToken = jwtWithIat(now - 30, now + 270);
+    writeStoredConfig({
+      accessToken: fresh5MinToken,
+      refreshToken: "refresh_1",
+    });
+
+    const { ensureValidToken } = await freshTokenModule();
+    const freshResult = await ensureValidToken({
+      accessToken: fresh5MinToken,
+      refreshToken: "refresh_1",
+    });
+    expect(freshResult).toEqual({ token: fresh5MinToken, type: "workos" });
+    expect(refreshCount).toBe(0);
+
+    const expiring5MinToken = jwtWithIat(now - 255, now + 45);
+    writeStoredConfig({
+      accessToken: expiring5MinToken,
+      refreshToken: "refresh_1",
+    });
+    const expiringResult = await ensureValidToken({
+      accessToken: expiring5MinToken,
+      refreshToken: "refresh_1",
+    });
+    expect(expiringResult?.token).not.toBe(expiring5MinToken);
+    expect(refreshCount).toBe(1);
+  });
 });
 
 describe("refreshTokenAfterUnauthorized", () => {

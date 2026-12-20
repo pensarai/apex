@@ -30,8 +30,16 @@ export function isTokenExpired(
   const payload = decodeJwtPayload(token);
   if (!payload || typeof payload.exp !== "number") return true;
 
+  // Cap the refresh buffer at 20% of the token's lifetime when `iat` is set.
+  // WorkOS AuthKit access tokens default to a 300s TTL, so an uncapped 5m
+  // buffer would treat every freshly issued token as expiring immediately.
+  const effectiveBuffer =
+    typeof payload.iat === "number" && payload.exp > payload.iat
+      ? Math.min(bufferSeconds, Math.floor((payload.exp - payload.iat) / 5))
+      : bufferSeconds;
+
   const nowSeconds = Math.floor(Date.now() / 1000);
-  return payload.exp - nowSeconds < bufferSeconds;
+  return payload.exp - nowSeconds < effectiveBuffer;
 }
 
 // Refresh ahead of expiry so a long command does not start with a token about to lapse.
