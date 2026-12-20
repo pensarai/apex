@@ -434,6 +434,11 @@
       "import": "./build/lib/core/harness/types.js",
       "types": "./build/lib/core/harness/types.d.ts"
     },
+    "./journal": {
+      "default": "./build/lib/core/journal/index.js",
+      "import": "./build/lib/core/journal/index.js",
+      "types": "./build/lib/core/journal/index.d.ts"
+    },
     "./lib/cvss": {
       "default": "./build/lib/lib/cvss/index.js",
       "import": "./build/lib/lib/cvss/index.js",
