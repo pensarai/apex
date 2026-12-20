@@ -1,3 +1,4 @@
+export { wrapInboxWithJournalNotices } from "./journalInbox";
 export { compareJournalWithCoverage, reduceTaskJournal } from "./reducer";
 export { openSqliteTaskJournalStore } from "./sqliteStore";
 export type {
@@ -5,8 +6,10 @@ export type {
   AnswerOrReferReviewCommand,
   CloseOrWithdrawReviewCommand,
   JournalAvailability,
+  JournalChangesPage,
   JournalCommandBase,
   JournalErrorCode,
+  JournalUnavailable,
   JournalWriteResult,
   OpenReviewCommand,
   RecordAssignmentCommand,
@@ -59,3 +62,12 @@ export {
   type ScopeAdmittedEntry,
   ScopeAdmittedEntrySchema,
 } from "./types";
+export {
+  buildJournalSummaryView,
+  type DecisionQueueItem,
+  type JournalCloseoutCheck,
+  type JournalObjectiveDetailView,
+  type JournalPendingNotice,
+  type JournalSummaryView,
+  type ObjectiveSummaryRow,
+} from "./views";

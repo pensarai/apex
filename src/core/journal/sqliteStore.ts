@@ -8,6 +8,8 @@ import type {
   AnswerOrReferReviewCommand,
   CloseOrWithdrawReviewCommand,
   JournalAvailability,
+  JournalChangesPage,
+  JournalUnavailable,
   JournalWriteResult,
   OpenReviewCommand,
   RecordAssignmentCommand,
@@ -22,6 +24,13 @@ import {
   type ReducedScopeRevision,
   type ReducedTaskJournal,
 } from "./types";
+import {
+  buildJournalSummaryView,
+  type JournalCloseoutCheck,
+  type JournalObjectiveDetailView,
+  type JournalPendingNotice,
+  type JournalSummaryView,
+} from "./views";
 
 type SqlValue = string | number | null;
 interface Database {
@@ -89,6 +98,17 @@ CREATE TABLE IF NOT EXISTS journal_reviews (
   opened_by_id TEXT NOT NULL,
   affected_objectives_json TEXT NOT NULL,
   PRIMARY KEY (run_id, request_id),
+  FOREIGN KEY (run_id) REFERENCES journal_runs(run_id)
+);
+
+CREATE TABLE IF NOT EXISTS journal_pending_notices (
+  run_id TEXT NOT NULL,
+  recipient_kind TEXT NOT NULL,
+  recipient_id TEXT NOT NULL,
+  latest_sequence INTEGER NOT NULL,
+  acknowledged_sequence INTEGER NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (run_id, recipient_kind, recipient_id),
   FOREIGN KEY (run_id) REFERENCES journal_runs(run_id)
 );
 `;
@@ -368,6 +388,58 @@ export async function openSqliteTaskJournalStore(
       )
       .get(runId, scopeRevision);
     return row !== undefined;
+  }
+
+  function upsertPendingNotice(
+    runId: string,
+    recipient: JournalParticipant,
+    sequence: number,
+    timestamp: string,
+  ) {
+    db.prepare(
+      `INSERT INTO journal_pending_notices (run_id, recipient_kind, recipient_id, latest_sequence, acknowledged_sequence, updated_at)
+       VALUES (?, ?, ?, ?, 0, ?)
+       ON CONFLICT (run_id, recipient_kind, recipient_id)
+       DO UPDATE SET latest_sequence = MAX(latest_sequence, excluded.latest_sequence), updated_at = excluded.updated_at`,
+    ).run(runId, recipient.kind, recipient.id, sequence, timestamp);
+  }
+
+  function loadReducedRun(
+    runId: string,
+    caller: JournalParticipant,
+  ): JournalAvailability {
+    const run = db
+      .prepare(
+        "SELECT active_scope_revision FROM journal_runs WHERE run_id = ?",
+      )
+      .get(runId) as { active_scope_revision: string | null } | undefined;
+    if (!run) {
+      return {
+        available: false,
+        state: "journal-unavailable",
+        runId,
+        reason: "No task journal was recorded for this run",
+      };
+    }
+    const rows = db
+      .prepare(
+        "SELECT entry_json FROM journal_entries WHERE run_id = ? ORDER BY sequence ASC",
+      )
+      .all(runId) as Array<{ entry_json: string }>;
+    const entries = rows.map((row) =>
+      JournalEntrySchema.parse(JSON.parse(row.entry_json)),
+    );
+    const reduced = reduceTaskJournal(entries, {
+      ...(run.active_scope_revision
+        ? { activeScopeRevision: run.active_scope_revision }
+        : {}),
+    });
+    return {
+      available: true,
+      state: "available",
+      runId,
+      journal: scopeJournalForCaller(reduced, caller),
+    };
   }
 
   return {
@@ -732,6 +804,7 @@ export async function openSqliteTaskJournalStore(
           cmd.caller.id,
           JSON.stringify(cmd.affectedObjectiveIds),
         );
+        upsertPendingNotice(cmd.runId, cmd.decisionOwner, sequence, timestamp);
 
         return {
           ok: true,
@@ -841,6 +914,7 @@ export async function openSqliteTaskJournalStore(
           cmd.runId,
           cmd.requestId,
         );
+        upsertPendingNotice(cmd.runId, cmd.nextOwner, sequence, timestamp);
         return {
           ok: true,
           sequence,
@@ -954,12 +1028,93 @@ export async function openSqliteTaskJournalStore(
       caller: JournalParticipant,
     ): Promise<JournalAvailability> {
       ensureOpen();
+      return readTransaction(db, () => loadReducedRun(runId, caller));
+    },
+
+    async readSummary(
+      runId: string,
+      caller: JournalParticipant,
+      opts?: { scopeRevision?: string },
+    ): Promise<JournalSummaryView | JournalUnavailable> {
+      ensureOpen();
+      return readTransaction(db, () => {
+        const availability = loadReducedRun(runId, caller);
+        if (!availability.available) return availability;
+        const summary = buildJournalSummaryView(
+          availability.journal,
+          opts?.scopeRevision,
+        );
+        if (!summary) {
+          return {
+            available: false,
+            state: "journal-unavailable",
+            runId,
+            reason: "Requested scope revision is not available in this run",
+          };
+        }
+        return summary;
+      });
+    },
+
+    async readObjectiveDetail(
+      runId: string,
+      caller: JournalParticipant,
+      objectiveId: string,
+      opts?: { scopeRevision?: string },
+    ): Promise<JournalObjectiveDetailView | JournalUnavailable> {
+      ensureOpen();
+      return readTransaction(db, () => {
+        const availability = loadReducedRun(runId, caller);
+        if (!availability.available) return availability;
+        const scopeRevision =
+          opts?.scopeRevision ?? availability.journal.activeScopeRevision;
+        if (!scopeRevision) {
+          return {
+            available: false,
+            state: "journal-unavailable",
+            runId,
+            reason: "No active scope revision in this run",
+          };
+        }
+        const scope = availability.journal.revisions[scopeRevision];
+        if (!scope) {
+          return {
+            available: false,
+            state: "journal-unavailable",
+            runId,
+            reason: `Scope revision "${scopeRevision}" not found`,
+          };
+        }
+        const objective =
+          scope.objectives.find((o) => o.objectiveId === objectiveId) ?? null;
+        const reviews = objective
+          ? scope.reviews.filter((r) =>
+              r.affectedObjectiveIds.includes(objectiveId),
+            )
+          : [];
+        return {
+          available: true,
+          found: objective !== null,
+          runId,
+          scopeRevision,
+          sequence: availability.journal.headSequence,
+          objective,
+          reviews,
+        };
+      });
+    },
+
+    async readChanges(
+      runId: string,
+      caller: JournalParticipant,
+      opts: { afterSequence: number; upToSequence?: number; limit?: number },
+    ): Promise<JournalChangesPage | JournalUnavailable> {
+      ensureOpen();
+      const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
       return readTransaction(db, () => {
         const run = db
-          .prepare(
-            "SELECT active_scope_revision FROM journal_runs WHERE run_id = ?",
-          )
-          .get(runId) as { active_scope_revision: string | null } | undefined;
+          .prepare("SELECT head_sequence FROM journal_runs WHERE run_id = ?")
+          .get(runId) as { head_sequence: number } | undefined;
         if (!run) {
           return {
             available: false,
@@ -968,24 +1123,173 @@ export async function openSqliteTaskJournalStore(
             reason: "No task journal was recorded for this run",
           };
         }
+        const upperBound = Math.min(
+          opts.upToSequence ?? run.head_sequence,
+          run.head_sequence,
+        );
         const rows = db
           .prepare(
-            "SELECT entry_json FROM journal_entries WHERE run_id = ? ORDER BY sequence ASC",
+            "SELECT entry_json FROM journal_entries WHERE run_id = ? AND sequence > ? AND sequence <= ? ORDER BY sequence ASC LIMIT ?",
           )
-          .all(runId) as Array<{ entry_json: string }>;
-        const entries = rows.map((row) =>
+          .all(runId, opts.afterSequence, upperBound, limit + 1) as Array<{
+          entry_json: string;
+        }>;
+        const hasMore = rows.length > limit;
+        const slice = hasMore ? rows.slice(0, limit) : rows;
+        const rawEntries = slice.map((row) =>
           JournalEntrySchema.parse(JSON.parse(row.entry_json)),
         );
-        const reduced = reduceTaskJournal(entries, {
-          ...(run.active_scope_revision
-            ? { activeScopeRevision: run.active_scope_revision }
-            : {}),
-        });
+        const lastRawSeq =
+          rawEntries.length > 0
+            ? (rawEntries[rawEntries.length - 1]?.sequence ?? null)
+            : null;
+        const entries = filterEntriesForCaller(rawEntries, caller);
         return {
           available: true,
-          state: "available",
           runId,
-          journal: scopeJournalForCaller(reduced, caller),
+          afterSequence: opts.afterSequence,
+          upperBoundSequence: upperBound,
+          entries,
+          hasMore,
+          nextCursor: hasMore ? lastRawSeq : null,
+        };
+      });
+    },
+
+    async peekPendingNotice(
+      runId: string,
+      recipient: JournalParticipant,
+    ): Promise<JournalPendingNotice> {
+      ensureOpen();
+      return readTransaction(db, () => {
+        const row = db
+          .prepare(
+            "SELECT latest_sequence, acknowledged_sequence FROM journal_pending_notices WHERE run_id = ? AND recipient_kind = ? AND recipient_id = ?",
+          )
+          .get(runId, recipient.kind, recipient.id) as
+          | { latest_sequence: number; acknowledged_sequence: number }
+          | undefined;
+        if (!row || row.latest_sequence <= row.acknowledged_sequence) {
+          return {
+            runId,
+            recipient,
+            pending: false,
+            latestSequence: row?.latest_sequence ?? 0,
+            acknowledgedSequence: row?.acknowledged_sequence ?? 0,
+            actionableRequests: [],
+          };
+        }
+        const availability = loadReducedRun(runId, recipient);
+        if (
+          !availability.available ||
+          !availability.journal.activeScopeRevision
+        ) {
+          return {
+            runId,
+            recipient,
+            pending: false,
+            latestSequence: row.latest_sequence,
+            acknowledgedSequence: row.acknowledged_sequence,
+            actionableRequests: [],
+          };
+        }
+        const scope =
+          availability.journal.revisions[
+            availability.journal.activeScopeRevision
+          ];
+        const actionableRequests = (scope?.reviews ?? []).filter(
+          (r) =>
+            r.status === "open" &&
+            participantEquals(r.decisionOwner, recipient),
+        );
+        return {
+          runId,
+          recipient,
+          pending: actionableRequests.length > 0,
+          latestSequence: row.latest_sequence,
+          acknowledgedSequence: row.acknowledged_sequence,
+          actionableRequests,
+        };
+      });
+    },
+
+    async acknowledgeNotice(
+      runId: string,
+      recipient: JournalParticipant,
+      throughSequence: number,
+    ): Promise<{ acknowledgedSequence: number; remainingPending: boolean }> {
+      ensureOpen();
+      return writeTransaction(db, () => {
+        const row = db
+          .prepare(
+            "SELECT latest_sequence, acknowledged_sequence FROM journal_pending_notices WHERE run_id = ? AND recipient_kind = ? AND recipient_id = ?",
+          )
+          .get(runId, recipient.kind, recipient.id) as
+          | { latest_sequence: number; acknowledged_sequence: number }
+          | undefined;
+        if (!row) {
+          return { acknowledgedSequence: 0, remainingPending: false };
+        }
+        const nextAck = Math.max(row.acknowledged_sequence, throughSequence);
+        db.prepare(
+          "UPDATE journal_pending_notices SET acknowledged_sequence = ? WHERE run_id = ? AND recipient_kind = ? AND recipient_id = ?",
+        ).run(nextAck, runId, recipient.kind, recipient.id);
+        return {
+          acknowledgedSequence: nextAck,
+          remainingPending: row.latest_sequence > nextAck,
+        };
+      });
+    },
+
+    async checkCloseout(
+      runId: string,
+      reviewedSequence: number,
+    ): Promise<JournalCloseoutCheck> {
+      ensureOpen();
+      return readTransaction(db, () => {
+        const run = db
+          .prepare(
+            "SELECT head_sequence, active_scope_revision FROM journal_runs WHERE run_id = ?",
+          )
+          .get(runId) as
+          | { head_sequence: number; active_scope_revision: string | null }
+          | undefined;
+        if (!run) {
+          return {
+            runId,
+            reviewedSequence,
+            headSequence: 0,
+            accepted: false,
+            reason: "journal-unavailable",
+            missedSequences: 0,
+            completeRun: false,
+            pendingDecisions: 0,
+          };
+        }
+        const availability = loadReducedRun(runId, {
+          kind: "host",
+          id: "closeout",
+        });
+        const scope =
+          availability.available && availability.journal.activeScopeRevision
+            ? availability.journal.revisions[
+                availability.journal.activeScopeRevision
+              ]
+            : undefined;
+        const missedSequences = Math.max(
+          0,
+          run.head_sequence - reviewedSequence,
+        );
+        const upToDate = reviewedSequence === run.head_sequence;
+        return {
+          runId,
+          reviewedSequence,
+          headSequence: run.head_sequence,
+          accepted: upToDate,
+          reason: upToDate ? "up-to-date" : "stale-sequence",
+          missedSequences,
+          completeRun: scope?.summary.completeRun ?? false,
+          pendingDecisions: scope?.summary.pendingDecisions ?? 0,
         };
       });
     },

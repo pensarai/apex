@@ -292,6 +292,11 @@ import { spawnPentestSwarm } from "./spawnPentestSwarm";
 import { spawnReconAgent } from "./spawnReconAgent";
 import { stopAgent } from "./stopAgent";
 import { submitPlan } from "./submitPlan";
+import {
+  openJournalReview,
+  readTaskJournal,
+  resolveJournalReview,
+} from "./taskJournal";
 import type { ToolContext } from "./types";
 import { updateFile } from "./updateFile";
 import { updateTask } from "./updateTask";
@@ -988,6 +993,28 @@ export const TOOL_REGISTRY = [
     effect: "read",
     toolset: "sessions",
   },
+  // Shared task journal (opt-in; available only when host supplies capability)
+  {
+    name: "read_task_journal",
+    factory: readTaskJournal,
+    effect: "read",
+    toolset: "orchestration",
+    available: (ctx) => Boolean(ctx.taskJournal),
+  },
+  {
+    name: "open_journal_review",
+    factory: openJournalReview,
+    effect: "write",
+    toolset: "orchestration",
+    available: (ctx) => Boolean(ctx.taskJournal),
+  },
+  {
+    name: "resolve_journal_review",
+    factory: resolveJournalReview,
+    effect: "write",
+    toolset: "orchestration",
+    available: (ctx) => Boolean(ctx.taskJournal),
+  },
 ] as const satisfies readonly ToolFactoryEntry[];
 
 /** Registry order is the canonical schema order; grouped factories appear once per member. */
@@ -1221,6 +1248,10 @@ export const ALL_TOOL_NAMES: ToolName[] = [
   "list_sessions",
   "read_session",
   "search_sessions",
+  // Shared task journal
+  "read_task_journal",
+  "open_journal_review",
+  "resolve_journal_review",
   ASK_USER_QUESTIONS_TOOL_NAME,
 ];
 
