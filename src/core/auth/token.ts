@@ -150,11 +150,21 @@ let inFlightRefresh: Promise<string | null> | null = null;
  * General config writes use a separate lock so logout and settings saves never
  * wait on a slow WorkOS response.
  */
-function refreshStoredToken(): Promise<string | null> {
+function refreshStoredToken(options?: {
+  forceIfMatches?: string;
+}): Promise<string | null> {
   inFlightRefresh ??= config
     .withAuthRefreshLock(async () => {
       const stored = await config.readStoredTokens();
-      if (
+      if (options?.forceIfMatches) {
+        if (
+          stored.accessToken &&
+          stored.accessToken !== options.forceIfMatches &&
+          !isTokenExpired(stored.accessToken)
+        ) {
+          return stored.accessToken;
+        }
+      } else if (
         stored.accessToken &&
         !isTokenExpired(stored.accessToken, REFRESH_WINDOW_SECONDS)
       ) {
@@ -173,6 +183,28 @@ function refreshStoredToken(): Promise<string | null> {
       inFlightRefresh = null;
     });
   return inFlightRefresh;
+}
+
+/**
+ * Force-refresh a WorkOS session after a server rejects `rejectedToken` with 401.
+ * Serialized through the same cross-process refresh lock; if another caller or
+ * process already rotated past `rejectedToken`, returns the stored token without
+ * hitting WorkOS again.
+ */
+export async function refreshTokenAfterUnauthorized(
+  rejectedToken: string,
+): Promise<ValidToken | null> {
+  if (inFlightRefresh) {
+    const pending = await inFlightRefresh;
+    if (pending && pending !== rejectedToken) {
+      return { token: pending, type: "workos" };
+    }
+  }
+
+  const newToken = await refreshStoredToken({
+    forceIfMatches: rejectedToken,
+  });
+  return newToken ? { token: newToken, type: "workos" } : null;
 }
 
 /**

@@ -276,3 +276,53 @@ describe("ensureValidToken", () => {
     expect(errors).not.toHaveBeenCalled();
   });
 });
+
+describe("refreshTokenAfterUnauthorized", () => {
+  it("force-refreshes a rejected token and serializes concurrent 401s across processes", async () => {
+    const rejected = jwt(1800);
+    writeStoredConfig({ accessToken: rejected, refreshToken: "refresh_1" });
+
+    const instances = await Promise.all([
+      freshTokenModule(),
+      freshTokenModule(),
+      freshTokenModule(),
+    ]);
+
+    const results = await Promise.all(
+      instances.flatMap((token) => [
+        token.refreshTokenAfterUnauthorized(rejected),
+        token.refreshTokenAfterUnauthorized(rejected),
+      ]),
+    );
+
+    expect(refreshCount).toBe(1);
+    const stored = readStoredConfig();
+    expect(stored.refreshToken).toBe("refresh_2");
+    expect(stored.accessToken).not.toBe(rejected);
+    for (const result of results) {
+      expect(result).toEqual({ token: stored.accessToken, type: "workos" });
+    }
+  });
+
+  it("reuses a token already rotated on disk without calling WorkOS", async () => {
+    const rejected = jwt(1800);
+    const rotated = jwt(7200);
+    writeStoredConfig({ accessToken: rotated, refreshToken: "refresh_2" });
+
+    const { refreshTokenAfterUnauthorized } = await freshTokenModule();
+    const result = await refreshTokenAfterUnauthorized(rejected);
+
+    expect(refreshCount).toBe(0);
+    expect(result).toEqual({ token: rotated, type: "workos" });
+  });
+
+  it("returns null when the user has logged out", async () => {
+    writeStoredConfig({ accessToken: null, refreshToken: null });
+
+    const { refreshTokenAfterUnauthorized } = await freshTokenModule();
+    const result = await refreshTokenAfterUnauthorized(jwt(1800));
+
+    expect(refreshCount).toBe(0);
+    expect(result).toBeNull();
+  });
+});

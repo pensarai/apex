@@ -5,12 +5,33 @@
  * X-Workspace-Id header for JWT auth.
  */
 
-import { ensureValidToken } from "../auth";
+import type { ValidToken } from "../auth";
+import { ensureValidToken, refreshTokenAfterUnauthorized } from "../auth";
 import { config } from "../config";
 import { clientIdentityHeaders } from "./clientIdentity";
 import { getPensarApiUrl } from "./constants";
 
-async function getAuthHeaders(): Promise<Record<string, string>> {
+function buildAuthHeaders(
+  token: string,
+  workspaceId?: string | null,
+): Record<string, string> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${token}`,
+    ...clientIdentityHeaders(),
+  };
+
+  if (workspaceId) {
+    headers["X-Workspace-Id"] = workspaceId;
+  }
+
+  return headers;
+}
+
+async function resolveAuth(): Promise<{
+  token: ValidToken;
+  workspaceId?: string | null;
+}> {
   const cfg = await config.get();
 
   const validToken = await ensureValidToken({
@@ -25,17 +46,7 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
     );
   }
 
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    Authorization: `Bearer ${validToken.token}`,
-    ...clientIdentityHeaders(),
-  };
-
-  if (cfg.workspaceId) {
-    headers["X-Workspace-Id"] = cfg.workspaceId;
-  }
-
-  return headers;
+  return { token: validToken, workspaceId: cfg.workspaceId };
 }
 
 export async function apiRequest<T>(
@@ -44,15 +55,29 @@ export async function apiRequest<T>(
   body?: unknown,
 ): Promise<T> {
   const baseUrl = getPensarApiUrl();
-  const headers = await getAuthHeaders();
+  const { token, workspaceId } = await resolveAuth();
   const url = `${baseUrl}${path}`;
+  const serializedBody = body !== undefined ? JSON.stringify(body) : undefined;
 
-  const init: RequestInit = { method, headers };
-  if (body !== undefined) {
-    init.body = JSON.stringify(body);
+  const send = (bearerToken: string) => {
+    const init: RequestInit = {
+      method,
+      headers: buildAuthHeaders(bearerToken, workspaceId),
+    };
+    if (serializedBody !== undefined) {
+      init.body = serializedBody;
+    }
+    return fetch(url, init);
+  };
+
+  let response = await send(token.token);
+
+  if (response.status === 401 && token.type === "workos") {
+    const refreshed = await refreshTokenAfterUnauthorized(token.token);
+    if (refreshed) {
+      response = await send(refreshed.token);
+    }
   }
-
-  const response = await fetch(url, init);
 
   if (!response.ok) {
     const text = await response.text();

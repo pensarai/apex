@@ -65,6 +65,13 @@ export interface PensarModelConfig {
    * allowing transparent token refresh for WorkOS auth.
    */
   getToken?: () => Promise<{ token: string; type: "workos" | "legacy" } | null>;
+  /**
+   * Optional callback invoked once after a 401 response on a WorkOS token to
+   * force-refresh and retry the gateway request with a fresh signature.
+   */
+  refreshToken?: (
+    rejectedToken: string,
+  ) => Promise<{ token: string; type: "workos" | "legacy" } | null>;
 }
 
 /**
@@ -91,10 +98,25 @@ export function createPensarModel(
   /**
    * Build request headers, resolving the token via getToken() if available.
    */
-  async function buildHeaders(): Promise<Record<string, string>> {
+  async function buildHeaders(override?: {
+    token: string;
+    type: "workos" | "legacy";
+  }): Promise<{
+    headers: Record<string, string>;
+    resolvedAuth?: { token: string; type: "workos" | "legacy" };
+  }> {
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
     };
+
+    if (override) {
+      headers.Authorization = `Bearer ${override.token}`;
+      log(`  auth: ${override.type} token (${override.token.length} chars)`);
+      if (config.workspaceId) {
+        headers["X-Workspace-Id"] = config.workspaceId;
+      }
+      return { headers, resolvedAuth: override };
+    }
 
     if (config.getToken) {
       const result = await config.getToken();
@@ -113,16 +135,17 @@ export function createPensarModel(
 
       // Restore the full token after logging the truncated version
       headers.Authorization = `Bearer ${result.token}`;
-    } else {
-      headers.Authorization = `Bearer ${config.apiKey}`;
-      log(`  auth: apiKey (${config.apiKey.length} chars)`);
-
-      if (config.workspaceId && !config.apiKey.startsWith("sk-")) {
-        headers["X-Workspace-Id"] = config.workspaceId;
-      }
+      return { headers, resolvedAuth: result };
     }
 
-    return headers;
+    headers.Authorization = `Bearer ${config.apiKey}`;
+    log(`  auth: apiKey (${config.apiKey.length} chars)`);
+
+    if (config.workspaceId && !config.apiKey.startsWith("sk-")) {
+      headers["X-Workspace-Id"] = config.workspaceId;
+    }
+
+    return { headers };
   }
 
   const model: LanguageModelV3 = {
@@ -267,37 +290,57 @@ export function createPensarModel(
         modelId: bedrockModelId,
         body,
       });
-      const headers = await buildHeaders();
 
-      if (config.signingKey) {
-        const sig = signGatewayRequest(
-          config.signingKey,
-          bedrockModelId,
-          serializedBody,
-        );
-        headers["X-Pensar-Signature"] = sig.signature;
-        headers["X-Pensar-Timestamp"] = sig.timestamp;
-        headers["X-Pensar-Nonce"] = sig.nonce;
-      }
+      const sendRequest = async (override?: {
+        token: string;
+        type: "workos" | "legacy";
+      }) => {
+        const { headers, resolvedAuth } = await buildHeaders(override);
 
-      log(`  headers: ${Object.keys(headers).join(", ")}`);
+        if (config.signingKey) {
+          const sig = signGatewayRequest(
+            config.signingKey,
+            bedrockModelId,
+            serializedBody,
+          );
+          headers["X-Pensar-Signature"] = sig.signature;
+          headers["X-Pensar-Timestamp"] = sig.timestamp;
+          headers["X-Pensar-Nonce"] = sig.nonce;
+        }
 
-      const fetchSignal = buildStreamingFetchSignal(options.abortSignal);
+        log(`  headers: ${Object.keys(headers).join(", ")}`);
 
-      let response: Response;
-      try {
-        response = await fetch(url, {
-          method: "POST",
-          headers,
-          signal: fetchSignal,
-          body: serializedBody,
-        });
-      } catch (err) {
-        logError(`  SSE fetch failed (${Date.now() - startTime}ms):`, err);
-        throw new Error(
-          `Pensar Gateway request failed: ${err instanceof Error ? err.message : String(err)}`,
-          { cause: err },
-        );
+        const fetchSignal = buildStreamingFetchSignal(options.abortSignal);
+
+        let response: Response;
+        try {
+          response = await fetch(url, {
+            method: "POST",
+            headers,
+            signal: fetchSignal,
+            body: serializedBody,
+          });
+        } catch (err) {
+          logError(`  SSE fetch failed (${Date.now() - startTime}ms):`, err);
+          throw new Error(
+            `Pensar Gateway request failed: ${err instanceof Error ? err.message : String(err)}`,
+            { cause: err },
+          );
+        }
+        return { response, resolvedAuth };
+      };
+
+      let { response, resolvedAuth } = await sendRequest();
+
+      if (
+        response.status === 401 &&
+        resolvedAuth?.type === "workos" &&
+        config.refreshToken
+      ) {
+        const refreshed = await config.refreshToken(resolvedAuth.token);
+        if (refreshed) {
+          ({ response } = await sendRequest(refreshed));
+        }
       }
 
       const contentType = response.headers.get("content-type") ?? "unknown";

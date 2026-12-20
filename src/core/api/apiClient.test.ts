@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../auth", () => ({
-  ensureValidToken: vi.fn(async () => ({ token: "tok" })),
+  ensureValidToken: vi.fn(async () => ({ token: "tok", type: "workos" })),
+  refreshTokenAfterUnauthorized: vi.fn(async () => null),
 }));
 vi.mock("../config", () => ({
   config: { get: vi.fn(async () => ({ workspaceId: "ws-1" })) },
@@ -11,6 +12,7 @@ vi.mock("./constants", () => ({
 }));
 vi.mock("../installation", () => ({ getCurrentVersion: () => "1.4.2" }));
 
+import { ensureValidToken, refreshTokenAfterUnauthorized } from "../auth";
 import { apiRequest } from "./apiClient";
 import { CLIENT_HEADERS, setCurrentCommand } from "./clientIdentity";
 
@@ -101,5 +103,83 @@ describe("apiRequest errors", () => {
     expect(await failWith(502, "Bad gateway")).toBe(
       "API error (502): Bad gateway",
     );
+  });
+});
+
+describe("apiRequest 401 refresh and retry", () => {
+  beforeEach(() => {
+    vi.mocked(ensureValidToken).mockResolvedValue({
+      token: "tok",
+      type: "workos",
+    });
+    vi.mocked(refreshTokenAfterUnauthorized).mockReset();
+    vi.mocked(refreshTokenAfterUnauthorized).mockResolvedValue(null);
+  });
+
+  it("refreshes and retries once after a 401 on a WorkOS token", async () => {
+    vi.mocked(refreshTokenAfterUnauthorized).mockResolvedValue({
+      token: "tok_fresh",
+      type: "workos",
+    });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 401,
+        text: async () => JSON.stringify({ error: "token_expired" }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ ok: true }),
+      });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const res = await apiRequest<{ ok: boolean }>("GET", "/issues");
+
+    expect(res).toEqual({ ok: true });
+    expect(refreshTokenAfterUnauthorized).toHaveBeenCalledTimes(1);
+    expect(refreshTokenAfterUnauthorized).toHaveBeenCalledWith("tok");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(sentHeaders().Authorization).toBe("Bearer tok_fresh");
+  });
+
+  it("does not refresh on 401 for legacy API key auth", async () => {
+    vi.mocked(ensureValidToken).mockResolvedValue({
+      token: "sk_live_123",
+      type: "legacy",
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: false,
+        status: 401,
+        text: async () => JSON.stringify({ error: "unauthorized" }),
+      })),
+    );
+
+    await expect(apiRequest("GET", "/issues")).rejects.toThrow(
+      "API error (401): unauthorized",
+    );
+    expect(refreshTokenAfterUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it("does not loop if the retried request also returns 401", async () => {
+    vi.mocked(refreshTokenAfterUnauthorized).mockResolvedValue({
+      token: "tok_fresh",
+      type: "workos",
+    });
+    const fetchMock = vi.fn(async () => ({
+      ok: false,
+      status: 401,
+      text: async () => JSON.stringify({ error: "unauthorized" }),
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(apiRequest("GET", "/issues")).rejects.toThrow(
+      "API error (401): unauthorized",
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(refreshTokenAfterUnauthorized).toHaveBeenCalledTimes(1);
   });
 });
