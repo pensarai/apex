@@ -290,6 +290,7 @@ export function createPensarModel(
         modelId: bedrockModelId,
         body,
       });
+      const fetchSignal = buildStreamingFetchSignal(options.abortSignal);
 
       const sendRequest = async (override?: {
         token: string;
@@ -309,8 +310,6 @@ export function createPensarModel(
         }
 
         log(`  headers: ${Object.keys(headers).join(", ")}`);
-
-        const fetchSignal = buildStreamingFetchSignal(options.abortSignal);
 
         let response: Response;
         try {
