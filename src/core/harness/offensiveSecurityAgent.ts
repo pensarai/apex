@@ -523,6 +523,8 @@ export class OffensiveSecurityAgent<TResult = void> {
   }
 
   constructor(input: OffensiveSecurityAgentInput<TResult>) {
+    // Observed now so a resolver failure during teardown is not unhandled; awaiting callers still receive it.
+    this.responseCaptured.catch(() => {});
     this.agentMode = AgentModeSchema.parse(input.mode ?? "default");
     this.usesOllama = input.model.startsWith("ollama:");
     this.hasConnectorTools = input.connectorTools !== undefined;
@@ -1352,6 +1354,12 @@ export class OffensiveSecurityAgent<TResult = void> {
                       text: last?.text ?? "",
                     }),
               };
+              await this.writer.waitForPendingWrites();
+              if (this.writer.eventsLost)
+                throw new Error(
+                  "Agent event log is incomplete; the turn cannot be accepted",
+                );
+              input.abortSignal?.throwIfAborted();
               const decision = await onTurnCandidate(candidate);
               input.abortSignal?.throwIfAborted();
               if (decision.action === "continue") {
