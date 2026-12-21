@@ -86,12 +86,14 @@ describe("session tool specs", () => {
     );
   });
 
-  it("tells the model completion arrives as a message, not to poll, and how to wait", () => {
+  it("tells the model completion arrives as a message and wakes an idle parent", () => {
     const howToWait = "end your step with no tool call";
+    const wakesOnMessage = "woken when a message arrives";
     for (const spec of [listSessionsSpec, readSessionSpec, sendMessageSpec]) {
       expect(spec.description).toContain("completion to you as a message");
-      expect(spec.description).toContain("do not poll");
       expect(spec.description).toContain(howToWait);
+      expect(spec.description).toContain(wakesOnMessage);
+      expect(spec.description).not.toContain("do not poll");
     }
     const spawn = spawnAgent({
       spawnableAgents: [
@@ -112,8 +114,9 @@ describe("session tool specs", () => {
     ).properties.wait;
     expect(wait?.default).toBe(true);
     expect(wait?.description).toContain("delivered to you as a message");
-    expect(wait?.description).toContain("do not sleep or poll");
     expect(wait?.description).toContain(howToWait);
+    expect(wait?.description).toContain(wakesOnMessage);
+    expect(wait?.description).not.toContain("do not sleep or poll");
   });
 });
 

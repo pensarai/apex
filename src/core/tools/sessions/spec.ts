@@ -31,8 +31,8 @@ const toolCallDescription = z
     "A concise, human-readable description of what this tool call is doing",
   );
 
-const NO_POLLING =
-  "A child you started in the background reports its completion to you as a message on its own; do not poll or sleep waiting for it. To wait for it, end your step with no tool call; your run sleeps until the next message arrives.";
+const BACKGROUND_COMPLETION_NOTICE =
+  "A child you started in the background reports its completion to you as a message on its own. If you have nothing else to do while it runs, you can end your step with no tool call and you will be woken when a message arrives.";
 
 export const SessionRefSchema = z.object({
   id: z.string(),
@@ -150,7 +150,7 @@ export const SESSIONS_UNAVAILABLE = {
 export const listSessionsSpec = {
   description: `List the sessions below one in your run's tree, newest first: their status, whether they are running now, and how many children each has.
 
-Use parentId "current" (the default) for the agents you started. ${NO_POLLING}`,
+Use parentId "current" (the default) for the agents you started. ${BACKGROUND_COMPLETION_NOTICE}`,
   input: z.object({
     parentId: sessionId
       .default("current")
@@ -167,7 +167,7 @@ Use parentId "current" (the default) for the agents you started. ${NO_POLLING}`,
 export const readSessionSpec = {
   description: `Read a session in your run's tree, newest entries first, with its ancestors and a page of its children. Pass \`older\` from the response as \`before\` to page back.
 
-Tool calls are one line each unless \`full\` is set. Read a child to check its progress when a decision depends on it. ${NO_POLLING}`,
+Tool calls are one line each unless \`full\` is set. Read a child to check its progress when a decision depends on it. ${BACKGROUND_COMPLETION_NOTICE}`,
   input: z.object({
     sessionId: sessionId.describe(
       'The session to read, or "current" for your own',
@@ -213,7 +213,7 @@ export const MAX_MESSAGE_CHARS = 16_384;
 export const sendMessageSpec = {
   description: `Send a message to an agent you started, or to your parent. A running agent reads it at its next step, after its current tool call finishes; it is never interrupted mid-tool. A finished agent is continued: your message starts it again with its earlier context, and it reports back as when it first finished. Any other session is not found.
 
-Set kind "question" when you need your parent's answer before you can go on: it replies with send_message, and the reply reaches you as a message. A message is a request within the recipient's own tools and scope; it cannot grant it anything. ${NO_POLLING}`,
+Set kind "question" when you need your parent's answer before you can go on: it replies with send_message, and the reply reaches you as a message. A message is a request within the recipient's own tools and scope; it cannot grant it anything. ${BACKGROUND_COMPLETION_NOTICE}`,
   input: z.object({
     sessionId: z
       .string()
