@@ -8,6 +8,12 @@ import type {
   ReducedTaskJournal,
   ReviewDisposition,
 } from "./types";
+import type {
+  JournalCloseoutCheck,
+  JournalObjectiveDetailView,
+  JournalPendingNotice,
+  JournalSummaryView,
+} from "./views";
 
 export type JournalErrorCode =
   | "unauthorized"
@@ -102,19 +108,31 @@ export interface CloseOrWithdrawReviewCommand extends JournalCommandBase {
   reason: string;
 }
 
+export type JournalUnavailable = {
+  available: false;
+  state: "journal-unavailable";
+  runId: string;
+  reason: string;
+};
+
 export type JournalAvailability =
-  | {
-      available: false;
-      state: "journal-unavailable";
-      runId: string;
-      reason: string;
-    }
+  | JournalUnavailable
   | {
       available: true;
       state: "available";
       runId: string;
       journal: ReducedTaskJournal;
     };
+
+export interface JournalChangesPage {
+  available: true;
+  runId: string;
+  afterSequence: number;
+  upperBoundSequence: number;
+  entries: JournalEntry[];
+  hasMore: boolean;
+  nextCursor: number | null;
+}
 
 export interface TaskJournalStore {
   admitScope(cmd: AdmitScopeCommand): Promise<JournalWriteResult>;
@@ -131,10 +149,39 @@ export interface TaskJournalStore {
     runId: string,
     caller: JournalParticipant,
   ): Promise<JournalAvailability>;
+  readSummary(
+    runId: string,
+    caller: JournalParticipant,
+    opts?: { scopeRevision?: string },
+  ): Promise<JournalSummaryView | JournalUnavailable>;
+  readObjectiveDetail(
+    runId: string,
+    caller: JournalParticipant,
+    objectiveId: string,
+    opts?: { scopeRevision?: string },
+  ): Promise<JournalObjectiveDetailView | JournalUnavailable>;
+  readChanges(
+    runId: string,
+    caller: JournalParticipant,
+    opts: { afterSequence: number; upToSequence?: number; limit?: number },
+  ): Promise<JournalChangesPage | JournalUnavailable>;
   listEntries(
     runId: string,
     caller: JournalParticipant,
     opts?: { afterSequence?: number; limit?: number },
   ): Promise<JournalEntry[]>;
+  peekPendingNotice(
+    runId: string,
+    recipient: JournalParticipant,
+  ): Promise<JournalPendingNotice>;
+  acknowledgeNotice(
+    runId: string,
+    recipient: JournalParticipant,
+    throughSequence: number,
+  ): Promise<{ acknowledgedSequence: number; remainingPending: boolean }>;
+  checkCloseout(
+    runId: string,
+    reviewedSequence: number,
+  ): Promise<JournalCloseoutCheck>;
   close(): Promise<void> | void;
 }

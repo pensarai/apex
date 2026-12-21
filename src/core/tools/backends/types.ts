@@ -436,6 +436,7 @@ export interface SessionBackend {
     target: { sessionId: string },
     text: string,
     kind?: "message" | "question",
+    opts?: { requestId?: string },
   ): Promise<SendResult>;
 }
 

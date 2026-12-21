@@ -28,6 +28,7 @@ import type {
   StreamIdFactory,
   SystemPentestScope,
 } from "../harness/types";
+import type { JournalParticipant, TaskJournalStore } from "../journal";
 import type { PromptInjectionLibrary } from "../prompt-injections";
 import type { AnyAgentConfig } from "../registry/agentConfig";
 import type { SessionInfo } from "../session";
@@ -194,6 +195,17 @@ export type ToolContext = {
    * Only populated when `SessionConfig.taskDriven` is enabled.
    */
   tasksDir?: string;
+
+  /**
+   * Opt-in shared task journal capability supplied by the host.
+   * When present, task journal tools are registered and bound to this run and
+   * caller identity so agents cannot forge participant or run scope.
+   */
+  taskJournal?: {
+    store: TaskJournalStore;
+    runId: string;
+    caller: JournalParticipant;
+  };
 
   /** Enable extended thinking for sub-agents spawned by orchestration tools. */
   enableThinking?: boolean;

@@ -226,6 +226,13 @@ Set kind "question" when you need your parent's answer before you can go on: it 
       .enum(["message", "question"])
       .default("message")
       .describe('"question" when you are waiting for your parent\'s reply'),
+    requestId: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Optional task journal review request ID this message correlates with",
+      ),
     toolCallDescription,
   }),
 };
