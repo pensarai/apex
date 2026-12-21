@@ -181,3 +181,30 @@ it("keeps native batching available without a shared budget", async () => {
     limiter: undefined,
   });
 });
+
+describe("endpoint documentation child drain", () => {
+  it("waits for each child's history writes before returning", async () => {
+    const requests: Array<{ drainGraceMs?: number }> = [];
+    const spawner = {
+      ...codeSpawner,
+      async spawn(request: { drainGraceMs?: number }) {
+        requests.push(request);
+        return { summary: "ok", endpointsDocumented: 1 };
+      },
+    } as unknown as SubagentSpawner;
+
+    await runAppEndpointDocumentation({
+      codebasePath: "/repo",
+      app: makeApp("app"),
+      endpoints: makeEndpoints(2, "app"),
+      frameworks: ["express"],
+      model: "test-model",
+      session: {} as unknown as SessionInfo,
+      subagentSpawner: spawner,
+    });
+
+    expect(requests).toHaveLength(2);
+    for (const request of requests)
+      expect(request.drainGraceMs).toBeGreaterThan(0);
+  });
+});
