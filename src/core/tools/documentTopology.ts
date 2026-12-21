@@ -102,6 +102,7 @@ const UNPROTECTED = new Set([
   "conflicts",
   "agentFields",
   "recordedAt",
+  "recordedSeq",
   "sessionId",
   "distinctFrom",
 ]);
