@@ -24,6 +24,19 @@ function createContext(
   };
 }
 
+describe("advanced settings command", () => {
+  it("opens the Advanced Settings dialog", async () => {
+    const openAdvancedDialog = vi.fn();
+
+    await getCommand("advanced").handler(
+      [],
+      createContext({ openAdvancedDialog }),
+    );
+
+    expect(openAdvancedDialog).toHaveBeenCalledOnce();
+  });
+});
+
 describe("model picker commands", () => {
   it.each(["models", "effort"])("/%s opens the model picker", async (name) => {
     const openModelDialog = vi.fn();
@@ -101,7 +114,10 @@ describe("autonomous workflow commands", () => {
     expect(navigate).toHaveBeenCalledWith(
       expect.objectContaining({
         type: "operator",
-        initialConfig: expect.objectContaining({ sandbox: true }),
+        initialConfig: expect.objectContaining({
+          sandbox: true,
+          defaultV2Mode: false,
+        }),
         initialSkill: expect.objectContaining({ slug: "pentest" }),
       }),
     );
@@ -115,7 +131,10 @@ describe("autonomous workflow commands", () => {
     expect(navigate).toHaveBeenCalledWith(
       expect.objectContaining({
         type: "operator",
-        initialConfig: expect.objectContaining({ requireApproval: true }),
+        initialConfig: expect.objectContaining({
+          requireApproval: true,
+          defaultV2Mode: false,
+        }),
         initialSkill: expect.objectContaining({ slug: "threat-model" }),
       }),
     );
