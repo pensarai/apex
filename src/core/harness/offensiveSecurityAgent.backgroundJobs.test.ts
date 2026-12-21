@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { AgentEventBus, type BackgroundJobState } from "../eventBus";
 import type { FindingJudgeResult } from "../findings/judge";
+import { TurnSteering } from "../runtime/turnSteering";
 import { type InboundMessage, toModelMessage } from "./inbox";
 import { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
 import type { OffensiveSecurityAgentInput } from "./types";
