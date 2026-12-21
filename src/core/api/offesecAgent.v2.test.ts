@@ -5,7 +5,7 @@ import type { LanguageModelV4CallOptions } from "@ai-sdk/provider";
 import { simulateReadableStream } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { afterEach, expect, it, vi } from "vitest";
-import type { OffensiveSecurityAgentInput } from "../agents/offSecAgent";
+import type { OffensiveSecurityAgentInput } from "../harness";
 import type { SessionInfo } from "../session";
 import {
   createOffensiveSecurityAgentClient,

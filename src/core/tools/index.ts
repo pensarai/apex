@@ -355,6 +355,20 @@ function browserEntry<
   } as const;
 }
 
+export const DEFAULT_V2_EXCLUDED_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "document_app",
+  "document_endpoint",
+  "run_attack_surface",
+  "run_pentest_workflow",
+  "spawn_pentest_swarm",
+  "spawn_pentest_agent",
+  "spawn_recon_agent",
+  "spawn_coding_agent",
+  "delegate_to_auth_subagent",
+  "create_attack_surface_report",
+  "provide_comparison_results",
+]);
+
 export const TOOL_REGISTRY = [
   // Browser automation tools (8 tools from Playwright MCP)
   browserEntry("browser_navigate", { effect: "sandbox" }),
@@ -572,6 +586,13 @@ export const TOOL_REGISTRY = [
     factory: documentEndpoint,
     effect: "write",
     toolset: "recon",
+  },
+  {
+    name: "document_endpoint_v2",
+    factory: documentEndpointV2,
+    effect: "write",
+    toolset: "recon",
+    available: (ctx) => ctx.mode === "default-v2",
   },
   {
     name: "list_workspace_domains",

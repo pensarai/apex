@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ModelMessage } from "ai";
 import { afterEach, expect, it } from "vitest";
-import { grep } from "../agents/offSecAgent/tools/grep";
-import { resolveToolOutput } from "../agents/offSecAgent/tools/toolOutput";
-import type { ToolContext } from "../agents/offSecAgent/tools/types";
+import { grep } from "../tools/grep";
+import { resolveToolOutput } from "../tools/toolOutput";
+import type { ToolContext } from "../tools/types";
 import { createToolResultPresenter } from "./toolResultPresentation";
 
 const roots: string[] = [];

@@ -63,9 +63,7 @@ export async function runOffensiveSecurityAgent(
 const researchRuns = new Map<string, Promise<void>>();
 
 async function executeAgent(
-  input: (OffensiveSecurityAgentInput | CreateAgentInput) & {
-    onSessionReady?: (session: SessionInfo) => void;
-  },
+  input: Parameters<typeof runOffensiveSecurityAgent>[0],
 ): Promise<RunAgentResult> {
   const resolved = resolveRootReasoning(input);
   const persisted = persistRootReasoningOverride(input);
@@ -109,7 +107,7 @@ export type OffensiveSecurityAgentClientInput = (
  */
 export function createOffensiveSecurityAgentClient(): {
   run: (input: OffensiveSecurityAgentClientInput) => Promise<RunAgentResult>;
-  abort: () => void;
+  abort: () => Promise<void>;
   /** Ends the model step in flight so a message already in the run's inbox is read now; false when nothing could be interrupted. */
   interrupt: () => boolean;
 } {

@@ -110,6 +110,7 @@ import {
 import { STREAM_DEBUG } from "./streamTelemetry";
 import { isStreamTransportError } from "./streamTransportError";
 import { unwrapStringifiedResponseResult } from "./stringifiedResponseResult";
+import { createToolResultPresenter } from "./toolResultPresentation";
 import {
   type AIAuthConfig,
   CompactionRejectedError,
@@ -2229,6 +2230,10 @@ function streamResponseWithinOperation(
   nativeRecovery?: NativeStreamRecovery,
 ): StreamTextResult<ToolSet, Context, never> {
   const compactionState = opts._compaction ?? {};
+  const nativeCompaction =
+    opts.nativeCompaction && supportsNativeCompaction(opts.model);
+  if (nativeCompaction && opts.messages)
+    opts = { ...opts, messages: nativeCompactionWindow(opts.messages) };
   compactionState.clearedToolResults ??= new Set();
   // One effective tool selection per stream, before any fitting: proactive
   // fit, provider schemas, execution, repair, and every continuation path

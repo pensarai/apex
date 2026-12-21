@@ -2,11 +2,11 @@ import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { tool } from "ai";
 import { z } from "zod";
-import { resolveArtifactFs } from "../../../tools/backends/resolve";
 import {
   EndpointTransportEnum,
   GrpcEndpointMetadataSchema,
-} from "../../specialized/attackSurface/grpcSchema";
+} from "../attack-surface/grpcSchema";
+import { resolveArtifactFs } from "./backends/resolve";
 import type { ToolContext } from "./types";
 
 const inputSchema = z.object({

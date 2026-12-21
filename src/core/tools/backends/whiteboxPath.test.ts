@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import type { ToolContext } from "../../agents/offSecAgent/tools/types";
+import type { ToolContext } from "../../tools/types";
 import { resolveWhiteboxPath } from "./whitebox";
 
 const roots: string[] = [];

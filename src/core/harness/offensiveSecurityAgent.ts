@@ -39,6 +39,7 @@ import { prepareOllamaModel } from "../ollama";
 import type { ApprovalGate } from "../operator";
 import { ApprovalDeniedError } from "../operator";
 import { RunPersistenceError } from "../runtime/persistenceError";
+import { ResearchContext } from "../runtime/researchContext";
 
 import type { RunContextRecorder } from "../runtime/runContext";
 import { create as createSession, type SessionInfo } from "../session";
@@ -1248,6 +1249,7 @@ export class OffensiveSecurityAgent<TResult = void> {
         prompt: input.prompt,
         system,
         harness: input.mode === "default-v2" ? "general" : input.harness,
+        nativeCompaction: input.mode === "default-v2",
         preserveHistory:
           input.mode === "default-v2" ||
           (input.mode === "plan" && input.harness === "general"),

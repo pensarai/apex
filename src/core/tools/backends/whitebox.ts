@@ -1,5 +1,10 @@
 import { resolveBoundedCommandRunner } from "../../whitebox/boundedProcess";
+import {
+  resolvePathWithinCodebaseRoot,
+  resolveWhiteboxCodebaseRoot,
+} from "../../whitebox/paths";
 import { createRepoProfileIO } from "../../whitebox/profileTransport";
+import { resolveFilePath } from "../fileWorkspace";
 import type { ToolContext } from "../types";
 import { resolveBackends } from "./resolve";
 

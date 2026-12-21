@@ -6,7 +6,10 @@ import {
   writeWhiteboxArtifact,
 } from "../whitebox";
 import type { BoundedCommandRunner } from "../whitebox/boundedProcess";
-import { resolveWhiteboxBackend } from "./backends/whitebox";
+import {
+  resolveWhiteboxBackend,
+  resolveWhiteboxPath,
+} from "./backends/whitebox";
 import type { ToolContext } from "./types";
 
 const MAX_INLINE_MATCHES = 40;

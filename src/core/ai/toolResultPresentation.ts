@@ -1,9 +1,6 @@
 import { join } from "node:path";
 import type { ModelMessage } from "ai";
-import {
-  boundedOutputPreview,
-  persistToolOutput,
-} from "../agents/offSecAgent/tools/toolOutput";
+import { boundedOutputPreview, persistToolOutput } from "../tools/toolOutput";
 
 const PRESENTATION_TOOLS = new Set([
   "read_file",

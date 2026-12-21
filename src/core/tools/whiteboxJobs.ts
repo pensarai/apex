@@ -1,12 +1,12 @@
 import { isAbsolute, relative, sep } from "node:path";
 import { tool } from "ai";
 import { z } from "zod";
-import { resolveWhiteboxPath } from "../../../tools/backends/whitebox";
 import {
   readWhiteboxArtifact as loadWhiteboxSessionArtifact,
   resolvePathWithinCodebaseRoot,
   resolveWhiteboxCodebaseRoot,
 } from "../whitebox";
+import { resolveWhiteboxPath } from "./backends/whitebox";
 import {
   remoteWhiteboxJobId,
   resolveWhiteboxJobs,

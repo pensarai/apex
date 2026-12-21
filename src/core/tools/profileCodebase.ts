@@ -6,7 +6,10 @@ import {
   summarizeCatalogRecords,
   writeWhiteboxArtifact,
 } from "../whitebox";
-import { resolveWhiteboxBackend } from "./backends/whitebox";
+import {
+  resolveWhiteboxBackend,
+  resolveWhiteboxPath,
+} from "./backends/whitebox";
 import type { ToolContext } from "./types";
 
 export function profileCodebase(ctx: ToolContext) {
