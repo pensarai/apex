@@ -3,6 +3,7 @@ import {
   chmod,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   realpath,
   rm,
@@ -102,6 +103,13 @@ it("reports an exclusive write as committed when temporary cleanup fails", async
     writeWorkspaceFile(ctx, target, "synthetic candidate", { expected: null }),
   ).resolves.toBeUndefined();
   await expect(readFile(target, "utf8")).resolves.toBe("synthetic candidate");
+  const temporary = (await readdir(workspace)).find((name) =>
+    name.startsWith(".candidate.json."),
+  );
+  expect(temporary).toBeDefined();
+  unlinkFailure.path = "";
+  await deleteWorkspaceFile(ctx, target, { expected: "synthetic candidate" });
+  expect(await readdir(workspace)).toEqual([]);
 });
 
 describe.each([

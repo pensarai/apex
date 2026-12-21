@@ -19,6 +19,8 @@ const MAX_FILE_BYTES = 1024 * 1024;
 const log = scopedLogger(() => createLogger("file-workspace"));
 const localLocks = new Map<string, Promise<void>>();
 const sandboxLocks = new WeakMap<object, Map<string, Promise<void>>>();
+type FileIdentity = { dev: bigint; ino: bigint };
+const linkedTemporaryNames = new Map<string, Map<string, FileIdentity>>();
 
 function paths(ctx: ToolContext) {
   return ctx.sandbox?.type === "windows"
@@ -349,6 +351,7 @@ export async function writeWorkspaceFile(
       `.${path.basename(target)}.${randomUUID()}.tmp`,
     );
     let committed = false;
+    let identity: FileIdentity | undefined;
     try {
       const handle = await open(
         temporary,
@@ -360,6 +363,8 @@ export async function writeWorkspaceFile(
         if (options.permissions !== undefined)
           await handle.chmod(options.permissions);
         else if (info) await handle.chmod(info.mode & 0o777);
+        if (options.expected === null)
+          identity = await handle.stat({ bigint: true });
       } finally {
         await handle.close();
       }
@@ -372,12 +377,34 @@ export async function writeWorkspaceFile(
       await unlink(temporary).catch((error: unknown) => {
         if (isMissing(error)) return;
         if (!committed) throw error;
+        if (identity) {
+          const names =
+            linkedTemporaryNames.get(target) ?? new Map<string, FileIdentity>();
+          names.set(temporary, identity);
+          linkedTemporaryNames.set(target, names);
+        }
         log.warn("Could not remove temporary name for a committed write", {
           path: temporary,
         });
       });
     }
   });
+}
+
+async function deleteLinkedTemporaryNames(target: string): Promise<void> {
+  const names = linkedTemporaryNames.get(target);
+  if (!names) return;
+  for (const [temporary, identity] of names) {
+    try {
+      const entry = await lstat(temporary, { bigint: true });
+      if (entry.dev === identity.dev && entry.ino === identity.ino)
+        await unlink(temporary);
+    } catch (error) {
+      if (!isMissing(error)) throw error;
+    }
+    names.delete(temporary);
+  }
+  linkedTemporaryNames.delete(target);
 }
 
 export async function deleteWorkspaceFile(
@@ -418,6 +445,7 @@ export async function deleteWorkspaceFile(
       }
     }
     ctx.abortSignal?.throwIfAborted();
+    await deleteLinkedTemporaryNames(target);
     await unlink(target);
   });
 }
