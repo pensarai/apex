@@ -39,6 +39,9 @@ export type ReasoningInput = {
   openAIReasoningEffort?: OpenAIReasoningEffort | null;
 };
 
+/** A model that takes over a stream when its primary fails, with its own reasoning settings. */
+export type ModelFallback = ReasoningInput & { model: string };
+
 export function resolveReasoningSetting(
   model: string,
   input: ReasoningInput & { customProviders?: CustomProviders },
@@ -94,12 +97,22 @@ export function resolveReasoningSetting(
 }
 
 export function getModelSettings(
-  input: ReasoningInput & { model?: string; authConfig?: AIAuthConfig },
-): { model: string; authConfig?: AIAuthConfig; reasoning?: ReasoningSetting } {
+  input: ReasoningInput & {
+    model?: string;
+    authConfig?: AIAuthConfig;
+    fallbackModel?: ModelFallback;
+  },
+): {
+  model: string;
+  authConfig?: AIAuthConfig;
+  reasoning?: ReasoningSetting;
+  fallbackModel?: ModelFallback;
+} {
   if (!input.model) throw new Error("Model settings require a model.");
   return {
     model: input.model,
     authConfig: input.authConfig,
+    ...(input.fallbackModel ? { fallbackModel: input.fallbackModel } : {}),
     reasoning: resolveReasoningSetting(input.model, {
       ...input,
       customProviders: input.authConfig?.customProviders,

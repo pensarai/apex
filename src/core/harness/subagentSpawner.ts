@@ -12,6 +12,7 @@ import type {
   AIAuthConfig,
   AIModel,
   CacheMetrics,
+  ModelFallback,
   OpenAIReasoningEffort,
   ReasoningSetting,
   ThinkingEffort,
@@ -217,6 +218,8 @@ export interface SpawnRuntime {
   findingPolicy?: FindingPolicy;
   session: SessionInfo;
   model: AIModel;
+  /** Takes over from `model` for the rest of a stream the primary fails with a provider or transport error. */
+  fallbackModel?: ModelFallback;
   toolProtocol?: AgentHooks["toolProtocol"];
   authConfig?: AIAuthConfig;
   abortSignal?: AbortSignal;
@@ -549,6 +552,8 @@ export type SpawnedPentestWorkerSpec = Omit<
  */
 export interface SpawnedPentestWorkerInput {
   model: AIModel;
+  /** Takes over from `model` for the rest of a stream the primary fails with a provider or transport error. */
+  fallbackModel?: ModelFallback;
   session: SessionInfo;
   authConfig?: AIAuthConfig;
   abortSignal?: AbortSignal;

@@ -8,6 +8,7 @@ import type {
   AIAuthConfig,
   AIModel,
   CacheMetrics,
+  ModelFallback,
   OpenAIReasoningEffort,
   ReasoningSetting,
   ThinkingEffort,
@@ -97,6 +98,8 @@ export type ToolContext = {
 
   /** AI model — needed by tools that delegate to sub-agents */
   model?: AIModel;
+  /** Takes over from `model` for the rest of a stream the primary fails with a provider or transport error. */
+  fallbackModel?: ModelFallback;
   toolProtocol?: AgentToolProtocolPreference;
   /** Effective tool roster inherited by scoped recon workers. */
   activeToolNames?: readonly string[];

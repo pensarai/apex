@@ -92,6 +92,7 @@ import { PENSAR_SPEND_LIMIT_ERROR_CODE } from "./providers/pensar";
 import {
   buildModelReasoningOptions,
   getReasoningCapabilities,
+  type ModelFallback,
   type ReasoningProviderOptions,
   type ReasoningSetting,
   resolveReasoningSetting,
@@ -387,6 +388,35 @@ export function getContextWindow(
   if (parseCustomModelId(modelId))
     return resolveCustomModel(modelId, customProviders).model.contextLength;
   return getModelInfo(modelId).contextLength ?? 200_000;
+}
+
+/** A provider-side failure the fallback model can take over without waiting on the primary. */
+function isProviderFailure(error: unknown): boolean {
+  if (checkIfRateLimitError(error)) return true;
+  if (APICallError.isInstance(error)) return error.isRetryable;
+  return RetryError.isInstance(error) && isProviderFailure(error.lastError);
+}
+
+/** The rest of a stream on its fallback model, with its own reasoning and retry budget; never fails back. */
+function onFallbackModel(
+  opts: StreamResponseOpts,
+  fallback: ModelFallback,
+): StreamResponseOpts {
+  return {
+    ...opts,
+    model: fallback.model,
+    enableThinking: fallback.enableThinking,
+    thinkingEffort: fallback.thinkingEffort,
+    openAIReasoningEffort: fallback.openAIReasoningEffort,
+    reasoning: resolveReasoningSetting(fallback.model, {
+      ...fallback,
+      customProviders: opts.authConfig?.customProviders,
+    }),
+    fallbackModel: undefined,
+    [STREAM_RETRY_BUDGET]: { rateLimit: 0, idleResume: 0 },
+    // The recovered provider model is the primary's; the fallback opens its own.
+    [NATIVE_STREAM_RECOVERY]: undefined,
+  } as InternalStreamResponseOpts;
 }
 
 function checkIfRateLimitError(error: unknown): boolean {
@@ -1236,34 +1266,58 @@ function wrapStreamWithErrorHandler(
                 }
               }
 
+              const fallbackModel =
+                !isCtxError &&
+                (transportInterruption || isProviderFailure(error))
+                  ? opts.fallbackModel
+                  : undefined;
+              const switchToFallback = async () => {
+                await getInferenceRecorder(opts)?.retry({
+                  authority: "model-fallback",
+                  count: 1,
+                  maxRetries: 1,
+                  delayMs: 0,
+                });
+                log.warn(
+                  `Model ${opts.model} failed, continuing on fallback ${fallbackModel?.model}: ${errorMessage}`,
+                );
+              };
+
               // Resume interrupted transport from accumulated messages after drain.
               if (
                 !isCtxError &&
                 transportInterruption &&
-                budget.idleResume < MAX_IDLE_RESUME_RETRIES &&
+                (fallbackModel ||
+                  budget.idleResume < MAX_IDLE_RESUME_RETRIES) &&
                 messagesContainer.current.length > 0
               ) {
-                const nextIdleCount = ++budget.idleResume;
-                await getInferenceRecorder(opts)?.retry({
-                  authority: connectionReset
-                    ? "stream-transport"
-                    : incomplete
-                      ? "stream-incomplete"
-                      : "stream-idle",
-                  count: nextIdleCount,
-                  maxRetries: MAX_IDLE_RESUME_RETRIES,
-                  delayMs: 0,
-                });
-                // Surfaced on silent sub-agents too when stream-debugging.
-                if (!silent || STREAM_DEBUG) {
-                  log.warn(
-                    `Stream interrupted (attempt ${nextIdleCount}/${MAX_IDLE_RESUME_RETRIES}), resuming with ${messagesContainer.current.length} messages: ${errorMessage}`,
-                  );
+                if (fallbackModel) {
+                  await switchToFallback();
+                } else {
+                  const nextIdleCount = ++budget.idleResume;
+                  await getInferenceRecorder(opts)?.retry({
+                    authority: connectionReset
+                      ? "stream-transport"
+                      : incomplete
+                        ? "stream-incomplete"
+                        : "stream-idle",
+                    count: nextIdleCount,
+                    maxRetries: MAX_IDLE_RESUME_RETRIES,
+                    delayMs: 0,
+                  });
+                  // Surfaced on silent sub-agents too when stream-debugging.
+                  if (!silent || STREAM_DEBUG) {
+                    log.warn(
+                      `Stream interrupted (attempt ${nextIdleCount}/${MAX_IDLE_RESUME_RETRIES}), resuming with ${messagesContainer.current.length} messages: ${errorMessage}`,
+                    );
+                  }
                 }
 
                 yield* interruptedInputs;
                 const retriedStream = streamResponse({
-                  ...opts,
+                  ...(fallbackModel
+                    ? onFallbackModel(opts, fallbackModel)
+                    : opts),
                   messages: normalizeResumeMessages(resumeMessages),
                   ...(connectionReset
                     ? { [TRANSPORT_RETRY_STEPS]: [...logicalSteps] }
@@ -1292,6 +1346,22 @@ function wrapStreamWithErrorHandler(
                         ),
                       }
                     : chunk;
+                }
+                return;
+              }
+
+              if (fallbackModel) {
+                await switchToFallback();
+                const retriedStream = streamResponse({
+                  ...onFallbackModel(opts, fallbackModel),
+                  messages:
+                    messagesContainer.current.length > 0
+                      ? normalizeResumeMessages(messagesContainer.current)
+                      : undefined,
+                });
+                finalAttempt = retriedStream;
+                for await (const chunk of retriedStream.fullStream) {
+                  yield chunk;
                 }
                 return;
               }
@@ -1968,6 +2038,8 @@ export interface StreamResponseOpts {
   /** OpenAI reasoning effort for GPT/o-series reasoning models. */
   openAIReasoningEffort?: OpenAIReasoningEffort | null;
   reasoning?: ReasoningSetting;
+  /** Takes over from `model` for the rest of this stream when the primary fails with a provider or transport error. */
+  fallbackModel?: ModelFallback;
   /** Session root path — used by context management layers to persist truncated tool results */
   sessionPath?: string;
   /** Session id (`ses_…`) of the agent making this call; stamped onto AI-span telemetry so traces are filterable by session. */

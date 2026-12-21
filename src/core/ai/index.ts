@@ -88,6 +88,7 @@ export {
   getModelSettings,
   getReasoningCapabilities,
   getReasoningChoices,
+  type ModelFallback,
   REASONING_SETTINGS,
   type ReasoningCapabilities,
   type ReasoningEffort,

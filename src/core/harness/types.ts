@@ -18,6 +18,7 @@ import type {
   AIModel,
   CacheMetrics,
   InferenceRecorder,
+  ModelFallback,
   OpenAIReasoningEffort,
   ReasoningSetting,
   StreamResponseOpts,
@@ -237,6 +238,8 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
 
   /** AI model identifier */
   model: AIModel;
+  /** Takes over from `model` for the rest of a stream the primary fails with a provider or transport error. */
+  fallbackModel?: ModelFallback;
 
   /**
    * Operating mode that controls which tools are available.
@@ -613,6 +616,8 @@ export type CommandCancelHandle = {
 export interface SpecializedAgentInput extends AgentHooks {
   /** AI model to drive the agent */
   model: AIModel;
+  /** Takes over from `model` for the rest of a stream the primary fails with a provider or transport error. */
+  fallbackModel?: ModelFallback;
 
   /** Session providing paths for findings, POCs, logs, etc. */
   session: SessionInfo;

@@ -23,10 +23,13 @@ import {
   PENSAR_SPEND_LIMIT_ERROR_CODE,
 } from "./providers/pensar";
 
-const state: { model?: LanguageModelV3 } = {};
+const state: {
+  model?: LanguageModelV3;
+  models?: Record<string, LanguageModelV3>;
+} = {};
 vi.mock("./utils", async () => ({
   ...(await vi.importActual<typeof import("./utils")>("./utils")),
-  getProviderModel: () => state.model,
+  getProviderModel: (model: string) => state.models?.[model] ?? state.model,
 }));
 vi.mock("node:timers/promises", async () => ({
   ...(await vi.importActual<typeof import("node:timers/promises")>(
@@ -35,6 +38,7 @@ vi.mock("node:timers/promises", async () => ({
   setTimeout: async () => undefined,
 }));
 const { generateObjectResponse, streamResponse } = await import("./ai");
+const { getModelSettings } = await import("./reasoning");
 
 const MODEL = "claude-haiku-4-5";
 const usage = {
@@ -118,6 +122,7 @@ const rateLimitCounts = (retries: ModelRetryDecision[]) =>
 
 beforeEach(() => {
   state.model = undefined;
+  state.models = undefined;
 });
 
 afterEach(() => {
@@ -1323,4 +1328,213 @@ it("aborts during rate-limit retry backoff without starting another provider cal
     }),
   );
   expect(doStream).toHaveBeenCalledTimes(1);
+});
+
+describe("fallback model", () => {
+  const FALLBACK = "claude-sonnet-4-5";
+
+  function incomplete() {
+    return streamOf([
+      {
+        type: "error",
+        error: Object.assign(new Error("Incomplete model stream"), {
+          name: "IncompleteModelStreamError",
+        }),
+      },
+    ]);
+  }
+
+  function failing(error: unknown) {
+    return streamOf([
+      { type: "stream-start", warnings: [] },
+      { type: "error", error },
+    ]);
+  }
+
+  function models(
+    primary: LanguageModelV3["doStream"],
+    fallback: LanguageModelV3["doStream"],
+  ) {
+    const primaryStream = vi.fn(primary);
+    const fallbackStream = vi.fn(fallback);
+    state.models = {
+      [MODEL]: new MockLanguageModelV3({
+        modelId: MODEL,
+        doStream: primaryStream,
+      }),
+      [FALLBACK]: new MockLanguageModelV3({
+        modelId: FALLBACK,
+        doStream: fallbackStream,
+      }),
+    };
+    return { primaryStream, fallbackStream };
+  }
+
+  it.each([
+    ["an incomplete stream", () => incomplete()],
+    ["a Bedrock throttle", () => failing(apiError(429))],
+    [
+      "a retryable provider 500",
+      () =>
+        failing(
+          new APICallError({
+            message: "Internal server error",
+            url: "https://example.test",
+            requestBodyValues: {},
+            statusCode: 500,
+          }),
+        ),
+    ],
+    ["a rate limit after SDK retries", () => failing(retryErrorOf(503))],
+  ])("continues on the fallback after %s, without retrying the primary", async (_name, primaryFailure) => {
+    const { recorder, retries } = recordingRetries();
+    const { primaryStream, fallbackStream } = models(
+      async () => primaryFailure(),
+      async () => textStream("From fallback"),
+    );
+    const result = streamResponse({
+      prompt: "synthetic input",
+      model: MODEL,
+      fallbackModel: { model: FALLBACK },
+      silent: true,
+      inferenceRecorder: recorder,
+    });
+    await drain(result);
+    expect(await result.text).toBe("From fallback");
+    expect(primaryStream).toHaveBeenCalledTimes(1);
+    expect(fallbackStream).toHaveBeenCalledTimes(1);
+    expect(retries).toEqual([
+      { authority: "model-fallback", count: 1, maxRetries: 1, delayMs: 0 },
+    ]);
+  });
+
+  it("resumes a stalled primary on the fallback from the work already streamed", async () => {
+    const { primaryStream, fallbackStream } = models(
+      async () =>
+        streamOf([
+          { type: "stream-start", warnings: [] },
+          {
+            type: "tool-call",
+            toolCallId: "tc_probe",
+            toolName: "probe",
+            input: JSON.stringify({ target: "a" }),
+          },
+          {
+            type: "finish",
+            finishReason: { unified: "tool-calls", raw: "tool_use" },
+            usage,
+          },
+        ]),
+      async () => textStream("Done"),
+    );
+    primaryStream.mockImplementationOnce(async () => probeCall());
+    primaryStream.mockImplementation(async () => incomplete());
+    const probe = vi.fn(async () => "probed");
+    const result = streamResponse({
+      prompt: "synthetic input",
+      model: MODEL,
+      fallbackModel: { model: FALLBACK },
+      silent: true,
+      stopWhen: stepCountIs(5),
+      tools: {
+        probe: {
+          inputSchema: z.object({ target: z.string() }),
+          execute: probe,
+        },
+      },
+    });
+    await drain(result);
+    expect(await result.text).toBe("Done");
+    expect(probe).toHaveBeenCalledTimes(1);
+    expect(primaryStream).toHaveBeenCalledTimes(2);
+    expect(fallbackStream).toHaveBeenCalledTimes(1);
+    const resumed = fallbackStream.mock.calls[0][0].prompt;
+    expect(JSON.stringify(resumed)).toContain("probed");
+  });
+
+  it("recovers fallback failures on the fallback and never fails back", async () => {
+    const { primaryStream, fallbackStream } = models(
+      async () => incomplete(),
+      async () => textStream("Recovered"),
+    );
+    fallbackStream.mockImplementationOnce(async () => incomplete());
+    const { recorder, retries } = recordingRetries();
+    const result = streamResponse({
+      prompt: "synthetic input",
+      model: MODEL,
+      fallbackModel: { model: FALLBACK },
+      silent: true,
+      inferenceRecorder: recorder,
+    });
+    await drain(result);
+    expect(await result.text).toBe("Recovered");
+    expect(primaryStream).toHaveBeenCalledTimes(1);
+    expect(fallbackStream).toHaveBeenCalledTimes(2);
+    expect(retries.map(({ authority }) => authority)).toEqual([
+      "model-fallback",
+      "stream-incomplete",
+    ]);
+  });
+
+  it("does not hand a non-retryable provider error to the fallback", async () => {
+    const { primaryStream, fallbackStream } = models(
+      async () => failing(apiError(400)),
+      async () => textStream("unused"),
+    );
+    await expect(
+      drain(
+        streamResponse({
+          prompt: "synthetic input",
+          model: MODEL,
+          fallbackModel: { model: FALLBACK },
+          silent: true,
+        }),
+      ),
+    ).rejects.toMatchObject({ statusCode: 400 });
+    expect(primaryStream).toHaveBeenCalledTimes(1);
+    expect(fallbackStream).not.toHaveBeenCalled();
+  });
+
+  it("does not replay a tool already dispatched in the failed turn", async () => {
+    const effect = vi.fn(async () => "done");
+    const { primaryStream, fallbackStream } = models(
+      async () =>
+        streamOf([
+          {
+            type: "tool-call",
+            toolCallId: "effect",
+            toolName: "effect",
+            input: "{}",
+          },
+          {
+            type: "error",
+            error: Object.assign(new Error("Incomplete model stream"), {
+              name: "IncompleteModelStreamError",
+            }),
+          },
+        ]),
+      async () => textStream("unused"),
+    );
+    await expect(
+      drain(
+        streamResponse({
+          prompt: "synthetic input",
+          model: MODEL,
+          fallbackModel: { model: FALLBACK },
+          silent: true,
+          tools: { effect: { inputSchema: z.object({}), execute: effect } },
+        }),
+      ),
+    ).rejects.toMatchObject({ name: "IncompleteModelStreamError" });
+    expect(primaryStream).toHaveBeenCalledTimes(1);
+    expect(fallbackStream).not.toHaveBeenCalled();
+    expect(effect).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes the fallback to every child through the shared model settings", () => {
+    const fallbackModel = { model: FALLBACK, enableThinking: true };
+    expect(
+      getModelSettings({ model: MODEL, fallbackModel }).fallbackModel,
+    ).toBe(fallbackModel);
+  });
 });

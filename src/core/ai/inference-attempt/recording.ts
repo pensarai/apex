@@ -12,6 +12,7 @@ export interface ModelRetryDecision {
     | "stream-idle"
     | "stream-incomplete"
     | "stream-transport"
+    | "model-fallback"
     | "object-rate-limit"
     | "context-restart";
   count: number;
