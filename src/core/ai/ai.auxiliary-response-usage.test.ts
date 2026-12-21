@@ -115,12 +115,15 @@ it.each([
   "no-id",
   "empty-id",
   "journaled-empty-id",
+  "recorded-raw-empty-id",
+  "legacy-raw-empty-id",
 ] as const)("accounts for physical summaries with identical prompts (%s)", async (mode) => {
   let physicalSummaries = 0;
   let savedSummary: LanguageModelV3StreamPart[] | undefined;
   const ledger = new Map<string, number>();
   const keys = new Set<string>();
   let savedCompaction: unknown;
+  let rawJournal: LanguageModelV3StreamPart[] | undefined;
   const record: UsageRecorder = async (_model, input, _output, context) => {
     if (context?.usageKind !== "summary") return;
     if (!context.usageEventId)
@@ -145,7 +148,7 @@ it.each([
                 {
                   type: "response-metadata" as const,
                   id: summary
-                    ? mode === "empty-id" || mode === "journaled-empty-id"
+                    ? mode.includes("empty-id")
                       ? ""
                       : `summary-${physicalSummaries}`
                     : "primary",
@@ -188,6 +191,50 @@ it.each([
           prompt: "Continue.",
           silent: true,
           usageRecorder: record,
+          ...((mode === "recorded-raw-empty-id" ||
+            mode === "legacy-raw-empty-id") && {
+            languageModelMiddleware: {
+              specificationVersion: "v3",
+              wrapStream: async ({ doStream, params }) => {
+                if (
+                  !JSON.stringify(params.prompt).includes(
+                    "Compact this conversation",
+                  )
+                )
+                  return doStream();
+                if (!rawJournal) {
+                  const source = await doStream();
+                  rawJournal = [];
+                  const reader = source.stream.getReader();
+                  try {
+                    for (;;) {
+                      const { done, value: part } = await reader.read();
+                      if (done) break;
+                      rawJournal.push(
+                        structuredClone(
+                          mode === "legacy-raw-empty-id" &&
+                            part.type === "response-metadata"
+                            ? { ...part, id: "" }
+                            : part,
+                        ),
+                      );
+                    }
+                  } finally {
+                    reader.releaseLock();
+                  }
+                }
+                const parts = structuredClone(rawJournal);
+                return {
+                  stream: new ReadableStream<LanguageModelV3StreamPart>({
+                    start(controller) {
+                      for (const part of parts) controller.enqueue(part);
+                      controller.close();
+                    },
+                  }),
+                };
+              },
+            } as const,
+          }),
           ...(mode === "journaled-empty-id" && {
             runContextCompaction: async <T>(work: () => Promise<T>) => {
               savedCompaction ??= JSON.parse(JSON.stringify(await work()));
@@ -216,10 +263,19 @@ it.each([
     );
   }
   expect(physicalSummaries).toBe(
-    mode === "replay" || mode === "journaled-empty-id" ? 1 : 2,
+    mode === "replay" ||
+      mode === "journaled-empty-id" ||
+      mode.includes("raw-empty-id")
+      ? 1
+      : 2,
   );
   expect(ledger.size).toBe(physicalSummaries);
   expect(keys.size).toBe(physicalSummaries);
+  if (mode === "recorded-raw-empty-id") {
+    expect(
+      rawJournal?.find((part) => part.type === "response-metadata")?.id,
+    ).toBeTruthy();
+  }
   expect([...ledger.values()].reduce((sum, tokens) => sum + tokens, 0)).toBe(
     13 * physicalSummaries,
   );

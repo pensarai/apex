@@ -41,6 +41,35 @@ function responseFrom(parts: LanguageModelV3StreamPart[]) {
   };
 }
 
+const compactionHistory = [
+  { role: "user" as const, content: "Prior task" },
+  { role: "assistant" as const, content: "Old history. ".repeat(120_000) },
+];
+
+function timedProvider(
+  compact: boolean,
+  primary: () => Promise<ReturnType<typeof responseFrom>>,
+) {
+  const summary = vi.fn(async () =>
+    responseFrom([
+      { type: "text-start", id: "summary" },
+      { type: "text-delta", id: "summary", delta: "Short summary." },
+      { type: "text-end", id: "summary" },
+      finish,
+    ]),
+  );
+  state.model = new MockLanguageModelV3({
+    doStream: (opts) =>
+      JSON.stringify(opts.prompt).includes("Compact this conversation")
+        ? summary()
+        : primary(),
+  });
+  return {
+    summary,
+    messages: compact ? compactionHistory : undefined,
+  };
+}
+
 const finish = {
   type: "finish",
   finishReason: { unified: "stop", raw: "stop" },
@@ -74,7 +103,10 @@ it("retains the public model, call, recorder usage signature", async () => {
   );
 });
 
-it("waits through the idle deadline for the finished provider receipt", async () => {
+it.each([
+  false,
+  true,
+])("waits through the idle deadline for the finished provider receipt (proactive compaction: %s)", async (compact) => {
   vi.useFakeTimers();
   try {
     const failure = new Error("Late receipt failure");
@@ -88,16 +120,20 @@ it("waits through the idle deadline for the finished provider receipt", async ()
         },
       }),
     }));
-    state.model = new MockLanguageModelV3({ doStream: provider });
+    const { summary, messages } = timedProvider(compact, provider);
     const accept = vi.fn(async () => ({ action: "accept" as const }));
-    const record = vi.fn<UsageRecorder>(async () => {
-      await new Promise<void>((resolve) => setTimeout(resolve, 100_000));
-      throw failure;
-    });
+    const record = vi.fn<UsageRecorder>(
+      async (_model, _input, _output, context) => {
+        if (context?.usageKind === "summary") return;
+        await new Promise<void>((resolve) => setTimeout(resolve, 100_000));
+        throw failure;
+      },
+    );
     const result = consume(
       streamResponse({
         model: "claude-haiku-4-5",
         prompt: "Synthetic late receipt",
+        messages,
         usageRecorder: record,
         getTurnContinuation: accept,
         silent: true,
@@ -105,6 +141,7 @@ it("waits through the idle deadline for the finished provider receipt", async ()
     ).catch((error: unknown) => error);
     await vi.advanceTimersByTimeAsync(351_000);
     expect(provider).toHaveBeenCalledOnce();
+    expect(summary).toHaveBeenCalledTimes(Number(compact));
     expect(await result).toBe(failure);
     expect(accept).not.toHaveBeenCalled();
   } finally {
@@ -112,9 +149,17 @@ it("waits through the idle deadline for the finished provider receipt", async ()
   }
 });
 
-it("cancels an open provider source when the completed receipt fails", async () => {
+it.each([
+  "text",
+  "textStream",
+  "fullStream",
+] as const)("cancels an open provider source when the receipt fails (%s)", async (path) => {
   const failure = new Error("Receipt failure");
-  const cancel = vi.fn();
+  const cleanup = deferred();
+  const cancel = vi.fn(async () => {
+    await cleanup.promise;
+    throw new Error("Synthetic cleanup failure");
+  });
   state.model = new MockLanguageModelV3({
     doStream: async () => ({
       stream: new ReadableStream<LanguageModelV3StreamPart>({
@@ -125,22 +170,44 @@ it("cancels an open provider source when the completed receipt fails", async () 
       }),
     }),
   });
-  await expect(
-    consume(
-      streamResponse({
-        model: "claude-haiku-4-5",
-        prompt: "Synthetic open source",
-        usageRecorder: async () => {
-          throw failure;
-        },
-        silent: true,
-      }),
-    ),
-  ).rejects.toBe(failure);
+  const result = streamResponse({
+    model: "claude-haiku-4-5",
+    prompt: "Synthetic open source",
+    usageRecorder: async () => {
+      throw failure;
+    },
+    silent: true,
+  });
+  const completion =
+    path === "text"
+      ? result.text
+      : path === "fullStream"
+        ? consume(result)
+        : (async () => {
+            for await (const _part of result.textStream) {
+            }
+          })();
+  const settled = vi.fn();
+  const rejection = Promise.resolve(completion).catch((error: unknown) => {
+    settled(error);
+    return error;
+  });
+  try {
+    await vi.waitFor(() =>
+      expect(cancel).toHaveBeenCalledExactlyOnceWith(failure),
+    );
+    expect(settled).not.toHaveBeenCalled();
+  } finally {
+    cleanup.resolve();
+  }
+  expect(await rejection).toBe(failure);
   expect(cancel).toHaveBeenCalledExactlyOnceWith(failure);
 });
 
-it("keeps the idle deadline alive for buffered tool input progress", async () => {
+it.each([
+  false,
+  true,
+])("keeps the idle deadline alive for buffered tool input progress (proactive compaction: %s)", async (compact) => {
   vi.useFakeTimers();
   try {
     const execute = vi.fn(async () => "done");
@@ -191,7 +258,7 @@ it("keeps the idle deadline alive for buffered tool input progress", async () =>
         },
       }),
     }));
-    state.model = new MockLanguageModelV3({ doStream: provider });
+    const { summary, messages } = timedProvider(compact, provider);
     const record = vi.fn<UsageRecorder>(async () => {
       expect(execute).not.toHaveBeenCalled();
     });
@@ -199,6 +266,7 @@ it("keeps the idle deadline alive for buffered tool input progress", async () =>
       streamResponse({
         model: "claude-haiku-4-5",
         prompt: "Synthetic input progress",
+        messages,
         tools: { hold: { inputSchema: z.object({}), execute } },
         usageRecorder: record,
         silent: true,
@@ -206,6 +274,7 @@ it("keeps the idle deadline alive for buffered tool input progress", async () =>
     ).catch((error: unknown) => error);
     await vi.advanceTimersByTimeAsync(308_000);
     expect(provider).toHaveBeenCalledOnce();
+    expect(summary).toHaveBeenCalledTimes(Number(compact));
     expect(await result).toBeUndefined();
     expect(execute).toHaveBeenCalledTimes(2);
   } finally {

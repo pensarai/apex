@@ -212,7 +212,11 @@ describe("streamResponse durability hooks", () => {
       streamResponse({ model: "test-model", prompt: "hi" });
       expect(mocks.wrapLanguageModel).toHaveBeenCalledOnce();
       expect(mocks.wrapLanguageModel).toHaveBeenCalledWith({
-        model: mocks.baseModel,
+        model: {
+          ...mocks.baseModel,
+          doGenerate: expect.any(Function),
+          doStream: expect.any(Function),
+        },
         middleware: {
           specificationVersion: "v3",
           transformParams: expect.any(Function),
@@ -238,7 +242,11 @@ describe("streamResponse durability hooks", () => {
       });
       expect(mocks.wrapLanguageModel).toHaveBeenCalledTimes(2);
       expect(mocks.wrapLanguageModel).toHaveBeenNthCalledWith(1, {
-        model: mocks.baseModel,
+        model: {
+          ...mocks.baseModel,
+          doGenerate: expect.any(Function),
+          doStream: expect.any(Function),
+        },
         middleware,
       });
       expect(mocks.wrapLanguageModel).toHaveBeenNthCalledWith(2, {

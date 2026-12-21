@@ -29,7 +29,6 @@ import { ensureValidToken } from "../auth";
 import { config } from "../config";
 import type { CustomProviders } from "../config/customProviders";
 import type { HoonifyModel } from "../hoonify";
-import { newAttemptId } from "../id/id";
 import { createLogger } from "../logger/structured";
 import { createAiTelemetrySettings } from "../observability";
 import type { OllamaCatalog } from "../ollama";
@@ -908,7 +907,18 @@ async function summarizeConversation(
       // An error part still resolves these, with partial output; rethrowing keeps
       // the real provider failure instead of the generic rejection below.
       if (streamError !== undefined) throw streamError;
-      const responseId = response.id || newAttemptId();
+      let responseId = response.id;
+      if (!responseId) {
+        // Older raw journals preserve the timestamp but may contain an empty ID.
+        const { step, call } = claimCallInStep("summary");
+        responseId = JSON.stringify([
+          "recorded-summary",
+          response.timestamp,
+          step?.sessionId ?? opts.sessionId,
+          step?.stepSeq,
+          call,
+        ]);
+      }
       return {
         text,
         usage,

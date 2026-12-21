@@ -90,6 +90,7 @@ import {
   prefersSequentialToolCalls,
 } from "./models";
 import {
+  currentNativeRolloutOperationKind,
   runWithNativeRolloutOperation,
   withNativeRolloutEvidenceModel,
 } from "./native-rollout-evidence";
@@ -415,6 +416,60 @@ export function trackAttemptStart(model: LanguageModelV3): {
       },
     }),
     startedAt: () => startedAt,
+  };
+}
+
+function withSummaryResponseIds(model: LanguageModelV3): LanguageModelV3 {
+  return {
+    specificationVersion: model.specificationVersion,
+    provider: model.provider,
+    modelId: model.modelId,
+    supportedUrls: model.supportedUrls,
+    doGenerate: (opts) => model.doGenerate(opts),
+    async doStream(opts) {
+      const isSummary =
+        currentNativeRolloutOperationKind() === "context.summarize";
+      const source = await model.doStream(opts);
+      if (!isSummary) return source;
+
+      const reader = source.stream.getReader();
+      let fallbackId: string | undefined;
+      return {
+        ...source,
+        stream: new ReadableStream(
+          {
+            async pull(controller) {
+              try {
+                const next = await reader.read();
+                if (next.done) {
+                  reader.releaseLock();
+                  controller.close();
+                } else {
+                  const part = next.value;
+                  if (part.type === "response-metadata" && part.id === "") {
+                    fallbackId ??= newAttemptId();
+                    controller.enqueue({ ...part, id: fallbackId });
+                  } else {
+                    controller.enqueue(part);
+                  }
+                }
+              } catch (error) {
+                reader.releaseLock();
+                throw error;
+              }
+            },
+            async cancel(reason) {
+              try {
+                await reader.cancel(reason);
+              } finally {
+                reader.releaseLock();
+              }
+            },
+          },
+          { highWaterMark: 0 },
+        ),
+      };
+    },
   };
 }
 
@@ -1170,12 +1225,15 @@ function wrapStreamWithErrorHandler(
               | Extract<TextStreamPart<ToolSet>, { type: "finish" }>
               | undefined;
             try {
-              for await (const chunk of withIdleTimeout(
-                originalStream.fullStream,
-                getStreamIdleTimeoutMs(opts.model),
-                toolGate.shouldEnforceIdleTimeout,
-                upstream,
-              )) {
+              const chunks = delegated
+                ? originalStream.fullStream
+                : withIdleTimeout(
+                    originalStream.fullStream,
+                    getStreamIdleTimeoutMs(opts.model),
+                    toolGate.shouldEnforceIdleTimeout,
+                    upstream,
+                  );
+              for await (const chunk of chunks) {
                 toolGate.observe(chunk);
                 if (chunk.type === "tool-input-start")
                   pendingToolInputs.set(chunk.id, chunk.toolName);
@@ -1425,6 +1483,7 @@ function wrapStreamWithErrorHandler(
                 incomplete ||
                 connectionReset;
               if (transportInterruption) {
+                if (delegated) throw error;
                 await drainIdleStream?.(error);
                 if (upstream?.providerFinished) throw error;
               }
@@ -2550,13 +2609,15 @@ function streamResponseWithinOperation(
   const providerModel =
     nativeRecovery?.model ??
     (() => {
-      const baseProviderModel = withNativeRolloutEvidenceModel(
-        withModelCallDiagnostics(getProviderModel(model, authConfig)),
-        {
-          requestedModelId: model,
-          operationKind: "agent.stream",
-          sessionId,
-        },
+      const baseProviderModel = withSummaryResponseIds(
+        withNativeRolloutEvidenceModel(
+          withModelCallDiagnostics(getProviderModel(model, authConfig)),
+          {
+            requestedModelId: model,
+            operationKind: "agent.stream",
+            sessionId,
+          },
+        ),
       );
       return languageModelMiddleware
         ? wrapLanguageModel({
@@ -2938,6 +2999,9 @@ function streamResponseWithinOperation(
                         receiptFailure ??= { error };
                         settlement.failure ??= { error };
                         stepFailure ??= { error };
+                        await cancelSource(error).catch(() => {
+                          // Cleanup must not replace the receipt rejection.
+                        });
                         throw error;
                       } finally {
                         upstream.receipt = undefined;
