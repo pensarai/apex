@@ -93,6 +93,7 @@ export function projectFailedToolCalls(
       ? { ...message, content: kept }
       : {
           role: "user",
+          providerOptions: { apex: { toolDiagnostic: true } },
           content: message.content.flatMap((part) =>
             part.type === "tool-result" ? [evidence(part.toolCallId)] : [],
           ),

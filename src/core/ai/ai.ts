@@ -1187,6 +1187,12 @@ function wrapStreamWithErrorHandler(
                     finish.finishReason === "length")
                     ? ((await opts.getPendingMessages?.(true)) ?? [])
                     : [];
+                if (notifications.length)
+                  await opts.onBackgroundMessages?.([
+                    ...(messagesContainer.completed ??
+                      messagesContainer.current),
+                    ...notifications,
+                  ]);
                 if (
                   !stopped &&
                   notifications.length === 0 &&
@@ -1471,7 +1477,13 @@ function wrapStreamWithErrorHandler(
                   error instanceof InStreamCompactionRequired
                     ? error.fitted.messages
                     : messagesContainer.current;
-                if (!(error instanceof InStreamCompactionRequired)) {
+                if (
+                  opts.preserveHistory &&
+                  !(error instanceof InStreamCompactionRequired)
+                ) {
+                  currentMessages =
+                    messagesContainer.completed ?? messagesContainer.current;
+                } else if (!(error instanceof InStreamCompactionRequired)) {
                   try {
                     const response = await originalStream.response;
                     if (response.messages && response.messages.length > 0) {
@@ -1499,6 +1511,7 @@ function wrapStreamWithErrorHandler(
                           opts.model,
                         ),
                         tools: opts.tools,
+                        preserveHistory: opts.preserveHistory,
                         sessionPath: opts.sessionPath,
                         clearedToolResults:
                           opts._compaction?.clearedToolResults,
@@ -1616,15 +1629,10 @@ function wrapStreamWithErrorHandler(
                     yield chunk;
                   }
                 } catch (summarizeError) {
-                  // Fall through to minimal restart for context or rejected-summary
-                  // errors. For everything else — auth failures, network
-                  // errors, abort signals, the typed terminal
-                  // `ContextLengthExhaustedError`, or non-`Error` throws —
-                  // propagate immediately. Without this, an aborted call
-                  // would spawn a new provider request, and a transient
-                  // auth failure would burn an extra cycle that fails
-                  // identically.
+                  // Preserved history cannot fall back to a reset that discards evidence.
+                  // Only legacy context failures may take that recovery path.
                   if (
+                    opts.preserveHistory ||
                     opts.primaryModelOnly ||
                     summarizeError instanceof ContextLengthExhaustedError ||
                     (summarizeError instanceof Error &&
@@ -2015,6 +2023,8 @@ export interface StreamResponseOpts {
    * cap spans compaction and retry restarts. Unset keeps the default shapes.
    */
   harness?: AgentHarness;
+  /** Compact explicitly instead of rewriting old results or restarting without history. */
+  preserveHistory?: boolean;
   /** Disables model repair and general recovery; compaction requires explicit admission. */
   primaryModelOnly?: boolean;
   runContextCompaction?: <T>(work: () => Promise<T>) => Promise<T>;
@@ -2029,6 +2039,7 @@ export interface StreamResponseOpts {
     wait: boolean,
     finalStep?: boolean,
   ) => Promise<ModelMessage[]>;
+  onBackgroundMessages?: (messages: ModelMessage[]) => Promise<void>;
   /** Bounded structured-output correction after a natural or truncated ending. */
   getFinalResponseMessages?: (
     finishReason: "stop" | "length" | "other",
@@ -2474,6 +2485,7 @@ function streamResponseWithinOperation(
   if (messages && messages.length > 0) {
     // Fit raw history so cleared results save their original output.
     const fitted = fitMessagesToContext(messages, {
+      preserveHistory: opts.preserveHistory,
       contextWindow,
       maxOutputTokens,
       system: systemWithToolPolicy,
@@ -2830,6 +2842,8 @@ function streamResponseWithinOperation(
               ...stepMessages.slice(injection.offset),
             ];
           }
+          if (notifications.length)
+            await opts.onBackgroundMessages?.(stepMessages);
         }
         if (step.stepNumber > 0) {
           const preparedStep = prepareToolResults(stepMessages, {
@@ -2860,6 +2874,7 @@ function streamResponseWithinOperation(
             });
           }
           const fitted = fitMessagesToContext(stepMessages, {
+            preserveHistory: opts.preserveHistory,
             contextWindow,
             maxOutputTokens,
             system: effectiveSystem,
@@ -2903,8 +2918,9 @@ function streamResponseWithinOperation(
             system: effectiveSystem ?? null,
           });
         }
-        // Update the container with the latest messages
+        // The prepared input now includes completed output and newly delivered messages.
         messagesContainer.current = stepMessages;
+        messagesContainer.completed = undefined;
         preparedInputEstimateTokens =
           estimateMessageTokens(stepMessages) +
           estimatedOverheadTokens +
