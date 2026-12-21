@@ -1308,6 +1308,8 @@ export function createSummarizationStream(
     toolCalls: field("toolCalls"),
     toolResults: field("toolResults"),
     usage: field("usage"),
+    totalUsage: field("totalUsage"),
+    steps: field("steps"),
     finishReason: field("finishReason"),
     warnings: field("warnings"),
     response: field("response"),
