@@ -9,11 +9,15 @@ on:
 permissions: {}
 
 jobs:
-  test:
-    name: test
+  test-shards:
+    name: shard ${{ matrix.shard }}/2
     permissions:
       contents: read
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
 
     steps:
       - name: Checkout
@@ -35,7 +39,20 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Run tests
-        run: bun run test
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: bun run test --shard="$SHARD/2"
+
+  test:
+    name: test
+    needs: test-shards
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require both shards to pass
+        env:
+          SHARD_RESULT: ${{ needs.test-shards.result }}
+        run: test "$SHARD_RESULT" = success
 
   tui:
     name: tui

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { resourcesIn, routeResource, routesLeftOff } from "./topologyRoutes";
+import {
+  resourcesIn,
+  routeResource,
+  routesLeftOff,
+  routesUnlisted,
+} from "./topologyRoutes";
 
 describe("routeResource", () => {
   it("cuts a route at its first parameter", () => {
@@ -47,5 +52,36 @@ describe("routesLeftOff", () => {
     expect(routesLeftOff({ scenario: "GET /api/Cards/1" }, mentioned)).toEqual(
       [],
     );
+  });
+});
+
+describe("routesUnlisted", () => {
+  it("names the resources an entry point lists when the threat has no routes", () => {
+    expect(
+      routesUnlisted({
+        entryPoint:
+          "GET /rest/memories (fully confirmed anonymous) and object-id routes /rest/track-order/:id, /rest/basket/:id, /api/Baskets/:id, /api/Recycles on https://juice-shop.example",
+      }),
+    ).toEqual([
+      "/api/Baskets",
+      "/api/Recycles",
+      "/rest/basket",
+      "/rest/memories",
+      "/rest/track-order",
+    ]);
+  });
+
+  it("accepts one resource, or a threat that lists its routes", () => {
+    expect(
+      routesUnlisted({
+        entryPoint: "PUT /api/Users/:id (also POST /api/Users registration)",
+      }),
+    ).toEqual([]);
+    expect(
+      routesUnlisted({
+        entryPoint: "GET /rest/basket/:id and /api/Baskets/:id",
+        routes: ["GET /rest/basket/:id", "GET /api/Baskets/:id"],
+      }),
+    ).toEqual([]);
   });
 });

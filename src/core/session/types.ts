@@ -4,20 +4,6 @@ import { CweEntrySchema, ValidatedCweEntrySchema } from "../../lib/cwe/types";
 import { EvidenceFileEntrySchema } from "../../lib/evidence/types";
 
 /**
- * Supported vulnerability classes for testing
- */
-export type VulnerabilityClass =
-  | "sqli" // SQL/NoSQL Injection
-  | "idor" // IDOR/Authorization/Access Control
-  | "xss" // Cross-Site Scripting
-  | "command-injection" // Command/OS Injection
-  | "lfi" // Local File Inclusion / Path Traversal
-  | "ssrf" // Server-Side Request Forgery
-  | "crypto" // Cryptographic vulnerabilities (malleability, padding oracle, weak algorithms)
-  | "cve" // Known CVE exploitation (version-specific vulnerabilities)
-  | "generic"; // XXE, SSTI, CSRF, etc.
-
-/**
  * Authentication information for testing
  */
 export interface AuthenticationInfo {
