@@ -5,11 +5,16 @@
 // awaited before the step settles.
 
 import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
-import { simulateReadableStream, stepCountIs } from "ai";
+import { APICallError, simulateReadableStream, stepCountIs } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { generateObjectResponse, normalizeStepUsage, onUsage } from "./ai";
+import {
+  generateObjectResponse,
+  normalizeStepUsage,
+  onUsage,
+  runWithStepContext,
+} from "./ai";
 
 // getProviderModel is patched so no provider keys are needed — the mock
 // model serves protocol parts directly.
@@ -95,6 +100,8 @@ type UsageCall = {
     stepSeq?: number;
     cacheReadTokens: number;
     cacheWriteTokens: number;
+    usageEventId?: string;
+    occurredAt?: string;
   };
 };
 
@@ -110,6 +117,102 @@ async function drain(stream: { fullStream: AsyncIterable<unknown> }) {
   for await (const _part of stream.fullStream) {
     // drain
   }
+}
+
+/**
+ * Two steps: the first makes two tool calls, each invalid unless `valid` names
+ * it; the first repair fails schema validation and later ones succeed. The
+ * second step finishes with text.
+ */
+async function runRepairedSteps(valid: string[] = []): Promise<UsageCall[]> {
+  const finish = (input: number, output: number, reason: string) => ({
+    type: "finish",
+    finishReason: { unified: reason, raw: reason },
+    usage: {
+      inputTokens: {
+        total: input,
+        noCache: input,
+        cacheRead: 0,
+        cacheWrite: 0,
+      },
+      outputTokens: { total: output },
+    },
+  });
+  const invalidCall = (id: string) => ({
+    type: "tool-call",
+    toolCallId: id,
+    toolName: "probe",
+    input: valid.includes(id) ? '{"n":0}' : '{"n":"not a number"}',
+  });
+  let streamCalls = 0;
+  let repairCalls = 0;
+  mockState.model = new MockLanguageModelV3({
+    doStream: async () => {
+      streamCalls += 1;
+      const chunks =
+        streamCalls === 1
+          ? [
+              { type: "stream-start", warnings: [] },
+              invalidCall("call-1"),
+              invalidCall("call-2"),
+              finish(100, 10, "tool-calls"),
+            ]
+          : [
+              { type: "stream-start", warnings: [] },
+              { type: "text-start", id: "txt-2" },
+              { type: "text-delta", id: "txt-2", delta: "done" },
+              { type: "text-end", id: "txt-2" },
+              finish(200, 5, "stop"),
+            ];
+      return {
+        stream: simulateReadableStream({
+          chunks: chunks as unknown as Array<LanguageModelV3StreamPart>,
+        }),
+      };
+    },
+    doGenerate: async () => {
+      repairCalls += 1;
+      return {
+        content: [
+          {
+            type: "text",
+            text: repairCalls === 1 ? '{"n":"still wrong"}' : '{"n":1}',
+          },
+        ],
+        finishReason: { unified: "stop", raw: "stop" },
+        warnings: [],
+        usage: {
+          inputTokens: {
+            total: 30 + repairCalls,
+            noCache: 30 + repairCalls,
+            cacheRead: 0,
+            cacheWrite: 0,
+          },
+          outputTokens: { total: 3, text: undefined, reasoning: undefined },
+        },
+      };
+    },
+  });
+  const calls = setupUsageCallback();
+  await runWithStepContext({ sessionId: "ses_usage" }, () =>
+    drain(
+      streamResponse({
+        prompt: "hi",
+        model: MODEL,
+        silent: true,
+        tools: {
+          probe: {
+            description: "test tool",
+            inputSchema: z.object({ n: z.number() }),
+            execute: async () => "ok",
+          },
+        },
+        stopWhen: stepCountIs(2),
+      }),
+    ),
+  );
+  expect(repairCalls).toBe(2 - valid.length);
+  return calls;
 }
 
 const MODEL = "claude-haiku-4-5";
@@ -292,6 +395,146 @@ describe("usage callback cache breakdown (streamResponse)", () => {
     expect(calls.map((c) => c.inputTokens)).toEqual([100, 200]);
   });
 
+  it("reports each step and each tool-repair call separately, never merged", async () => {
+    const calls = await runRepairedSteps();
+
+    expect(
+      calls
+        .map((c) => [
+          c.context.usageEventId,
+          c.inputTokens,
+          c.outputTokens,
+          c.context.stepSeq,
+        ])
+        .sort(([a], [b]) => String(a).localeCompare(String(b))),
+    ).toEqual([
+      ["ses_usage:0:0", 100, 10, 0],
+      ["ses_usage:0:repair:call-1:0", 31, 3, 0],
+      ["ses_usage:0:repair:call-2:0", 32, 3, 0],
+      ["ses_usage:1:0", 200, 5, 1],
+    ]);
+    for (const call of calls) {
+      expect(call.context.sessionId).toBe("ses_usage");
+      expect(Date.parse(call.context.occurredAt ?? "")).not.toBeNaN();
+    }
+  });
+
+  it("reports a context summary as its own call inside the step it precedes, with no step hook", async () => {
+    const finish = (input: number) => ({
+      type: "finish",
+      finishReason: { unified: "stop", raw: "stop" },
+      usage: {
+        inputTokens: {
+          total: input,
+          noCache: input,
+          cacheRead: 0,
+          cacheWrite: 0,
+        },
+        outputTokens: { total: 4 },
+      },
+    });
+    mockState.model = new MockLanguageModelV3({
+      doStream: async ({ prompt }) => ({
+        stream: simulateReadableStream({
+          chunks: [
+            { type: "stream-start", warnings: [] },
+            { type: "text-start", id: "t" },
+            { type: "text-delta", id: "t", delta: "A compact summary" },
+            { type: "text-end", id: "t" },
+            finish(
+              JSON.stringify(prompt).includes("Compact this conversation")
+                ? 700
+                : 90,
+            ),
+          ] as unknown as Array<LanguageModelV3StreamPart>,
+        }),
+      }),
+    });
+    const usageRecorder = vi.fn();
+
+    await runWithStepContext({ sessionId: "ses_compact" }, () =>
+      drain(
+        streamResponse({
+          prompt: "original task",
+          model: MODEL,
+          silent: true,
+          messages: [{ role: "user", content: "irreducible ".repeat(100_000) }],
+          usageRecorder,
+        }),
+      ),
+    );
+
+    expect(
+      usageRecorder.mock.calls.map(([, input, , ctx]) => [
+        ctx.usageEventId,
+        input,
+      ]),
+    ).toEqual([
+      ["ses_compact:0:summary:0", 700],
+      ["ses_compact:0:0", 90],
+    ]);
+    expect(
+      Date.parse(usageRecorder.mock.calls[0]?.[3].occurredAt),
+    ).not.toBeNaN();
+  });
+
+  it("a replayed run reproduces the same usage ids for its steps and repairs", async () => {
+    const ids = async () =>
+      (await runRepairedSteps()).map((c) => c.context.usageEventId).sort();
+    const first = await ids();
+    onUsage(null);
+    expect(await ids()).toEqual(first);
+  });
+
+  it("a replay that skips an earlier repair keeps the later repair's id", async () => {
+    const ids = async (valid?: string[]) =>
+      (await runRepairedSteps(valid)).map((c) => c.context.usageEventId);
+    expect(await ids()).toContain("ses_usage:0:repair:call-2:0");
+    onUsage(null);
+    const replayed = await ids(["call-1"]);
+    expect(replayed).toContain("ses_usage:0:repair:call-2:0");
+    expect(replayed).not.toContain("ses_usage:0:repair:call-1:0");
+  });
+
+  it("dates a retried step by the provider attempt that produced its usage", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-01-31T23:59:59.000Z"));
+      let attempts = 0;
+      mockState.model = new MockLanguageModelV3({
+        doStream: async () => {
+          attempts += 1;
+          if (attempts === 1) {
+            vi.setSystemTime(new Date("2026-02-01T00:00:01.000Z"));
+            throw new APICallError({
+              message: "Service Unavailable",
+              url: "https://provider.invalid",
+              requestBodyValues: {},
+              statusCode: 503,
+              isRetryable: true,
+            });
+          }
+          return {
+            stream: simulateReadableStream({
+              chunks: textStepChunks({
+                usage: { inputTokens: 100, outputTokens: 10 },
+              }) as unknown as Array<LanguageModelV3StreamPart>,
+            }),
+          };
+        },
+      });
+      const calls = setupUsageCallback();
+
+      await drain(streamResponse({ prompt: "hi", model: MODEL, silent: true }));
+
+      expect(attempts).toBe(2);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.context.occurredAt).toBe("2026-02-01T00:00:01.000Z");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("a deferred async usage callback is awaited before the step settles", async () => {
     mockState.model = oneStepModel({
       usage: { inputTokens: 100, outputTokens: 10 },
@@ -446,6 +689,8 @@ describe("usage callback cache breakdown (generateObjectResponse)", () => {
     expect(usageRecorder).toHaveBeenCalledWith(MODEL, 50, 5, {
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
+      usageEventId: expect.any(String),
+      occurredAt: expect.any(String),
     });
     expect(globalCalls).toHaveLength(0);
   });
