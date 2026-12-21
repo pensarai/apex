@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -257,6 +257,50 @@ describe("per-run execution lock", () => {
     first.release();
     const again = await acquireLocalRunLock("run_lock_same", dbPath);
     again.release();
+  });
+
+  it("keeps the cross-process lock after a same-process collision", async () => {
+    const dbPath = tempDb();
+    const runId = "run_lock_collision";
+    const script = join(
+      tempDir("recoverystore-lock-contender-"),
+      "contender.ts",
+    );
+    writeFileSync(
+      script,
+      `
+import { acquireLocalRunLock } from ${JSON.stringify(join(import.meta.dirname, "localRunLock.ts"))};
+const [dbPath, runId] = process.argv.slice(2);
+try {
+  const lock = await acquireLocalRunLock(runId, dbPath);
+  lock.release();
+  console.log("acquired");
+} catch (error) {
+  if (!(error instanceof Error) || !error.message.includes("held by another executor")) throw error;
+  console.log("blocked");
+}
+`,
+    );
+    const contend = () => {
+      const child = spawnSync("bun", [script, dbPath, runId], {
+        encoding: "utf8",
+        timeout: 20_000,
+      });
+      expect(child.error).toBeUndefined();
+      expect(child.status, child.stderr).toBe(0);
+      return child.stdout.trim();
+    };
+    const first = await acquireLocalRunLock(runId, dbPath);
+    try {
+      expect(contend()).toBe("blocked");
+      await expect(acquireLocalRunLock(runId, dbPath)).rejects.toThrow(
+        /held by another executor/,
+      );
+      expect(contend()).toBe("blocked");
+    } finally {
+      first.release();
+    }
+    expect(contend()).toBe("acquired");
   });
 
   it("excludes a live process and releases after SIGKILL", async () => {

@@ -1,3 +1,4 @@
+import { closeSync, openSync } from "node:fs";
 import { mkdir, open, realpath, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -44,8 +45,15 @@ export async function acquireLocalRunLock(
   await dbFile.close();
   const canonical = await realpath(resolved);
   const filename = `${canonical}.${runId}.lock`;
-  const file = await open(filename, "a", 0o600);
-  await file.close();
+  // On POSIX, closing any descriptor for this file drops this process's
+  // SQLite locks. Only open a new file, and close it before yielding.
+  let newFile: number | undefined;
+  try {
+    newFile = openSync(filename, "ax", 0o600);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+  if (newFile !== undefined) closeSync(newFile);
 
   const db = openLockConnection(filename);
   let released = false;
