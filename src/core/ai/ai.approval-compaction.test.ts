@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import { join } from "node:path";
 import type {
@@ -17,6 +17,7 @@ import { z } from "zod";
 import { AgentEventBus } from "../eventBus";
 import { newSessionId } from "../id/id";
 import type { ConsoleSessionTree } from "../session/persistence";
+import { toolOutputId } from "../tools/toolOutput";
 import type { ContextCompaction } from "./ai";
 import {
   compactedHistoryNotice,
@@ -286,8 +287,9 @@ describe("preserved model history", () => {
     expect(t.summaryRequests).toHaveLength(1);
     const summarized = JSON.stringify(t.summaryRequests[0].prompt);
     expect(summarized).toContain("earlier evidence");
-    expect(summarized).toContain("completed-read");
-    expect(t.prepared.at(-1)?.at(-1)).toEqual(request);
+    const resumed = t.prepared.at(-1);
+    expect(resumed).toContainEqual(request);
+    expect(JSON.stringify(resumed)).toContain("completed-read");
     expect(t.executed).toEqual(["read"]);
   });
 
@@ -390,7 +392,7 @@ describe("preserved model history", () => {
     expect(t.summaryRequests).toHaveLength(0);
   });
 
-  it("compacts an oversized resumed conversation before dispatching the research turn", async () => {
+  it("retains oversized results by reference when resuming within the context budget", async () => {
     const sessionPath = mkdtempSync(join(os.tmpdir(), "apex-resume-"));
     try {
       const t = setup();
@@ -429,19 +431,23 @@ describe("preserved model history", () => {
         ],
         { contextLength: SMALL, extra: { ...extra, sessionPath } },
       );
-      expect(t.summaryRequests).toHaveLength(1);
-      expect(JSON.stringify(t.summaryRequests[0].prompt)).toContain(evidence);
-      expect(t.prepared[0]).toEqual([
-        { role: "user", content: compactedHistoryNotice("sum") },
-        latest,
-      ]);
+      expect(t.summaryRequests).toHaveLength(0);
+      const id = toolOutputId("old", evidence);
+      expect(JSON.stringify(t.prepared[0])).toContain(`tool-output:${id}`);
+      expect(
+        readFileSync(
+          join(sessionPath, "logs", "tool-output", `${id}.txt`),
+          "utf8",
+        ),
+      ).toBe(evidence);
+      expect(t.prepared[0].at(-1)).toEqual(latest);
       expect(t.mainRequests).toHaveLength(1);
     } finally {
       rmSync(sessionPath, { recursive: true, force: true });
     }
   });
 
-  it("compacts explicitly after a tool result instead of shortening consumed results", async () => {
+  it("retains the exact follow-up tool result and the consumed prefix across steps", async () => {
     const sessionPath = mkdtempSync(join(os.tmpdir(), "apex-history-"));
     try {
       const t = setup({ readOutput: "new evidence ".repeat(5_000) });
@@ -488,17 +494,22 @@ describe("preserved model history", () => {
         contextLength: SMALL,
         extra: { ...extra, sessionPath },
       });
-      expect(t.summaryRequests).toHaveLength(1);
-      expect(JSON.stringify(t.mainRequests[0].prompt)).toContain(oldOutput);
-      expect(JSON.stringify(t.mainRequests[0].prompt)).toContain("opaque");
-      expect(JSON.stringify(t.summaryRequests[0].prompt)).toContain(oldOutput);
-      expect(JSON.stringify(t.summaryRequests[0].prompt)).toContain(
-        "new evidence ".repeat(5_000),
+      expect(t.summaryRequests).toHaveLength(0);
+      const first = t.mainRequests[0].prompt;
+      expect(JSON.stringify(first)).toContain("opaque");
+      expect(t.mainRequests[1].prompt.slice(0, first.length)).toEqual(first);
+      expect(t.prepared.at(-1)).toContainEqual(correction);
+      const output = "new evidence ".repeat(5_000);
+      const id = toolOutputId("next", output);
+      expect(JSON.stringify(t.mainRequests[1].prompt)).toContain(
+        `tool-output:${id}`,
       );
-      expect(t.prepared.at(-1)).toEqual([
-        { role: "user", content: compactedHistoryNotice("sum") },
-        correction,
-      ]);
+      expect(
+        readFileSync(
+          join(sessionPath, "logs", "tool-output", `${id}.txt`),
+          "utf8",
+        ),
+      ).toBe(output);
       expect(history).toEqual(original);
       expect(t.executed).toEqual(["read"]);
     } finally {
