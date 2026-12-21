@@ -32,6 +32,10 @@ import {
 import type { RunRecoveryStore } from "../runtime/runRecoveryStore";
 import { RecordedRunSpecSchema, type RunRecord } from "../runtime/runStore";
 import type {
+  ToolEffectReceipt,
+  ToolEffectReceipts,
+} from "../runtime/runToolReconcile";
+import type {
   RunToolStore,
   ToolExecutionRecorder,
 } from "../runtime/runToolStore";
@@ -58,6 +62,8 @@ export type RecordedRunAgentInput = {
   credentialManager?: CredentialManager;
   eventBus?: AgentEventBus;
   abortSignal?: AbortSignal;
+  /** Host receipts for effects it committed; without them interrupted effects pause recovery. */
+  toolEffectReceipts?: ToolEffectReceipts;
 };
 
 export type RecordedRunOutcome = {
@@ -220,7 +226,23 @@ export async function resumeRecordedAgent(
         throw new Error(
           `Evidence is unavailable or changed: ${badEvidence.map((check) => `${check.ref.path} (${check.status})`).join(", ")}`,
         );
+      const receipts = new Map<string, ToolEffectReceipt>();
+      for (const op of operations) {
+        if (
+          !input.toolEffectReceipts ||
+          op.state === "settled" ||
+          op.policy === "read_only" ||
+          op.policy === "shell_state"
+        )
+          continue;
+        const receipt = await input.toolEffectReceipts.lookup(
+          runId,
+          op.operationId,
+        );
+        if (receipt) receipts.set(op.operationId, receipt);
+      }
       const plan = planRunRecovery({
+        receipts,
         record,
         context,
         attempts,
@@ -425,6 +447,7 @@ async function executeRecordedRun(
         store: input.store,
         collectEvidence,
         beforeTool: control.beforeTool,
+        receipts: input.toolEffectReceipts,
       });
 
       let inbox: ReturnType<typeof createRunInbox> | undefined;

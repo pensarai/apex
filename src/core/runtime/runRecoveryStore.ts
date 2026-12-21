@@ -33,6 +33,10 @@ export interface RecoveryReconstructionSummary {
   /** Denied approvals reconstructed as blocked tool results. */
   deniedToolCalls: string[];
   discardedUncommitted: boolean;
+  /** Interrupted harmless reads dropped from the exchange so the agent may reissue them. */
+  repeatedReadCalls?: Array<{ toolCallId: string; inputDigest: string }>;
+  /** Interrupted effects settled from a matching host receipt instead of being repeated. */
+  receiptSettledToolCalls?: Array<{ toolCallId: string; operationId: string }>;
 }
 
 export interface RecoveryClaimInput {

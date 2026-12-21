@@ -705,22 +705,42 @@ export function splitPendingApprovals(messages: ModelMessage[]): {
   };
 }
 
-/** What a compacted resume replays verbatim: the pending approvals and the latest user message. */
+const HARNESS_ORIGIN = { apex: { origin: "harness" } };
+
+/** A user-role message the harness wrote (a notification or a nudge), which never stands in for the operator's latest instruction. */
+export function harnessUserMessage(content: string): ModelMessage {
+  return { role: "user", content, providerOptions: HARNESS_ORIGIN };
+}
+
+export function isOperatorMessage(message: ModelMessage): boolean {
+  return (
+    message.role === "user" &&
+    (message.providerOptions?.apex as { origin?: unknown } | undefined)
+      ?.origin !== "harness"
+  );
+}
+
+/** What a compacted resume replays verbatim: the pending approvals and the operator's latest message. */
 export function splitResumeTail(
   messages: ModelMessage[],
 ): ReturnType<typeof splitPendingApprovals> & { latestUser?: ModelMessage } {
   const split = splitPendingApprovals(messages);
-  if (split.pinned.some((message) => message.role === "user")) return split;
-  const latestUser = split.head.findLast((message) => message.role === "user");
+  if (split.pinned.some(isOperatorMessage)) return split;
+  const latestUser = split.head.findLast(isOperatorMessage);
   return latestUser ? { ...split, latestUser } : split;
 }
 
-/** What a compaction replays after the summary: pending approvals, and under the general harness the latest user message too. */
+/**
+ * What a compaction replays after the summary: pending approvals and the operator's latest message.
+ * The stock harness resumes under its original prompt, so it replays only a later operator message (a correction).
+ */
 export function splitResumeHistory(
   messages: ModelMessage[],
   harness?: AgentHarness,
 ): ReturnType<typeof splitResumeTail> {
-  return harness === "general"
-    ? splitResumeTail(messages)
-    : splitPendingApprovals(messages);
+  const split = splitResumeTail(messages);
+  if (harness === "general" || !split.latestUser) return split;
+  if (split.latestUser !== messages.find(isOperatorMessage)) return split;
+  const { latestUser: _task, ...rest } = split;
+  return rest;
 }

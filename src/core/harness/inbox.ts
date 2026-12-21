@@ -1,4 +1,5 @@
 import type { ModelMessage } from "ai";
+import { harnessUserMessage } from "../ai";
 
 export type InboundOrigin =
   | "user"
@@ -128,5 +129,8 @@ function header(message: InboundMessage): string {
 
 /** One framing for every host, so provenance is in the text the model reads. */
 export function toModelMessage(message: InboundMessage): ModelMessage {
-  return { role: "user", content: `${header(message)}\n${message.text}` };
+  const content = `${header(message)}\n${message.text}`;
+  return message.origin === "user"
+    ? { role: "user", content }
+    : harnessUserMessage(content);
 }

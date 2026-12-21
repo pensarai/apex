@@ -2,6 +2,7 @@ import type { ToolResultPart } from "ai";
 import { describe, expect, it, vi } from "vitest";
 import { RunPersistenceError } from "./persistenceError";
 import { RunControlInterruption } from "./runControlStore";
+import { UnsettledToolOperationError } from "./runToolReconcile";
 import type {
   RecordedToolInput,
   RecordedToolOperation,
@@ -440,13 +441,20 @@ describe("duplicate tool operations", () => {
 
   it("an outcome_unknown duplicate is refused", async () => {
     const { store } = makeStore({
-      duplicate: duplicateOperation({ state: "outcome_unknown" }),
+      duplicate: duplicateOperation({
+        state: "outcome_unknown",
+        toolName: "http_request",
+        policy: "external_effect",
+      }),
     });
     const r = makeRecorder(store);
 
     await expect(
       r.beforeExecute(call("http_request", "tc_1")),
-    ).rejects.toBeInstanceOf(RunPersistenceError);
+    ).rejects.toMatchObject({
+      name: "RunPersistenceError",
+      cause: expect.any(UnsettledToolOperationError),
+    });
   });
 
   it("a settled duplicate for a different input still never re-executes (conflict is the store's to detect)", async () => {

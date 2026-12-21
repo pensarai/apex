@@ -37,6 +37,12 @@ export type { SessionInfo };
 import type { ModelMessage } from "ai";
 import type { ObjectiveResult } from "../agents/pentest/core";
 import type { GrpcPentestContext } from "../attack-surface/grpcSchema";
+import {
+  type Check,
+  type CheckAssignment,
+  deriveCheckId,
+  readCheck,
+} from "../checks";
 import { newSessionId, type SessionID } from "../id/id";
 import type { AuthenticationInfo } from "./types";
 
@@ -307,10 +313,18 @@ export interface AgentManifestEntry {
   id: string;
   /** The subagent's session id (`ses_…`) when it has one; mirrors {@link id} for session-keyed subagents. */
   sessionId?: string;
+  /** Durable check identity (`check:v1:…`) binding this worker to its exact assignment. */
+  checkId?: string;
+  /** Versioned check record from `@pensar/apex/checks` for durable assignment matching. */
+  check?: Check;
   name: string;
   target: string;
   vulnerabilityClass: string;
   objective: string;
+  /** Structured ordered objectives for the assignment (preserved alongside display `objective`). */
+  objectives?: string[];
+  /** Optional gRPC method context for the assignment. */
+  grpc?: GrpcPentestContext;
   authInfo?: Record<string, unknown>;
   status: "running" | "completed" | "failed";
   spawnedAt: string;
@@ -358,6 +372,70 @@ export interface SwarmTarget {
    * path as an ordinary HTTP route.
    */
   grpc?: GrpcPentestContext;
+  /**
+   * Optional overrides for the shared `@pensar/apex/checks` assignment record.
+   * Any omitted field is derived deterministically from `target`, `objectives`,
+   * and `grpc`.
+   */
+  checkAssignment?: Partial<CheckAssignment>;
+}
+
+function serializeGrpcContext(grpc: GrpcPentestContext): string {
+  return JSON.stringify([
+    grpc.transport,
+    grpc.serviceFqn,
+    grpc.method,
+    grpc.streamingType ?? null,
+    grpc.reflectionAvailable ?? null,
+    grpc.schemaSource ?? null,
+    grpc.host ?? null,
+    grpc.frontingGatewayOperation
+      ? [
+          grpc.frontingGatewayOperation.gatewayType,
+          grpc.frontingGatewayOperation.operation,
+        ]
+      : null,
+  ]);
+}
+
+/**
+ * Derive the versioned `@pensar/apex/checks` record for a swarm target.
+ * Captures target, ordered objectives, optional gRPC context, and any explicit
+ * `checkAssignment` fields (actor, revision, resource, operation, preconditions).
+ */
+export function deriveSwarmCheck(target: SwarmTarget): Check {
+  const overrides = target.checkAssignment;
+  const assignment: CheckAssignment = {
+    targetId: overrides?.targetId || target.target || "swarm:target",
+    resourceId:
+      overrides?.resourceId ||
+      (target.grpc
+        ? target.grpc.serviceFqn
+        : target.target || "swarm:resource"),
+    operationId:
+      overrides?.operationId ||
+      (target.grpc
+        ? `grpc:${serializeGrpcContext(target.grpc)}`
+        : "swarm:http"),
+    actorId: overrides?.actorId || "swarm:default",
+    revision: overrides?.revision || "swarm:default",
+    preconditions: overrides?.preconditions ? [...overrides.preconditions] : [],
+    objectiveId: overrides?.objectiveId || JSON.stringify(target.objectives),
+  };
+  return {
+    version: 1,
+    checkId: deriveCheckId(assignment),
+    assignment,
+  };
+}
+
+function verifiedManifestCheckId(entry: AgentManifestEntry): string | null {
+  const parsed = readCheck(entry.check);
+  if (parsed.state !== "known") return null;
+  if (entry.checkId !== undefined && entry.checkId !== parsed.check.checkId) {
+    return null;
+  }
+  return parsed.check.checkId;
 }
 
 /**
@@ -376,13 +454,18 @@ export function buildManifestEntries(
     // Stable id, minted once and persisted; the swarm reuses it on resume so the
     // worker's on-disk dir/messages and `pensar.session.id` stay put.
     const sessionId = mintId(t.name ?? "pentest-worker", i);
+    const check = deriveSwarmCheck(t);
     return {
       id: sessionId,
       sessionId,
+      checkId: check.checkId,
+      check,
       name: `Pentest Agent ${i + 1}`,
       target: t.target,
       vulnerabilityClass: t.objectives[0] || "general",
       objective: t.objectives.join("; "),
+      objectives: [...t.objectives],
+      ...(t.grpc ? { grpc: t.grpc } : {}),
       status: "running" as const,
       spawnedAt: new Date().toISOString(),
     };
@@ -391,17 +474,27 @@ export function buildManifestEntries(
 
 /**
  * Reconcile a fresh manifest against the persisted one on resume so each
- * worker's stable `ses_` id survives. Matches by position (targets re-supplied
- * in the same order) and reuses the persisted id only when the target lines up;
- * an in-progress worker resets to "running" for a retry.
+ * worker's stable `ses_` id survives. Matches by verified durable check
+ * identity (`check:v1:...`), never by position or target URL alone. Legacy or
+ * malformed entries without a valid check record never match.
  */
 export function reconcileManifestOnResume(
   existing: AgentManifestEntry[],
   fresh: AgentManifestEntry[],
 ): AgentManifestEntry[] {
-  return fresh.map((f, i) => {
-    const prev = existing[i];
-    if (!prev || prev.target !== f.target) return f;
+  const existingByCheckId = new Map<string, AgentManifestEntry[]>();
+  for (const prev of existing) {
+    const checkId = verifiedManifestCheckId(prev);
+    if (!checkId) continue;
+    const bucket = existingByCheckId.get(checkId);
+    if (bucket) bucket.push(prev);
+    else existingByCheckId.set(checkId, [prev]);
+  }
+
+  return fresh.map((f) => {
+    const checkId = verifiedManifestCheckId(f);
+    const prev = checkId ? existingByCheckId.get(checkId)?.shift() : undefined;
+    if (!prev) return f;
     if (prev.status === "completed") return prev;
     return {
       ...f,
@@ -410,6 +503,31 @@ export function reconcileManifestOnResume(
       spawnedAt: prev.spawnedAt,
     };
   });
+}
+
+/**
+ * Return true only when every requested target matches a distinct completed
+ * manifest entry by verified durable check identity. Legacy or malformed
+ * manifest entries are treated as unknown and never satisfy completion.
+ */
+export function areAllSwarmTargetsCompleted(
+  existing: AgentManifestEntry[],
+  targets: SwarmTarget[],
+): boolean {
+  const completedCounts = new Map<string, number>();
+  for (const entry of existing) {
+    if (entry.status !== "completed") continue;
+    const checkId = verifiedManifestCheckId(entry);
+    if (!checkId) continue;
+    completedCounts.set(checkId, (completedCounts.get(checkId) ?? 0) + 1);
+  }
+  for (const target of targets) {
+    const { checkId } = deriveSwarmCheck(target);
+    const remaining = completedCounts.get(checkId) ?? 0;
+    if (remaining <= 0) return false;
+    completedCounts.set(checkId, remaining - 1);
+  }
+  return true;
 }
 
 /**
@@ -896,6 +1014,7 @@ interface ConsoleMessageRow {
   sequence: number;
   stepSeq: number | null;
   data: unknown;
+  providerOptions?: ModelMessage["providerOptions"];
   createdAt: string | Date;
 }
 
@@ -1018,7 +1137,15 @@ function consoleMessageToModelMessages(
       .filter((p) => p.type === "text")
       .map((p) => (p.data as TextPartData | null)?.text ?? "")
       .join("");
-    return [{ role: message.role, content: text } as ModelMessage];
+    return [
+      {
+        role: message.role,
+        content: text,
+        ...(message.providerOptions && {
+          providerOptions: message.providerOptions,
+        }),
+      },
+    ];
   }
 
   const assistantContent: Array<Record<string, unknown>> = [];
