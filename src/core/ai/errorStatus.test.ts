@@ -1,4 +1,9 @@
-import { APICallError, RetryError } from "ai";
+import {
+  APICallError,
+  NoObjectGeneratedError,
+  RetryError,
+  TypeValidationError,
+} from "ai";
 import { describe, expect, it } from "vitest";
 import {
   CompactionRejectedError,
@@ -189,6 +194,32 @@ describe("classifyModelError", () => {
     expect(classifyModelError(wrap(apiError(429, "too long")))).toBe(
       "throttle",
     );
+  });
+
+  describe("a response the model answered, by its type rather than its text", () => {
+    const invalidOutput = (text: string) =>
+      new NoObjectGeneratedError({
+        message: "No object generated: response did not match schema.",
+        text,
+        response: { id: "r", timestamp: new Date(0), modelId: "m" },
+        usage: {
+          inputTokens: 1,
+          outputTokens: 1,
+          totalTokens: 2,
+        } as NoObjectGeneratedError["usage"] & object,
+        finishReason: "stop",
+        cause: new TypeValidationError({
+          value: JSON.parse(text),
+          cause: new Error("Invalid input"),
+        }),
+      });
+
+    it.each([
+      ["a rate limit", '{"finding":"no rate limit on login"}'],
+      ["a context overflow", '{"finding":"username too long"}'],
+    ])("classifies invalid output that mentions %s as terminal", (_, text) => {
+      expect(classifyModelError(invalidOutput(text))).toBe("terminal");
+    });
   });
 
   describe("an error Apex raised, by its type rather than its text", () => {
