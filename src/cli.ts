@@ -400,6 +400,11 @@ Custom inference:
 // ---------------------------------------------------------------------------
 
 async function runPentest() {
+  if (hasFlag("--default-v2")) {
+    throw new Error(
+      "Use -p <prompt> --default-v2 to run the adaptive operator directly",
+    );
+  }
   const { buildAuthConfig } = await import("./core/ai");
   const { resolveCliReasoning } = await import("./core/cli/reasoning");
   const { sessions } = await import("./core/session");
@@ -875,7 +880,11 @@ async function runUpgrade() {
 
 const tuiArgs = withoutMcpFlags(args);
 const tuiRequested = tuiArgs.length === 0 || tuiArgs[0] === "--resume";
-const operatorRequested = hasFlag("-p") || command === "--prompt";
+const operatorRequested =
+  !(command === "pentest" && hasFlag("--default-v2")) &&
+  (hasFlag("-p") ||
+    command === "--prompt" ||
+    (command === "--default-v2" && hasFlag("--prompt")));
 const showVersion =
   command === "version" || command === "--version" || command === "-v";
 const showUsage =
