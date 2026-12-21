@@ -67,6 +67,7 @@ vi.mock("./ai", () => ({
     startedAt: () => undefined,
   }),
   resumeMessagesWithPinned: vi.fn(() => undefined),
+  servingModel: (model: string) => model,
   streamResponse: mocks.streamResponse,
 }));
 

@@ -456,6 +456,7 @@ describe("streamResponse fallback model", () => {
       }),
     );
     const { execute, tools } = probeTool();
+    const recorded: string[] = [];
 
     await drain(
       streamResponse({
@@ -466,6 +467,9 @@ describe("streamResponse fallback model", () => {
         tools,
         stopWhen: stepCountIs(3),
         silent: true,
+        usageRecorder: async (model) => {
+          recorded.push(model);
+        },
       }),
     );
 
@@ -478,6 +482,8 @@ describe("streamResponse fallback model", () => {
     });
     expect(repairs[0]?.providerOptions).not.toHaveProperty("apexModelFallback");
     expect(execute).toHaveBeenCalledWith({ target: "a" }, expect.anything());
+    // The step, its repair and the next step, each served by the fallback.
+    expect(recorded).toEqual([OPUS, OPUS, OPUS]);
   });
 
   it("waits as long as a Pro fallback needs, from the switch", async () => {
@@ -873,7 +879,8 @@ describe("streamResponse fallback model", () => {
         false,
       ]);
       expect(summaries.map((step) => step.response.modelId)).toEqual([OPUS]);
-      expect(recorded).toEqual([OPUS]);
+      // The summary's call, then the step it resumed.
+      expect(recorded).toEqual([OPUS, OPUS]);
       expect(fallbackWarnings()).toHaveLength(1);
     });
 
