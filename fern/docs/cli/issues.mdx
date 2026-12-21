@@ -75,7 +75,7 @@ back to any command taking an `<issueId>`.
 pensar issues get <issueId> [--json]
 ```
 
-Shows the finding's [issue object](/console/features/webhooks#the-issue-object): label, title, CWE list, CVSS assessment, application, endpoint, repository, close record, and proof-of-concept. Output is readable text by default; `--json` prints JSON.
+Shows the finding's [issue object](https://docs.pensar.dev/console/features/webhooks#the-issue-object): label, title, CWE list, CVSS assessment, application, endpoint, repository, close record, and proof-of-concept. Output is readable text by default; `--json` prints JSON.
 
 A reference that is neither a UUID nor a `VULN-…` label is rejected with a 400; a well-formed reference that matches no issue returns a 404.
 
@@ -85,7 +85,7 @@ A reference that is neither a UUID nor a `VULN-…` label is rejected with a 400
 pensar issues evidence <issueId> [--json]
 ```
 
-Returns the [evidence resource](/console/features/rest-api#get-issue-evidence): the PoC script and execution output, evidence steps, attack path, and source snippet at the finding's recorded commit. Missing evidence is `null`; `codeSnippetReason` explains an unavailable snippet. The server redacts credentials from evidence and marks capped text with `truncated`.
+Returns the [evidence resource](https://docs.pensar.dev/console/api/api-reference/issues/get-issue-evidence): the PoC script and execution output, evidence steps, attack path, and source snippet at the finding's recorded commit. Missing evidence is `null`; `codeSnippetReason` explains an unavailable snippet. The server redacts credentials from evidence and marks capped text with `truncated`.
 
 Output is readable text by default; `--json` prints JSON. API keys need `issues:read`.
 
