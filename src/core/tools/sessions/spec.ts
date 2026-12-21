@@ -31,8 +31,10 @@ const toolCallDescription = z
     "A concise, human-readable description of what this tool call is doing",
   );
 
-const BACKGROUND_COMPLETION_NOTICE =
-  "A child you started in the background reports its completion to you as a message on its own. If you have nothing else to do while it runs, you can end your step with no tool call and you will be woken when a message arrives.";
+export const IDLE_WAKE_NOTICE =
+  "If you have nothing else to do in the meantime, you can end your step with no tool call and you will be woken when a message arrives.";
+
+const BACKGROUND_COMPLETION_NOTICE = `A child you started in the background reports its completion to you as a message on its own. ${IDLE_WAKE_NOTICE}`;
 
 export const SessionRefSchema = z.object({
   id: z.string(),

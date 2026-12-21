@@ -20,6 +20,7 @@ import {
 } from "../harness/subagentSpawner";
 import type { AnyAgentConfig } from "../registry/agentConfig";
 import { assertUrlInScope, ScopeViolationError } from "./scopeGuard";
+import { IDLE_WAKE_NOTICE } from "./sessions/spec";
 import { workerInheritsGrpc } from "./spawnPentestAgent";
 import type { ToolContext } from "./types";
 
@@ -159,7 +160,7 @@ ${agents.map(describeAgent).join("\n")}`,
         .boolean()
         .default(true)
         .describe(
-          "false runs it in the background: you get its session id at once and keep working. Its completion will be delivered to you as a message. If you have nothing else to do while it runs, you can end your step with no tool call and you will be woken when a message arrives. Read its progress with read_session when you need detail, and message it with send_message.",
+          `false runs it in the background: you get its session id at once and keep working. Its completion will be delivered to you as a message. ${IDLE_WAKE_NOTICE} Read its progress with read_session when you need detail, and message it with send_message.`,
         ),
       toolCallDescription: z
         .string()
@@ -303,8 +304,7 @@ ${agents.map(describeAgent).join("\n")}`,
           agent,
           subagentId: started.subagentId,
           sessionId: started.subagentId,
-          message:
-            "Running in the background. Its completion will be delivered to you as a message. If you have nothing else to do while it runs, you can end your step with no tool call and you will be woken when a message arrives. Read its progress with read_session(sessionId) when you need detail, and message it with send_message.",
+          message: `Running in the background. Its completion will be delivered to you as a message. ${IDLE_WAKE_NOTICE} Read its progress with read_session(sessionId) when you need detail, and message it with send_message.`,
         };
       }
 

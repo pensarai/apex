@@ -55,10 +55,11 @@ export function createRunInbox(options: {
     async drain(opts) {
       const mode = drainMode(opts);
       for (;;) {
+        // Read liveness first: a child that is no longer live has already posted its report.
+        const live = hasLiveChildren();
         const out = await take(mode, opts.signal);
-        if (out.length || !opts.wait || opts.signal?.aborted) return out;
-        // A child that finished after the snapshot has posted its report by now.
-        if (!hasLiveChildren()) return take(mode, opts.signal);
+        if (out.length || !opts.wait || !live || opts.signal?.aborted)
+          return out;
         await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
       }
     },
