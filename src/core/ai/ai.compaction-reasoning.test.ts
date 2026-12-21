@@ -175,6 +175,164 @@ describe("tool-free compaction with signed Bedrock reasoning", () => {
     expect(JSON.stringify(resumedPrompts)).toContain("unread result");
     expect(await result.text).toBe("continued");
   });
+
+  it("falls back to tool-free transcript when Bedrock rejects signed thinking blocks on the initial request", async () => {
+    const bodies: string[] = [];
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, init?: RequestInit) => {
+        const body = String(init?.body);
+        bodies.push(body);
+        if (body.includes("reasoningContent")) {
+          return Response.json(
+            {
+              message:
+                "The model returned the following errors: messages.1.content.1: `thinking` or `redacted_thinking` blocks in the latest assistant message cannot be modified.",
+            },
+            { status: 400 },
+          );
+        }
+        return new Response(new Uint8Array());
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const provider = wrapLanguageModel({
+      model: getProviderModel(model, authConfig),
+      middleware: {
+        specificationVersion: "v3",
+        wrapStream: async ({ doStream }) => {
+          const response = await doStream();
+          await response.stream.cancel();
+          return {
+            ...response,
+            stream: simulateReadableStream({
+              chunks: textResponse("fallback summary"),
+            }),
+          };
+        },
+      },
+    });
+    const messages: ModelMessage[] = [
+      { role: "user", content: "Original request" },
+      ...toolStep("first", "first kept result"),
+      ...toolStep("pending", "unread result"),
+    ];
+    const onSummarized = vi.fn();
+    const opts: StreamResponseOpts = {
+      harness: "general",
+      model,
+      authConfig,
+      prompt: "Original request",
+      tools: { lookup: tool({ inputSchema: z.object({}), execute: vi.fn() }) },
+      toolChoice: "auto",
+      onSummarized,
+      silent: true,
+      languageModelMiddleware: {
+        specificationVersion: "v3",
+        wrapStream: async () => ({
+          stream: simulateReadableStream({
+            chunks: textResponse("continued after fallback"),
+          }),
+        }),
+      },
+    };
+    const result = createSummarizationStream(messages, opts, provider);
+    for await (const _part of result.fullStream) {
+      // Drain through summary fallback and continuation.
+    }
+
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0]).toContain("reasoningContent");
+    expect(bodies[1]).not.toMatch(
+      /reasoningContent|signature-first|redacted-first|toolConfig/,
+    );
+    expect(bodies[1]).toContain("first kept result");
+    expect(onSummarized).toHaveBeenCalledWith(
+      expect.objectContaining({ summary: "fallback summary" }),
+    );
+    expect(await result.text).toBe("continued after fallback");
+  });
+
+  it("retries smaller tool-free fractions when the thinking-block fallback hits a context-length error", async () => {
+    const bodies: string[] = [];
+    let toolFreeAttempts = 0;
+    const fetchMock = vi.fn(
+      async (_url: RequestInfo | URL, init?: RequestInit) => {
+        const body = String(init?.body);
+        bodies.push(body);
+        if (body.includes("reasoningContent")) {
+          return Response.json(
+            {
+              message:
+                "The model returned the following errors: messages.1.content.1: `thinking` or `redacted_thinking` blocks in the latest assistant message cannot be modified.",
+            },
+            { status: 400 },
+          );
+        }
+        toolFreeAttempts += 1;
+        if (toolFreeAttempts === 1) {
+          return Response.json(
+            { message: "Input is too long for requested model." },
+            { status: 400 },
+          );
+        }
+        return new Response(new Uint8Array());
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const provider = wrapLanguageModel({
+      model: getProviderModel(model, authConfig),
+      middleware: {
+        specificationVersion: "v3",
+        wrapStream: async ({ doStream }) => {
+          const response = await doStream();
+          await response.stream.cancel();
+          return {
+            ...response,
+            stream: simulateReadableStream({
+              chunks: textResponse("shrunk fallback summary"),
+            }),
+          };
+        },
+      },
+    });
+    const messages: ModelMessage[] = [
+      { role: "user", content: "Original request" },
+      ...toolStep("first", "first kept result"),
+      ...toolStep("pending", "unread result"),
+    ];
+    const onSummarized = vi.fn();
+    const opts: StreamResponseOpts = {
+      harness: "general",
+      model,
+      authConfig,
+      prompt: "Original request",
+      tools: { lookup: tool({ inputSchema: z.object({}), execute: vi.fn() }) },
+      toolChoice: "auto",
+      onSummarized,
+      silent: true,
+      languageModelMiddleware: {
+        specificationVersion: "v3",
+        wrapStream: async () => ({
+          stream: simulateReadableStream({
+            chunks: textResponse("continued after shrunk fallback"),
+          }),
+        }),
+      },
+    };
+    const result = createSummarizationStream(messages, opts, provider);
+    for await (const _part of result.fullStream) {
+      // Drain through thinking-block fallback, fraction retry, and continuation.
+    }
+
+    expect(bodies).toHaveLength(3);
+    expect(bodies[0]).toContain("reasoningContent");
+    expect(bodies[1]).not.toMatch(/reasoningContent|toolConfig/);
+    expect(bodies[2]).not.toMatch(/reasoningContent|toolConfig/);
+    expect(onSummarized).toHaveBeenCalledWith(
+      expect.objectContaining({ summary: "shrunk fallback summary" }),
+    );
+    expect(await result.text).toBe("continued after shrunk fallback");
+  });
 });
 
 describe("tool-free summary budget", () => {
