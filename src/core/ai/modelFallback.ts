@@ -333,29 +333,30 @@ export function withModelFallback(
           (params) => fallbackLanguageModel().doStream(params),
           (result, modelId) => {
             let announced = false;
+            const reader = result.stream.getReader();
+            // Pulled rather than piped, so a cancel waits for the provider stream and rejects when its cleanup fails.
             return {
               ...result,
-              stream: result.stream.pipeThrough(
-                new TransformStream<
-                  LanguageModelV3StreamPart,
-                  LanguageModelV3StreamPart
-                >({
-                  transform(part, controller) {
-                    if (!announced && part.type !== "stream-start") {
-                      announced = true;
-                      controller.enqueue({
-                        type: "response-metadata",
-                        modelId,
-                      });
-                    }
-                    controller.enqueue(
-                      part.type === "response-metadata"
-                        ? { ...part, modelId }
-                        : writtenBy(part, modelId),
-                    );
-                  },
-                }),
-              ),
+              stream: new ReadableStream<LanguageModelV3StreamPart>({
+                async pull(controller) {
+                  const next = await reader.read();
+                  if (next.done) {
+                    controller.close();
+                    return;
+                  }
+                  const part = next.value;
+                  if (!announced && part.type !== "stream-start") {
+                    announced = true;
+                    controller.enqueue({ type: "response-metadata", modelId });
+                  }
+                  controller.enqueue(
+                    part.type === "response-metadata"
+                      ? { ...part, modelId }
+                      : writtenBy(part, modelId),
+                  );
+                },
+                cancel: (reason) => reader.cancel(reason),
+              }),
             };
           },
         ),
