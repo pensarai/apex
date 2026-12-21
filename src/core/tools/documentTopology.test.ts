@@ -245,6 +245,28 @@ async function threaten(ctx: ToolContext, component: string) {
   });
 }
 
+describe("route-listed threats", () => {
+  it("keeps the routes and volume need a threat records, and lets update_record change them", async () => {
+    const ctx = makeCtx();
+    await seed(ctx);
+    await threaten(ctx, web.name);
+    await run(updateRecord(ctx), {
+      kind: "threat",
+      name: `Abuse ${web.name}`,
+      component: web.name,
+      changes: {
+        routes: ["GET /api/orders/:id", "PUT /api/invoices/:id"],
+        volumetric: true,
+      },
+      evidence: fromSource,
+    });
+    expect(loadTopology(ctx.session.rootPath).threats[0]).toMatchObject({
+      routes: ["GET /api/orders/:id", "PUT /api/invoices/:id"],
+      volumetric: true,
+    });
+  });
+});
+
 describe("review_topology threat testability", () => {
   it("flags a threat a pentest cannot act on, until update_record completes it", async () => {
     const ctx = makeCtx();
