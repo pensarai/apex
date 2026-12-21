@@ -156,6 +156,7 @@ function readCandidateFile(rootPath: string, candidateId: string) {
     readFileSync(join(rootPath, "candidates", `${candidateId}.json`), "utf8"),
   ) as {
     status: string;
+    title: string;
     findingId?: string;
     pocPath?: string;
     attempts: {
@@ -4172,7 +4173,7 @@ echo "execution succeeded"`,
     let reportReads = 0;
     vi.spyOn(local.fs, "readRaw").mockImplementation(async (path) =>
       path === jsonPath && ++reportReads > 1
-        ? { success: false, content: "", error: "transient read failure" }
+        ? { success: false, path, content: "", error: "transient read failure" }
         : readRaw(path),
     );
 
