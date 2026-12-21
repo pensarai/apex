@@ -159,7 +159,12 @@ describe("artifact summary append", () => {
     await appendArtifactSummary(ctx, path, "header\n", "new entry\n");
     expect(trace).toEqual([
       ["readRaw", path],
-      ["write", path, "existing\nnew entry\n", { mode: "overwrite" }],
+      [
+        "write",
+        path,
+        "existing\nnew entry\n",
+        { mode: "overwrite", expected: "existing\n" },
+      ],
     ]);
     await expect(
       readFile(join(ctx.session.rootPath, "findings-summary.md")),

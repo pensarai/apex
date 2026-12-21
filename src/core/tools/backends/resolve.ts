@@ -91,13 +91,17 @@ export async function appendArtifactSummary(
   if (ctx.backends) {
     const fs = resolveArtifactFs(ctx);
     const existing = await fs.readRaw(path);
-    if (existing.success && existing.content.includes(entryKey))
+    if (!existing.success) {
+      if (!existing.notFound)
+        return { success: false, error: existing.error, path };
+      return fs.write(path, header + entry, { mode: "create", expected: null });
+    }
+    if (existing.content.includes(entryKey))
       return { success: true, error: "", path };
-    return fs.write(
-      path,
-      (existing.success ? existing.content : header) + entry,
-      { mode: "overwrite" },
-    );
+    return fs.write(path, existing.content + entry, {
+      mode: "overwrite",
+      expected: existing.content,
+    });
   }
   await appendLocalWorkspaceFile(
     {

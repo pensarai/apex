@@ -3777,7 +3777,6 @@ describe("documentVulnerability verification decisions", () => {
         attempts: [
           {
             reasoning: "Saw [REDACTED] and [REDACTED] in the response.",
-            observation: "token=[REDACTED], [REDACTED]",
           },
         ],
       },
@@ -4211,18 +4210,39 @@ echo "execution succeeded"`,
     expect(existsSync(summaryPath)).toBe(false);
     unavailable.mockRestore();
 
+    const unrelatedSummary = "# Findings Summary\n\n- Unrelated finding\n";
+    writeFileSync(summaryPath, unrelatedSummary);
+    const readRaw = local.fs.readRaw.bind(local.fs);
+    const summaryReadFailure = vi
+      .spyOn(local.fs, "readRaw")
+      .mockImplementation((path) =>
+        path === summaryPath
+          ? Promise.resolve({
+              success: false,
+              error: "transient summary read failure",
+              content: "",
+              path,
+            })
+          : readRaw(path),
+      );
+
     const calls = mockedJudgeFinding.mock.calls.length;
     expect(await document(ctx, input, "confirm-candidate")).toMatchObject({
       duplicate: true,
       candidateId: candidate.candidateId,
     });
     expect(mockedJudgeFinding).toHaveBeenCalledTimes(calls);
+    expect(readFileSync(summaryPath, "utf8")).toBe(unrelatedSummary);
+    summaryReadFailure.mockRestore();
+
     await document(ctx, input, "confirm-candidate");
-    expect(
-      readFileSync(summaryPath, "utf8").split(
-        posix.basename(first.filepath ?? ""),
-      ).length - 1,
-    ).toBe(1);
+    await document(ctx, input, "confirm-candidate");
+    expect(mockedJudgeFinding).toHaveBeenCalledTimes(calls);
+    const summary = readFileSync(summaryPath, "utf8");
+    expect(summary.startsWith(unrelatedSummary)).toBe(true);
+    expect(summary.split(posix.basename(first.filepath ?? "")).length - 1).toBe(
+      1,
+    );
   });
 
   it("writes a recovered summary entry from the saved report", async () => {
