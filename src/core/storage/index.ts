@@ -25,12 +25,6 @@ export async function remove(key: string[]) {
   });
 }
 
-export async function locate(key: string[], ext?: string) {
-  const dir = getBaseDir();
-  const target = path.join(dir, ...key) + (ext ? ext : ".json");
-  return target;
-}
-
 export async function write<T>(key: string[], content: T, ext?: string) {
   const dir = getBaseDir();
   const target = path.join(dir, ...key) + (ext ? ext : ".json");
