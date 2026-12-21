@@ -1,11 +1,11 @@
-import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
+import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import {
   type ModelMessage,
   simulateReadableStream,
   tool,
   wrapLanguageModel,
 } from "ai";
-import { MockLanguageModelV3 } from "ai/test";
+import { MockLanguageModelV4 } from "ai/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { StreamResponseOpts } from "./ai";
@@ -54,7 +54,7 @@ function toolStep(id: string, result: string): ModelMessage[] {
   ];
 }
 
-function textResponse(text: string): LanguageModelV3StreamPart[] {
+function textResponse(text: string): LanguageModelV4StreamPart[] {
   return [
     { type: "text-start", id: "text" },
     { type: "text-delta", id: "text", delta: text },
@@ -95,11 +95,11 @@ describe("tool-free compaction with signed Bedrock reasoning", () => {
     const provider = wrapLanguageModel({
       model: getProviderModel(model, authConfig),
       middleware: {
-        specificationVersion: "v3",
+        specificationVersion: "v4",
         wrapStream: async ({ doStream, params }) => {
           const response = await doStream();
           await response.stream.cancel();
-          const chunks: LanguageModelV3StreamPart[] =
+          const chunks: LanguageModelV4StreamPart[] =
             params.toolChoice?.type === "auto"
               ? [
                   {
@@ -140,7 +140,7 @@ describe("tool-free compaction with signed Bedrock reasoning", () => {
       onSummarized,
       silent: true,
       languageModelMiddleware: {
-        specificationVersion: "v3",
+        specificationVersion: "v4",
         wrapStream: async ({ params }) => {
           resumedPrompts.push(params.prompt);
           return {
@@ -198,7 +198,7 @@ describe("tool-free compaction with signed Bedrock reasoning", () => {
     const provider = wrapLanguageModel({
       model: getProviderModel(model, authConfig),
       middleware: {
-        specificationVersion: "v3",
+        specificationVersion: "v4",
         wrapStream: async ({ doStream }) => {
           const response = await doStream();
           await response.stream.cancel();
@@ -227,7 +227,7 @@ describe("tool-free compaction with signed Bedrock reasoning", () => {
       onSummarized,
       silent: true,
       languageModelMiddleware: {
-        specificationVersion: "v3",
+        specificationVersion: "v4",
         wrapStream: async () => ({
           stream: simulateReadableStream({
             chunks: textResponse("continued after fallback"),
@@ -282,7 +282,7 @@ describe("tool-free compaction with signed Bedrock reasoning", () => {
     const provider = wrapLanguageModel({
       model: getProviderModel(model, authConfig),
       middleware: {
-        specificationVersion: "v3",
+        specificationVersion: "v4",
         wrapStream: async ({ doStream }) => {
           const response = await doStream();
           await response.stream.cancel();
@@ -311,7 +311,7 @@ describe("tool-free compaction with signed Bedrock reasoning", () => {
       onSummarized,
       silent: true,
       languageModelMiddleware: {
-        specificationVersion: "v3",
+        specificationVersion: "v4",
         wrapStream: async () => ({
           stream: simulateReadableStream({
             chunks: textResponse("continued after shrunk fallback"),
@@ -344,7 +344,7 @@ describe("tool-free summary budget", () => {
       stream: simulateReadableStream({ chunks: textResponse("summary") }),
     }));
     const onSummarized = vi.fn();
-    const provider = new MockLanguageModelV3({ doStream });
+    const provider = new MockLanguageModelV4({ doStream });
     const result = createSummarizationStream(
       [
         { role: "user", content: "Collect evidence" },
@@ -372,7 +372,7 @@ describe("tool-free summary budget", () => {
         onSummarized,
         silent: true,
         languageModelMiddleware: {
-          specificationVersion: "v3",
+          specificationVersion: "v4",
           wrapStream: async () => ({
             stream: simulateReadableStream({
               chunks: textResponse("continued"),

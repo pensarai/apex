@@ -33,7 +33,7 @@ function fixture(
         tasks: [{ name: "review", goal: "Review auth controls", target }],
         toolCallDescription: "Review auth controls",
       },
-      { toolCallId: "call", messages: [] },
+      { toolCallId: "call", context: {}, messages: [] },
     );
   return { run, spawnBatch };
 }
@@ -143,7 +143,7 @@ describe("recon workers in the background", () => {
           wait: false,
           toolCallDescription: "Fan out",
         },
-        { toolCallId: "call", messages: [] },
+        { toolCallId: "call", context: {}, messages: [] },
       );
     return { run, start, spawnBatch, push, results };
   }
@@ -238,7 +238,7 @@ describe("recon worker depth", () => {
         tasks: [{ name: "review", goal: "Review auth controls" }],
         toolCallDescription: "Review",
       },
-      { toolCallId: "call", messages: [] },
+      { toolCallId: "call", context: {}, messages: [] },
     );
     const batch = spawnBatch.mock.calls[0]![0];
     expect(batch[0].runtime.subagentDepth).toEqual({
@@ -265,7 +265,7 @@ describe("recon worker depth", () => {
         tasks: [{ name: "review", goal: "Review auth controls" }],
         toolCallDescription: "Review",
       },
-      { toolCallId: "call", messages: [] },
+      { toolCallId: "call", context: {}, messages: [] },
     );
     expect(result).toMatchObject({
       success: false,
@@ -304,7 +304,7 @@ describe("recon worker credentials", () => {
         tasks: [{ name: "billing", goal: "Map billing access" }],
         toolCallDescription: "Map billing",
       },
-      { toolCallId: "call", messages: [] },
+      { toolCallId: "call", context: {}, messages: [] },
     );
     const [[[options]]] = spawnBatch.mock.calls as unknown as [
       [[SpawnOptions<unknown>]],

@@ -231,6 +231,7 @@ describe("documentVulnerability judge handling", () => {
           `-d '{"amount":99999999,"funding_source":"ach"}'`,
       },
       {
+        context: {},
         toolCallId: "test",
         messages: [],
       },
@@ -256,6 +257,7 @@ describe("documentVulnerability judge handling", () => {
           'import requests\nrequests.get("https://outside.example.net/admin")',
       },
       {
+        context: {},
         toolCallId: "test",
         messages: [],
       },
@@ -288,7 +290,7 @@ describe("documentVulnerability judge handling", () => {
         pocType,
         pocContent,
       },
-      { toolCallId: "test", messages: [] },
+      { toolCallId: "test", context: {}, messages: [] },
     )) as DocumentToolResult;
 
     expect(result.error ?? "").not.toContain("Scope violation");
@@ -306,7 +308,7 @@ describe("documentVulnerability judge handling", () => {
       pocContent:
         'import requests\nrequests.get("https://api.example.org/v1/rows")',
     };
-    const options = { toolCallId: "test", messages: [] };
+    const options = { toolCallId: "test", context: {}, messages: [] };
     const tool = documentVulnerability(ctx);
 
     const before = (await tool.execute?.(input, options)) as DocumentToolResult;
@@ -337,7 +339,7 @@ describe("documentVulnerability judge handling", () => {
         pocContent:
           'import requests\nrequests.get("https://example.com/login?lang=en&next=https://attacker.example.org/")',
       },
-      { toolCallId: "test", messages: [] },
+      { toolCallId: "test", context: {}, messages: [] },
     )) as DocumentToolResult;
 
     expect(result.error ?? "").not.toContain("Scope violation");
@@ -354,7 +356,7 @@ describe("documentVulnerability judge handling", () => {
         pocContent:
           'import requests\nrequests.post("https://example.com/hooks", json={"url": "http://169.254.169.254/"})',
       },
-      { toolCallId: "test", messages: [] },
+      { context: {}, toolCallId: "test", messages: [] },
     )) as DocumentToolResult & { message?: string };
 
     expect(result.success).toBe(false);
@@ -400,7 +402,7 @@ describe("documentVulnerability judge handling", () => {
             },
           ],
         },
-        { toolCallId: "test", messages: [] },
+        { context: {}, toolCallId: "test", messages: [] },
       )) as DocumentToolResult;
 
       expect(result.success).toBe(true);
@@ -436,7 +438,7 @@ describe("documentVulnerability judge handling", () => {
           },
         ],
       },
-      { toolCallId: "test", messages: [] },
+      { context: {}, toolCallId: "test", messages: [] },
     )) as DocumentToolResult & { message?: string };
 
     expect(result.success).toBe(false);
@@ -452,6 +454,7 @@ describe("documentVulnerability judge handling", () => {
     const tool = documentVulnerability(makeToolContext(rootPath));
     const { pocContent: _, ...input } = makeDocumentInput();
     const result = (await tool.execute?.(input, {
+      context: {},
       toolCallId: "test",
       messages: [],
     })) as DocumentToolResult;
@@ -477,6 +480,7 @@ describe("documentVulnerability judge handling", () => {
     const ctx = makeToolContext(rootPath);
     const tool = documentVulnerability(ctx);
     const result = (await tool.execute?.(makeDocumentInput(), {
+      context: {},
       toolCallId: "test",
       messages: [],
     })) as DocumentToolResult;
@@ -494,7 +498,11 @@ describe("documentVulnerability judge handling", () => {
     const tool = documentVulnerability(ctx);
     const result = (await tool.execute?.(
       { ...makeDocumentInput(), endpoint: "http://127.0.0.1:9000/metrics" },
-      { toolCallId: "test", messages: [] },
+      {
+        context: {},
+        toolCallId: "test",
+        messages: [],
+      },
     )) as DocumentToolResult & { error?: string };
 
     expect(result.success).toBe(false);
@@ -512,6 +520,7 @@ describe("documentVulnerability judge handling", () => {
     const ctx = makeToolContext(rootPath);
     const tool = documentVulnerability(ctx);
     const result = (await tool.execute?.(makeDocumentInput(), {
+      context: {},
       toolCallId: "test",
       messages: [],
     })) as DocumentToolResult;
@@ -572,7 +581,7 @@ describe("documentVulnerability judge handling", () => {
 
     const result = (await documentVulnerability(ctx).execute?.(
       { ...makeDocumentInput(), title, impact },
-      { toolCallId: "test", messages: [] },
+      { toolCallId: "test", context: {}, messages: [] },
     )) as DocumentToolResult;
 
     expect(result).toMatchObject({ success: false, judgeRejected: true });
@@ -621,7 +630,7 @@ describe("documentVulnerability judge handling", () => {
         title: "Non-owner can modify a known shared room",
         impact: submittedImpact,
       },
-      { toolCallId: "test", messages: [] },
+      { toolCallId: "test", context: {}, messages: [] },
     )) as DocumentToolResult;
 
     const storedImpact = `${impactAssessment.effect}\n\n**Prerequisites:**\n\n- Authenticated account\n- Known non-listable room ID`;
@@ -675,6 +684,7 @@ describe("documentVulnerability judge handling", () => {
         pocDescription: "Safe description\nexit 42",
       },
       {
+        context: {},
         toolCallId: "test",
         messages: [],
       },
@@ -732,6 +742,7 @@ describe("documentVulnerability credential provenance", () => {
     const ctx = makeToolContext(rootPath);
     const tool = documentVulnerability(ctx);
     const result = (await tool.execute?.(makeDocumentInput(), {
+      context: {},
       toolCallId: "test",
       messages: [],
     })) as DocumentToolResult;
@@ -748,7 +759,7 @@ describe("documentVulnerability credential provenance", () => {
     const tool = documentVulnerability(makeToolContext(rootPath));
     const result = (await tool.execute?.(
       { ...makeDocumentInput(), targetId },
-      { toolCallId: "test", messages: [] },
+      { toolCallId: "test", context: {}, messages: [] },
     )) as DocumentToolResult;
 
     expect(result.success).toBe(true);
@@ -773,7 +784,11 @@ describe("documentVulnerability credential provenance", () => {
     const tool = documentVulnerability(ctx);
     const result = (await tool.execute?.(
       { ...makeDocumentInput(), credentialIds: [id] },
-      { toolCallId: "test", messages: [] },
+      {
+        context: {},
+        toolCallId: "test",
+        messages: [],
+      },
     )) as DocumentToolResult;
 
     expect(result.success).toBe(true);
@@ -797,7 +812,11 @@ describe("documentVulnerability credential provenance", () => {
     const tool = documentVulnerability(ctx);
     const result = (await tool.execute?.(
       { ...makeDocumentInput(), credentialIds: ["cred-missing"] },
-      { toolCallId: "test", messages: [] },
+      {
+        context: {},
+        toolCallId: "test",
+        messages: [],
+      },
     )) as DocumentToolResult & { error?: string };
 
     expect(result.success).toBe(false);
@@ -845,6 +864,7 @@ describe("documentVulnerability finding-judge subagent lifecycle", () => {
     };
     const tool = documentVulnerability(ctx);
     const result = (await tool.execute?.(makeDocumentInput(), {
+      context: {},
       toolCallId: "test",
       messages: [],
     })) as DocumentToolResult;
@@ -884,12 +904,17 @@ describe("documentVulnerability finding-judge subagent lifecycle", () => {
     };
     const tool = documentVulnerability(ctx);
     await tool.execute?.(makeDocumentInput(), {
+      context: {},
       toolCallId: "t1",
       messages: [],
     });
     await tool.execute?.(
       { ...makeDocumentInput(), title: "Second Finding" },
-      { toolCallId: "t2", messages: [] },
+      {
+        context: {},
+        toolCallId: "t2",
+        messages: [],
+      },
     );
 
     expect(spawns).toHaveLength(2);
@@ -905,6 +930,7 @@ describe("documentVulnerability finding-judge subagent lifecycle", () => {
     const ctx = { ...makeToolContext(rootPath), eventBus: parentBus };
     const tool = documentVulnerability(ctx);
     await tool.execute?.(makeDocumentInput(), {
+      context: {},
       toolCallId: "test",
       messages: [],
     });
@@ -928,6 +954,7 @@ describe("documentVulnerability finding-judge subagent lifecycle", () => {
     };
     const tool = documentVulnerability(ctx);
     await tool.execute?.(makeDocumentInput(), {
+      context: {},
       toolCallId: "test",
       messages: [],
     });
@@ -1305,7 +1332,11 @@ describe("documentVulnerability CVSS fallback", () => {
     const ctx = makeToolContext(rootPath);
     const result = (await documentVulnerability(ctx).execute?.(
       makeDocumentInput(),
-      { toolCallId: "test", messages: [] },
+      {
+        context: {},
+        toolCallId: "test",
+        messages: [],
+      },
     )) as DocumentToolResult;
 
     expect(result.success).toBe(true);
@@ -1332,7 +1363,11 @@ describe("documentVulnerability CVSS fallback", () => {
 
     await documentVulnerability(makeToolContext(rootPath)).execute?.(
       makeDocumentInput(),
-      { toolCallId: "test", messages: [] },
+      {
+        context: {},
+        toolCallId: "test",
+        messages: [],
+      },
     );
 
     expect(mockedScoreFindingWithCVSS).toHaveBeenCalledTimes(1);
@@ -1341,6 +1376,7 @@ describe("documentVulnerability CVSS fallback", () => {
   it("marks the finding scored when the scorer succeeds", async () => {
     const ctx = makeToolContext(rootPath);
     await documentVulnerability(ctx).execute?.(makeDocumentInput(), {
+      context: {},
       toolCallId: "test",
       messages: [],
     });
@@ -1383,7 +1419,11 @@ describe("documentVulnerability writes through ctx.backends.fs", () => {
             title: `Finding ${i}`,
             pocName: `concurrent_${i}`,
           },
-          { toolCallId: `finding-${i}`, messages: [] },
+          {
+            context: {},
+            toolCallId: `finding-${i}`,
+            messages: [],
+          },
         ),
       ),
     );
@@ -1434,7 +1474,11 @@ describe("documentVulnerability writes through ctx.backends.fs", () => {
     const hostExecute = vi.spyOn(ctx.commandShell!, "execute");
     const result = await documentVulnerability(ctx).execute?.(
       makeDocumentInput(),
-      { toolCallId: "test", messages: [] },
+      {
+        context: {},
+        toolCallId: "test",
+        messages: [],
+      },
     );
     expect(result).toMatchObject({ success: outcome === "accepted" });
     if (outcome === "rejected")
@@ -1500,7 +1544,11 @@ describe("documentVulnerability writes through ctx.backends.fs", () => {
     };
     const result = await documentVulnerability(ctx).execute?.(
       makeDocumentInput(),
-      { toolCallId: "remote", messages: [] },
+      {
+        context: {},
+        toolCallId: "remote",
+        messages: [],
+      },
     );
     expect(result).toMatchObject({ success: true });
     expect(writes).toContain(`${artifactsRoot}/pocs/poc_admin_data.sh`);
@@ -1524,7 +1572,11 @@ describe("documentVulnerability writes through ctx.backends.fs", () => {
 
     const result = (await documentVulnerability(ctx).execute?.(
       makeDocumentInput(),
-      { toolCallId: "test", messages: [] },
+      {
+        context: {},
+        toolCallId: "test",
+        messages: [],
+      },
     )) as DocumentToolResult;
 
     expect(result.success).toBe(true);
@@ -1568,7 +1620,11 @@ describe("documentVulnerability writes through ctx.backends.fs", () => {
 
     const result = (await documentVulnerability(ctx).execute?.(
       makeDocumentInput(),
-      { toolCallId: "test", messages: [] },
+      {
+        context: {},
+        toolCallId: "test",
+        messages: [],
+      },
     )) as DocumentToolResult & { error?: string };
 
     expect(result.success).toBe(false);
@@ -1649,6 +1705,7 @@ describe("documentVulnerability native syntax checks", () => {
     input.pocContent = 'if [ -n x ]; then\n  echo "unclosed"\n';
 
     const result = (await documentVulnerability(ctx).execute?.(input, {
+      context: {},
       toolCallId: "syntax",
       messages: [],
     })) as DocumentToolResult & {
@@ -1683,7 +1740,11 @@ describe("documentVulnerability native syntax checks", () => {
 
     const result = (await documentVulnerability(ctx).execute?.(
       makeDocumentInput(),
-      { toolCallId: "syntax-ok", messages: [] },
+      {
+        context: {},
+        toolCallId: "syntax-ok",
+        messages: [],
+      },
     )) as DocumentToolResult;
 
     expect(result).toMatchObject({ success: true });
@@ -1733,6 +1794,7 @@ describe("documentVulnerability native syntax checks", () => {
     };
 
     const result = (await documentVulnerability(ctx).execute?.(input, {
+      context: {},
       toolCallId: "js",
       messages: [],
     })) as DocumentToolResult;
@@ -1760,7 +1822,11 @@ describe("documentVulnerability native syntax checks", () => {
 
     const result = (await documentVulnerability(ctx).execute?.(
       makeDocumentInput(),
-      { toolCallId: "unchecked", messages: [] },
+      {
+        context: {},
+        toolCallId: "unchecked",
+        messages: [],
+      },
     )) as DocumentToolResult;
 
     expect(result).toMatchObject({ success: true });
@@ -1790,7 +1856,11 @@ describe("documentVulnerability native syntax checks", () => {
 
     const result = (await documentVulnerability(ctx).execute?.(
       makeDocumentInput(),
-      { toolCallId: "env", messages: [] },
+      {
+        context: {},
+        toolCallId: "env",
+        messages: [],
+      },
     )) as DocumentToolResult;
 
     expect(result).toMatchObject({ success: true });
@@ -1815,6 +1885,7 @@ describe("documentVulnerability native syntax checks", () => {
     };
 
     const result = (await documentVulnerability(ctx).execute?.(input, {
+      context: {},
       toolCallId: "py",
       messages: [],
     })) as DocumentToolResult & {
@@ -1851,6 +1922,7 @@ describe("documentVulnerability native syntax checks", () => {
     };
 
     const result = (await documentVulnerability(ctx).execute?.(input, {
+      context: {},
       toolCallId: "gen",
       messages: [],
     })) as DocumentToolResult & {
@@ -1917,6 +1989,7 @@ describe("documentVulnerability native syntax checks", () => {
     };
 
     const result = (await documentVulnerability(ctx).execute?.(input, {
+      context: {},
       toolCallId: "gen-ok",
       messages: [],
     })) as DocumentToolResult & {
@@ -1957,6 +2030,7 @@ describe("documentVulnerability native syntax checks", () => {
     };
 
     const result = (await documentVulnerability(ctx).execute?.(input, {
+      context: {},
       toolCallId: "gen-missing",
       messages: [],
     })) as DocumentToolResult & {
@@ -1989,6 +2063,7 @@ describe("documentVulnerability native syntax checks", () => {
     };
 
     const result = (await documentVulnerability(ctx).execute?.(input, {
+      context: {},
       toolCallId: "escape",
       messages: [],
     })) as DocumentToolResult & { message?: string };
@@ -2035,7 +2110,11 @@ describe("documentVulnerability local retained PoC checks (confined helper works
     try {
       const result = (await documentVulnerability(ctx).execute?.(
         makeDocumentInput(),
-        { toolCallId: "local-ok", messages: [] },
+        {
+          context: {},
+          toolCallId: "local-ok",
+          messages: [],
+        },
       )) as DocumentToolResult & { syntaxCheck?: ScriptSyntaxResult };
 
       expect(result).toMatchObject({ success: true });
@@ -2063,6 +2142,7 @@ describe("documentVulnerability local retained PoC checks (confined helper works
     input.pocContent = 'if [ -n x ]; then\n  echo "unclosed"\n';
 
     const result = (await documentVulnerability(ctx).execute?.(input, {
+      context: {},
       toolCallId: "local-bad",
       messages: [],
     })) as DocumentToolResult & {
@@ -2090,6 +2170,7 @@ describe("documentVulnerability local retained PoC checks (confined helper works
     const argv = vi.spyOn(PerCommandShell.prototype, "executeArgv");
     try {
       const result = (await documentVulnerability(ctx).execute?.(input, {
+        context: {},
         toolCallId: "local-big",
         messages: [],
       })) as DocumentToolResult & { syntaxCheck?: ScriptSyntaxResult };
@@ -2127,6 +2208,7 @@ describe("documentVulnerability local retained PoC checks (confined helper works
     };
 
     const result = (await documentVulnerability(ctx).execute?.(input, {
+      context: {},
       toolCallId: "local-gen",
       messages: [],
     })) as DocumentToolResult & {
@@ -2206,6 +2288,7 @@ describe("documentVulnerability injected Windows backend declarations", () => {
     };
 
     const result = (await documentVulnerability(ctx).execute?.(input, {
+      context: {},
       toolCallId: "win",
       messages: [],
     })) as DocumentToolResult & {
@@ -2243,6 +2326,7 @@ describe("documentVulnerability injected Windows backend declarations", () => {
     };
 
     const result = (await documentVulnerability(ctx).execute?.(input, {
+      context: {},
       toolCallId: "win-escape",
       messages: [],
     })) as DocumentToolResult & { message?: string };
@@ -2270,6 +2354,7 @@ describe("documentVulnerability injected Windows backend declarations", () => {
     };
 
     const result = (await documentVulnerability(ctx).execute?.(input, {
+      context: {},
       toolCallId: "win-cwd",
       messages: [],
     })) as DocumentToolResult & {
@@ -2304,7 +2389,11 @@ describe("documentVulnerability injected Windows backend declarations", () => {
     };
     const positiveResult = (await documentVulnerability(ctx).execute?.(
       positive,
-      { toolCallId: "win-dot", messages: [] },
+      {
+        context: {},
+        toolCallId: "win-dot",
+        messages: [],
+      },
     )) as DocumentToolResult;
     expect(positiveResult).toMatchObject({ success: true });
     expect(readRaw).toHaveBeenCalledWith("C:\\repo\\..hidden.js");
@@ -2316,6 +2405,7 @@ describe("documentVulnerability injected Windows backend declarations", () => {
       ],
     };
     const escapeResult = (await documentVulnerability(ctx).execute?.(escaping, {
+      context: {},
       toolCallId: "win-escape",
       messages: [],
     })) as DocumentToolResult & { message?: string };
@@ -2369,6 +2459,7 @@ describe("documentVulnerability declared artifact resolution (execution cwd vs f
     };
 
     const result = (await documentVulnerability(ctx).execute?.(input, {
+      context: {},
       toolCallId: "cwd-ok",
       messages: [],
     })) as DocumentToolResult & {
@@ -2407,6 +2498,7 @@ describe("documentVulnerability declared artifact resolution (execution cwd vs f
     const argv = vi.spyOn(PerCommandShell.prototype, "executeArgv");
     try {
       const result = (await documentVulnerability(ctx).execute?.(input, {
+        context: {},
         toolCallId: "cwd-escape",
         messages: [],
       })) as DocumentToolResult & {
@@ -2450,6 +2542,7 @@ describe("documentVulnerability declared artifact resolution (execution cwd vs f
     };
 
     const result = (await documentVulnerability(ctx).execute?.(input, {
+      context: {},
       toolCallId: "dots",
       messages: [],
     })) as DocumentToolResult & {
@@ -2479,6 +2572,7 @@ describe("documentVulnerability declared artifact resolution (execution cwd vs f
       ],
     };
     const escapeResult = (await documentVulnerability(ctx).execute?.(escaping, {
+      context: {},
       toolCallId: "dots-escape",
       messages: [],
     })) as DocumentToolResult & { message?: string };
@@ -2530,6 +2624,7 @@ describe("background vulnerability validation", () => {
     return (await documentVulnerability(ctx).execute!(input, {
       toolCallId: "verdict-call",
       messages: [],
+      context: {},
     })) as {
       jobId: string;
       status: string;
@@ -2558,7 +2653,7 @@ describe("background vulnerability validation", () => {
     await vi.waitFor(() => expect(mockedJudgeFinding).toHaveBeenCalledOnce());
     const foreground = await executeCommand(ctx).execute!(
       { command: "printf independent-work", toolCallDescription: "foreground" },
-      { toolCallId: "other", messages: [] },
+      { context: {}, toolCallId: "other", messages: [] },
     );
     expect(foreground).toMatchObject({
       stdout: "independent-work",
@@ -2918,14 +3013,14 @@ describe("background vulnerability validation", () => {
     mockedJudgeFinding.mockResolvedValue(verdict);
     const sync = await documentVulnerability(context()).execute!(
       { ...makeDocumentInput(), background: false },
-      { toolCallId: "sync", messages: [] },
+      { context: {}, toolCallId: "sync", messages: [] },
     );
     expect(sync).toMatchObject({ judgeRejected: true });
     expect(jobs.hasPending).toBe(false);
     const unsupported = await documentVulnerability(makeToolContext(rootPath))
       .execute!(
       { ...makeDocumentInput(), background: true },
-      { toolCallId: "unsupported", messages: [] },
+      { context: {}, toolCallId: "unsupported", messages: [] },
     );
     expect(unsupported).toMatchObject({
       success: false,
@@ -3022,7 +3117,7 @@ describe("documentVulnerability browser session handoff", () => {
 
     const result = (await documentVulnerability(ctx).execute?.(
       { ...idorInput({ Cookie: "$BROWSER_COOKIE" }), useBrowserSession: true },
-      { toolCallId: "browser-session", messages: [] },
+      { toolCallId: "browser-session", context: {}, messages: [] },
     )) as DocumentToolResult;
 
     expect(result).toMatchObject({ success: true });
@@ -3055,7 +3150,7 @@ describe("documentVulnerability browser session handoff", () => {
         pocContent: `curl -sf -H "Cookie: $BROWSER_COOKIE" ${origin}/invoices/2 | grep -q "other tenant invoice"`,
         useBrowserSession: true,
       },
-      { toolCallId: "browser-session-bash", messages: [] },
+      { toolCallId: "browser-session-bash", context: {}, messages: [] },
     )) as DocumentToolResult;
 
     expect(result).toMatchObject({ success: true });
@@ -3067,6 +3162,7 @@ describe("documentVulnerability browser session handoff", () => {
 
     const result = (await documentVulnerability(ctx).execute?.(idorInput(), {
       toolCallId: "no-session",
+      context: {},
       messages: [],
     })) as DocumentToolResult & { pocFailed?: boolean; message?: string };
 
@@ -3081,7 +3177,7 @@ describe("documentVulnerability browser session handoff", () => {
 
     const result = (await documentVulnerability(ctx).execute?.(
       { ...idorInput({ Cookie: "$BROWSER_COOKIE" }), useBrowserSession: true },
-      { toolCallId: "no-cookies", messages: [] },
+      { toolCallId: "no-cookies", context: {}, messages: [] },
     )) as DocumentToolResult;
 
     expect(result).toMatchObject({

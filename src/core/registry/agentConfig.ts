@@ -1,6 +1,6 @@
 import type {
+  GenerateTextOnStepEndCallback,
   StopCondition,
-  StreamTextOnStepFinishCallback,
   StreamTextResult,
   ToolSet,
 } from "ai";
@@ -157,14 +157,14 @@ export interface AgentHooks<I, O, R extends AgentRunContext = AgentRunContext> {
   onStepFinish?(
     input: I,
     run: R,
-    next: StreamTextOnStepFinishCallback<ToolSet> | undefined,
-  ): StreamTextOnStepFinishCallback<ToolSet> | undefined;
+    next: GenerateTextOnStepEndCallback<ToolSet> | undefined,
+  ): GenerateTextOnStepEndCallback<ToolSet> | undefined;
   subagentId?(input: I, run: R): string | undefined;
   subagentName?(input: I, run: R): string | undefined;
   resolveResult?(
     input: I,
     answer: O | undefined,
-    stream: StreamTextResult<ToolSet, never>,
+    stream: StreamTextResult<ToolSet, Record<string, unknown>, never>,
     run?: R,
   ): unknown;
 }

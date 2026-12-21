@@ -80,9 +80,8 @@ function fixture(
         name: "Login check",
         wait: true,
         ...args,
-        toolCallDescription: "Spawn",
       },
-      { toolCallId: "call-1", messages: [], abortSignal },
+      { toolCallId: "call-1", context: {}, messages: [], abortSignal },
     );
   return { tool, run, spawn };
 }
@@ -175,7 +174,11 @@ describe("spawn_agent", () => {
       toolCallDescription: "Delegate shared document disclosure",
     });
     if (!parsed?.success) throw new Error("spawn_agent rejected valid input");
-    await tool.execute?.(parsed.value, { toolCallId: "call-1", messages: [] });
+    await tool.execute?.(parsed.value, {
+      toolCallId: "call-1",
+      context: {},
+      messages: [],
+    });
     expect(spawn).toHaveBeenCalledWith(
       expect.objectContaining({
         subagentName: "Shared document disclosure",
@@ -244,7 +247,11 @@ describe("spawn_agent", () => {
     });
     if (!parsed?.success) throw new Error("spawn_agent rejected valid input");
     expect(parsed.value).toMatchObject({ input: { text: "Hello" } });
-    await tool.execute?.(parsed.value, { toolCallId: "call-1", messages: [] });
+    await tool.execute?.(parsed.value, {
+      toolCallId: "call-1",
+      context: {},
+      messages: [],
+    });
     expect(spawn).toHaveBeenCalledWith(
       expect.objectContaining({
         spec: {

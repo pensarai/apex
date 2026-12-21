@@ -1,4 +1,4 @@
-import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
+import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import { describe, expect, it, vi } from "vitest";
 import { runWithNativeRolloutOperation } from "../ai/native-rollout-evidence";
 import {
@@ -8,9 +8,9 @@ import {
 } from "./stepInterrupt";
 
 function sourceStream() {
-  let push!: (part: LanguageModelV3StreamPart) => void;
+  let push!: (part: LanguageModelV4StreamPart) => void;
   let cancelled: unknown;
-  const stream = new ReadableStream<LanguageModelV3StreamPart>({
+  const stream = new ReadableStream<LanguageModelV4StreamPart>({
     start(controller) {
       push = (part) => controller.enqueue(part);
     },
@@ -28,7 +28,7 @@ async function open(
 ) {
   const wrapStream = step.middleware.wrapStream as (
     options: unknown,
-  ) => Promise<{ stream: ReadableStream<LanguageModelV3StreamPart> }>;
+  ) => Promise<{ stream: ReadableStream<LanguageModelV4StreamPart> }>;
   const result = await wrapStream({
     doStream: async () => ({ stream: source.stream }),
     model: { provider: "test", modelId: "m" },

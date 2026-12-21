@@ -1,6 +1,6 @@
 import type {
-  LanguageModelV3Middleware,
-  LanguageModelV3StreamPart,
+  LanguageModelV4Middleware,
+  LanguageModelV4StreamPart,
 } from "@ai-sdk/provider";
 import { currentNativeRolloutOperationKind } from "../ai/native-rollout-evidence";
 import { createLogger } from "../logger/structured";
@@ -18,7 +18,7 @@ export const STEP_INTERRUPT_REASON = "step-interrupted";
 export interface StepInterrupt {
   /** True when the streaming step will end; false when none is streaming or a tool call has started. */
   interrupt(): boolean;
-  middleware: LanguageModelV3Middleware;
+  middleware: LanguageModelV4Middleware;
 }
 
 export interface StepInterruptOptions {
@@ -46,7 +46,7 @@ export function createStepInterrupt(
   return {
     interrupt: () => current?.() ?? false,
     middleware: {
-      specificationVersion: "v3",
+      specificationVersion: "v4",
       wrapStream: async ({ doStream, model }) => {
         // A summary or tool repair cut short would be kept as if complete.
         const kind = currentNativeRolloutOperationKind();
@@ -96,7 +96,7 @@ export function createStepInterrupt(
         poll();
         return {
           ...source,
-          stream: new ReadableStream<LanguageModelV3StreamPart>({
+          stream: new ReadableStream<LanguageModelV4StreamPart>({
             async pull(controller) {
               try {
                 const next =

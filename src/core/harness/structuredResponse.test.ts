@@ -1,14 +1,14 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
+import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import {
   hasToolCall,
   simulateReadableStream,
   stepCountIs,
   streamText,
 } from "ai";
-import { MockLanguageModelV3 } from "ai/test";
+import { MockLanguageModelV4 } from "ai/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { streamResponse } from "../ai";
@@ -23,7 +23,7 @@ import {
 import { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
 
 const observed = vi.hoisted(() => ({
-  model: undefined as MockLanguageModelV3 | undefined,
+  model: undefined as MockLanguageModelV4 | undefined,
   useRecovery: false,
 }));
 vi.mock("../ai", async (importOriginal) => {
@@ -38,7 +38,7 @@ vi.mock("../ai", async (importOriginal) => {
           ...request,
           model: "claude-haiku-4-5",
           languageModelMiddleware: {
-            specificationVersion: "v3",
+            specificationVersion: "v4",
             wrapStream: ({ params }) => model.doStream(params),
           },
         });
@@ -72,12 +72,12 @@ function fixture(
   onReportError: (error: ReportedError) => void = () => {},
 ) {
   let calls = 0;
-  const model = new MockLanguageModelV3({
+  const model = new MockLanguageModelV4({
     doStream: async () => {
       const turn = turns[calls++];
       if (!turn) throw new Error("Unexpected fixture model turn");
       return {
-        stream: simulateReadableStream<LanguageModelV3StreamPart>({
+        stream: simulateReadableStream<LanguageModelV4StreamPart>({
           chunks: [
             { type: "stream-start", warnings: [] },
             ...(turn === "finish" || turn === "finish-other"
@@ -237,7 +237,7 @@ describe("structured response through the SDK loop", () => {
 
   function recordFinalStepTools(finalCall: "response" | "report_error") {
     const offered: string[][] = [];
-    observed.model = new MockLanguageModelV3({
+    observed.model = new MockLanguageModelV4({
       doStream: async ({ tools }) => {
         const names = (tools ?? []).map((tool) => tool.name).sort();
         offered.push(names);
@@ -258,7 +258,7 @@ describe("structured response through the SDK loop", () => {
                 }),
               };
         return {
-          stream: simulateReadableStream<LanguageModelV3StreamPart>({
+          stream: simulateReadableStream<LanguageModelV4StreamPart>({
             chunks: [
               { type: "stream-start", warnings: [] },
               {
@@ -334,7 +334,7 @@ describe("structured response through the SDK loop", () => {
     const f = fixture([], undefined, true);
     observed.useRecovery = true;
     const doStream = vi.fn().mockImplementation(async ({ prompt }) => ({
-      stream: simulateReadableStream<LanguageModelV3StreamPart>({
+      stream: simulateReadableStream<LanguageModelV4StreamPart>({
         chunks:
           doStream.mock.calls.length === 1
             ? [
@@ -386,7 +386,7 @@ describe("structured response through the SDK loop", () => {
       }),
       request: { body: JSON.stringify(prompt) },
     }));
-    observed.model = new MockLanguageModelV3({ doStream });
+    observed.model = new MockLanguageModelV4({ doStream });
     await expect(f.agent.consume()).resolves.toEqual({ done: true });
     await f.agent.drained;
     expect(doStream).toHaveBeenCalledTimes(2);
@@ -471,7 +471,7 @@ function reportErrorAgent(options: {
   resolveResult?: () => { done: boolean };
 }) {
   let calls = 0;
-  const model = new MockLanguageModelV3({
+  const model = new MockLanguageModelV4({
     doStream: async () => {
       calls++;
       if (calls > 1) throw new Error("report_error did not stop the run");
@@ -641,7 +641,7 @@ it("rejects interrupted report_error input when recovery never submits a termina
         ],
       }),
     });
-  observed.model = new MockLanguageModelV3({ doStream });
+  observed.model = new MockLanguageModelV4({ doStream });
   await expect(f.agent.consume()).rejects.toThrow(
     "Structured agent ended without a validated response",
   );

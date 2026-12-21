@@ -1,8 +1,9 @@
 import { createAnthropic } from "@ai-sdk/anthropic";
 import type {
   LanguageModelV3,
-  LanguageModelV3StreamPart,
-  LanguageModelV3StreamResult,
+  LanguageModelV4,
+  LanguageModelV4StreamPart,
+  LanguageModelV4StreamResult,
 } from "@ai-sdk/provider";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import {
@@ -11,7 +12,7 @@ import {
   simulateReadableStream,
   stepCountIs,
 } from "ai";
-import { MockLanguageModelV3 } from "ai/test";
+import { MockLanguageModelV4 } from "ai/test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createRunInferenceRecorder } from "../runtime/runInference";
@@ -23,7 +24,7 @@ import {
   PENSAR_SPEND_LIMIT_ERROR_CODE,
 } from "./providers/pensar";
 
-const state: { model?: LanguageModelV3 } = {};
+const state: { model?: LanguageModelV3 | LanguageModelV4 } = {};
 vi.mock("./utils", async () => ({
   ...(await vi.importActual<typeof import("./utils")>("./utils")),
   getProviderModel: () => state.model,
@@ -68,11 +69,11 @@ function recordingRetries() {
   };
 }
 
-function streamOf(chunks: LanguageModelV3StreamPart[]) {
+function streamOf(chunks: LanguageModelV4StreamPart[]) {
   return { stream: simulateReadableStream({ chunks }) };
 }
 
-function textStream(text: string): LanguageModelV3StreamResult {
+function textStream(text: string): LanguageModelV4StreamResult {
   return streamOf([
     { type: "text-start", id: "t0" },
     { type: "text-delta", id: "t0", delta: text },
@@ -81,14 +82,14 @@ function textStream(text: string): LanguageModelV3StreamResult {
   ]);
 }
 
-function rateLimited(): LanguageModelV3StreamResult {
+function rateLimited(): LanguageModelV4StreamResult {
   return streamOf([
     { type: "stream-start", warnings: [] },
     { type: "error", error: new Error("rate limit exceeded") },
   ]);
 }
 
-function probeCall(): LanguageModelV3StreamResult {
+function probeCall(): LanguageModelV4StreamResult {
   return streamOf([
     { type: "stream-start", warnings: [] },
     {
@@ -343,14 +344,14 @@ describe("rate-limit detection of SDK errors", () => {
     vi.useFakeTimers();
     vi.spyOn(Math, "random").mockReturnValue(0.5);
     const { recorder, retries } = recordingRetries();
-    const doStream = vi.fn<() => Promise<LanguageModelV3StreamResult>>();
+    const doStream = vi.fn<() => Promise<LanguageModelV4StreamResult>>();
     for (let i = 0; i < failedAttempts; i++) {
       doStream.mockImplementationOnce(async () => {
         throw makeError();
       });
     }
     doStream.mockImplementationOnce(async () => textStream("Recovered"));
-    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+    state.model = new MockLanguageModelV4({ modelId: MODEL, doStream });
 
     const consumed = drain(
       streamResponse({
@@ -372,7 +373,7 @@ describe("rate-limit detection of SDK errors", () => {
     const doStream = vi.fn(async () => {
       throw retryErrorOf(400);
     });
-    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+    state.model = new MockLanguageModelV4({ modelId: MODEL, doStream });
 
     await expect(
       drain(
@@ -400,7 +401,7 @@ describe("stream recovery is one logical stream", () => {
       .mockImplementationOnce(async () => rateLimited())
       .mockImplementationOnce(async () => rateLimited())
       .mockImplementationOnce(async () => textStream("Recovered"));
-    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+    state.model = new MockLanguageModelV4({ modelId: MODEL, doStream });
 
     await drain(
       streamResponse({
@@ -423,7 +424,7 @@ describe("stream recovery is one logical stream", () => {
     vi.spyOn(Math, "random").mockReturnValue(0.5);
     const { recorder, retries } = recordingRetries();
     const doStream = vi.fn(async () => rateLimited());
-    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+    state.model = new MockLanguageModelV4({ modelId: MODEL, doStream });
 
     await expect(
       drain(
@@ -455,7 +456,7 @@ describe("stream recovery is one logical stream", () => {
       .mockImplementationOnce(async () => probeCall())
       .mockImplementationOnce(async () => rateLimited())
       .mockImplementationOnce(async () => textStream("Done"));
-    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+    state.model = new MockLanguageModelV4({ modelId: MODEL, doStream });
 
     await drain(
       streamResponse({
@@ -483,7 +484,7 @@ describe("stream recovery is one logical stream", () => {
       .fn()
       .mockImplementationOnce(async () => rateLimited())
       .mockImplementationOnce(async () => textStream("Recovered"));
-    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+    state.model = new MockLanguageModelV4({ modelId: MODEL, doStream });
 
     const result = streamResponse({
       prompt: "p",
@@ -512,7 +513,7 @@ describe("stream recovery is one logical stream", () => {
   });
 
   it("keeps the original attempt's fields when nothing was recovered", async () => {
-    state.model = new MockLanguageModelV3({
+    state.model = new MockLanguageModelV4({
       modelId: MODEL,
       doStream: async () => textStream("First"),
     });
@@ -525,7 +526,7 @@ describe("stream recovery is one logical stream", () => {
   });
 
   it("does not wait on a fullStream that was read but never iterated", async () => {
-    state.model = new MockLanguageModelV3({
+    state.model = new MockLanguageModelV4({
       modelId: MODEL,
       doStream: async () => textStream("Unread"),
     });
@@ -555,7 +556,7 @@ describe("idle recovery exhaustion with owned provider streams", () => {
     const { recorder, retries } = recordingRetries();
     const lifecycle: string[] = [];
     const signals: AbortSignal[] = [];
-    const controllers: ReadableStreamDefaultController<LanguageModelV3StreamPart>[] =
+    const controllers: ReadableStreamDefaultController<LanguageModelV4StreamPart>[] =
       [];
     const cancelled = new Set<number>();
     const barriers = Array.from({ length: 4 }, () => ({
@@ -564,7 +565,7 @@ describe("idle recovery exhaustion with owned provider streams", () => {
     }));
     let settled = false;
     let attempts = 0;
-    state.model = new MockLanguageModelV3({
+    state.model = new MockLanguageModelV4({
       modelId: MODEL,
       doStream: async ({ abortSignal }) => {
         const attempt = ++attempts;
@@ -573,7 +574,7 @@ describe("idle recovery exhaustion with owned provider streams", () => {
         if (!abortSignal) throw new Error("missing attempt abort signal");
         signals.push(abortSignal);
         return {
-          stream: new ReadableStream<LanguageModelV3StreamPart>({
+          stream: new ReadableStream<LanguageModelV4StreamPart>({
             start(controller) {
               controllers.push(controller);
               controller.enqueue({ type: "stream-start", warnings: [] });
@@ -665,7 +666,7 @@ describe("idle recovery exhaustion with owned provider streams", () => {
     const doStream = vi
       .fn()
       .mockImplementationOnce(async () => ({
-        stream: new ReadableStream<LanguageModelV3StreamPart>({
+        stream: new ReadableStream<LanguageModelV4StreamPart>({
           start(controller) {
             controller.enqueue({ type: "stream-start", warnings: [] });
           },
@@ -679,7 +680,7 @@ describe("idle recovery exhaustion with owned provider streams", () => {
         expect(drained).toBe(true);
         return textStream("Recovered after idle");
       });
-    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+    state.model = new MockLanguageModelV4({ modelId: MODEL, doStream });
     try {
       const result = streamResponse({
         prompt: "synthetic idle probe",
@@ -726,7 +727,7 @@ describe("incomplete model stream recovery", () => {
       .fn()
       .mockResolvedValueOnce(incomplete())
       .mockImplementation(async () => textStream("Complete"));
-    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+    state.model = new MockLanguageModelV4({ modelId: MODEL, doStream });
     const result = streamResponse({
       prompt: "synthetic input",
       model: MODEL,
@@ -748,7 +749,7 @@ describe("incomplete model stream recovery", () => {
   it("stops after three incomplete-stream continuations", async () => {
     const { recorder, retries } = recordingRetries();
     const doStream = vi.fn(async () => incomplete());
-    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+    state.model = new MockLanguageModelV4({ modelId: MODEL, doStream });
     const result = streamResponse({
       prompt: "synthetic input",
       model: MODEL,
@@ -762,25 +763,29 @@ describe("incomplete model stream recovery", () => {
     expect(retries.map(({ count }) => count)).toEqual([1, 2, 3]);
   });
 
-  it("does not repeat a tool already dispatched in an incomplete standalone turn", async () => {
+  it("does not execute or retry a tool from an incomplete standalone turn", async () => {
     const effect = vi.fn(async () => "done");
-    const doStream = vi.fn(async () =>
-      streamOf([
-        {
-          type: "tool-call",
-          toolCallId: "effect",
-          toolName: "effect",
-          input: "{}",
+    const doStream = vi.fn(async () => ({
+      stream: new ReadableStream<LanguageModelV4StreamPart>({
+        async start(controller) {
+          controller.enqueue({
+            type: "tool-call",
+            toolCallId: "effect",
+            toolName: "effect",
+            input: "{}",
+          });
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          controller.enqueue({
+            type: "error",
+            error: Object.assign(new Error("Incomplete model stream"), {
+              name: "IncompleteModelStreamError",
+            }),
+          });
+          controller.close();
         },
-        {
-          type: "error",
-          error: Object.assign(new Error("Incomplete model stream"), {
-            name: "IncompleteModelStreamError",
-          }),
-        },
-      ]),
-    );
-    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+      }),
+    }));
+    state.model = new MockLanguageModelV4({ modelId: MODEL, doStream });
     const result = streamResponse({
       prompt: "synthetic input",
       model: MODEL,
@@ -791,7 +796,7 @@ describe("incomplete model stream recovery", () => {
       name: "IncompleteModelStreamError",
     });
     expect(doStream).toHaveBeenCalledTimes(1);
-    expect(effect).toHaveBeenCalledTimes(1);
+    expect(effect).not.toHaveBeenCalled();
   });
 });
 
@@ -817,7 +822,7 @@ it.each([
       },
     ]);
   });
-  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  state.model = new MockLanguageModelV4({ modelId: MODEL, doStream });
   const result = streamResponse({
     prompt: "synthetic input",
     model: MODEL,
@@ -859,14 +864,14 @@ describe("source cancellation ownership", () => {
       throw failure;
     });
     const doStream = vi.fn(async () => ({
-      stream: new ReadableStream<LanguageModelV3StreamPart>({
+      stream: new ReadableStream<LanguageModelV4StreamPart>({
         start(controller) {
           controller.enqueue({ type: "stream-start", warnings: [] });
         },
         cancel,
       }),
     }));
-    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+    state.model = new MockLanguageModelV4({ modelId: MODEL, doStream });
     try {
       await expect(
         drain(
@@ -917,7 +922,7 @@ describe("source cancellation ownership", () => {
       .mockImplementationOnce(async () =>
         textStream("Acquired after recovery"),
       );
-    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+    state.model = new MockLanguageModelV4({ modelId: MODEL, doStream });
     try {
       const result = streamResponse({
         prompt: "synthetic acquisition",
@@ -940,7 +945,7 @@ describe("source cancellation ownership", () => {
     const doStream = vi
       .fn()
       .mockImplementationOnce(async () => ({
-        stream: new ReadableStream<LanguageModelV3StreamPart>({
+        stream: new ReadableStream<LanguageModelV4StreamPart>({
           start(controller) {
             controller.error(failure);
           },
@@ -950,7 +955,7 @@ describe("source cancellation ownership", () => {
       .mockImplementationOnce(async () =>
         textStream("Recovered recorded stream"),
       );
-    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+    state.model = new MockLanguageModelV4({ modelId: MODEL, doStream });
     const result = streamResponse({
       prompt: "synthetic recorded stream",
       model: MODEL,
@@ -990,7 +995,7 @@ it.each([
       async ({ abortSignal }: { abortSignal: AbortSignal }) => {
         signal = abortSignal;
         return {
-          stream: new ReadableStream<LanguageModelV3StreamPart>({
+          stream: new ReadableStream<LanguageModelV4StreamPart>({
             start(controller) {
               controller.enqueue({ type: "stream-start", warnings: [] });
               abortSignal.addEventListener(
@@ -1019,7 +1024,7 @@ it.each([
     .mockImplementationOnce(async () =>
       textStream("Recovered after producer cleanup"),
     );
-  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  state.model = new MockLanguageModelV4({ modelId: MODEL, doStream });
   let settled = false;
   const run = drain(
     streamResponse({
@@ -1057,7 +1062,7 @@ it("recovers from InferenceBodyStallError via reader rejection mid-stream", asyn
   const doStream = vi
     .fn()
     .mockImplementationOnce(async () => ({
-      stream: new ReadableStream<LanguageModelV3StreamPart>({
+      stream: new ReadableStream<LanguageModelV4StreamPart>({
         start(controller) {
           controller.enqueue({ type: "stream-start", warnings: [] });
           controller.enqueue({ type: "text-start", id: "t0" });
@@ -1071,7 +1076,7 @@ it("recovers from InferenceBodyStallError via reader rejection mid-stream", asyn
       }),
     }))
     .mockImplementationOnce(async () => ({
-      stream: new ReadableStream<LanguageModelV3StreamPart>({
+      stream: new ReadableStream<LanguageModelV4StreamPart>({
         start(controller) {
           controller.enqueue({ type: "stream-start", warnings: [] });
           controller.error(new Error("stream read failed", { cause: stall }));
@@ -1081,7 +1086,7 @@ it("recovers from InferenceBodyStallError via reader rejection mid-stream", asyn
     .mockImplementationOnce(async () =>
       textStream("Recovered after body stall"),
     );
-  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  state.model = new MockLanguageModelV4({ modelId: MODEL, doStream });
   const chunks: string[] = [];
   const res = streamResponse({
     prompt: "body stall recovery",
@@ -1111,7 +1116,7 @@ it("does not retry a stalled 401 APICallError with InferenceBodyStallError cause
     cause: stall,
   });
   const doStream = vi.fn().mockRejectedValue(err401);
-  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  state.model = new MockLanguageModelV4({ modelId: MODEL, doStream });
   await expect(
     drain(
       streamResponse({
@@ -1155,7 +1160,7 @@ it.each([
     errors: [firstErr, terminal401],
   });
   const doStream = vi.fn().mockRejectedValue(retryErr);
-  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  state.model = new MockLanguageModelV4({ modelId: MODEL, doStream });
   await expect(
     drain(
       streamResponse({
@@ -1187,7 +1192,7 @@ it.each([
     { statusCode: status },
   );
   const doStream = vi.fn().mockRejectedValue(gatewayErr);
-  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  state.model = new MockLanguageModelV4({ modelId: MODEL, doStream });
   await expect(
     drain(
       streamResponse({
@@ -1290,7 +1295,7 @@ it.each([
     .mockImplementationOnce(async () =>
       textStream(`Recovered after gateway ${status}`),
     );
-  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  state.model = new MockLanguageModelV4({ modelId: MODEL, doStream });
   await drain(
     streamResponse({
       prompt: `stalled gateway ${status}`,
@@ -1313,7 +1318,7 @@ it("aborts during rate-limit retry backoff without starting another provider cal
     controller.abort(new DOMException("cancelled", "AbortError"));
     throw gatewayErr;
   });
-  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  state.model = new MockLanguageModelV4({ modelId: MODEL, doStream });
   await drain(
     streamResponse({
       prompt: "abort during backoff",

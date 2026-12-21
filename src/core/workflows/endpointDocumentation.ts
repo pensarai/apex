@@ -1,4 +1,4 @@
-import type { StreamTextOnStepFinishCallback, ToolSet } from "ai";
+import type { GenerateTextOnStepEndCallback, ToolSet } from "ai";
 import { WHITEBOX_ENDPOINT_DOCUMENTATION_SYSTEM_PROMPT } from "../agents/whitebox-attack-surface/prompts";
 import {
   type AppInfo,
@@ -69,7 +69,7 @@ interface SharedAgentOptions {
   abortSignal?: AbortSignal;
   eventBus?: AgentEventBus;
   attackSurfaceRegistry?: AttackSurfaceRegistry;
-  onStepFinish?: StreamTextOnStepFinishCallback<ToolSet>;
+  onStepFinish?: GenerateTextOnStepEndCallback<ToolSet>;
   onCacheMetrics?: (metrics: CacheMetrics) => void;
   openAIReasoningEffort?: OpenAIReasoningEffort | null;
   reasoning?: ReasoningSetting;

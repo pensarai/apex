@@ -90,7 +90,7 @@ describe("desktop tool routing", () => {
     const ctx = context({ model: "claude-sonnet-4-5" });
     ctx.backends = { ...LocalBackends(ctx), desktop: { perform } };
     const desktop = computerUse(ctx);
-    const options = { toolCallId: "fixture", messages: [] };
+    const options = { toolCallId: "fixture", messages: [], context: {} };
     const invalid = await desktop.execute?.(
       { action: "click", x: 800 },
       options,
@@ -139,7 +139,7 @@ describe("desktop tool routing", () => {
     const ctx = context({ model });
     ctx.backends = { ...LocalBackends(ctx), desktop: { perform } };
     const desktop = computerUse(ctx);
-    const options = { toolCallId: "bedrock-glm", messages: [] };
+    const options = { toolCallId: "bedrock-glm", context: {}, messages: [] };
     const output = await desktop.execute?.({ action: "screenshot" }, options);
     expect(output).toEqual({
       success: true,
@@ -180,7 +180,7 @@ describe("desktop tool routing", () => {
     const ctx = context({ model });
     ctx.backends = { ...LocalBackends(ctx), desktop: { perform } };
     const desktop = computerUse(ctx);
-    const options = { toolCallId: "text-only", messages: [] };
+    const options = { toolCallId: "text-only", context: {}, messages: [] };
     const output = await desktop.execute?.({ action: "screenshot" }, options);
     expect(output).toMatchObject({
       success: true,

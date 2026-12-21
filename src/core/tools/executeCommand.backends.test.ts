@@ -28,7 +28,11 @@ async function invoke(
       toolCallDescription: "Verify command execution",
       timeout,
     },
-    { toolCallId: "command-1", messages: [] },
+    {
+      context: {},
+      toolCallId: "command-1",
+      messages: [],
+    },
   )) as ExecuteCommandResult;
 }
 
@@ -149,7 +153,7 @@ describe("executeCommand background routing", () => {
         background: true,
         timeout: 300,
       },
-      { toolCallId: "command-1", messages: [] },
+      { toolCallId: "command-1", context: {}, messages: [] },
     )) as ExecuteCommandResult;
   }
 
