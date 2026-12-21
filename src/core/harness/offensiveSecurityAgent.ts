@@ -79,7 +79,6 @@ import {
   buildBaseSystemPrompt,
   buildDefaultV2SystemPrompt,
   buildSessionWorkspaceSection,
-  DEFAULT_V2_DELEGATION_GUIDANCE,
 } from "./prompt";
 import { RECORDED_EVENT_NAMES, type RecordedEvent } from "./recordedEvents";
 import { wrapRecordedTools } from "./recordedTools";
@@ -703,11 +702,7 @@ export class OffensiveSecurityAgent<TResult = void> {
     }
     const spawner = input.subagentSpawner ?? inProcessSubagentSpawner;
     this.spawner = spawner;
-    if (
-      !input.inbox &&
-      !input.contextRecorder &&
-      !input.toolExecutionRecorder
-    ) {
+    if (!input.inbox && !hostContextRecorder && !input.toolExecutionRecorder) {
       this.localInbox = new InProcessInbox(() =>
         (spawner.liveChildren?.(this.busSessionId) ?? []).some(
           (c) => !c.blocking,

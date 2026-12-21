@@ -50,10 +50,6 @@ const readFileInputSchema = z.object({
 });
 
 export function readFile(ctx: ToolContext) {
-  const outputSources =
-    ctx.mode === "default-v2"
-      ? "file or command tools"
-      : "execute_command or grep";
   return tool({
     description: `Read the contents of a file from the filesystem. This tool only works on files, NOT directories. To list directory contents, use the list_files tool instead.
 
