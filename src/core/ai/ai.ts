@@ -3379,6 +3379,8 @@ export interface GenerateObjectOpts<T extends z.ZodType> {
   sessionId?: string;
   /** Stable operation id; defaults to `apex.structured.generate`. */
   operation?: AiTelemetryOperation;
+  /** Answers the call when `model` fails it with a provider or transport error. */
+  fallbackModel?: ModelFallback;
 }
 
 const MAX_OBJECT_RATE_LIMIT_RETRIES = 8;
@@ -3394,6 +3396,37 @@ export async function generateObjectResponse<T extends z.ZodType>(
 
 async function generateObjectResponseWithinRecorder<T extends z.ZodType>(
   opts: GenerateObjectOpts<T>,
+): Promise<z.infer<T>> {
+  const { fallbackModel, ...primary } = opts;
+  if (!fallbackModel) return generateObjectOnModel(primary);
+  try {
+    return await generateObjectOnModel(primary, { retryRateLimits: false });
+  } catch (error) {
+    if (!isProviderFailure(error)) throw error;
+    await getInferenceRecorder(opts)?.retry({
+      authority: "model-fallback",
+      count: 1,
+      maxRetries: 1,
+      delayMs: 0,
+    });
+    log.warn(
+      `Model ${opts.model} failed, continuing on fallback ${fallbackModel.model}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    return generateObjectOnModel({
+      ...primary,
+      model: fallbackModel.model,
+      openAIReasoningEffort: fallbackModel.openAIReasoningEffort,
+      reasoning: resolveReasoningSetting(fallbackModel.model, {
+        ...fallbackModel,
+        customProviders: opts.authConfig?.customProviders,
+      }),
+    });
+  }
+}
+
+async function generateObjectOnModel<T extends z.ZodType>(
+  opts: GenerateObjectOpts<T>,
+  { retryRateLimits = true }: { retryRateLimits?: boolean } = {},
 ): Promise<z.infer<T>> {
   const {
     model,
@@ -3516,6 +3549,7 @@ async function generateObjectResponseWithinRecorder<T extends z.ZodType>(
           }
 
           if (
+            retryRateLimits &&
             checkIfRateLimitError(error) &&
             attempt < MAX_OBJECT_RATE_LIMIT_RETRIES
           ) {

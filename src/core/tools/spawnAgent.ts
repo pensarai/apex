@@ -221,6 +221,7 @@ ${agents.map(describeAgent).join("\n")}`,
           ? FindingsRegistry.fromDirectory(ctx.session.findingsPath, {
               reasoning: ctx.reasoning,
               model: ctx.model,
+              fallbackModel: ctx.fallbackModel,
               authConfig: ctx.authConfig,
               abortSignal: signal,
               sessionId: ctx.session.id,

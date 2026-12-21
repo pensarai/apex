@@ -100,6 +100,31 @@ describe("judgeFinding", () => {
     );
   });
 
+  it("forwards the run's fallback model to the judge agent", async () => {
+    mocks.consume.mockResolvedValue({
+      valid: true,
+      findingType: "vulnerability",
+      confidence: 0.9,
+      reasoning: "ok",
+      concerns: [],
+      verificationSteps: [],
+      toolEvidence: [],
+      reproducedPoc: true,
+      webResearchUsed: false,
+      limitations: [],
+    });
+    const fallbackModel = {
+      model: "fallback-model",
+      thinkingEffort: "low" as const,
+    };
+
+    await judgeFinding(makeInput(), { ...makeContext(), fallbackModel });
+
+    expect(mocks.constructorArgs).toHaveBeenCalledWith(
+      expect.objectContaining({ model: "test-model", fallbackModel }),
+    );
+  });
+
   it("forwards the caller-provided subagentId to the judge agent", async () => {
     mocks.consume.mockResolvedValue({
       valid: true,

@@ -1538,3 +1538,83 @@ describe("fallback model", () => {
     ).toBe(fallbackModel);
   });
 });
+
+describe("structured call fallback model", () => {
+  const FALLBACK = "claude-sonnet-4-5";
+  const schema = z.object({ answer: z.string() });
+
+  function models(primary: () => Promise<never>) {
+    const fallbackGenerate = vi.fn(async () => ({
+      content: [{ type: "text" as const, text: '{"answer":"From fallback"}' }],
+      finishReason: { unified: "stop" as const, raw: "stop" },
+      usage,
+      warnings: [],
+    }));
+    const primaryGenerate = vi.fn(primary);
+    state.models = {
+      [MODEL]: new MockLanguageModelV3({
+        modelId: MODEL,
+        doGenerate: primaryGenerate,
+      }),
+      [FALLBACK]: new MockLanguageModelV3({
+        modelId: FALLBACK,
+        doGenerate: fallbackGenerate as never,
+      }),
+    };
+    return { primaryGenerate, fallbackGenerate };
+  }
+
+  afterEach(() => {
+    state.models = undefined;
+  });
+
+  it.each([
+    [
+      "an unreachable provider",
+      () =>
+        new APICallError({
+          message: "Cannot connect to API: connect ECONNREFUSED 127.0.0.1:1234",
+          url: "http://127.0.0.1:1234",
+          requestBodyValues: {},
+          isRetryable: true,
+        }),
+    ],
+    ["a Bedrock throttle", () => apiError(429)],
+  ])("answers on the fallback after %s, without retrying the primary", async (_name, failure) => {
+    const { recorder, retries } = recordingRetries();
+    const { primaryGenerate, fallbackGenerate } = models(async () => {
+      throw failure();
+    });
+
+    await expect(
+      generateObjectResponse({
+        prompt: "p",
+        model: MODEL,
+        schema,
+        fallbackModel: { model: FALLBACK },
+        inferenceRecorder: recorder,
+      }),
+    ).resolves.toEqual({ answer: "From fallback" });
+    expect(primaryGenerate).toHaveBeenCalledOnce();
+    expect(fallbackGenerate).toHaveBeenCalledOnce();
+    expect(retries).toEqual([
+      expect.objectContaining({ authority: "model-fallback", count: 1 }),
+    ]);
+  });
+
+  it("keeps a non-retryable provider error on the primary", async () => {
+    const { fallbackGenerate } = models(async () => {
+      throw apiError(400);
+    });
+
+    await expect(
+      generateObjectResponse({
+        prompt: "p",
+        model: MODEL,
+        schema,
+        fallbackModel: { model: FALLBACK },
+      }),
+    ).rejects.toMatchObject({ statusCode: 400 });
+    expect(fallbackGenerate).not.toHaveBeenCalled();
+  });
+});

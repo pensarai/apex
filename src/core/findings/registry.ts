@@ -6,6 +6,7 @@ import {
   type AIAuthConfig,
   type AIModel,
   generateObjectResponse,
+  type ModelFallback,
   type ReasoningSetting,
   type UsageRecorder,
 } from "../ai";
@@ -330,6 +331,8 @@ export interface FindingsRegistryOptions {
   /** AI model for Tier 3 semantic dedup. When omitted, Tier 3 is skipped. */
   model?: AIModel;
   reasoning?: ReasoningSetting;
+  /** Takes over Tier 3 and root-cause calls the model fails with a provider error. */
+  fallbackModel?: ModelFallback;
   /** Per-provider API key overrides for the model. */
   authConfig?: AIAuthConfig;
   /** Signal to cancel in-flight LLM calls (Tier 3 semantic dedup). */
@@ -381,6 +384,7 @@ export class FindingsRegistry implements FindingsRegistryOps {
 
   private model?: AIModel;
   private reasoning?: ReasoningSetting;
+  private fallbackModel?: ModelFallback;
   private authConfig?: AIAuthConfig;
   private abortSignal?: AbortSignal;
   private sessionId?: string;
@@ -396,6 +400,7 @@ export class FindingsRegistry implements FindingsRegistryOps {
   constructor(opts?: FindingsRegistryOptions) {
     this.model = opts?.model;
     this.reasoning = opts?.reasoning;
+    this.fallbackModel = opts?.fallbackModel;
     this.authConfig = opts?.authConfig;
     this.abortSignal = opts?.abortSignal;
     this.sessionId = opts?.sessionId;
@@ -615,6 +620,7 @@ export class FindingsRegistry implements FindingsRegistryOps {
     const result = await generateObjectResponse({
       model: this.model,
       reasoning: this.reasoning,
+      fallbackModel: this.fallbackModel,
       schema: SemanticDedupResultSchema,
       prompt,
       system: SEMANTIC_DEDUP_SYSTEM,
@@ -689,6 +695,7 @@ export class FindingsRegistry implements FindingsRegistryOps {
       result = await generateObjectResponse({
         model: this.model,
         reasoning: this.reasoning,
+        fallbackModel: this.fallbackModel,
         schema: RootCauseGroupResultSchema,
         prompt,
         system: ROOT_CAUSE_GROUPING_SYSTEM,

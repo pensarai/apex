@@ -888,6 +888,7 @@ async function runDocumentVulnerability(
           ctx.session.id,
           {
             reasoning: ctx.reasoning,
+            fallbackModel: ctx.fallbackModel,
             languageModelMiddleware: ctx.languageModelMiddleware,
             usageRecorder: ctx.usageRecorder,
           },

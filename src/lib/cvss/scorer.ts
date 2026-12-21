@@ -14,6 +14,7 @@ import {
   type AIAuthConfig,
   type AIModel,
   generateObjectResponse,
+  type ModelFallback,
   type ReasoningSetting,
   type UsageRecorder,
 } from "../../core/ai";
@@ -61,6 +62,7 @@ export interface CVSSScorerResult {
 /** Per-run model-call hooks forwarded to the scorer's structured-output call. */
 export interface CVSSScorerHooks {
   reasoning?: ReasoningSetting;
+  fallbackModel?: ModelFallback;
   languageModelMiddleware?: LanguageModelMiddleware | LanguageModelMiddleware[];
   usageRecorder?: UsageRecorder;
 }
@@ -388,6 +390,7 @@ export async function scoreFindingWithCVSS(
   const assessment = await generateObjectResponse({
     model,
     reasoning: hooks?.reasoning,
+    fallbackModel: hooks?.fallbackModel,
     schema: CVSSMetricsOutputSchema,
     prompt,
     system: CVSS_SCORER_SYSTEM_PROMPT,

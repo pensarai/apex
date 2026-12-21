@@ -76,6 +76,25 @@ describe("scoreFindingWithCVSS hooks", () => {
     );
   });
 
+  it("forwards the fallback model to the structured call", async () => {
+    const fallbackModel = { model: "fallback-model" };
+
+    await scoreFindingWithCVSS(
+      input,
+      "test-model",
+      undefined,
+      undefined,
+      undefined,
+      {
+        fallbackModel,
+      },
+    );
+
+    expect(mockedGenerate).toHaveBeenCalledWith(
+      expect.objectContaining({ model: "test-model", fallbackModel }),
+    );
+  });
+
   it("passes no hooks when the caller supplies none", async () => {
     const result = await scoreFindingWithCVSS(input, "test-model");
 
