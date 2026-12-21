@@ -13,7 +13,6 @@ import type {
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import {
   defaultSettingsMiddleware,
-  type LanguageModel,
   type ModelMessage,
   type StreamTextResult,
   simulateStreamingMiddleware,
@@ -39,15 +38,17 @@ import {
   type AIModel,
   buildOpenRouterProviderOptions,
   buildReasoningProviderOptions,
+  claimCallInStep,
   getContextWindow,
   mergeProviderOptions,
   modelSupportsImages,
   modelSupportsToolResultImages,
-  recordSummaryUsage as persistSummaryUsage,
   recordContextRestart,
+  reportCallInStep,
   resumeMessagesWithPinned,
   type StreamResponseOpts,
   streamResponse,
+  trackAttemptStart,
 } from "./ai";
 import {
   cacheBreakpointFor,
@@ -777,7 +778,7 @@ async function summarizeConversation(
   {
     model,
     compaction,
-  }: { model: LanguageModel; compaction?: CompactionTelemetry },
+  }: { model: LanguageModelV3; compaction?: CompactionTelemetry },
 ): Promise<StreamTextResult<ToolSet, never>> {
   const {
     head: fullHead,
@@ -866,8 +867,9 @@ async function summarizeConversation(
     // streamText masks the real failure as AI_NoOutputGeneratedError; the ladder
     // below matches on the context-length error.
     let streamError: unknown;
+    const attempts = trackAttemptStart(model);
     const result = streamText({
-      model,
+      model: attempts.model,
       providerOptions: summaryProviderOptions,
       system: summarySystem,
       allowSystemInMessages: true,
@@ -905,14 +907,14 @@ async function summarizeConversation(
       // An error part still resolves these, with partial output; rethrowing keeps
       // the real provider failure instead of the generic rejection below.
       if (streamError !== undefined) throw streamError;
-      const usageKey = `summary:${JSON.stringify([opts.model, response.id])}`;
       return {
         text,
         usage,
         finishReason,
         providerMetadata,
         toolCalls,
-        usageKey,
+        startedAt: attempts.startedAt(),
+        slot: claimCallInStep("summary", { id: response.id, kind: "summary" }),
       };
     } catch (error) {
       throw streamError ?? error;
@@ -938,11 +940,10 @@ async function summarizeConversation(
     attempt: Awaited<ReturnType<typeof generateSummary>>,
   ): Promise<void> => {
     if (!attempt.usage) return;
-    await persistSummaryUsage(opts, attempt, attempt.usageKey);
-    if (!opts.onStepFinish) return;
     const { usage, providerMetadata } = attempt;
+    await reportCallInStep(opts, { ...attempt, usage });
     // An auxiliary usage event has no transcript; keep the large source history out of callbacks.
-    await opts.onStepFinish({
+    await opts.onStepFinish?.({
       text: "",
       reasoning: undefined,
       reasoningDetails: [],
@@ -963,7 +964,7 @@ async function summarizeConversation(
       request: {},
       response: {
         id: "summarization",
-        timestamp: new Date(),
+        timestamp: attempt.startedAt,
         modelId: "",
         messages: [],
       },
@@ -975,14 +976,13 @@ async function summarizeConversation(
 
   let usedBaseHistory = summaryBase;
   let usedFraction = 1;
-  const startsWithTools =
+  let useTools =
     defaultSummaryToolChoice !== "none" &&
-    summaryTools &&
-    Object.keys(summaryTools).length > 0;
+    Boolean(summaryTools && Object.keys(summaryTools).length > 0);
   let summaryResult: Awaited<ReturnType<typeof generateSummary>> | undefined;
   let lastContextError: unknown;
   for (const fraction of [1, 0.75, 0.5, 0.25]) {
-    if (fraction < 1 && startsWithTools) {
+    if (fraction < 1 && useTools) {
       const fitted = fitMessagesToContext(summaryBase, {
         contextWindow: Math.floor(contextWindow * fraction),
         maxOutputTokens: summaryOutputTokens,
@@ -996,10 +996,26 @@ async function summarizeConversation(
       usedBaseHistory = fitted.messages;
     }
     try {
-      summaryResult = await runSummary(usedBaseHistory, undefined, fraction);
+      summaryResult = await runSummary(
+        usedBaseHistory,
+        useTools ? undefined : "none",
+        fraction,
+      );
       usedFraction = fraction;
       break;
     } catch (error) {
+      if (useTools && isThinkingBlockValidationError(error)) {
+        useTools = false;
+        try {
+          summaryResult = await runSummary(usedBaseHistory, "none", fraction);
+          usedFraction = fraction;
+          break;
+        } catch (fallbackError) {
+          if (!checkIfContextLengthError(fallbackError)) throw fallbackError;
+          lastContextError = fallbackError;
+          continue;
+        }
+      }
       if (!checkIfContextLengthError(error)) throw error;
       lastContextError = error;
     }
@@ -1107,6 +1123,20 @@ async function summarizeConversation(
   return resumed;
 }
 
+function isThinkingBlockValidationError(error: unknown): boolean {
+  const errObj =
+    typeof error === "object" && error !== null
+      ? (error as Record<string, unknown>)
+      : {};
+  const errorMessage = (
+    typeof errObj.message === "string" ? errObj.message : ""
+  ).toLowerCase();
+  return (
+    errorMessage.includes("thinking") &&
+    errorMessage.includes("cannot be modified")
+  );
+}
+
 // Helper function to check if an error is related to context length
 export function checkIfContextLengthError(error: unknown): boolean {
   const errObj =
@@ -1146,7 +1176,7 @@ export function checkIfContextLengthError(error: unknown): boolean {
 export function createSummarizationStream(
   messages: ModelMessage[],
   opts: StreamResponseOpts,
-  model: LanguageModel,
+  model: LanguageModelV3,
 ): StreamTextResult<ToolSet, never> {
   const compactionState = opts._compaction ?? {};
   opts = { ...opts, _compaction: compactionState };

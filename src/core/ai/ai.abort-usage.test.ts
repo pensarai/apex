@@ -1,4 +1,5 @@
 import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
+import { stepCountIs } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -23,6 +24,139 @@ function deferred() {
   });
   return { promise, resolve };
 }
+
+function responseFrom(parts: LanguageModelV3StreamPart[]) {
+  return {
+    stream: new ReadableStream<LanguageModelV3StreamPart>({
+      start(controller) {
+        for (const part of parts) controller.enqueue(part);
+        controller.close();
+      },
+    }),
+  };
+}
+
+const finish = {
+  type: "finish",
+  finishReason: { unified: "stop", raw: "stop" },
+  usage,
+} satisfies LanguageModelV3StreamPart;
+
+async function consume(result: ReturnType<typeof streamResponse>) {
+  for await (const _part of result.fullStream) {
+  }
+}
+
+it("does not treat a receipt write returning 429 as a provider retry", async () => {
+  const failure = Object.assign(new Error("Receipt write rejected"), {
+    statusCode: 429,
+  });
+  const record = vi.fn<UsageRecorder>().mockRejectedValueOnce(failure);
+  const accept = vi.fn(async () => ({ action: "accept" as const }));
+  const provider = vi.fn(async () => responseFrom([finish]));
+  state.model = new MockLanguageModelV3({ doStream: provider });
+  const result = streamResponse({
+    model: "claude-haiku-4-5",
+    prompt: "Synthetic receipt failure",
+    usageRecorder: record,
+    getTurnContinuation: accept,
+    silent: true,
+  });
+
+  await expect(consume(result)).rejects.toBe(failure);
+  expect(provider).toHaveBeenCalledOnce();
+  expect(accept).not.toHaveBeenCalled();
+});
+
+it("records usage before releasing the original tool and text order", async () => {
+  const execute = vi.fn(async () => "done");
+  const record = vi.fn(async () => {
+    expect(execute).not.toHaveBeenCalled();
+  });
+  state.model = new MockLanguageModelV3({
+    doStream: async () =>
+      responseFrom([
+        {
+          type: "tool-call",
+          toolCallId: "local",
+          toolName: "hold",
+          input: "{}",
+        },
+        { type: "text-start", id: "middle" },
+        { type: "text-delta", id: "middle", delta: "In between" },
+        { type: "text-end", id: "middle" },
+        {
+          type: "tool-call",
+          toolCallId: "remote",
+          toolName: "hold",
+          providerExecuted: true,
+          input: "{}",
+        },
+        finish,
+      ]),
+  });
+  const result = streamResponse({
+    model: "claude-haiku-4-5",
+    prompt: "Synthetic part order",
+    usageRecorder: record,
+    tools: { hold: { inputSchema: z.object({}), execute } },
+    silent: true,
+  });
+
+  await consume(result);
+  const response = await result.response;
+  const parts = response.messages.flatMap((message) =>
+    message.role === "assistant" && Array.isArray(message.content)
+      ? message.content.flatMap((part) =>
+          part.type === "tool-call"
+            ? [part.toolCallId]
+            : part.type === "text"
+              ? [part.text]
+              : [],
+        )
+      : [],
+  );
+  expect(parts).toEqual(["local", "In between", "remote"]);
+  expect(record).toHaveBeenCalledOnce();
+  expect(execute).toHaveBeenCalledOnce();
+});
+
+it.each([
+  0, 1,
+])("caps cold resume to its %i remaining primary calls", async (initial) => {
+  let allowance = initial;
+  const provider = vi.fn(async () => responseFrom([finish]));
+  state.model = new MockLanguageModelV3({ doStream: provider });
+  const pending = vi.fn(async (wait: boolean) =>
+    wait ? [{ role: "user" as const, content: "Pending work" }] : [],
+  );
+  const accept = vi.fn(async () => ({ action: "accept" as const }));
+  const run = async () =>
+    consume(
+      streamResponse({
+        model: "claude-haiku-4-5",
+        prompt: "Synthetic budget",
+        stopWhen: stepCountIs(3),
+        remainingPrimarySteps: () => allowance,
+        usageRecorder: async () => {
+          allowance -= 1;
+        },
+        getPendingMessages: pending,
+        getTurnContinuation: accept,
+        silent: true,
+      }),
+    );
+
+  const consumed = run();
+  if (initial === 0) {
+    await expect(consumed).rejects.toThrow(/limit exhausted/i);
+  } else {
+    await consumed;
+  }
+  expect(provider).toHaveBeenCalledTimes(initial);
+  expect(accept).toHaveBeenCalledTimes(initial);
+  expect(pending.mock.calls.some(([wait]) => wait)).toBe(false);
+});
 
 describe("completed provider usage during a held tool", () => {
   it.each([
@@ -95,6 +229,8 @@ describe("completed provider usage during a held tool", () => {
         stepSeq: 4,
         cacheReadTokens: 100,
         cacheWriteTokens: 10,
+        usageEventId: "session-usage:4:0",
+        occurredAt: expect.any(String),
       },
     );
   });
@@ -226,7 +362,7 @@ it.each([
   );
   const record = vi.fn<UsageRecorder>(
     async (_model, _input, _output, context) => {
-      if (outcome === "record-error" && context?.usageKey)
+      if (outcome === "record-error" && context?.usageKind === "repair")
         throw persistenceFailure;
     },
   );
@@ -324,9 +460,10 @@ it.each([
         sessionId: "session-usage",
         stepSeq: 7,
         usageKind: "repair",
-        usageKey: `repair:${JSON.stringify(["call-repair", "repair-response"])}`,
+        usageEventId: `session-usage:7:${JSON.stringify(["repair:call-repair", "repair-response"])}`,
         cacheReadTokens: 8,
         cacheWriteTokens: 2,
+        occurredAt: expect.any(String),
       },
     ]);
   expect(execute).toHaveBeenCalledTimes(
@@ -449,13 +586,16 @@ it.each([
       sessionId: "session-usage",
       stepSeq: 2,
       usageKind: "summary",
-      usageKey: expect.stringMatching(/^summary:\[/),
+      usageEventId: expect.stringMatching(/^session-usage:2:\["summary",/),
       cacheReadTokens: 100,
       cacheWriteTokens: 10,
+      occurredAt: expect.any(String),
     });
   expect(
     new Set(
-      contexts.slice(0, expectedSummaries).map((context) => context?.usageKey),
+      contexts
+        .slice(0, expectedSummaries)
+        .map((context) => context?.usageEventId),
     ).size,
   ).toBe(expectedSummaries);
   expect(contexts.at(-1)).toEqual({
@@ -463,6 +603,8 @@ it.each([
     stepSeq: 2,
     cacheReadTokens: 100,
     cacheWriteTokens: 10,
+    usageEventId: "session-usage:2:0",
+    occurredAt: expect.any(String),
   });
 });
 

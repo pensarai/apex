@@ -1326,13 +1326,15 @@ export class OffensiveSecurityAgent<TResult = void> {
                   ? input.stopWhen
                   : [input.stopWhen]
                 : [];
-              const canContinue = !(
+              const stopped = (
                 await Promise.all(
                   conditions.map((condition) =>
                     condition({ steps: [...steps] }),
                   ),
                 )
               ).some(Boolean);
+              const canContinue =
+                !stopped && (input.remainingPrimarySteps?.() ?? Infinity) > 0;
               const toolCounts = new Map<string, number>();
               for (const step of steps)
                 for (const call of step.toolCalls)

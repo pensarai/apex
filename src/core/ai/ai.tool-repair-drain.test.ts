@@ -40,6 +40,7 @@ function fixture(
     failure?: Error;
     malformed?: boolean;
     usageBarrier?: ReturnType<typeof deferred>;
+    usageRecorder?: () => void;
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "repair-drain-"));
@@ -163,6 +164,7 @@ function fixture(
     silent: true,
     abortSignal: abort.signal,
     onStepFinish,
+    usageRecorder: options.usageRecorder,
   });
   const events: string[] = [];
   let consumerSettled = false;
@@ -210,7 +212,8 @@ async function start(f: ReturnType<typeof fixture>) {
 describe("attempt-owned tool repair", () => {
   it("joins ignored cancellation before continuation and suppresses late effects", async () => {
     vi.useFakeTimers();
-    const f = fixture();
+    const usageRecorder = vi.fn();
+    const f = fixture({ usageRecorder });
     try {
       await start(f);
       await vi.advanceTimersByTimeAsync(300001);
@@ -232,6 +235,8 @@ describe("attempt-owned tool repair", () => {
           ([e]) => e.response.id === "tool-repair",
         ),
       ).toHaveLength(0);
+      // The original step, abandoned repair, and continuation all completed.
+      expect(usageRecorder).toHaveBeenCalledTimes(3);
     } finally {
       await f.cleanup();
     }

@@ -1003,13 +1003,15 @@ it.each([
         usageRecorder: async (_model, _inputTokens, _outputTokens, context) => {
           if (!context?.usageKind) consumed += 1;
         },
-        onTurnCandidate: async () =>
-          consumed < 3
+        onTurnCandidate: async (candidate) => {
+          expect(candidate.canContinue).toBe(consumed < 3);
+          return consumed < 3
             ? {
                 action: "continue",
                 messages: [{ role: "user", content: "Continue" }],
               }
-            : { action: "accept" },
+            : { action: "accept" };
+        },
         ...(consumedBeforeStart
           ? {
               messages: [

@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => {
   } = {};
   return {
     state,
-    recordSummaryUsage: vi.fn(async () => {}),
+    reportCallInStep: vi.fn(async () => {}),
     streamText: vi.fn((input: { model: LanguageModelV3 }) => {
       if (!state.callOptions) throw new Error("missing fixture call options");
       const called = input.model.doStream(state.callOptions);
@@ -56,10 +56,15 @@ vi.mock("ai", async () => {
 vi.mock("./ai", () => ({
   buildOpenRouterProviderOptions: vi.fn(() => undefined),
   buildReasoningProviderOptions: vi.fn(() => undefined),
+  claimCallInStep: vi.fn(() => ({ step: undefined, call: "summary" })),
   getContextWindow: vi.fn(() => 128_000),
   mergeProviderOptions: vi.fn(() => undefined),
   recordContextRestart: vi.fn(async () => {}),
-  recordSummaryUsage: mocks.recordSummaryUsage,
+  reportCallInStep: mocks.reportCallInStep,
+  trackAttemptStart: (model: unknown) => ({
+    model,
+    startedAt: () => undefined,
+  }),
   resumeMessagesWithPinned: vi.fn(() => undefined),
   streamResponse: mocks.streamResponse,
 }));
@@ -145,12 +150,15 @@ describe("summarization native rollout evidence boundary", () => {
 
     expect(mocks.streamText).toHaveBeenCalledOnce();
     expect(mocks.streamResponse).toHaveBeenCalledOnce();
-    expect(mocks.recordSummaryUsage).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ sessionId: "ses_summary_boundary" }),
+    expect(mocks.reportCallInStep).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        model: "openai/gpt-5",
+        sessionId: "ses_summary_boundary",
+      }),
       expect.objectContaining({
         usage: { inputTokens: 2, outputTokens: 1, totalTokens: 3 },
+        slot: { step: undefined, call: "summary" },
       }),
-      expect.stringMatching(/^summary:/),
     );
     expect(envelopes.map((entry) => entry.operationKind)).toEqual([
       "context.summarize",

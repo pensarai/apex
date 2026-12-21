@@ -29,10 +29,10 @@ it.each([
   const ledger = new Map<string, number>();
   const record: UsageRecorder = async (_model, input, _output, context) => {
     if (context?.usageKind !== "repair") return;
-    if (!context.usageKey)
+    if (!context.usageEventId)
       throw new Error("Auxiliary receipt is missing identity");
     receipts.push(context);
-    ledger.set(context.usageKey, input);
+    ledger.set(context.usageEventId, input);
   };
   const execute = vi.fn(async () => "done");
   state.model = new MockLanguageModelV3({
@@ -107,9 +107,9 @@ it.each([
   const ledger = new Map<string, number>();
   const record: UsageRecorder = async (_model, input, _output, context) => {
     if (context?.usageKind !== "summary") return;
-    if (!context.usageKey)
+    if (!context.usageEventId)
       throw new Error("Summary receipt is missing identity");
-    ledger.set(context.usageKey, input);
+    ledger.set(context.usageEventId, input);
   };
   state.model = new MockLanguageModelV3({
     doStream: async (options) => {
