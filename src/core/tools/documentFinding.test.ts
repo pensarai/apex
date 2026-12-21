@@ -3720,22 +3720,44 @@ describe("documentVulnerability verification decisions", () => {
   });
 
   it("redacts known secrets from the serialized candidate and PoC description", async () => {
+    const sessionSecret = "synthetic-cookie-value";
     const ctx = {
       ...makeToolContext(rootPath),
       target: "https://example.com/?token=synthetic-secret-value",
       secretValues: ["synthetic-secret-value"],
     };
+    const local = LocalBackends(ctx);
+    ctx.backends = {
+      ...local,
+      browser: {
+        ...local.browser,
+        getCookies: async () => ({
+          success: true,
+          cookies: [
+            {
+              name: "sid",
+              value: sessionSecret,
+              domain: "example.com",
+              path: "/",
+              httpOnly: true,
+              secure: true,
+            },
+          ],
+        }),
+      },
+    };
     mockedJudgeFinding.mockResolvedValue({
       ...inconclusive("control-absent"),
-      reasoning: "Saw synthetic-secret-value in the response.",
-      observation: "token=synthetic-secret-value",
+      reasoning: `Saw synthetic-secret-value and ${sessionSecret} in the response.`,
+      observation: `token=synthetic-secret-value, sid=${sessionSecret}`,
     });
     const result = await document(ctx, {
       title: "Finding synthetic-secret-value",
       endpoint: "/example?token=synthetic-secret-value",
       pocName: "leak_synthetic-secret-value",
       vulnerabilityClass: "class synthetic-secret-value",
-      pocDescription: "Description synthetic-secret-value",
+      pocDescription: `Description synthetic-secret-value and ${sessionSecret}`,
+      useBrowserSession: true,
     } as Parameters<typeof document>[1]);
     expect(result).toMatchObject({ verificationInconclusive: true });
     expect(result.pocPath).not.toContain("synthetic-secret-value");
@@ -3747,13 +3769,24 @@ describe("documentVulnerability verification decisions", () => {
     expect(readFileSync(candidatePath, "utf8")).not.toContain(
       "synthetic-secret-value",
     );
+    expect(readFileSync(candidatePath, "utf8")).not.toContain(sessionSecret);
     expect(readCandidateFile(rootPath, result.candidateId ?? "")).toMatchObject(
       {
         target: "https://example.com/?token=[REDACTED]",
         targetIdentity: expect.stringMatching(/^[a-f0-9]{64}$/),
+        attempts: [
+          {
+            reasoning: "Saw [REDACTED] and [REDACTED] in the response.",
+            observation: "token=[REDACTED], [REDACTED]",
+          },
+        ],
       },
     );
-    const retry = await document(ctx, { candidateId: result.candidateId });
+    const retry = await document(
+      ctx,
+      { candidateId: result.candidateId },
+      "retry",
+    );
     expect(retry.candidateId).toBe(result.candidateId);
     expect(
       readCandidateFile(rootPath, result.candidateId ?? "").attempts,
@@ -3762,8 +3795,11 @@ describe("documentVulnerability verification decisions", () => {
     expect(readFileSync(script, "utf8")).not.toContain(
       "synthetic-secret-value",
     );
-    expect(readFileSync(`${script}.output.json`, "utf8")).not.toContain(
-      "synthetic-secret-value",
+    const sidecar = readFileSync(`${script}.output.json`, "utf8");
+    expect(sidecar).not.toContain("synthetic-secret-value");
+    expect(sidecar).not.toContain(sessionSecret);
+    expect(JSON.parse(sidecar).description).toBe(
+      "Description [REDACTED] and [REDACTED]",
     );
   });
 

@@ -477,10 +477,10 @@ async function readCandidate(
 async function writeCandidate(
   ctx: ToolContext,
   candidate: FindingCandidate,
+  knownSecrets: string[],
   previous?: FindingCandidate,
 ): Promise<void> {
   const path = candidatePath(ctx, candidate.candidateId);
-  const { secretValues } = ctx;
   const expected = previous ? candidateSourceBytes.get(previous) : null;
   if (expected === undefined) {
     throw new Error("Candidate update requires the original record");
@@ -491,27 +491,30 @@ async function writeCandidate(
     JSON.stringify(
       {
         ...candidate,
-        target: redactSecretValues(candidate.target, secretValues),
+        target: redactSecretValues(candidate.target, knownSecrets),
         targetIdentity:
           candidate.targetIdentity ?? artifactHash(candidate.target),
-        title: redactSecretValues(candidate.title, secretValues),
-        endpoint: redactSecretValues(candidate.endpoint, secretValues),
+        title: redactSecretValues(candidate.title, knownSecrets),
+        endpoint: redactSecretValues(candidate.endpoint, knownSecrets),
+        ...(candidate.duplicateOf !== undefined && {
+          duplicateOf: redactSecretValues(candidate.duplicateOf, knownSecrets),
+        }),
         ...(candidate.vulnerabilityClass
           ? {
               vulnerabilityClass: redactSecretValues(
                 candidate.vulnerabilityClass,
-                secretValues,
+                knownSecrets,
               ),
             }
           : {}),
         attempts: candidate.attempts.map((attempt) => ({
           ...attempt,
-          reasoning: redactSecretValues(attempt.reasoning, secretValues),
+          reasoning: redactSecretValues(attempt.reasoning, knownSecrets),
           ...(attempt.observation
             ? {
                 observation: redactSecretValues(
                   attempt.observation,
-                  secretValues,
+                  knownSecrets,
                 ),
               }
             : {}),
@@ -846,6 +849,7 @@ async function runDocumentVulnerability(
     pocEnv = browserSession.env;
     pocSecrets = browserSession.secrets;
   }
+  const knownSecrets = [...(ctx.secretValues ?? []), ...(pocSecrets ?? [])];
 
   let poc: ScriptPocInput;
   try {
@@ -998,11 +1002,9 @@ async function runDocumentVulnerability(
         {
           ...candidate,
           status: "confirmed",
-          duplicateOf: redactSecretValues(
-            matchedFinding.title,
-            ctx.secretValues,
-          ),
+          duplicateOf: matchedFinding.title,
         },
+        knownSecrets,
         candidate,
       );
       return { candidateId, decision: "confirmed" as const };
@@ -1054,7 +1056,6 @@ async function runDocumentVulnerability(
 
     // Phase 1: Write & execute POC
     onProgress?.("Running proof of concept…");
-    const knownSecrets = [...(ctx.secretValues ?? []), ...(pocSecrets ?? [])];
     const executionPoc = {
       ...poc,
       pocName: redactSecretValues(poc.pocName, knownSecrets),
@@ -1102,7 +1103,7 @@ async function runDocumentVulnerability(
       retained.pocContent !== preparedPoc.pocContent,
       (path, content, fs) => ownedArtifacts.set(path, { content, staged: fs }),
       pocEnv,
-      pocSecrets,
+      knownSecrets,
     );
 
     if (!pocResult.success) {
@@ -1218,10 +1219,7 @@ async function runDocumentVulnerability(
                     ...ctx.environmentVariables,
                     ...pocEnv,
                   },
-                  secretValues: [
-                    ...(ctx.secretValues ?? []),
-                    ...(pocSecrets ?? []),
-                  ],
+                  secretValues: knownSecrets,
                 }
               : {}),
           },
@@ -1277,13 +1275,18 @@ async function runDocumentVulnerability(
         stdout || "",
         stderr || "",
         exitCode ?? 0,
-        input.pocDescription,
+        executionPoc.pocDescription,
         (path, content) => ownedArtifacts.set(path, { content }),
         true,
         replayable,
       );
       ctx.abortSignal?.throwIfAborted();
-      await writeCandidate(ctx, settledCandidate("inconclusive"), candidate);
+      await writeCandidate(
+        ctx,
+        settledCandidate("inconclusive"),
+        knownSecrets,
+        candidate,
+      );
       candidateKept = true;
       const unavailableReason = judgeResult.unavailableReason;
       return {
@@ -1321,6 +1324,7 @@ async function runDocumentVulnerability(
         await writeCandidate(
           ctx,
           settledCandidate(judgeResult.decision),
+          knownSecrets,
           candidate,
         );
       }
@@ -1369,7 +1373,7 @@ async function runDocumentVulnerability(
       stdout || "",
       stderr || "",
       exitCode ?? 0,
-      input.pocDescription,
+      executionPoc.pocDescription,
       (path, content) => ownedArtifacts.set(path, { content }),
       false,
       replayable,
@@ -1740,6 +1744,7 @@ ${reportedFinding.references ? `## References\n\n${reportedFinding.references}` 
         await writeCandidate(
           ctx,
           settledCandidate("confirmed", findingId),
+          knownSecrets,
           candidate,
         );
       } catch (error) {
@@ -1893,8 +1898,8 @@ async function executePoc(
     content: string,
     fs: typeof resolveArtifactFs,
   ) => void,
-  envVars?: Record<string, string>,
-  secrets?: string[],
+  envVars: Record<string, string> | undefined,
+  knownSecrets: string[],
 ): Promise<PocExecResult> {
   const pocPath = artifactPath(ctx, pocsRoot(ctx), filename);
 
@@ -1952,7 +1957,6 @@ async function executePoc(
   );
   const exitCode = ran.exitCode;
   // Output is returned to the model and persisted with the finding.
-  const knownSecrets = [...(ctx.secretValues ?? []), ...(secrets ?? [])];
   const stdout = redactSecretValues(ran.stdout, knownSecrets);
   const stderr = redactSecretValues(ran.stderr, knownSecrets);
 
@@ -2167,7 +2171,7 @@ async function writePocOutputSidecar(
       exitCode,
       executedAt: new Date().toISOString(),
       pocFile: filename,
-      description: redactSecretValues(description, ctx.secretValues),
+      description,
     },
     null,
     2,
