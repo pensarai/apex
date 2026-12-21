@@ -1,9 +1,9 @@
 import {
+  type GenerateTextOnStepEndCallback,
   type LanguageModel,
   type LanguageModelMiddleware,
   type LanguageModelUsage,
   NoObjectGeneratedError,
-  type StreamTextOnStepFinishCallback,
   type ToolSet,
 } from "ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -154,7 +154,7 @@ function streamCall(index: number) {
 /** Finishes one SDK step of streamText call `index`. */
 async function runStep(
   index: number,
-  result: Parameters<StreamTextOnStepFinishCallback<ToolSet>>[0],
+  result: Parameters<GenerateTextOnStepEndCallback<ToolSet>>[0],
 ) {
   await streamCall(index).onStepFinish(result);
 }
@@ -184,7 +184,7 @@ describe("streamResponse durability hooks", () => {
       expect(mocks.wrapLanguageModel).toHaveBeenCalledWith({
         model: mocks.baseModel,
         middleware: {
-          specificationVersion: "v3",
+          specificationVersion: "v4",
           transformParams: expect.any(Function),
           wrapStream: expect.any(Function),
         },
@@ -214,7 +214,7 @@ describe("streamResponse durability hooks", () => {
       expect(mocks.wrapLanguageModel).toHaveBeenNthCalledWith(2, {
         model: mocks.wrappedModel,
         middleware: {
-          specificationVersion: "v3",
+          specificationVersion: "v4",
           transformParams: expect.any(Function),
           wrapStream: expect.any(Function),
         },

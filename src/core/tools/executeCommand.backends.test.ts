@@ -153,7 +153,7 @@ describe("executeCommand background routing", () => {
         background: true,
         timeout: 300,
       },
-      { toolCallId: "command-1", messages: [] },
+      { toolCallId: "command-1", context: {}, messages: [] },
     )) as ExecuteCommandResult;
   }
 

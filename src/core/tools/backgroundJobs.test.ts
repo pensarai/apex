@@ -206,7 +206,7 @@ describe("command_job on a host background backend", () => {
     }) =>
       commandJob(ctx).execute!(
         { toolCallDescription: "test", ...input },
-        { toolCallId: "test", messages: [] },
+        { toolCallId: "test", context: {}, messages: [] },
       );
     expect(await call({ action: "list" })).toMatchObject({ jobs: [running] });
     expect(await call({ action: "status", jobId: "job_1" })).toBe(running);

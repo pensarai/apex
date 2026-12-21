@@ -153,7 +153,7 @@ describe("normalizeBedrockToolInput & sanitizeBedrockPrompt", () => {
   ] satisfies {
     name: string;
     content: Extract<
-      LanguageModelV3Prompt[number],
+      LanguageModelV4Prompt[number],
       { role: "assistant" }
     >["content"];
   }[])("omits an assistant turn containing $name between valid turns", ({
@@ -167,7 +167,7 @@ describe("normalizeBedrockToolInput & sanitizeBedrockPrompt", () => {
       role: "user",
       content: [{ type: "text", text: "again" }],
     } as const;
-    const prompt: LanguageModelV3Prompt = [
+    const prompt: LanguageModelV4Prompt = [
       { ...before, content: [...before.content] },
       { role: "assistant", content },
       { ...after, content: [...after.content] },
@@ -178,7 +178,7 @@ describe("normalizeBedrockToolInput & sanitizeBedrockPrompt", () => {
 
   it("preserves mixed turns with text or a tool call, and their tool results", () => {
     const reasoning = { type: "reasoning", text: "thinking" } as const;
-    const prompt: LanguageModelV3Prompt = [
+    const prompt: LanguageModelV4Prompt = [
       {
         role: "assistant",
         content: [reasoning, { type: "text", text: "answer" }],
@@ -212,7 +212,7 @@ describe("normalizeBedrockToolInput & sanitizeBedrockPrompt", () => {
   });
 
   it("preserves signed and redacted reasoning-only turns", () => {
-    const prompt: LanguageModelV3Prompt = [
+    const prompt: LanguageModelV4Prompt = [
       {
         role: "assistant",
         content: [
@@ -287,7 +287,7 @@ describe("normalizeBedrockToolInput & sanitizeBedrockPrompt", () => {
 
 describe("hoistBedrockToolResultImages", () => {
   it("returns the same prompt reference when no tool-result images exist", () => {
-    const prompt: LanguageModelV3Prompt = [
+    const prompt: LanguageModelV4Prompt = [
       { role: "user", content: [{ type: "text", text: "hi" }] },
       {
         role: "tool",
@@ -306,7 +306,7 @@ describe("hoistBedrockToolResultImages", () => {
   });
 
   it("hoists image-data-only tool results into a trailing user message with a text stub", () => {
-    const prompt: LanguageModelV3Prompt = [
+    const prompt: LanguageModelV4Prompt = [
       {
         role: "tool",
         providerOptions: { bedrock: { cachePoint: { type: "default" } } },
@@ -319,8 +319,8 @@ describe("hoistBedrockToolResultImages", () => {
               type: "content",
               value: [
                 {
-                  type: "image-data",
-                  data: "AAAA",
+                  type: "file",
+                  data: { type: "data", data: "AAAA" },
                   mediaType: "image/png",
                 },
               ],
@@ -362,7 +362,7 @@ describe("hoistBedrockToolResultImages", () => {
           {
             type: "file",
             mediaType: "image/png",
-            data: "AAAA",
+            data: { type: "data", data: "AAAA" },
           },
         ],
       },
@@ -370,7 +370,7 @@ describe("hoistBedrockToolResultImages", () => {
   });
 
   it("preserves sibling text and non-image file-data while hoisting image parts across parallel calls", () => {
-    const prompt: LanguageModelV3Prompt = [
+    const prompt: LanguageModelV4Prompt = [
       {
         role: "tool",
         content: [
@@ -382,10 +382,14 @@ describe("hoistBedrockToolResultImages", () => {
               type: "content",
               value: [
                 { type: "text", text: "iOS simulator screenshot (123 bytes)" },
-                { type: "image-data", data: "IOSPNG", mediaType: "image/png" },
                 {
-                  type: "file-data",
-                  data: "PDFDATA",
+                  type: "file",
+                  data: { type: "data", data: "IOSPNG" },
+                  mediaType: "image/png",
+                },
+                {
+                  type: "file",
+                  data: { type: "data", data: "PDFDATA" },
                   mediaType: "application/pdf",
                   filename: "report.pdf",
                 },
@@ -400,8 +404,8 @@ describe("hoistBedrockToolResultImages", () => {
               type: "content",
               value: [
                 {
-                  type: "file-data",
-                  data: "ANDJPG",
+                  type: "file",
+                  data: { type: "data", data: "ANDJPG" },
                   mediaType: "image/jpeg",
                   filename: "screen.jpg",
                 },
@@ -426,8 +430,8 @@ describe("hoistBedrockToolResultImages", () => {
               value: [
                 { type: "text", text: "iOS simulator screenshot (123 bytes)" },
                 {
-                  type: "file-data",
-                  data: "PDFDATA",
+                  type: "file",
+                  data: { type: "data", data: "PDFDATA" },
                   mediaType: "application/pdf",
                   filename: "report.pdf",
                 },
@@ -460,7 +464,7 @@ describe("hoistBedrockToolResultImages", () => {
           {
             type: "file",
             mediaType: "image/png",
-            data: "IOSPNG",
+            data: { type: "data", data: "IOSPNG" },
           },
           {
             type: "text",
@@ -469,7 +473,7 @@ describe("hoistBedrockToolResultImages", () => {
           {
             type: "file",
             mediaType: "image/jpeg",
-            data: "ANDJPG",
+            data: { type: "data", data: "ANDJPG" },
             filename: "screen.jpg",
           },
         ],
@@ -496,7 +500,7 @@ describe("hoistBedrockToolResultImages", () => {
       });
 
     try {
-      const prompt: LanguageModelV3Prompt = [
+      const prompt: LanguageModelV4Prompt = [
         { role: "user", content: [{ type: "text", text: "screenshot" }] },
         {
           role: "assistant",
@@ -520,8 +524,8 @@ describe("hoistBedrockToolResultImages", () => {
                 type: "content",
                 value: [
                   {
-                    type: "image-data",
-                    data: "iVBORw0KGgo=",
+                    type: "file",
+                    data: { type: "data", data: "iVBORw0KGgo=" },
                     mediaType: "image/png",
                   },
                 ],

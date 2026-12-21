@@ -290,7 +290,7 @@ describe("documentVulnerability judge handling", () => {
         pocType,
         pocContent,
       },
-      { toolCallId: "test", messages: [] },
+      { toolCallId: "test", context: {}, messages: [] },
     )) as DocumentToolResult;
 
     expect(result.error ?? "").not.toContain("Scope violation");
@@ -308,7 +308,7 @@ describe("documentVulnerability judge handling", () => {
       pocContent:
         'import requests\nrequests.get("https://api.example.org/v1/rows")',
     };
-    const options = { toolCallId: "test", messages: [] };
+    const options = { toolCallId: "test", context: {}, messages: [] };
     const tool = documentVulnerability(ctx);
 
     const before = (await tool.execute?.(input, options)) as DocumentToolResult;
@@ -339,7 +339,7 @@ describe("documentVulnerability judge handling", () => {
         pocContent:
           'import requests\nrequests.get("https://example.com/login?lang=en&next=https://attacker.example.org/")',
       },
-      { toolCallId: "test", messages: [] },
+      { toolCallId: "test", context: {}, messages: [] },
     )) as DocumentToolResult;
 
     expect(result.error ?? "").not.toContain("Scope violation");
@@ -581,7 +581,7 @@ describe("documentVulnerability judge handling", () => {
 
     const result = (await documentVulnerability(ctx).execute?.(
       { ...makeDocumentInput(), title, impact },
-      { toolCallId: "test", messages: [] },
+      { toolCallId: "test", context: {}, messages: [] },
     )) as DocumentToolResult;
 
     expect(result).toMatchObject({ success: false, judgeRejected: true });
@@ -630,7 +630,7 @@ describe("documentVulnerability judge handling", () => {
         title: "Non-owner can modify a known shared room",
         impact: submittedImpact,
       },
-      { toolCallId: "test", messages: [] },
+      { toolCallId: "test", context: {}, messages: [] },
     )) as DocumentToolResult;
 
     const storedImpact = `${impactAssessment.effect}\n\n**Prerequisites:**\n\n- Authenticated account\n- Known non-listable room ID`;
@@ -759,7 +759,7 @@ describe("documentVulnerability credential provenance", () => {
     const tool = documentVulnerability(makeToolContext(rootPath));
     const result = (await tool.execute?.(
       { ...makeDocumentInput(), targetId },
-      { toolCallId: "test", messages: [] },
+      { toolCallId: "test", context: {}, messages: [] },
     )) as DocumentToolResult;
 
     expect(result.success).toBe(true);
@@ -3117,7 +3117,7 @@ describe("documentVulnerability browser session handoff", () => {
 
     const result = (await documentVulnerability(ctx).execute?.(
       { ...idorInput({ Cookie: "$BROWSER_COOKIE" }), useBrowserSession: true },
-      { toolCallId: "browser-session", messages: [] },
+      { toolCallId: "browser-session", context: {}, messages: [] },
     )) as DocumentToolResult;
 
     expect(result).toMatchObject({ success: true });
@@ -3150,7 +3150,7 @@ describe("documentVulnerability browser session handoff", () => {
         pocContent: `curl -sf -H "Cookie: $BROWSER_COOKIE" ${origin}/invoices/2 | grep -q "other tenant invoice"`,
         useBrowserSession: true,
       },
-      { toolCallId: "browser-session-bash", messages: [] },
+      { toolCallId: "browser-session-bash", context: {}, messages: [] },
     )) as DocumentToolResult;
 
     expect(result).toMatchObject({ success: true });
@@ -3162,6 +3162,7 @@ describe("documentVulnerability browser session handoff", () => {
 
     const result = (await documentVulnerability(ctx).execute?.(idorInput(), {
       toolCallId: "no-session",
+      context: {},
       messages: [],
     })) as DocumentToolResult & { pocFailed?: boolean; message?: string };
 
@@ -3176,7 +3177,7 @@ describe("documentVulnerability browser session handoff", () => {
 
     const result = (await documentVulnerability(ctx).execute?.(
       { ...idorInput({ Cookie: "$BROWSER_COOKIE" }), useBrowserSession: true },
-      { toolCallId: "no-cookies", messages: [] },
+      { toolCallId: "no-cookies", context: {}, messages: [] },
     )) as DocumentToolResult;
 
     expect(result).toMatchObject({

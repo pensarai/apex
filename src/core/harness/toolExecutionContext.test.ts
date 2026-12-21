@@ -84,7 +84,10 @@ it("hands the host the input the tool runs with", async () => {
     },
   );
   await collect(
-    tools.probe!.execute!({ done: ["b"] }, { toolCallId: "c1", messages: [] }),
+    tools.probe!.execute!(
+      { done: ["b"] },
+      { toolCallId: "c1", context: {}, messages: [] },
+    ),
   );
   expect(calls).toEqual([
     { toolName: "probe", toolCallId: "c1", input: { done: ["b"] } },

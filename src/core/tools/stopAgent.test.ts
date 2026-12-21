@@ -12,7 +12,7 @@ function run(ctx: Partial<ToolContext>, sessionId = "ses_child") {
   if (!execute) throw new Error("stop_agent has no executor");
   return execute(
     { sessionId, toolCallDescription: "Stop a worker" },
-    { toolCallId: "call-1", messages: [] },
+    { toolCallId: "call-1", context: {}, messages: [] },
   );
 }
 

@@ -1,6 +1,6 @@
 import type {
-  LanguageModelV3CallOptions,
-  LanguageModelV3StreamPart,
+  LanguageModelV4CallOptions,
+  LanguageModelV4StreamPart,
 } from "@ai-sdk/provider";
 import { stepCountIs } from "ai";
 import { expect, it, vi } from "vitest";
@@ -13,8 +13,8 @@ const usage = {
 };
 
 it("decodes a stringified response result in code, with no model repair call", async () => {
-  const primary: LanguageModelV3CallOptions[] = [];
-  const repairs: LanguageModelV3CallOptions[] = [];
+  const primary: LanguageModelV4CallOptions[] = [];
+  const repairs: LanguageModelV4CallOptions[] = [];
   const execute = vi.fn(async (_input: unknown) => "ok");
   const result = streamResponse({
     model: "global.anthropic.claude-opus-4-6-v1",
@@ -38,10 +38,10 @@ it("decodes a stringified response result in code, with no model repair call", a
       },
     },
     languageModelMiddleware: {
-      specificationVersion: "v3",
+      specificationVersion: "v4",
       wrapStream: async ({ params }) => {
         primary.push(params);
-        const parts: LanguageModelV3StreamPart[] =
+        const parts: LanguageModelV4StreamPart[] =
           primary.length === 1
             ? [
                 {

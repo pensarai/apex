@@ -295,10 +295,10 @@ it("shows the model the status at the end of a large browser_evaluate result it 
       },
     ]).flat();
     const prompts: string[] = [];
-    state.model = new MockLanguageModelV3({
+    state.model = new MockLanguageModelV4({
       doStream: async (options) => {
         prompts.push(JSON.stringify(options.prompt));
-        const chunks: LanguageModelV3StreamPart[] =
+        const chunks: LanguageModelV4StreamPart[] =
           prompts.length === 1
             ? [
                 {
@@ -385,10 +385,10 @@ it("keeps working after a screenshot instead of compacting on every step", async
       }),
     });
     const prompts: string[] = [];
-    state.model = new MockLanguageModelV3({
+    state.model = new MockLanguageModelV4({
       doStream: async (options) => {
         prompts.push(JSON.stringify(options.prompt));
-        const chunks: LanguageModelV3StreamPart[] =
+        const chunks: LanguageModelV4StreamPart[] =
           prompts.length < 3
             ? [
                 {

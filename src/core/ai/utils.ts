@@ -6,13 +6,15 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import type {
   LanguageModelV3,
-  LanguageModelV3FilePart,
-  LanguageModelV3Prompt,
-  LanguageModelV3TextPart,
+  LanguageModelV4,
+  LanguageModelV4FilePart,
+  LanguageModelV4Prompt,
+  LanguageModelV4TextPart,
 } from "@ai-sdk/provider";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import {
   defaultSettingsMiddleware,
+  type LanguageModel,
   type ModelMessage,
   type StreamTextResult,
   simulateStreamingMiddleware,
@@ -171,10 +173,10 @@ export function sanitizeBedrockPrompt(
  * `user` turn.
  */
 export function hoistBedrockToolResultImages(
-  prompt: LanguageModelV3Prompt,
-): LanguageModelV3Prompt {
+  prompt: LanguageModelV4Prompt,
+): LanguageModelV4Prompt {
   let changed = false;
-  const nextPrompt: LanguageModelV3Prompt = [];
+  const nextPrompt: LanguageModelV4Prompt = [];
 
   for (const message of prompt) {
     if (message.role !== "tool") {
@@ -182,7 +184,7 @@ export function hoistBedrockToolResultImages(
       continue;
     }
 
-    const userParts: Array<LanguageModelV3TextPart | LanguageModelV3FilePart> =
+    const userParts: Array<LanguageModelV4TextPart | LanguageModelV4FilePart> =
       [];
     const nextContent = message.content.map((part) => {
       if (part.type !== "tool-result" || part.output.type !== "content") {
@@ -190,25 +192,15 @@ export function hoistBedrockToolResultImages(
       }
 
       const remaining: typeof part.output.value = [];
-      const hoisted: LanguageModelV3FilePart[] = [];
+      const hoisted: LanguageModelV4FilePart[] = [];
 
       for (const contentPart of part.output.value) {
         if (
-          contentPart.type === "image-data" ||
-          (contentPart.type === "file-data" &&
-            contentPart.mediaType.startsWith("image/"))
+          contentPart.type === "file" &&
+          contentPart.data.type === "data" &&
+          contentPart.mediaType.startsWith("image/")
         ) {
-          hoisted.push({
-            type: "file",
-            mediaType: contentPart.mediaType,
-            data: contentPart.data,
-            ...(contentPart.type === "file-data" && contentPart.filename
-              ? { filename: contentPart.filename }
-              : {}),
-            ...(contentPart.providerOptions
-              ? { providerOptions: contentPart.providerOptions }
-              : {}),
-          });
+          hoisted.push(contentPart);
         } else {
           remaining.push(contentPart);
         }
@@ -783,8 +775,8 @@ async function summarizeConversation(
   {
     model,
     compaction,
-  }: { model: LanguageModelV3; compaction?: CompactionTelemetry },
-): Promise<StreamTextResult<ToolSet, never>> {
+  }: { model: LanguageModelV3 | LanguageModelV4; compaction?: CompactionTelemetry },
+): Promise<StreamTextResult<ToolSet, Record<string, unknown>, never>> {
   const {
     head: fullHead,
     latestUser,
@@ -1188,8 +1180,8 @@ export function checkIfContextLengthError(error: unknown): boolean {
 export function createSummarizationStream(
   messages: ModelMessage[],
   opts: StreamResponseOpts,
-  model: LanguageModelV3,
-): StreamTextResult<ToolSet, never> {
+  model: LanguageModel,
+): StreamTextResult<ToolSet, Record<string, unknown>, never> {
   const compactionState = opts._compaction ?? {};
   opts = { ...opts, _compaction: compactionState };
   const compaction = beginCompaction("summarize", {

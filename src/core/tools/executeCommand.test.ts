@@ -273,7 +273,12 @@ describe("executeCommand promptInjection schema validation", () => {
         promptInjection: { id: "pi.real", envVar: "123-BAD" },
         toolCallDescription: "Attempt invalid env var name",
       },
-      { toolCallId: "tc_test", messages: [], abortSignal: undefined },
+      {
+        toolCallId: "tc_test",
+        context: {},
+        messages: [],
+        abortSignal: undefined,
+      },
     )) as ExecuteCommandResult;
 
     expect(result.success).toBe(false);
@@ -301,7 +306,12 @@ describe("executeCommand promptInjection schema validation", () => {
         promptInjection: { id: "", envVar: "" },
         toolCallDescription: "Empty pointer fields should be ignored",
       },
-      { toolCallId: "tc_test", messages: [], abortSignal: undefined },
+      {
+        toolCallId: "tc_test",
+        context: {},
+        messages: [],
+        abortSignal: undefined,
+      },
     )) as ExecuteCommandResult;
 
     expect(result.success).toBe(true);

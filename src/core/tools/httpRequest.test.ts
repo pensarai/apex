@@ -2773,7 +2773,12 @@ describe("httpRequest sandboxed response spill", () => {
         timeoutMs: 2_000,
         toolCallDescription: "Sandboxed GET with oversized response",
       },
-      { toolCallId: "tc_sandbox_http", messages: [], abortSignal: undefined },
+      {
+        toolCallId: "tc_sandbox_http",
+        context: {},
+        messages: [],
+        abortSignal: undefined,
+      },
     )) as HttpRequestResult;
 
     expect(result.success).toBe(true);
@@ -2792,7 +2797,12 @@ describe("httpRequest sandboxed response spill", () => {
         byteCount: 8_192,
         toolCallDescription: "Read spilled HTTP response via tool-output ref",
       },
-      { toolCallId: "tc_read_ref", messages: [], abortSignal: undefined },
+      {
+        toolCallId: "tc_read_ref",
+        context: {},
+        messages: [],
+        abortSignal: undefined,
+      },
     )) as { success: boolean; content: string };
     expect(readResult.success).toBe(true);
     expect(readResult.content).toContain("BEGIN-MARKER-");

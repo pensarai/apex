@@ -1,8 +1,9 @@
 import { createAnthropic } from "@ai-sdk/anthropic";
 import type {
   LanguageModelV3,
-  LanguageModelV3StreamPart,
-  LanguageModelV3StreamResult,
+  LanguageModelV4,
+  LanguageModelV4StreamPart,
+  LanguageModelV4StreamResult,
 } from "@ai-sdk/provider";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import {
@@ -11,7 +12,7 @@ import {
   simulateReadableStream,
   stepCountIs,
 } from "ai";
-import { MockLanguageModelV3 } from "ai/test";
+import { MockLanguageModelV4 } from "ai/test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createRunInferenceRecorder } from "../runtime/runInference";
@@ -23,7 +24,7 @@ import {
   PENSAR_SPEND_LIMIT_ERROR_CODE,
 } from "./providers/pensar";
 
-const state: { model?: LanguageModelV3 } = {};
+const state: { model?: LanguageModelV3 | LanguageModelV4 } = {};
 vi.mock("./utils", async () => ({
   ...(await vi.importActual<typeof import("./utils")>("./utils")),
   getProviderModel: () => state.model,
@@ -343,14 +344,14 @@ describe("rate-limit detection of SDK errors", () => {
     vi.useFakeTimers();
     vi.spyOn(Math, "random").mockReturnValue(0.5);
     const { recorder, retries } = recordingRetries();
-    const doStream = vi.fn<() => Promise<LanguageModelV3StreamResult>>();
+    const doStream = vi.fn<() => Promise<LanguageModelV4StreamResult>>();
     for (let i = 0; i < failedAttempts; i++) {
       doStream.mockImplementationOnce(async () => {
         throw makeError();
       });
     }
     doStream.mockImplementationOnce(async () => textStream("Recovered"));
-    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+    state.model = new MockLanguageModelV4({ modelId: MODEL, doStream });
 
     const consumed = drain(
       streamResponse({
@@ -1061,7 +1062,7 @@ it("recovers from InferenceBodyStallError via reader rejection mid-stream", asyn
   const doStream = vi
     .fn()
     .mockImplementationOnce(async () => ({
-      stream: new ReadableStream<LanguageModelV3StreamPart>({
+      stream: new ReadableStream<LanguageModelV4StreamPart>({
         start(controller) {
           controller.enqueue({ type: "stream-start", warnings: [] });
           controller.enqueue({ type: "text-start", id: "t0" });
@@ -1075,7 +1076,7 @@ it("recovers from InferenceBodyStallError via reader rejection mid-stream", asyn
       }),
     }))
     .mockImplementationOnce(async () => ({
-      stream: new ReadableStream<LanguageModelV3StreamPart>({
+      stream: new ReadableStream<LanguageModelV4StreamPart>({
         start(controller) {
           controller.enqueue({ type: "stream-start", warnings: [] });
           controller.error(new Error("stream read failed", { cause: stall }));
@@ -1085,7 +1086,7 @@ it("recovers from InferenceBodyStallError via reader rejection mid-stream", asyn
     .mockImplementationOnce(async () =>
       textStream("Recovered after body stall"),
     );
-  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  state.model = new MockLanguageModelV4({ modelId: MODEL, doStream });
   const chunks: string[] = [];
   const res = streamResponse({
     prompt: "body stall recovery",
@@ -1115,7 +1116,7 @@ it("does not retry a stalled 401 APICallError with InferenceBodyStallError cause
     cause: stall,
   });
   const doStream = vi.fn().mockRejectedValue(err401);
-  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  state.model = new MockLanguageModelV4({ modelId: MODEL, doStream });
   await expect(
     drain(
       streamResponse({
@@ -1159,7 +1160,7 @@ it.each([
     errors: [firstErr, terminal401],
   });
   const doStream = vi.fn().mockRejectedValue(retryErr);
-  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  state.model = new MockLanguageModelV4({ modelId: MODEL, doStream });
   await expect(
     drain(
       streamResponse({
@@ -1191,7 +1192,7 @@ it.each([
     { statusCode: status },
   );
   const doStream = vi.fn().mockRejectedValue(gatewayErr);
-  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  state.model = new MockLanguageModelV4({ modelId: MODEL, doStream });
   await expect(
     drain(
       streamResponse({
@@ -1294,7 +1295,7 @@ it.each([
     .mockImplementationOnce(async () =>
       textStream(`Recovered after gateway ${status}`),
     );
-  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  state.model = new MockLanguageModelV4({ modelId: MODEL, doStream });
   await drain(
     streamResponse({
       prompt: `stalled gateway ${status}`,
@@ -1317,7 +1318,7 @@ it("aborts during rate-limit retry backoff without starting another provider cal
     controller.abort(new DOMException("cancelled", "AbortError"));
     throw gatewayErr;
   });
-  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  state.model = new MockLanguageModelV4({ modelId: MODEL, doStream });
   await drain(
     streamResponse({
       prompt: "abort during backoff",

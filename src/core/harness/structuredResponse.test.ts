@@ -237,7 +237,7 @@ describe("structured response through the SDK loop", () => {
 
   function recordFinalStepTools(finalCall: "response" | "report_error") {
     const offered: string[][] = [];
-    observed.model = new MockLanguageModelV3({
+    observed.model = new MockLanguageModelV4({
       doStream: async ({ tools }) => {
         const names = (tools ?? []).map((tool) => tool.name).sort();
         offered.push(names);
@@ -258,7 +258,7 @@ describe("structured response through the SDK loop", () => {
                 }),
               };
         return {
-          stream: simulateReadableStream<LanguageModelV3StreamPart>({
+          stream: simulateReadableStream<LanguageModelV4StreamPart>({
             chunks: [
               { type: "stream-start", warnings: [] },
               {

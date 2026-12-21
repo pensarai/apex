@@ -26,7 +26,7 @@ import type { ToolContext } from "../tools/types";
 import { fitMessagesToContext, prepareToolResults } from "./contextManagement";
 
 const roots: string[] = [];
-const options = { toolCallId: "inspect-compacted", messages: [] };
+const options = { toolCallId: "inspect-compacted", context: {}, messages: [] };
 const original = `${"noise\n".repeat(1500)}COMPACTION_EVIDENCE\n${"noise\n".repeat(1500)}`;
 function history(): ModelMessage[] {
   return [

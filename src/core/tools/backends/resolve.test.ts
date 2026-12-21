@@ -352,7 +352,7 @@ describe("sandboxed tool output sanitization", () => {
     };
     const written = (await writePlan(ctx).execute?.(
       { content: "# Plan\n- Check auth", toolCallDescription: "Write plan" },
-      { toolCallId: "tc_plan_w", messages: [] },
+      { toolCallId: "tc_plan_w", context: {}, messages: [] },
     )) as { success: boolean; path?: string };
     expect(written.success).toBe(true);
     expect(written.path).toBeUndefined();
@@ -360,7 +360,7 @@ describe("sandboxed tool output sanitization", () => {
 
     const submitted = (await submitPlan(ctx).execute?.(
       { toolCallDescription: "Submit plan" },
-      { toolCallId: "tc_plan_s", messages: [] },
+      { toolCallId: "tc_plan_s", context: {}, messages: [] },
     )) as { success: boolean; path?: string };
     expect(submitted.success).toBe(true);
     expect(submitted.path).toBeUndefined();

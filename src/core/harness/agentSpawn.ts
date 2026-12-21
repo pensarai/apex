@@ -371,7 +371,7 @@ export function nativeAgentDefinition(
         ? await hooks.resolveResult(
             input,
             validated,
-            stream as StreamTextResult<ToolSet, never>,
+            stream as StreamTextResult<ToolSet, Record<string, unknown>, never>,
             state.run,
           )
         : validated;

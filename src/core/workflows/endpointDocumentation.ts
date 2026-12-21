@@ -1,4 +1,4 @@
-import type { StreamTextOnStepFinishCallback, ToolSet } from "ai";
+import type { GenerateTextOnStepEndCallback, ToolSet } from "ai";
 import { WHITEBOX_ENDPOINT_DOCUMENTATION_SYSTEM_PROMPT } from "../agents/whitebox-attack-surface/prompts";
 import {
   type AppInfo,

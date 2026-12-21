@@ -25,7 +25,7 @@ function context(sessions?: Partial<SessionBackend>): ToolContext {
   } as unknown as ToolContext;
 }
 
-const call = { toolCallId: "call-1", messages: [] };
+const call = { toolCallId: "call-1", context: {}, messages: [] };
 
 async function execute(
   tool: { execute?: (input: never, options: typeof call) => unknown },

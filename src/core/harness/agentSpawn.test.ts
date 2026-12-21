@@ -1,8 +1,8 @@
 import {
+  type GenerateTextOnStepEndCallback,
   hasToolCall,
   type LanguageModelMiddleware,
   type OnStepFinishEvent,
-  type StreamTextOnStepFinishCallback,
   type ToolSet,
   tool,
 } from "ai";
@@ -731,7 +731,7 @@ describe("native config capabilities", () => {
       (
         _input: unknown,
         _run: AgentRunContext,
-        forward: StreamTextOnStepFinishCallback<ToolSet> | undefined,
+        forward: GenerateTextOnStepEndCallback<ToolSet> | undefined,
       ) =>
         async (step: OnStepFinishEvent<ToolSet>) => {
           calls.push("hook");

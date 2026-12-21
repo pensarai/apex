@@ -5,8 +5,10 @@ import type { AnthropicMessagesModelId } from "@ai-sdk/anthropic/internal";
 import type { OpenAIChatModelId } from "@ai-sdk/openai/internal";
 import type {
   LanguageModelV3,
-  LanguageModelV3StreamPart,
+  LanguageModelV4,
+  LanguageModelV4StreamPart,
 } from "@ai-sdk/provider";
+import type { Context } from "@ai-sdk/provider-utils";
 import {
   APICallError,
   type GenerateTextOnStepEndCallback,
@@ -67,6 +69,7 @@ import {
   estimateToolsOverheadTokens,
   type FitContextResult,
   fitMessagesToContext,
+  orderResolvedToolMessages,
   prepareToolResults,
   splitResumeHistory,
   toolResultMaxBytes,
@@ -367,8 +370,8 @@ function usageEventId({ step, call }: UsageSlot): string {
  * Wraps `model` to record when its latest provider attempt started, SDK
  * retries included, so usage is dated by the attempt that produced it.
  */
-export function trackAttemptStart(model: LanguageModelV3): {
-  model: LanguageModelV3;
+export function trackAttemptStart(model: LanguageModelV3 | LanguageModelV4): {
+  model: LanguageModelV4;
   startedAt: () => Date | undefined;
 } {
   let startedAt: Date | undefined;
@@ -1031,7 +1034,7 @@ function wrapStreamWithErrorHandler(
   originalStream: StreamTextResult<ToolSet, Context, never>,
   messagesContainer: { current: ModelMessage[]; completed?: ModelMessage[] },
   opts: StreamResponseOpts,
-  model: LanguageModelV3,
+  model: LanguageModelV4,
   silent?: boolean,
   generationSpans?: GenerationSpanTracker,
   drainIdleStream?: (reason: unknown) => Promise<void>,
@@ -3217,7 +3220,7 @@ function streamResponseWithinOperation(
                       stepType: "initial",
                       isContinued: false,
                     } as unknown as Parameters<
-                      StreamTextOnStepFinishCallback<ToolSet>
+                      GenerateTextOnStepEndCallback<ToolSet>
                     >[0]);
                   }
                   await reportCallInStep(

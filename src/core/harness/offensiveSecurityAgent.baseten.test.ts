@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { wrapLanguageModel } from "ai";
 import { afterEach, expect, it, vi } from "vitest";
+import { createCustomModel } from "../ai/providers/custom";
 import { AgentEventBus, type AgentEventMap } from "../eventBus";
 import { basetenStartup } from "./basetenStartup";
 import { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
