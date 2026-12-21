@@ -2306,10 +2306,6 @@ function streamResponseWithinOperation(
   let responseMessageLength = 0;
   const injectedMessages: { offset: number; messages: ModelMessage[] }[] = [];
   let responseMessages: ModelMessage[] = [];
-  const presentToolResults =
-    opts.preserveHistory && sessionPath
-      ? createToolResultPresenter(opts.messages ?? [], sessionPath)
-      : (messages: ModelMessage[]) => messages;
   const estimatedOverheadTokens = estimateToolsOverheadTokens(tools) + 1_000;
   let preparedInputEstimateTokens = 0;
   let inputSafetyMarginTokens = 10_000;
@@ -2493,6 +2489,7 @@ function streamResponseWithinOperation(
       cleared: compactionState.clearedToolResults,
     });
   if (
+    !nativeCompaction &&
     preparedMessages &&
     (!opts.primaryModelOnly || opts.runContextCompaction) &&
     !opts._proactiveSummaryFailures &&
@@ -2531,7 +2528,7 @@ function streamResponseWithinOperation(
     estimateTokens(prompt ?? ""),
     systemWithToolPolicy,
   );
-  if (messages && messages.length > 0) {
+  if (!nativeCompaction && messages && messages.length > 0) {
     // Fit raw history so cleared results save their original output.
     const fitted = fitMessagesToContext(messages, {
       preserveHistory: opts.preserveHistory,
@@ -2564,6 +2561,11 @@ function streamResponseWithinOperation(
       );
     }
   }
+
+  const presentToolResults =
+    opts.preserveHistory && sessionPath
+      ? createToolResultPresenter(fittedMessages ?? [], sessionPath)
+      : (messages: ModelMessage[]) => messages;
 
   // Container reference is stable; value gets reassigned by `prepareStep`
   // and the recovery paths so nested retries read the latest compacted view.
@@ -2936,7 +2938,10 @@ function streamResponseWithinOperation(
           if (notifications.length)
             await opts.onBackgroundMessages?.(stepMessages);
         }
-        if (step.stepNumber > 0) {
+        stepMessages = presentToolResults(stepMessages);
+        if (nativeCompaction)
+          stepMessages = nativeCompactionWindow(stepMessages);
+        if (!nativeCompaction && step.stepNumber > 0) {
           const preparedStep = prepareToolResults(stepMessages, {
             maxBytes: resultMaxBytes,
             sessionPath,
