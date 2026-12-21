@@ -15,8 +15,11 @@ describe("routeResource", () => {
     expect(routeResource("/rest/user/login?next=/")).toBe("/rest/user/login");
   });
 
-  it("skips bare namespaces and static files", () => {
+  it("skips bare namespaces, version prefixes, wildcards and static files", () => {
     expect(routeResource("/api")).toBeUndefined();
+    expect(routeResource("/api/app/v1")).toBeUndefined();
+    expect(routeResource("/api/inbound/*")).toBeUndefined();
+    expect(routeResource("/ops/api")).toBeUndefined();
     expect(routeResource("/ftp/legal.md")).toBeUndefined();
   });
 });
@@ -94,7 +97,7 @@ describe("routesUnlisted", () => {
     ]);
   });
 
-  it("also catches multi-resource threats named in scenario or attack steps, ignoring bare prefixes", () => {
+  it("also catches multi-resource threats named in scenario or attack steps, keeping nested resources", () => {
     expect(
       routesUnlisted({
         entryPoint: "GET /api/app/v1/*",
@@ -112,6 +115,12 @@ describe("routesUnlisted", () => {
         scenario: "Only hits /api/app/v1/me",
       }),
     ).toEqual([]);
+    expect(
+      routesUnlisted({
+        entryPoint:
+          "GET /rest/products/:id/reviews and GET /rest/products/search",
+      }),
+    ).toEqual(["/rest/products", "/rest/products/search"]);
   });
 
   it("accepts one resource, or a threat that lists its routes", () => {
