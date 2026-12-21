@@ -284,6 +284,11 @@
       "import": "./build/lib/core/attack-surface/schemas.js",
       "types": "./build/lib/core/attack-surface/schemas.d.ts"
     },
+    "./checks": {
+      "default": "./build/lib/core/checks/index.js",
+      "import": "./build/lib/core/checks/index.js",
+      "types": "./build/lib/core/checks/index.d.ts"
+    },
     "./connectors": {
       "default": "./build/lib/core/connectors/index.js",
       "import": "./build/lib/core/connectors/index.js",
@@ -473,6 +478,16 @@
       "default": "./build/lib/core/harness/subagentSpawner.js",
       "import": "./build/lib/core/harness/subagentSpawner.js",
       "types": "./build/lib/core/harness/subagentSpawner.d.ts"
+    },
+    "./test-fixtures/scope": {
+      "default": "./build/lib/core/checks/fixtures/scope.js",
+      "import": "./build/lib/core/checks/fixtures/scope.js",
+      "types": "./build/lib/core/checks/fixtures/scope.d.ts"
+    },
+    "./test-fixtures/verdict-evidence": {
+      "default": "./build/lib/core/checks/fixtures/verdictEvidence.js",
+      "import": "./build/lib/core/checks/fixtures/verdictEvidence.js",
+      "types": "./build/lib/core/checks/fixtures/verdictEvidence.d.ts"
     },
     "./tools": {
       "default": "./build/lib/core/tools/index.js",
