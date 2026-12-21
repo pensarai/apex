@@ -2999,7 +2999,7 @@ function streamResponseWithinOperation(
                         receiptFailure ??= { error };
                         settlement.failure ??= { error };
                         stepFailure ??= { error };
-                        await cancelSource(error).catch(() => {
+                        await drainIdleStream(error).catch(() => {
                           // Cleanup must not replace the receipt rejection.
                         });
                         throw error;

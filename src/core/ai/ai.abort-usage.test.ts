@@ -81,6 +81,18 @@ async function consume(result: ReturnType<typeof streamResponse>) {
   }
 }
 
+const streamPaths = ["text", "textStream", "fullStream"] as const;
+
+async function consumePath(
+  result: ReturnType<typeof streamResponse>,
+  path: (typeof streamPaths)[number],
+) {
+  if (path === "text") return result.text;
+  if (path === "fullStream") return consume(result);
+  for await (const _part of result.textStream) {
+  }
+}
+
 it("retains the public model, call, recorder usage signature", async () => {
   const record = vi.fn<UsageRecorder>();
   await Reflect.apply(reportCallInStep, undefined, [
@@ -149,11 +161,9 @@ it.each([
   }
 });
 
-it.each([
-  "text",
-  "textStream",
-  "fullStream",
-] as const)("cancels an open provider source when the receipt fails (%s)", async (path) => {
+it.each(
+  streamPaths,
+)("cancels an open provider source when the receipt fails (%s)", async (path) => {
   const failure = new Error("Receipt failure");
   const cleanup = deferred();
   const cancel = vi.fn(async () => {
@@ -178,15 +188,7 @@ it.each([
     },
     silent: true,
   });
-  const completion =
-    path === "text"
-      ? result.text
-      : path === "fullStream"
-        ? consume(result)
-        : (async () => {
-            for await (const _part of result.textStream) {
-            }
-          })();
+  const completion = consumePath(result, path);
   const settled = vi.fn();
   const rejection = Promise.resolve(completion).catch((error: unknown) => {
     settled(error);
@@ -202,6 +204,44 @@ it.each([
   }
   expect(await rejection).toBe(failure);
   expect(cancel).toHaveBeenCalledExactlyOnceWith(failure);
+});
+
+it.each(
+  streamPaths,
+)("surfaces the receipt failure within the drain bound when cancellation stalls (%s)", async (path) => {
+  vi.useFakeTimers();
+  try {
+    const failure = new Error("Receipt failure");
+    const cancel = vi.fn(() => new Promise<void>(() => {}));
+    const provider = vi.fn(async () => ({
+      stream: new ReadableStream<LanguageModelV3StreamPart>({
+        start(controller) {
+          controller.enqueue(finish);
+        },
+        cancel,
+      }),
+    }));
+    state.model = new MockLanguageModelV3({ doStream: provider });
+    const result = streamResponse({
+      model: "claude-haiku-4-5",
+      prompt: "Synthetic stalled cancellation",
+      usageRecorder: async () => {
+        throw failure;
+      },
+      silent: true,
+    });
+    const rejected = vi.fn();
+    void consumePath(result, path).catch(rejected);
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(failure);
+    expect(rejected).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(rejected).toHaveBeenCalledExactlyOnceWith(failure);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(provider).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it.each([
