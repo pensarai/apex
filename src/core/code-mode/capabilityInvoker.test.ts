@@ -285,6 +285,51 @@ describe("CanonicalCapabilityInvoker", () => {
     ]);
   });
 
+  it("attaches nested toolCallId to object outputs only when citesToolCalls is enabled", async () => {
+    const bus = new AgentEventBus();
+    const emitted: unknown[] = [];
+    bus.on("tool-result", (event) => emitted.push(event.result));
+
+    const probe = tool({
+      inputSchema: z.object({}),
+      execute: async () => ({ status: 200, ok: true }),
+    });
+    const citing = new CanonicalCapabilityInvoker({
+      tools: { probe },
+      allowedTools: ["probe"],
+      eventBus: bus,
+      sessionId: "ses_test",
+      citesToolCalls: true,
+      getMessageId: () => "msg_test",
+    });
+    const nonCiting = new CanonicalCapabilityInvoker({
+      tools: { probe },
+      allowedTools: ["probe"],
+      eventBus: bus,
+      sessionId: "ses_test",
+      getMessageId: () => "msg_test",
+    });
+
+    await expect(
+      citing.invoke("probe", {}, { parentToolCallId: "exec_1", messages: [] }),
+    ).resolves.toEqual({
+      status: 200,
+      ok: true,
+      toolCallId: "exec_1:nested:1",
+    });
+    await expect(
+      nonCiting.invoke(
+        "probe",
+        {},
+        { parentToolCallId: "exec_2", messages: [] },
+      ),
+    ).resolves.toEqual({ status: 200, ok: true });
+    expect(emitted).toEqual([
+      { status: 200, ok: true },
+      { status: 200, ok: true },
+    ]);
+  });
+
   it("describes an allowed nested capability without executing it", async () => {
     const { invoker, execute } = createInvoker();
 

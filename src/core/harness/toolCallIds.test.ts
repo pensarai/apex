@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { ToolExecutionRecorder } from "../runtime/runToolStore";
 import { wrapRecordedTools } from "./recordedTools";
-import { citingToolProtocol, withToolCallIds } from "./toolCallIds";
+import { withToolCallIds } from "./toolCallIds";
 
 type Converter = (call: {
   toolCallId: string;
@@ -194,13 +194,6 @@ describe("withToolCallIds", () => {
       type: "json",
       value: { status: 200, toolCallId: "tooluse_rec" },
     });
-  });
-
-  it("runs a citing agent's tools directly, since code-mode results carry no citable ID", () => {
-    expect(citingToolProtocol(true, "schema-code")).toBe("direct");
-    expect(citingToolProtocol(true, undefined)).toBe("direct");
-    expect(citingToolProtocol(false, "schema-code")).toBe("schema-code");
-    expect(citingToolProtocol(undefined, undefined)).toBeUndefined();
   });
 
   it("leaves tools without execute untouched", () => {

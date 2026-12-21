@@ -16,6 +16,7 @@ type CapabilityInvokerOptions = {
   eventBus: AgentEventBus;
   sessionId: string;
   subagentId?: string;
+  citesToolCalls?: boolean;
   getMessageId: () => string | undefined;
   getToolPartId?: (toolCallId: string) => string;
 };
@@ -370,6 +371,14 @@ export class CanonicalCapabilityInvoker {
       cell.evidence.push({ toolCallId, toolName, status: "succeeded" });
       this.recordResult(cell, callFingerprint, output);
       if (toolName === "response") this.terminal = true;
+      if (
+        this.options.citesToolCalls &&
+        typeof output === "object" &&
+        output !== null &&
+        !Array.isArray(output)
+      ) {
+        return { ...(output as Record<string, unknown>), toolCallId };
+      }
       return output;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
