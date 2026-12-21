@@ -473,6 +473,7 @@ export class OffensiveSecurityAgent<TResult = void> {
   ) => Promise<void>;
 
   private messagesPath: string | null = null;
+  private finalSnapshotFailure: { error: unknown } | undefined;
 
   /** Serializes agent-owned messages.json writes in enqueue order. */
   /**
@@ -1419,6 +1420,7 @@ export class OffensiveSecurityAgent<TResult = void> {
             await this.writer
               .enqueueWrite(finalMessages)
               .catch((error: unknown) => {
+                this.finalSnapshotFailure ??= { error };
                 if (onTurnCandidate) finishFailure ??= { error };
               });
           }
@@ -1690,6 +1692,10 @@ export class OffensiveSecurityAgent<TResult = void> {
           ids,
           streamError,
         });
+        if (!hasStreamError && this.finalSnapshotFailure) {
+          streamError = this.finalSnapshotFailure.error;
+          hasStreamError = true;
+        }
         // Teardown failures must not replace the originating run failure.
         if (!hasStreamError && finalizeError !== null) {
           streamError = finalizeError;
@@ -2135,6 +2141,11 @@ export class OffensiveSecurityAgent<TResult = void> {
       await this.disconnectOwnedBrowser();
       // A continuation reads the event log once the run has drained, so every event must be on disk by then.
       await this.writer.waitForPendingWrites();
+      try {
+        this.writer.throwIfEventsLost();
+      } catch (error) {
+        recordFinalizationError(error);
+      }
     }
     return hasFinalizationError ? finalizationError : null;
   }
