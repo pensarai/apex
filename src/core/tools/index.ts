@@ -75,6 +75,11 @@ export { listFiles } from "./listFiles";
 export { listMemories } from "./listMemories";
 export { listPromptInjections } from "./listPromptInjections";
 export { listTasksTool } from "./listTasks";
+export {
+  type ObservationRecord,
+  observationSharingEnabled,
+  readObservationBoard,
+} from "./observations";
 // Pure patch primitives — reused by the durable runtime's sandbox backend to
 // run apex-faithful apply_patch orchestration worker-side (no format drift).
 export {
@@ -258,6 +263,7 @@ import {
   emailSearchMessages,
   sendEmail,
 } from "./email";
+import { readEvidence } from "./evidenceRefs";
 import { executeCommand } from "./executeCommand";
 import { getMemory } from "./getMemory";
 import { getPage } from "./getPage";
@@ -271,6 +277,11 @@ import { listMemories } from "./listMemories";
 import { listPromptInjections } from "./listPromptInjections";
 import { listTasksTool } from "./listTasks";
 import type { ApexToolset, ToolMetadata } from "./metadata";
+import {
+  observationSharingEnabled,
+  readObservations,
+  shareObservation,
+} from "./observations";
 import { profileCodebase } from "./profileCodebase";
 // import { generateReport } from "./generateReport";
 import { queryWhiteboxCatalog } from "./queryWhiteboxCatalog";
@@ -932,6 +943,33 @@ export const TOOL_REGISTRY = [
     toolset: "observability",
   },
 
+  // Observations shared across one assessment's agents
+  {
+    name: "share_observation",
+    factory: shareObservation,
+    available: ({ session, subagentSpawner }) =>
+      observationSharingEnabled(session, subagentSpawner?.sharesSessionRoot),
+    effect: "write",
+    sensitive: true,
+    toolset: "planning",
+  },
+  {
+    name: "read_observations",
+    factory: readObservations,
+    available: ({ session, subagentSpawner }) =>
+      observationSharingEnabled(session, subagentSpawner?.sharesSessionRoot),
+    effect: "read",
+    sensitive: true,
+    toolset: "planning",
+  },
+  {
+    name: "read_evidence",
+    factory: readEvidence,
+    effect: "read",
+    sensitive: true,
+    toolset: "planning",
+  },
+
   // Task decomposition tools (conditional — only when tasksDir is configured)
   {
     name: "create_task",
@@ -1210,6 +1248,10 @@ export const ALL_TOOL_NAMES: ToolName[] = [
   "get_page",
   // Observability
   "checkpoint_state",
+  // Shared observations
+  "share_observation",
+  "read_observations",
+  "read_evidence",
   // Task decomposition
   "create_task",
   "update_task",

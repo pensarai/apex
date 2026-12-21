@@ -69,6 +69,7 @@ export interface AgentRunPolicy {
  */
 export interface AgentRunContext {
   session: SessionInfo;
+  sharesSessionRoot?: boolean;
   subagentId?: string;
   subagentName?: string;
   backends?: ToolBackends;

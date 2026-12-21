@@ -334,7 +334,8 @@ const SessionConfigObject = z.object({
   /**
    * Pentest agents share the operations they observe (keyed by resource, actor
    * and trust boundary) and the lead may run follow-up checks on them, within
-   * the same host scope. Off by default.
+   * the same host scope. Requires a shared session root (in-process Apex).
+   * Off by default.
    */
   observationSharing: z.boolean().optional(),
   /** Pentest workers get only the tools their check needs, a subset of the usual roster. Off by default. */

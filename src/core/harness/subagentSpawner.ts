@@ -449,6 +449,9 @@ export type ContinueOutcome =
  * without touching any spawn call site.
  */
 export interface SubagentSpawner {
+  /** True only when children reuse their parent's session root. */
+  readonly sharesSessionRoot?: boolean;
+
   /**
    * Spawn one child: mint its id, wire a child bus onto the parent, emit the
    * `subagent-spawn` / `subagent-complete` lifecycle, construct the agent by
@@ -973,6 +976,7 @@ function drainBounded(
  * session). Unconfigured, behavior is unchanged from before these seams existed.
  */
 class InProcessSubagentSpawner implements SubagentSpawner {
+  readonly sharesSessionRoot = true;
   private ordinal = 0;
   private readonly unwound = new Map<string, Promise<StopOutcome>>();
   private readonly live = new Map<
