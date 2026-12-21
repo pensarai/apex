@@ -963,14 +963,13 @@ async function summarizeConversation(
 
   let usedBaseHistory = summaryBase;
   let usedFraction = 1;
-  const startsWithTools =
+  let useTools =
     defaultSummaryToolChoice !== "none" &&
-    summaryTools &&
-    Object.keys(summaryTools).length > 0;
+    Boolean(summaryTools && Object.keys(summaryTools).length > 0);
   let summaryResult: Awaited<ReturnType<typeof generateSummary>> | undefined;
   let lastContextError: unknown;
   for (const fraction of [1, 0.75, 0.5, 0.25]) {
-    if (fraction < 1 && startsWithTools) {
+    if (fraction < 1 && useTools) {
       const fitted = fitMessagesToContext(summaryBase, {
         contextWindow: Math.floor(contextWindow * fraction),
         maxOutputTokens: summaryOutputTokens,
@@ -984,10 +983,26 @@ async function summarizeConversation(
       usedBaseHistory = fitted.messages;
     }
     try {
-      summaryResult = await runSummary(usedBaseHistory, undefined, fraction);
+      summaryResult = await runSummary(
+        usedBaseHistory,
+        useTools ? undefined : "none",
+        fraction,
+      );
       usedFraction = fraction;
       break;
     } catch (error) {
+      if (useTools && isThinkingBlockValidationError(error)) {
+        useTools = false;
+        try {
+          summaryResult = await runSummary(usedBaseHistory, "none", fraction);
+          usedFraction = fraction;
+          break;
+        } catch (fallbackError) {
+          if (!checkIfContextLengthError(fallbackError)) throw fallbackError;
+          lastContextError = fallbackError;
+          continue;
+        }
+      }
       if (!checkIfContextLengthError(error)) throw error;
       lastContextError = error;
     }
@@ -1093,6 +1108,20 @@ async function summarizeConversation(
     _proactiveSummaryFailures: 0,
   });
   return resumed;
+}
+
+function isThinkingBlockValidationError(error: unknown): boolean {
+  const errObj =
+    typeof error === "object" && error !== null
+      ? (error as Record<string, unknown>)
+      : {};
+  const errorMessage = (
+    typeof errObj.message === "string" ? errObj.message : ""
+  ).toLowerCase();
+  return (
+    errorMessage.includes("thinking") &&
+    errorMessage.includes("cannot be modified")
+  );
 }
 
 // Helper function to check if an error is related to context length
