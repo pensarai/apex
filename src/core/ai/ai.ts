@@ -741,11 +741,16 @@ async function* withIdleTimeout<T>(
         result = await Promise.race([
           iterator.next(),
           new Promise<never>((_, reject) => {
-            timer = setTimeout(
-              () => reject(new StreamIdleTimeoutError(idleMs)),
-              idleMs,
-            );
-            if (typeof timer === "object" && "unref" in timer) timer.unref();
+            // A pause that began after the timer was armed restarts it rather than failing the stream.
+            const arm = () => {
+              timer = setTimeout(() => {
+                if (isIdleTimerActive?.() ?? true)
+                  reject(new StreamIdleTimeoutError(idleMs));
+                else arm();
+              }, idleMs);
+              if (typeof timer === "object" && "unref" in timer) timer.unref();
+            };
+            arm();
           }),
         ]);
         clearTimeout(timer);
@@ -1081,7 +1086,9 @@ function wrapStreamWithErrorHandler(
               for await (const chunk of withIdleTimeout(
                 originalStream.fullStream,
                 getStreamIdleTimeoutMs(opts.model),
-                toolGate.shouldEnforceIdleTimeout,
+                () =>
+                  toolGate.shouldEnforceIdleTimeout() &&
+                  !isWaitingForPendingMessages(opts),
               )) {
                 toolGate.observe(chunk);
                 if (chunk.type === "tool-input-start")
@@ -2129,7 +2136,11 @@ interface StreamRetryBudget {
 const STREAM_STEPS = Symbol("stream-steps");
 const TRANSPORT_RETRY_STEPS = Symbol("transport-retry-steps");
 
+/** Open `getPendingMessages(true)` waits across every re-entry of one logical stream. */
+const PENDING_MESSAGE_WAITS = Symbol("pending-message-waits");
+
 type InternalStreamResponseOpts = StreamResponseOpts & {
+  [PENDING_MESSAGE_WAITS]?: { open: number };
   [NATIVE_STREAM_RECOVERY]?: NativeStreamRecovery;
   [STREAM_RETRY_BUDGET]?: StreamRetryBudget;
   [STREAM_STEPS]?: StepResult<ToolSet>[];
@@ -2177,10 +2188,46 @@ function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
   );
 }
 
+/**
+ * A summarized or continued turn runs inside its parent stream, so its idle
+ * inbox wait is a silence every wrapper above it would misread as a stall.
+ * Counting open waits on the shared opts lets each wrapper pause its idle timer.
+ */
+function trackPendingMessageWaits(
+  opts: StreamResponseOpts,
+): StreamResponseOpts {
+  const internal = opts as InternalStreamResponseOpts;
+  const getPendingMessages = opts.getPendingMessages;
+  if (!getPendingMessages || internal[PENDING_MESSAGE_WAITS]) return opts;
+  const waits = { open: 0 };
+  return {
+    ...opts,
+    [PENDING_MESSAGE_WAITS]: waits,
+    getPendingMessages: async (wait, finalStep) => {
+      if (!wait) return getPendingMessages(wait, finalStep);
+      waits.open++;
+      try {
+        return await getPendingMessages(wait, finalStep);
+      } finally {
+        waits.open--;
+      }
+    },
+  } as InternalStreamResponseOpts;
+}
+
+function isWaitingForPendingMessages(opts: StreamResponseOpts): boolean {
+  return (
+    ((opts as InternalStreamResponseOpts)[PENDING_MESSAGE_WAITS]?.open ?? 0) > 0
+  );
+}
+
 export function streamResponse(
   opts: StreamResponseOpts,
 ): StreamTextResult<ToolSet, never> {
-  opts = { ...opts, inferenceRecorder: getInferenceRecorder(opts) };
+  opts = trackPendingMessageWaits({
+    ...opts,
+    inferenceRecorder: getInferenceRecorder(opts),
+  });
   return runWithInferenceRecorder(opts.inferenceRecorder, () => {
     const recovery = (opts as InternalStreamResponseOpts)[
       NATIVE_STREAM_RECOVERY
