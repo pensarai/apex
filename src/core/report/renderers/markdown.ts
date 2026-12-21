@@ -32,10 +32,24 @@ export function renderMarkdown(report: PentestReport): string {
   return [...header, body].join("\n");
 }
 
+// CommonMark §4.5: a fenced code block can only be closed by a fence at least
+// as long as the opening fence, so choose one backtick longer than the longest
+// run in `content` (minimum 3).
+function backtickFenceFor(content: string): string {
+  let maxRun = 2;
+  for (const match of content.matchAll(/`+/g)) {
+    if (match[0].length > maxRun) {
+      maxRun = match[0].length;
+    }
+  }
+  return "`".repeat(maxRun + 1);
+}
+
 function renderFinding(
   finding: PentestReportFinding,
   metadata: PentestReport["metadata"],
 ): string {
+  const evidenceFence = backtickFenceFor(finding.evidence);
   const lines = [
     `# ${finding.title}`,
     "",
@@ -63,9 +77,9 @@ function renderFinding(
       : []),
     "## Evidence",
     "",
-    "```",
+    evidenceFence,
     finding.evidence,
-    "```",
+    evidenceFence,
     "",
     ...(finding.evidenceFiles?.length
       ? [
