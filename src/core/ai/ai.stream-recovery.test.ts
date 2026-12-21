@@ -577,7 +577,7 @@ describe("accounting across a compaction", () => {
 
   it("records the summary's usage once, in the run's step sequence", async () => {
     state.model = overflowAfterOneStep();
-    const recorded: Array<[string, number | undefined]> = [];
+    const recorded: Array<[string, string | undefined]> = [];
     const reported: string[] = [];
 
     await runWithStepContext({ sessionId: "ses_summary" }, () =>
@@ -592,16 +592,19 @@ describe("accounting across a compaction", () => {
             reported.push(step.response.id);
           },
           usageRecorder: async (model, _input, _output, context) => {
-            recorded.push([model, context?.stepSeq]);
+            recorded.push([model, context?.usageEventId]);
           },
         }),
       ),
     );
 
     expect(reported.filter((id) => id === "summarization")).toHaveLength(1);
-    expect(recorded).toHaveLength(3);
-    // The overflowed call holds seq 1 with no tokens; the summary is the next model call.
-    expect(recorded.map(([, stepSeq]) => stepSeq)).toEqual([0, 2, 3]);
+    // The overflowed call holds seq 1 with no tokens; the summary shares the step it precedes.
+    expect(recorded.map(([, usageEventId]) => usageEventId)).toEqual([
+      "ses_summary:0:0",
+      "ses_summary:2:summary:0",
+      "ses_summary:2:0",
+    ]);
     expect(recorded.every(([model]) => model === MODEL)).toBe(true);
   });
 
