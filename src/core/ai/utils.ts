@@ -914,7 +914,11 @@ async function summarizeConversation(
         providerMetadata,
         toolCalls,
         startedAt: attempts.startedAt(),
-        slot: claimCallInStep("summary", { id: response.id, kind: "summary" }),
+        slot: claimCallInStep("summary", {
+          id: response.id,
+          kind: "summary",
+          usageKey: `summary:${JSON.stringify([opts.model, response.id])}`,
+        }),
       };
     } catch (error) {
       throw streamError ?? error;

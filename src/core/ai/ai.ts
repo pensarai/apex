@@ -196,6 +196,8 @@ export interface UsageCallbackContext extends UsageStepContext {
   cacheWriteTokens: number;
   /** Unique per physical model call; one report never merges several calls. */
   usageEventId?: string;
+  /** Stable auxiliary identity within a step; hosts must include it in their ledger key. */
+  usageKey?: string;
   /** ISO 8601 time the physical call started. */
   occurredAt?: string;
 }
@@ -337,6 +339,8 @@ export function takeStepContext(): UsageStepContext | undefined {
 /** Where one physical call's usage lands: a step and the call's ordinal inside it. */
 export interface UsageSlot {
   step: UsageStepContext | undefined;
+  /** Stable auxiliary identity reported as `usageKey`; absent for the step's own generation. */
+  usageKey?: string;
   /**
    * `0` for the step's own generation; any other call is its key plus the
    * attempt under that key, so a call a replay skips never shifts another's id.
@@ -355,6 +359,7 @@ export function claimCallInStep(
     id: string;
     kind: "repair" | "summary";
     step?: UsageStepContext;
+    usageKey?: string;
   },
 ): UsageSlot {
   const store = stepContextStore.getStore();
@@ -366,6 +371,7 @@ export function claimCallInStep(
         usageKind: response.kind,
       },
       call: JSON.stringify([key, response.id]),
+      ...(response.usageKey && { usageKey: response.usageKey }),
     };
   if (!store) return { step: undefined, call: key };
   const attempt = store.callsInStep.get(key) ?? 0;
@@ -441,6 +447,7 @@ async function emitUsage(
     cacheReadTokens: stepUsage.cacheReadTokens,
     cacheWriteTokens: stepUsage.cacheWriteTokens,
     usageEventId: usageEventId(slot),
+    ...(slot.usageKey && { usageKey: slot.usageKey }),
     ...(call.startedAt && { occurredAt: call.startedAt.toISOString() }),
   });
   return slot.step;
@@ -3324,15 +3331,17 @@ function streamResponseWithinOperation(
                 response,
               }) => {
                 const startedAt = repairAttempts.startedAt();
+                const repairResponseId = response?.id ?? newAttemptId();
                 try {
                   await reportCallInStep(opts, {
                     usage: repairUsage,
                     providerMetadata: repairProviderMetadata,
                     startedAt,
                     slot: claimCallInStep(`repair:${toolCall.toolCallId}`, {
-                      id: response?.id ?? newAttemptId(),
+                      id: repairResponseId,
                       kind: "repair",
                       step: repairStep,
+                      usageKey: `repair:${JSON.stringify([toolCall.toolCallId, repairResponseId])}`,
                     }),
                   });
                 } catch (error) {
