@@ -300,6 +300,7 @@ Usage:
   pensar incidents                    Read incidents and record decisions
   pensar issues                       List and manage security issues
   pensar fixes                        View security fixes
+  pensar remediations                 Read, request and refine remediations
   pensar knowledge                    Read and edit the workspace knowledge base
   pensar logs                         View agent execution logs
   pensar config headers               Manage global default HTTP headers
@@ -959,6 +960,9 @@ try {
   } else if (command === "fixes") {
     process.argv = [process.argv[0], process.argv[1], ...args.slice(1)];
     await import("./cli/fixes");
+  } else if (command === "remediations") {
+    process.argv = [process.argv[0], process.argv[1], ...args.slice(1)];
+    await import("./cli/remediations");
   } else if (command === "logs") {
     process.argv = [process.argv[0], process.argv[1], ...args.slice(1)];
     await import("./cli/logs");
