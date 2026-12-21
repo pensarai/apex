@@ -379,7 +379,7 @@ export function trackAttemptStart(model: LanguageModelV3 | LanguageModelV4): {
     model: wrapLanguageModel({
       model,
       middleware: {
-        specificationVersion: "v3",
+        specificationVersion: "v4",
         wrapGenerate: ({ doGenerate }) => {
           startedAt = new Date();
           return doGenerate();
@@ -2675,7 +2675,7 @@ function streamResponseWithinOperation(
     const attemptModel = wrapLanguageModel({
       model: providerModel,
       middleware: {
-        specificationVersion: "v3",
+        specificationVersion: "v4",
         transformParams: async ({ type, params }) =>
           type === "stream"
             ? { ...params, maxOutputTokens: stepOutputTokens }
