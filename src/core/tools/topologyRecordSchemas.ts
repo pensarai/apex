@@ -141,12 +141,6 @@ export const componentFields = {
     .describe(
       "Hostnames or URLs it answers on; for a client, the URL schemes and app links it handles (e.g. 'example://pay').",
     ),
-  interfaces: z
-    .array(z.string())
-    .optional()
-    .describe(
-      "Every interface it exposes that a caller can reach, each once: an HTTP method plus path with :param placeholders (e.g. 'GET /invoices/:id'), an RPC method, a queue message contract, a CLI command, a mobile deep link, or a public library API. Take them from routers, handlers, server actions, API specs and the client bundles and responses you observed. The pentest exercises threats against these, so an interface left off is not tested.",
-    ),
   usedBy: z
     .array(z.string())
     .optional()
@@ -240,11 +234,11 @@ export const threatFields = {
     .describe(
       "Where the attack starts, concretely enough to send a request to: a host plus method and route, and the parameter, header, cookie, or field involved — e.g. 'POST https://app.example.com/api/v1/orders, body.accountId'. For a non-HTTP surface: the queue, bucket, function URL, or API call.",
     ),
-  repeats: z
-    .boolean()
+  routes: z
+    .array(z.string())
     .optional()
     .describe(
-      "True for a weakness to check on each of its component's interfaces: object ownership, role or function-level checks, mass assignment, one injection family. The pentest checks each group of the component's interfaces as its own objective.",
+      "For a weakness that repeats across routes — object ownership, role or function-level checks, mass assignment, one injection family — every route it must be checked on, from routers, handlers, server actions, API specs and observed client bundles and responses, each as method plus path with :param placeholders (e.g. 'PUT /api/Addresses/:id'). The pentest checks each resource's routes as its own objective, so a route left off is not tested. Omit for a threat with one entry point.",
     ),
   volumetric: z
     .boolean()
