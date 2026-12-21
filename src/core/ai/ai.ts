@@ -1017,6 +1017,10 @@ function wrapStreamWithErrorHandler(
         : chunk;
     }
   };
+  // Steps a connection reset ended after their tools ran: recovery resumes from their results.
+  let keptSteps: StepResult<ToolSet>[] = [];
+  const isStreamStep = (step: StepResult<ToolSet>) =>
+    isCompletedStep(step) || keptSteps.includes(step);
   let consumptionStarted = false;
   let settleAttempts!: () => void;
   const attemptsSettled = new Promise<void>((resolve) => {
@@ -1246,11 +1250,19 @@ function wrapStreamWithErrorHandler(
                     throw error;
                 }
               }
+              // Only a connection reset fills `attemptSteps`; any other error discards the step.
+              keptSteps = attemptSteps.filter(
+                (step) => !isCompletedStep(step) && step.toolCalls.length > 0,
+              );
+              if (spansRestarts(opts))
+                (opts as InternalStreamResponseOpts)[STREAM_STEPS]?.push(
+                  ...keptSteps,
+                );
               const recoverySteps = [
                 ...((opts as InternalStreamResponseOpts)[
                   TRANSPORT_RETRY_STEPS
                 ] ?? []),
-                ...attemptSteps.filter(isCompletedStep),
+                ...attemptSteps.filter(isStreamStep),
               ];
               const accumulatedSteps = (opts as InternalStreamResponseOpts)[
                 STREAM_STEPS
@@ -1305,7 +1317,7 @@ function wrapStreamWithErrorHandler(
                   )
                 ).some(Boolean);
               const endWithinBudget = async function* () {
-                if (currentStepToolCalls.size === 0) throw error;
+                if (keptSteps.length === 0) throw error;
                 yield* interruptedInputs;
                 yield* errorTail;
               };
@@ -1359,10 +1371,7 @@ function wrapStreamWithErrorHandler(
                 errorKind === "throttle" &&
                 budget.rateLimit < MAX_RATE_LIMIT_RETRIES
               ) {
-                if (budgetSpent) {
-                  yield* endWithinBudget();
-                  return;
-                }
+                if (budgetSpent) throw error;
                 const nextRetryCount = ++budget.rateLimit;
                 const backoffMs = Math.min(
                   1000 * 2 ** (nextRetryCount - 1),
@@ -1407,10 +1416,7 @@ function wrapStreamWithErrorHandler(
               }
 
               if (isCtxError) {
-                if (budgetSpent) {
-                  yield* endWithinBudget();
-                  return;
-                }
+                if (budgetSpent) throw error;
                 let currentMessages: ModelMessage[] =
                   error instanceof InStreamCompactionRequired
                     ? error.fitted.messages
@@ -1673,7 +1679,7 @@ function wrapStreamWithErrorHandler(
               // A replacing attempt carries on from the original's completed work.
               if (prop === "steps")
                 return [
-                  ...earlierSteps().filter(isCompletedStep),
+                  ...earlierSteps().filter(isStreamStep),
                   ...((await finalAttempt.steps) ?? []),
                 ];
               if (prop === "totalUsage")
@@ -2086,9 +2092,18 @@ function sumUsage(
   );
 }
 
-/** A provider attempt that failed before any tool call is retried, so it is not a step of the stream. */
+/** An errored step is retried or raised, so it is no step of the stream unless a reset's recovery keeps it. */
 function isCompletedStep(step: StepResult<ToolSet>): boolean {
-  return step.finishReason !== "error" || step.toolCalls.length > 0;
+  return step.finishReason !== "error";
+}
+
+/** Whether the stream's step budget spans every restart, not only transport resumes. */
+function spansRestarts(opts: StreamResponseOpts): boolean {
+  return (
+    opts.harness === "general" ||
+    !!opts.getPendingMessages ||
+    !!opts.getFinalResponseMessages
+  );
 }
 
 /** Evaluates each condition over the steps earlier re-entries already completed plus this stream's. */
@@ -2353,13 +2368,7 @@ function streamResponseWithinOperation(
       step.response?.id !== "tool-repair"
     ) {
       attemptSteps.push(step);
-      if (
-        (opts.harness === "general" ||
-          opts.getPendingMessages ||
-          opts.getFinalResponseMessages) &&
-        isCompletedStep(step)
-      )
-        streamSteps.push(step);
+      if (spansRestarts(opts) && isCompletedStep(step)) streamSteps.push(step);
       if (step.response?.messages) {
         messagesContainer.completed = [
           ...messagesContainer.current,
