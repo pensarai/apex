@@ -309,13 +309,22 @@ async function writeReplayable(
   content: string,
   owns: (existing: string) => boolean,
   options: Omit<WriteOpts, "mode"> = {},
-): Promise<WriteResult & { replayed?: boolean }> {
+): Promise<
+  WriteResult &
+    ({ replayed: true; savedContent: string } | { replayed?: false })
+> {
   const fs = resolveArtifactFs(ctx);
   const created = await fs.write(path, content, { ...options, mode: "create" });
   if (created.success) return created;
   const existing = await fs.readRaw(path);
   if (!existing.success || !owns(existing.content)) return created;
-  return { success: true, error: "", path, replayed: true };
+  return {
+    success: true,
+    error: "",
+    path,
+    replayed: true,
+    savedContent: existing.content,
+  };
 }
 
 function sameFindingReport(existing: string, sessionId: string, title: string) {
@@ -1630,9 +1639,9 @@ async function documentFindingWithSecrets(
         throw new Error(jsonWrite.error || `Failed to write ${jsonPath}`);
       }
       if (jsonWrite.replayed) {
-        const saved = await resolveArtifactFs(ctx).readRaw(jsonPath);
-        if (saved.success)
-          reportedFinding = JSON.parse(saved.content) as typeof findingWithMeta;
+        reportedFinding = JSON.parse(
+          jsonWrite.savedContent,
+        ) as typeof findingWithMeta;
       } else ownedArtifacts.set(jsonPath, { content: jsonContent });
 
       const reportWarning = reportWarningFor(reportedFinding);

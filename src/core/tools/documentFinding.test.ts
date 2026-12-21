@@ -4160,16 +4160,25 @@ echo "execution succeeded"`,
 
   it("returns the saved finding when a durable replay scores it differently", async () => {
     const base = makeToolContext(rootPath);
-    const ctx = { ...base, backends: LocalBackends(base) };
+    const local = LocalBackends(base);
+    const ctx = { ...base, backends: local };
     mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
     const first = await document(ctx, {}, "replayed-call");
     const jsonPath = (first.filepath ?? "").replace(/\.md$/, ".json");
     const saved = JSON.parse(readFileSync(jsonPath, "utf8"));
     writeFileSync(jsonPath, JSON.stringify({ ...saved, severity: "LOW" }));
     rmSync(first.filepath ?? "");
+    const readRaw = local.fs.readRaw.bind(local.fs);
+    let reportReads = 0;
+    vi.spyOn(local.fs, "readRaw").mockImplementation(async (path) =>
+      path === jsonPath && ++reportReads > 1
+        ? { success: false, content: "", error: "transient read failure" }
+        : readRaw(path),
+    );
 
     const replay = await document(ctx, {}, "replayed-call");
 
+    expect(reportReads).toBe(1);
     expect(replay.finding).toMatchObject({ severity: "LOW" });
     expect(replay.message).toContain("Finding documented: [LOW]");
     expect(readFileSync(first.filepath ?? "", "utf8")).toContain(
