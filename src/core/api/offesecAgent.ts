@@ -112,12 +112,14 @@ export type OffensiveSecurityAgentClientInput = (
  */
 export function createOffensiveSecurityAgentClient(): {
   readonly turnId: string;
+  steer: (input: SteerInput) => Promise<SteerResult>;
   run: (input: OffensiveSecurityAgentClientInput) => Promise<RunAgentResult>;
   abort: () => Promise<void>;
   /** Ends the model step in flight so a message already in the run's inbox is read now; false when nothing could be interrupted. */
   interrupt: () => boolean;
 } {
   const controller = new AbortController();
+  const steering = new TurnSteering();
   let agent: OffensiveSecurityAgent | undefined;
   let started = false;
   let running: Promise<RunAgentResult> | undefined;
@@ -134,10 +136,11 @@ export function createOffensiveSecurityAgentClient(): {
       running = runOffensiveSecurityAgent({
         ...input,
         abortSignal: controller.signal,
+        steering: input.mode === "default-v2" ? steering : undefined,
         onAgentReady: (ready) => {
           agent = ready;
         },
-      });
+      }).finally(() => steering.close());
       return running;
     },
     async abort() {

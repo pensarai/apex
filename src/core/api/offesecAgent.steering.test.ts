@@ -9,7 +9,7 @@ import { simulateReadableStream, stepCountIs, tool } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
-import type { OffensiveSecurityAgentInput } from "../agents/offSecAgent";
+import type { OffensiveSecurityAgentInput } from "../harness";
 import {
   createOffensiveSecurityAgentClient,
   runOffensiveSecurityAgent,
