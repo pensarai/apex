@@ -1994,20 +1994,24 @@ describe("documentVulnerability native syntax checks", () => {
   it("documents a generator whose declared emitted artifact parses, certifying it by hash", async () => {
     mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
     const { ctx, remoteRoot } = sandboxContext();
+    const secret = "synthetic-path-token";
+    ctx.secretValues = [secret];
+    const artifactPath = `poc_good_emit_${secret}.js`;
     const emitted = 'console.log("emitted ok");\n';
     const input = {
       ...makeDocumentInput(),
       pocType: "python" as const,
       pocName: "gen_good",
       pocContent: [
-        'with open("poc_good_emit.js", "w") as f:',
+        `with open("${artifactPath}", "w") as f:`,
         '    f.write("console.log(" + chr(34) + "emitted ok" + chr(34) + ");")',
         "    f.write(chr(10))",
         'print("emitted")',
       ].join("\n"),
       generatedExecutableArtifacts: [
-        { path: "poc_good_emit.js", language: "javascript" as const },
+        { path: artifactPath, language: "javascript" as const },
       ],
+      attackPath: [{ relationshipType: `relationship ${secret}` }],
     };
 
     const result = (await documentVulnerability(ctx).execute?.(input, {
@@ -2023,18 +2027,23 @@ describe("documentVulnerability native syntax checks", () => {
       >;
     };
 
-    expect(result).toMatchObject({ success: true });
+    expect(result).toMatchObject({
+      success: true,
+      finding: {
+        attackPath: [{ relationshipType: "relationship [REDACTED]" }],
+      },
+    });
     expect(result.syntaxCheck?.status).toBe("valid");
     expect(result.generatedArtifactChecks).toHaveLength(1);
     expect(result.generatedArtifactChecks?.[0]).toMatchObject({
-      path: "poc_good_emit.js",
+      path: "poc_good_emit_[REDACTED].js",
       language: "javascript",
       status: "valid",
     });
     expect(result.generatedArtifactChecks?.[0]?.contentHash).toBe(
       sha256(emitted),
     );
-    expect(existsSync(posix.join(remoteRoot, "poc_good_emit.js"))).toBe(true);
+    expect(existsSync(posix.join(remoteRoot, artifactPath))).toBe(true);
   });
 
   it("surfaces unchecked, without blocking, when a declared artifact is absent after the run", async () => {
