@@ -1508,7 +1508,7 @@ export function reviewTopologyRecords(ctx: ToolContext): TopologyIssue[] {
         issues.push({
           check: "routes-left-off",
           subject: `${t.component}: ${t.title}`,
-          fix: `Other records on ${c.name} name ${missing.join(", ")}, which this threat's routes leave out, so the pentest will not check it there. update_record it to add the routes of each resource the weakness applies to, and name any it cannot apply to in its scenario with the reason.`,
+          fix: `Other records on ${c.name} name ${missing.join(", ")}, which this threat's routes leave out, so the pentest will not check it there. update_record it to add the routes of each resource the weakness applies to.`,
         });
     }
   }
