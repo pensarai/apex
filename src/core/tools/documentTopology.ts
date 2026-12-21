@@ -26,6 +26,7 @@ import {
   threatFields,
   writeRecord,
 } from "./topologyRecords";
+import { resourcesIn, routesLeftOff } from "./topologyRoutes";
 import type { ToolContext } from "./types";
 
 /**
@@ -1362,6 +1363,7 @@ export interface TopologyIssue {
     | "possible-duplicate"
     | "no-threats"
     | "threat-untestable"
+    | "routes-left-off"
     | "unconnected";
   subject: string;
   fix: string;
@@ -1495,6 +1497,21 @@ export function reviewTopologyRecords(ctx: ToolContext): TopologyIssue[] {
         fix: `A pentest cannot act on it yet. update_record it with its ${missing.join(", ")}.`,
       });
   }
+  for (const c of components) {
+    const own = topology.threats.filter(
+      (t) => lower(t.component) === lower(c.name),
+    );
+    const mentioned = resourcesIn(JSON.stringify([c, ...own]));
+    for (const t of own) {
+      const missing = routesLeftOff(t, mentioned);
+      if (missing.length)
+        issues.push({
+          check: "routes-left-off",
+          subject: `${t.component}: ${t.title}`,
+          fix: `Other records on ${c.name} name ${missing.join(", ")}, which this threat's routes leave out, so the pentest will not check it there. update_record it to add the routes of each resource the weakness applies to.`,
+        });
+    }
+  }
   for (const kind of ["boundary", "component"] as const)
     for (const p of duplicatePairs(
       kind,
@@ -1510,7 +1527,7 @@ export function reviewTopologyRecords(ctx: ToolContext): TopologyIssue[] {
 
 export function reviewTopology(ctx: ToolContext) {
   return tool({
-    description: `Check the documented topology for structural problems before finalizing: VPCs without subnet tiers, components placed at the VPC level instead of a subnet, components whose name joins two parts, public entry points and applications without a concrete host, clients outside a user-device boundary (or other components inside one), and components with no flows.
+    description: `Check the documented topology for structural problems before finalizing: VPCs without subnet tiers, components placed at the VPC level instead of a subnet, components whose name joins two parts, public entry points and applications without a concrete host, clients outside a user-device boundary (or other components inside one), components with no flows, and route-listing threats that leave out resources other records on the component name.
 
 Resolve every issue by documenting again with the same name (or splitting a component in two), then call review_topology again until it reports none or the remaining ones are explained in the component's description.`,
     inputSchema: z.object({ toolCallDescription }),
