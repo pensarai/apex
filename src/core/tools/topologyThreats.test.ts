@@ -286,6 +286,32 @@ describe("review_topology route coverage", () => {
   });
 });
 
+describe("review_topology unlisted routes", () => {
+  it("flags a threat whose entry point names several resources but lists no routes", async () => {
+    const ctx = makeCtx();
+    await seed(ctx);
+    await run(documentThreat(ctx), {
+      ...idor,
+      entryPoint:
+        "GET https://legacy-api.pay.example/v1/accounts/:id and POST /v1/transfers",
+    });
+    const flagged = () =>
+      reviewTopologyRecords(ctx).filter((i) => i.check === "routes-unlisted");
+    expect(flagged()).toMatchObject([
+      { subject: "Legacy API: Read any account by id" },
+    ]);
+    expect(flagged()[0].fix).toContain("/v1/accounts, /v1/transfers");
+    await run(updateRecord(ctx), {
+      kind: "threat",
+      component: "Legacy API",
+      name: "Read any account by id",
+      changes: { routes: ["GET /v1/accounts/:id", "POST /v1/transfers"] },
+      evidence,
+    });
+    expect(flagged()).toEqual([]);
+  });
+});
+
 describe("threats in the change set", () => {
   it("reports an added threat and a changed one under 'component: title'", async () => {
     const base = makeCtx();
