@@ -1,4 +1,9 @@
 import { z } from "zod";
+import {
+  VERIFICATION_DECISIONS,
+  type VerificationDecision,
+  type VerificationUnavailableReason,
+} from "../../findings/verification";
 
 export const FINDING_TYPES = [
   "vulnerability",
@@ -69,6 +74,12 @@ interface FindingJudgeVerificationDetails {
 }
 
 export interface FindingJudgeResult extends FindingJudgeVerificationDetails {
+  /** Whether the claim was observed, observed to be false, or could not be settled */
+  decision?: VerificationDecision;
+  /** A verbatim excerpt of verifier tool output behind a confirmed or contradicted decision */
+  observation?: string;
+  /** Why verification could not settle the claim; set only when inconclusive */
+  unavailableReason?: VerificationUnavailableReason | "none";
   /** Whether the finding should be persisted as an exploitable vulnerability */
   valid: boolean;
   /** Classification of the finding */
@@ -88,7 +99,35 @@ export interface FindingJudgeResult extends FindingJudgeVerificationDetails {
   };
 }
 
+export interface NormalizedFindingJudgeResult extends FindingJudgeResult {
+  decision: VerificationDecision;
+  unavailableReason?: VerificationUnavailableReason;
+}
+
+/** Reasons the judge itself can report; the caller sets timeouts, outages and failed grounding. */
+export const JUDGE_REPORTED_UNAVAILABLE_REASONS = [
+  "authentication-lost",
+  "control-absent",
+  "target-unreachable",
+  "tooling-failed",
+] as const satisfies readonly VerificationUnavailableReason[];
+
 export const FindingJudgeOutputSchema = z.object({
+  decision: z
+    .enum(VERIFICATION_DECISIONS)
+    .describe(
+      "confirmed: your own tool output shows the claimed behavior. contradicted: your own tool output or the submitted PoC shows the claim is false. inconclusive: you could not observe either way.",
+    ),
+  observation: z
+    .string()
+    .describe(
+      "For confirmed or contradicted: a verbatim excerpt, at least one full line, copied from output one of your tool calls returned (or, for a self-printing PoC, from the submitted script). Include text the target produced that your request did not contain. Empty when inconclusive.",
+    ),
+  unavailableReason: z
+    .enum([...JUDGE_REPORTED_UNAVAILABLE_REASONS, "none"])
+    .describe(
+      "For inconclusive: authentication-lost (the session or credentials stopped working), control-absent (no second identity, baseline or unpatched/patched comparison to tell the claim apart), target-unreachable, or tooling-failed. 'none' otherwise.",
+    ),
   valid: z
     .boolean()
     .describe(

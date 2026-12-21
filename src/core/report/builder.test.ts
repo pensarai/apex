@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { buildAssessmentResultView, deriveCheckId } from "../checks";
 import type { Finding } from "../harness/types";
 import { buildPentestReport, type ReportContext } from "./builder";
+import { renderJson, renderMarkdown } from "./index";
 import { PentestReportSchema, REPORT_VERSION } from "./schemas";
 
 const defaultContext: ReportContext = {
@@ -26,6 +28,62 @@ function makeFinding(overrides: Partial<Finding> = {}): Finding {
 }
 
 describe("buildPentestReport", () => {
+  it.each([
+    "completed",
+    "failed",
+    "cancelled",
+    "no-change",
+  ] as const)("renders the same %s snapshot in Markdown and JSON", (outcome) => {
+    const noChange = outcome === "no-change";
+    const assignment = {
+      revision: "rev-2",
+      operationId: "export",
+      objectiveId: "read",
+      targetId: "local-fixture",
+      resourceId: "fixture-record",
+      actorId: "fixture-actor",
+      preconditions: [],
+    };
+    const checkId = deriveCheckId(assignment);
+    const assessmentResult = buildAssessmentResultView({
+      revision: assignment.revision,
+      snapshotId: "current",
+      requested: noChange
+        ? []
+        : [{ check: { version: 1, checkId, assignment } }],
+      events: [],
+      noChange,
+      runOutcome: noChange ? "completed" : outcome,
+      reportDelivery: { state: "missing" },
+      historicalCoverage: {
+        priorRevisions: ["rev-1"],
+        settledCheckIds: ["previous-check"],
+      },
+    });
+    const report = buildPentestReport([], {
+      ...defaultContext,
+      coverage: { status: "incomplete", checks: [] },
+      assessmentResult,
+    });
+    const json = PentestReportSchema.parse(JSON.parse(renderJson(report)));
+    const markdown = renderMarkdown(report);
+    expect(json.assessmentResult).toEqual(assessmentResult);
+    expect(json.coverage).toBeUndefined();
+    expect(markdown).toContain(`**Status:** ${assessmentResult.statusLabel}`);
+    expect(markdown).toContain(assessmentResult.headline);
+    expect(markdown).toContain("1 settled checks across 1 prior revisions");
+    expect(markdown).toContain("**Report delivery:** Report missing (missing)");
+    expect(markdown).not.toMatch(
+      /clean|no findings were identified|status:\*\* incomplete/i,
+    );
+    if (noChange) {
+      expect(markdown).not.toContain("Open required checks");
+    } else {
+      expect(markdown).toContain(`- export (${checkId}): unresolved`);
+      expect(markdown).toContain("0 settled, 1 remaining");
+    }
+  });
+
   it("produces a valid report from sample findings", () => {
     const findings: Finding[] = [
       makeFinding({ title: "SQL Injection", severity: "CRITICAL" }),

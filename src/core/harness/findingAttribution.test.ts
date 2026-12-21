@@ -191,6 +191,12 @@ describe("trackSpawnedAgents", () => {
   it("records the agent's own spawn_agent results with each child's assignment and filed findings", () => {
     const bus = new AgentEventBus();
     const children = trackSpawnedAgents(bus, "ses_lead");
+    bus.emit("tool-call-complete", {
+      toolCallId: "1",
+      toolName: "document_vulnerability",
+      args: { title: "IDOR", endpoint: "https://app.example.test/login/7" },
+      subagentId: "ses_w1",
+    });
     bus.emit("tool-result", result("1", saved("f-1"), "ses_w1"));
     bus.emit("tool-result", result("2", saved("f-1"), "ses_w1"));
     bus.emit("tool-result", result("3", saved("f-own"), "ses_lead"));
@@ -253,6 +259,7 @@ describe("trackSpawnedAgents", () => {
         results: [spawnResult],
         input: assignment,
         findingIds: ["f-1"],
+        findingEndpoints: { "f-1": "https://app.example.test/login/7" },
       },
     ]);
     children.dispose();

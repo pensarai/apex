@@ -14,7 +14,7 @@ exports[`standalone tool roster and prompt bytes > approvalGate is unchanged 1`]
   "system": "bcabd8d5358eb4eec597b4caae9c946a1f6b478b899ccdbfd9d97ab42021e48d",
   "tools": {
     "ask_user_questions": "2e5e5002b171f15f9d649502653b2e790421935f84ec8ce5bc0ae6590c7cfbff",
-    "document_vulnerability": "6546e1c4240a3edf8a7da19077c0b054eab12f88316c93350518c9fab25addac",
+    "document_vulnerability": "6ac99175188d26307bad6be0c1e515968a603a0021e2d4f6e04517feeeb7551e",
     "execute_command": "04bdd50f9213c345c034cbe9e8b7dbced1d5aad332a4bf4ebab5915b196849b3",
     "http_request": "6c79d2f605a32bf45a145a939ed53a4f1c7ae0eaf2a08788dfc4cca6d4da2654",
     "read_file": "6e5c8929578ce9624ba147c66fc526257e09d2578bc2c8c208edbccdf0a6628c",
@@ -40,7 +40,7 @@ exports[`standalone tool roster and prompt bytes > codeMode is unchanged 1`] = `
   "system": "624f44316e8c230057905f5fe1ebc1cca1d912a1abf37bdb66fdb1f3d85b38d1",
   "tools": {
     "ask_user_questions": "2e5e5002b171f15f9d649502653b2e790421935f84ec8ce5bc0ae6590c7cfbff",
-    "document_vulnerability": "6546e1c4240a3edf8a7da19077c0b054eab12f88316c93350518c9fab25addac",
+    "document_vulnerability": "6ac99175188d26307bad6be0c1e515968a603a0021e2d4f6e04517feeeb7551e",
     "exec": "d7b8c14e7ad84731544e7ff72e7b0cababa23251088ad7f988c8f0c9d561968a",
     "execute_command": "04bdd50f9213c345c034cbe9e8b7dbced1d5aad332a4bf4ebab5915b196849b3",
     "http_request": "6c79d2f605a32bf45a145a939ed53a4f1c7ae0eaf2a08788dfc4cca6d4da2654",
@@ -66,7 +66,7 @@ exports[`standalone tool roster and prompt bytes > direct is unchanged 1`] = `
   "system": "bcabd8d5358eb4eec597b4caae9c946a1f6b478b899ccdbfd9d97ab42021e48d",
   "tools": {
     "ask_user_questions": "2e5e5002b171f15f9d649502653b2e790421935f84ec8ce5bc0ae6590c7cfbff",
-    "document_vulnerability": "6546e1c4240a3edf8a7da19077c0b054eab12f88316c93350518c9fab25addac",
+    "document_vulnerability": "6ac99175188d26307bad6be0c1e515968a603a0021e2d4f6e04517feeeb7551e",
     "execute_command": "04bdd50f9213c345c034cbe9e8b7dbced1d5aad332a4bf4ebab5915b196849b3",
     "http_request": "6c79d2f605a32bf45a145a939ed53a4f1c7ae0eaf2a08788dfc4cca6d4da2654",
     "read_file": "6e5c8929578ce9624ba147c66fc526257e09d2578bc2c8c208edbccdf0a6628c",
@@ -92,7 +92,7 @@ exports[`standalone tool roster and prompt bytes > extraTools is unchanged 1`] =
   "tools": {
     "ask_user_questions": "2e5e5002b171f15f9d649502653b2e790421935f84ec8ce5bc0ae6590c7cfbff",
     "custom_lookup": "e97f7b88156bb1b8a5e85beb387f80528b457993f52b9c65d301fd0b52ba5f04",
-    "document_vulnerability": "6546e1c4240a3edf8a7da19077c0b054eab12f88316c93350518c9fab25addac",
+    "document_vulnerability": "6ac99175188d26307bad6be0c1e515968a603a0021e2d4f6e04517feeeb7551e",
     "execute_command": "04bdd50f9213c345c034cbe9e8b7dbced1d5aad332a4bf4ebab5915b196849b3",
     "http_request": "6c79d2f605a32bf45a145a939ed53a4f1c7ae0eaf2a08788dfc4cca6d4da2654",
     "read_file": "6e5c8929578ce9624ba147c66fc526257e09d2578bc2c8c208edbccdf0a6628c",

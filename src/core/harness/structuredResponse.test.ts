@@ -218,9 +218,10 @@ describe("structured response through the SDK loop", () => {
   it("bounds unsuccessful corrections and still fails loudly", async () => {
     const f = fixture(["finish", "finish", "finish"], undefined, true);
     observed.useRecovery = true;
-    await expect(f.agent.consume()).rejects.toThrow(
-      "Structured agent ended without a validated response",
-    );
+    await expect(f.agent.consume()).rejects.toMatchObject({
+      name: "StructuredResponseMissingError",
+      message: "Structured agent ended without a validated response",
+    });
     await f.agent.drained;
     expect(f.calls()).toBe(3);
   });
@@ -407,6 +408,42 @@ describe("structured response through the SDK loop", () => {
     await f.agent.drained;
     expect(f.calls()).toBe(3);
   });
+  it("ends with the accepted response after earlier rejected submissions", async () => {
+    const f = fixture(
+      [
+        { result: { done: false } },
+        { result: { done: false } },
+        { result: { done: true } },
+      ],
+      (result) =>
+        (result as { done: boolean }).done ? undefined : "Mark it done.",
+    );
+    await expect(f.agent.consume()).resolves.toEqual({ done: true });
+    await f.agent.drained;
+    expect(f.calls()).toBe(3);
+  });
+
+  it("stops a response rejected the same way within the repair budget", async () => {
+    const feedback =
+      "vulnerable is unsupported: f-1 was recorded for another workerId.";
+    const f = fixture(
+      Array.from({ length: 10 }, () => ({ result: { done: false } })),
+      () => feedback,
+      true,
+    );
+    observed.useRecovery = true;
+    const error = await f.agent.consume().then(
+      () => undefined,
+      (e: Error) => e,
+    );
+    await f.agent.drained;
+    expect(error?.message).toBe(
+      "Structured agent ended without a validated response",
+    );
+    expect((error?.cause as Error | undefined)?.message).toBe(feedback);
+    expect(f.calls()).toBe(3);
+  });
+
   it("continues after invalid response arguments and stops after valid capture", async () => {
     const f = fixture([{ result: {} }, { result: { done: true } }]);
     await expect(f.agent.consume()).resolves.toEqual({ done: true });

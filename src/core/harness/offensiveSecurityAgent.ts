@@ -12,6 +12,7 @@ import type {
 import { InvalidToolInputError } from "ai";
 import {
   type ContextCompaction,
+  harnessUserMessage,
   normalizeStepUsage,
   resolveModelRuntimeProfile,
   streamResponse,
@@ -50,6 +51,7 @@ import {
   PerCommandShell,
   PLAN_MODE_TOOL_NAMES,
   PlaywrightMcpSession,
+  pendingMessages,
   REPORT_ERROR_TOOL_NAME,
   RESPONSE_TOOL_NAME,
   resolveBrowserHeaderPolicy,
@@ -123,6 +125,10 @@ function agentAbortReason(signal: AbortSignal): unknown {
 const log = scopedLogger(() => createLogger("approval-gate"));
 
 // Opt-in `response` tool lifecycle tracer (RESPONSE_DEBUG=1) for the empty-`{}` / "Tool call did not complete" loop on threat-model sub-agents.
+/** Response attempts a structured run gets: the first plus two corrections, whether the run ended without one or it was rejected. */
+const RESPONSE_REPAIR_BUDGET = 3;
+/** Error name for a structured run that finished, fully finalized, without an accepted response. */
+const STRUCTURED_RESPONSE_MISSING_ERROR = "StructuredResponseMissingError";
 const RESPONSE_DEBUG =
   process.env.RESPONSE_DEBUG === "1" || process.env.RESPONSE_DEBUG === "true";
 const rlog = scopedLogger(() => createLogger("response-debug"));
@@ -359,6 +365,7 @@ export class OffensiveSecurityAgent<TResult = void> {
   private _responseToolFired = false;
   private _runEndingToolFired = false;
   private responseValidationError: Error | undefined;
+  private responseRejections = 0;
   private onResponseRejected?: (feedback: string) => void;
   private responseCorrections = 0;
 
@@ -430,6 +437,7 @@ export class OffensiveSecurityAgent<TResult = void> {
 
   /** Guards against double force-kill across the drain-finally and result-capture paths. */
   private browserDisconnected = false;
+  private retainBrowserThroughSettlement = false;
   private shellDisposed = false;
 
   private readonly backgroundJobs?: BackgroundJobs;
@@ -711,6 +719,8 @@ export class OffensiveSecurityAgent<TResult = void> {
       backends: input.backends,
       findingsRegistry: input.findingsRegistry,
       documentedFindingTitles: input.documentedFindingTitles,
+      documentedFindingCheckIds: input.documentedFindingCheckIds,
+      checkId: input.findingCheckId,
       attackSurfaceRegistry: input.attackSurfaceRegistry,
       credentialManager,
       credentialReferences: input.credentialReferences,
@@ -733,6 +743,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       planSubagentId: input.planSubagentId,
       subagentId: input.subagentId,
       browserSession: this.browserSession,
+      actorHandoff: input.actorHandoff,
       // Propagate this agent's display so spawned workers run on the SAME
       // virtual desktop (their browsers belong to the same endpoint's stream),
       // rather than falling back to the process-wide DISPLAY (:0).
@@ -742,6 +753,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       subagentSpawner: spawner,
       subagentConcurrency: input.subagentConcurrency,
       spawnableAgents: input.spawnableAgents,
+      applicationContext: input.applicationContext,
       // Owned-listener cleanup seam: drained by finalizeRun/abortAndDrain.
       callbackListeners: this.callbackListeners,
       smsInbox: input.smsInbox,
@@ -873,6 +885,7 @@ export class OffensiveSecurityAgent<TResult = void> {
           input.validateResponse
             ? (result) => {
                 const feedback = input.validateResponse?.(result);
+                if (feedback) this.responseRejections++;
                 this.responseValidationError = feedback
                   ? new Error(feedback)
                   : undefined;
@@ -916,7 +929,9 @@ export class OffensiveSecurityAgent<TResult = void> {
     let stopWhen = input.stopWhen;
     if (input.responseSchema || input.runEndingTools?.length) {
       const responseStop: StopCondition<ToolSet> = () =>
-        this._responseToolFired || this._runEndingToolFired;
+        this._responseToolFired ||
+        this._runEndingToolFired ||
+        this.responseRejections >= RESPONSE_REPAIR_BUDGET;
       if (!stopWhen) {
         stopWhen = responseStop;
       } else if (Array.isArray(stopWhen)) {
@@ -1214,7 +1229,8 @@ export class OffensiveSecurityAgent<TResult = void> {
             ? (finishReason) => {
                 if (
                   this._responseToolFired ||
-                  this.responseCorrections >= MAX_RESPONSE_CORRECTIONS
+                  this.responseCorrections >= MAX_RESPONSE_CORRECTIONS ||
+                  this.responseRejections >= RESPONSE_REPAIR_BUDGET
                 )
                   return [];
                 this.responseCorrections++;
@@ -1224,17 +1240,16 @@ export class OffensiveSecurityAgent<TResult = void> {
                   attempt: this.responseCorrections,
                 });
                 return [
-                  {
-                    role: "user",
-                    content:
-                      "Your run ended without an accepted response tool result. Continue from the evidence already collected; do not restart the investigation. Submit the required response tool with concise results and every required coverage entry. If a previous response was rejected, correct its validation feedback. Keep limitations explicit; never invent evidence or claim untested work is complete.",
-                  },
+                  harnessUserMessage(
+                    "Your run ended without an accepted response tool result. Continue from the evidence already collected; do not restart the investigation. Submit the required response tool with concise results and every required coverage entry. If a previous response was rejected, correct its validation feedback. Keep limitations explicit; never invent evidence or claim untested work is complete.",
+                  ),
                 ];
               }
             : undefined,
-        getPendingMessages: !this.inbox
-          ? undefined
-          : async (wait, finalStep = false) => {
+        getPendingMessages: pendingMessages(
+          input.harnessNotices,
+          this.inbox &&
+            (async (wait, finalStep = false) => {
               this.onFinalStep = finalStep;
               const jobs =
                 (await this.backgroundJobs?.notifications(false, toolCtx)) ??
@@ -1262,7 +1277,8 @@ export class OffensiveSecurityAgent<TResult = void> {
                   signal: this.abortSignal,
                 })) ?? [],
               );
-            },
+            }),
+        ),
         languageModelMiddleware: [
           ...[middleware ?? []].flat(),
           ...(startup ? [startup] : []),
@@ -1643,6 +1659,14 @@ export class OffensiveSecurityAgent<TResult = void> {
         responseLog.warn("Structured response incomplete", {
           sessionId: this.busSessionId,
           ...details,
+          responseRejections: this.responseRejections,
+          lastValidationFeedback: this.responseValidationError?.message,
+          lastToolError:
+            responseError instanceof Error
+              ? responseError.message
+              : responseError === undefined
+                ? undefined
+                : String(responseError),
         });
         if (options?.allowIncomplete) {
           incomplete = true;
@@ -1652,7 +1676,10 @@ export class OffensiveSecurityAgent<TResult = void> {
           new Error("Structured agent ended without a validated response", {
             cause: this.responseValidationError ?? responseError,
           }),
-          { sessionId: this.busSessionId },
+          {
+            name: STRUCTURED_RESPONSE_MISSING_ERROR,
+            sessionId: this.busSessionId,
+          },
         );
       }
 
@@ -2036,7 +2063,8 @@ export class OffensiveSecurityAgent<TResult = void> {
       // long single-process scan (many endpoints) the leaked Chromium
       // processes exhaust memory and OOM the run. disconnect() force-kills
       // and never hangs, so awaiting here is safe.
-      await this.disconnectOwnedBrowser();
+      if (!this.retainBrowserThroughSettlement)
+        await this.disconnectOwnedBrowser();
       // A continuation reads the event log once the run has drained, so every event must be on disk by then.
       await this.writer.waitForPendingWrites();
     }
@@ -2155,6 +2183,16 @@ export class OffensiveSecurityAgent<TResult = void> {
   /** Ends the model step in flight so a promoted message is read now; see {@link StepInterrupt}. */
   interrupt(): boolean {
     return this.stepInterrupt.interrupt();
+  }
+
+  async retainBrowserUntil<T>(run: () => Promise<T>): Promise<T> {
+    this.retainBrowserThroughSettlement = true;
+    try {
+      return await run();
+    } finally {
+      this.retainBrowserThroughSettlement = false;
+      await this.disconnectOwnedBrowser();
+    }
   }
 
   /** True when this run's last save of its history failed or an event missed its log, so what it saved is behind. */

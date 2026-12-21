@@ -70,6 +70,7 @@ vi.mock("../tools", async () => {
   };
   return {
     BackgroundJobs: (await import("../tools/backgroundJobs")).BackgroundJobs,
+    pendingMessages: (await import("../tools/backgroundJobs")).pendingMessages,
     createToolsForNames: (
       ctx: Record<string, unknown>,
       requested: readonly string[] | undefined,

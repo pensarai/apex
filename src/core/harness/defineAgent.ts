@@ -118,6 +118,11 @@ export interface AgentDefinition<
 
   /** Collector for titles of findings documented by this agent and its workers. */
   documentedFindingTitles?: (opts: TOpts, state: TState) => Set<string>;
+  documentedFindingCheckIds?: (
+    opts: TOpts,
+    state: TState,
+  ) => Set<string> | undefined;
+  findingCheckId?: (opts: TOpts, state: TState) => string | undefined;
 
   /** Overrides the subagent id the harness tags stream events with. */
   subagentId?: (opts: TOpts, state: TState) => string | undefined;
