@@ -245,8 +245,8 @@ async function threaten(ctx: ToolContext, component: string) {
   });
 }
 
-describe("interface-listed threats", () => {
-  it("keeps the interfaces and volume need a threat records, and lets update_record change them", async () => {
+describe("route-listed threats", () => {
+  it("keeps the routes and volume need a threat records, and lets update_record change them", async () => {
     const ctx = makeCtx();
     await seed(ctx);
     await threaten(ctx, web.name);
@@ -255,13 +255,13 @@ describe("interface-listed threats", () => {
       name: `Abuse ${web.name}`,
       component: web.name,
       changes: {
-        interfaces: ["GET /api/orders/:id", "PUT /api/invoices/:id"],
+        routes: ["GET /api/orders/:id", "PUT /api/invoices/:id"],
         volumetric: true,
       },
       evidence: fromSource,
     });
     expect(loadTopology(ctx.session.rootPath).threats[0]).toMatchObject({
-      interfaces: ["GET /api/orders/:id", "PUT /api/invoices/:id"],
+      routes: ["GET /api/orders/:id", "PUT /api/invoices/:id"],
       volumetric: true,
     });
   });
