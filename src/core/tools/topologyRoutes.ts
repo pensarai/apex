@@ -47,3 +47,10 @@ export function routesLeftOff(
     )
     .sort();
 }
+
+/** Resources a threat's entry point names when it lists no routes: two or more mean the pentest would plan one objective for several resources. */
+export function routesUnlisted(threat: Record<string, unknown>): string[] {
+  if (Array.isArray(threat.routes) && threat.routes.length) return [];
+  const named = [...resourcesIn(String(threat.entryPoint ?? ""))].sort();
+  return named.length > 1 ? named : [];
+}
