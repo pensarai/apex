@@ -109,7 +109,7 @@ export interface FindingJudgeResult
   /** @deprecated The "none" sentinel will be removed once Console moves to the typed decision. */
   unavailableReason?: VerificationUnavailableReason | "none";
   /** @deprecated Remove once Console moves to the typed decision. */
-  valid?: boolean;
+  valid: boolean;
 }
 
 /** Reasons the judge itself can report; the caller sets timeouts, outages and failed grounding. */

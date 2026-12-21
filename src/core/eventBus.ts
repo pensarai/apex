@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import type { ProviderMetadata, TextStreamPart, ToolSet } from "ai";
+import type { VerificationDecision } from "./findings/verification";
 import type { OllamaModelLoadEvent } from "./ollama";
 
 export type PendingModelLoad = Pick<
@@ -12,7 +13,8 @@ export type BackgroundJobState = {
   command: string;
   toolName?: "document_vulnerability";
   success?: boolean;
-  verdict?: "accepted" | "rejected" | "inconclusive" | "duplicate";
+  verdict?: "accepted" | "rejected" | "duplicate";
+  verificationDecision?: VerificationDecision;
   status: "running" | "completed";
   startedAt: number;
   finishedAt?: number;
