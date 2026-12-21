@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
@@ -441,6 +441,27 @@ it.each([
   );
   await expect(agent.consume()).resolves.toEqual({ answer: 1 });
   await expect(agent.drained).rejects.toBe(failure);
+});
+
+it.each([
+  "messages.json",
+  "events.jsonl",
+])("keeps the early response but rejects drained when writing %s fails", async (filename) => {
+  state.model = new MockLanguageModelV3({
+    doStream: async () => resultCall(1),
+  });
+  const agent = makeAgent({});
+  const fixture = fixtures.at(-1);
+  if (!fixture) throw new Error("Missing agent fixture");
+  const path = join(fixture.root, filename);
+  mkdirSync(path);
+
+  await expect(agent.consume()).resolves.toEqual({ answer: 1 });
+  await expect(agent.drained).rejects.toMatchObject({
+    code: "EISDIR",
+    path,
+  });
+  expect(agent.historySaveFailed).toBe(true);
 });
 
 it("refuses host acceptance after a final local transcript write fails", async () => {

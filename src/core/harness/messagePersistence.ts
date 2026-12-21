@@ -29,7 +29,7 @@ export class AgentMessageWriter {
   ) => Promise<void>;
   private readonly path: string | null;
   private readonly eventsPath: string | null;
-  private eventLost = false;
+  private eventFailure: { error: unknown } | undefined;
 
   private pending: ModelMessage[] | null = null;
   private tail: Promise<void> = Promise.resolve();
@@ -60,7 +60,11 @@ export class AgentMessageWriter {
 
   /** True once an event failed to reach the log: the log is incomplete for good. */
   get eventsLost(): boolean {
-    return this.eventLost;
+    return this.eventFailure !== undefined;
+  }
+
+  throwIfEventsLost(): void {
+    if (this.eventFailure) throw this.eventFailure.error;
   }
 
   /** Appends one event to the log, in order with every other write. */
@@ -70,13 +74,13 @@ export class AgentMessageWriter {
     let line: string;
     try {
       line = `${JSON.stringify(record)}\n`;
-    } catch {
-      this.eventLost = true;
+    } catch (error) {
+      this.eventFailure ??= { error };
       return;
     }
     this.tail = this.tail.then(() =>
-      appendFile(path, line).catch(() => {
-        this.eventLost = true;
+      appendFile(path, line).catch((error: unknown) => {
+        this.eventFailure ??= { error };
       }),
     );
   }
