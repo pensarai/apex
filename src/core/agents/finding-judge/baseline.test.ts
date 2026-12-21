@@ -45,6 +45,7 @@ async function replay(fixture: Fixture, interrupt = false) {
       }
       const answer = FindingJudgeOutputSchema.parse({
         ...fixture.scripted,
+        valid: fixture.scripted.decision === "confirmed",
         findingType:
           fixture.scripted.decision === "confirmed"
             ? "vulnerability"

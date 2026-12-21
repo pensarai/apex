@@ -134,6 +134,11 @@ export const FindingJudgeOutputSchema = z.object({
     .describe(
       "For inconclusive: authentication-lost (the session or credentials stopped working), control-absent (no second identity, baseline or unpatched/patched comparison to tell the claim apart), target-unreachable, or tooling-failed. 'none' otherwise.",
     ),
+  valid: z
+    .boolean()
+    .describe(
+      "Deprecated: true only when decision is confirmed. Kept while Console still reads it.",
+    ),
   findingType: z
     .enum(FINDING_TYPES)
     .describe(

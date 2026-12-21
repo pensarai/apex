@@ -103,6 +103,7 @@ function toolCall(id: string, toolName: string, args: object) {
 }
 
 const answer = {
+  valid: true,
   findingType: "vulnerability",
   confidence: 0.9,
   reasoning: "The export returned tenant rows without a session.",
@@ -385,6 +386,7 @@ describe("finding judge grounds its decision in its own tool output", () => {
       expect(toolOutput).toContain("forbidden: session required");
       return {
         ...answer,
+        valid: false,
         findingType: "expected-behavior",
         decision: "contradicted",
         observation: DENIED,
@@ -404,6 +406,7 @@ describe("finding judge grounds its decision in its own tool output", () => {
   ])("keeps a judge-reported %s inconclusive", async (unavailableReason) => {
     const result = await judge(() => ({
       ...answer,
+      valid: false,
       decision: "inconclusive",
       observation: "",
       unavailableReason,

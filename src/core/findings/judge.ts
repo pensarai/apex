@@ -126,7 +126,7 @@ export async function judgeFinding(
 export function createJudgeFailureResult(
   err: unknown,
   model: AIModel | undefined,
-): NormalizedFindingJudgeResult {
+): NormalizedFindingJudgeResult & { valid: false } {
   const errObj =
     typeof err === "object" && err !== null
       ? (err as Record<string, unknown>)
@@ -148,6 +148,7 @@ export function createJudgeFailureResult(
   return {
     decision: "inconclusive",
     unavailableReason: timedOut ? "judge-timeout" : "judge-unavailable",
+    valid: false,
     findingType: "informational",
     confidence,
     reasoning: `Agentic finding judge could not complete (${diagnostic}). The claim stays unverified: it is not published, and nothing contradicted it.`,
