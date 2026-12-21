@@ -245,25 +245,33 @@ async function threaten(ctx: ToolContext, component: string) {
   });
 }
 
-describe("route-listed threats", () => {
-  it("keeps the routes and volume need a threat records, and lets update_record change them", async () => {
+describe("component interfaces and repeating threats", () => {
+  it("keeps a component's interfaces and a threat's repeat and volume needs, and lets update_record change them", async () => {
     const ctx = makeCtx();
     await seed(ctx);
     await threaten(ctx, web.name);
     await run(updateRecord(ctx), {
+      kind: "component",
+      name: web.name,
+      changes: { interfaces: ["GET /api/orders/:id", "PUT /api/invoices/:id"] },
+      evidence: fromSource,
+    });
+    await run(updateRecord(ctx), {
       kind: "threat",
       name: `Abuse ${web.name}`,
       component: web.name,
-      changes: {
-        routes: ["GET /api/orders/:id", "PUT /api/invoices/:id"],
-        volumetric: true,
-      },
+      changes: { repeats: true, volumetric: true },
       evidence: fromSource,
     });
-    expect(loadTopology(ctx.session.rootPath).threats[0]).toMatchObject({
-      routes: ["GET /api/orders/:id", "PUT /api/invoices/:id"],
+    const topology = loadTopology(ctx.session.rootPath);
+    expect(topology.components.find((c) => c.name === web.name)).toMatchObject({
+      interfaces: ["GET /api/orders/:id", "PUT /api/invoices/:id"],
+    });
+    expect(topology.threats[0]).toMatchObject({
+      repeats: true,
       volumetric: true,
     });
+    expect(topology.threats[0]).not.toHaveProperty("routes");
   });
 });
 
