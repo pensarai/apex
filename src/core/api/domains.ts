@@ -7,6 +7,12 @@
 
 import { apiRequest } from "./apiClient";
 
+export function addDomainAllowlistHosts(
+  hosts: string[],
+): Promise<{ hosts: string[] }> {
+  return apiRequest("POST", "/domain-allowlist", { hosts });
+}
+
 export interface DomainSummary {
   id: string;
   url: string;
