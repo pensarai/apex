@@ -1,4 +1,4 @@
-import { RetryError } from "ai";
+import { NoObjectGeneratedError, RetryError } from "ai";
 import {
   CompactionRejectedError,
   ContextLengthError,
@@ -68,8 +68,8 @@ export type ModelErrorKind =
 const OVERSIZED_REQUEST_STATUSES = new Set([400, 413]);
 
 /**
- * What a failed model call means for its caller. An error Apex raised is
- * decided by its type. A provider error is read from its terminal HTTP status
+ * What a failed model call means for its caller. An error raised in-process
+ * is decided by its type. A provider error is read from its terminal HTTP status
  * first; its message text is consulted only with no status, for a context
  * overflow under a status that means an oversized request, and for a throttle
  * under a 500, which SDKs also report for an error the provider streams after
@@ -93,10 +93,18 @@ export function classifyModelError(error: unknown): ModelErrorKind {
   return "retryable";
 }
 
-/** Errors Apex raises are judged by their type, never their text. */
+/**
+ * Errors raised in-process are judged by their type, never their text: Apex's
+ * own, and the SDK's rejection of an answer the model gave, whose text is the
+ * model's output.
+ */
 function ownErrorKind(error: unknown): ModelErrorKind | undefined {
   for (const wrapped of wrappedErrors(error)) {
-    if (wrapped instanceof ContextLengthExhaustedError) return "terminal";
+    if (
+      wrapped instanceof ContextLengthExhaustedError ||
+      NoObjectGeneratedError.isInstance(wrapped)
+    )
+      return "terminal";
     if (
       wrapped instanceof InStreamCompactionRequired ||
       wrapped instanceof CompactionRejectedError ||

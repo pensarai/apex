@@ -1113,6 +1113,37 @@ describe("generateObjectResponse fallback model", () => {
     expect(fallback).not.toHaveBeenCalled();
   });
 
+  it("fails output that does not match the schema after one call, whatever it says", async () => {
+    const primary = vi.fn(async (_options: LanguageModelV3CallOptions) => ({
+      content: [
+        {
+          type: "text" as const,
+          text: JSON.stringify({ ok: "missing rate limit on login" }),
+        },
+      ],
+      finishReason: { unified: "stop" as const, raw: "stop" },
+      usage,
+      warnings: [],
+    }));
+    models.set(
+      GLM,
+      new MockLanguageModelV3({ modelId: GLM, doGenerate: primary }),
+    );
+    const fallback = objectModel(OPUS, ["ok"]);
+
+    await expect(
+      generateObjectResponse({
+        model: GLM,
+        fallbackModel: OPUS,
+        schema,
+        prompt: "p",
+      }),
+    ).rejects.toThrow("No object generated");
+
+    expect(primary).toHaveBeenCalledTimes(1);
+    expect(fallback).not.toHaveBeenCalled();
+  });
+
   it.each([
     400, 401, 403,
   ])("fails a %i as today without switching", async (status) => {
