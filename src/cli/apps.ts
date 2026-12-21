@@ -276,6 +276,11 @@ function parseAuthenticationRequiredFlag(
       "--auth-required and --no-auth-required are mutually exclusive",
     );
   }
+  if (!yes && !no) {
+    throw new Error(
+      "--auth-details requires --auth-required or --no-auth-required",
+    );
+  }
   return {
     required: yes,
     ...(details !== undefined ? { details } : {}),
