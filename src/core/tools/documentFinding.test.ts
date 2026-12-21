@@ -3751,15 +3751,20 @@ describe("documentVulnerability verification decisions", () => {
       reasoning: `Saw synthetic-secret-value and ${sessionSecret} in the response.`,
       observation: `token=synthetic-secret-value, sid=${sessionSecret}`,
     });
-    const result = await document(ctx, {
-      title: "Finding synthetic-secret-value",
+    const input = {
+      title: `Finding ${sessionSecret} synthetic-secret-value`,
       endpoint: "/example?token=synthetic-secret-value",
       pocName: "leak_synthetic-secret-value",
       vulnerabilityClass: "class synthetic-secret-value",
       pocDescription: `Description synthetic-secret-value and ${sessionSecret}`,
       useBrowserSession: true,
-    } as Parameters<typeof document>[1]);
+    } as Parameters<typeof document>[1];
+    const result = await document(ctx, input);
     expect(result).toMatchObject({ verificationInconclusive: true });
+    expect(JSON.stringify(result)).not.toContain(sessionSecret);
+    const expanded = getResultSummary(result, "document_vulnerability");
+    expect(expanded?.fullText).toContain("[REDACTED]");
+    expect(expanded?.fullText).not.toContain(sessionSecret);
     expect(result.pocPath).not.toContain("synthetic-secret-value");
     const candidatePath = join(
       rootPath,
@@ -3800,6 +3805,22 @@ describe("documentVulnerability verification decisions", () => {
     expect(JSON.parse(sidecar).description).toBe(
       "Description [REDACTED] and [REDACTED]",
     );
+
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+    const settledInput = { ...input, candidateId: result.candidateId };
+    const settled = await document(ctx, settledInput, "confirm");
+    expect(settled).toMatchObject({ success: true });
+    const candidate = readCandidateFile(rootPath, result.candidateId ?? "");
+    expect(candidate.findingId).toContain("finding-redacted-redacted");
+    expect(candidate.findingId).not.toContain(sessionSecret);
+    expect(settled.filepath).toBe(
+      join(rootPath, "findings", `${candidate.findingId}.md`),
+    );
+    expect(JSON.stringify(settled)).not.toContain(sessionSecret);
+    const summaryPath = join(rootPath, "findings-summary.md");
+    rmSync(summaryPath);
+    await document(ctx, settledInput, "confirm");
+    expect(readFileSync(summaryPath, "utf8")).toContain(candidate.title);
   });
 
   it.each([

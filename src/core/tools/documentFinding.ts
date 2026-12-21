@@ -665,14 +665,13 @@ In local unrecorded sessions this runs in the background: the jobId is a receipt
         ctx.sandbox ||
         ctx.backends
       )
-        return redactDocumentResult(
-          await runDocumentVulnerability(ctx, input, toolCallId),
-          ctx.secretValues,
-        );
+        return runDocumentVulnerability(ctx, input, toolCallId);
       try {
         return ctx.backgroundJobs.startTool(
           "document_vulnerability",
-          redactSecretValues(input.title, ctx.secretValues),
+          input.useBrowserSession
+            ? "Document finding"
+            : redactSecretValues(input.title, ctx.secretValues),
           async (signal, jobId, output) => {
             const shell = new PerCommandShell({
               cwd: ctx.agentCwd,
@@ -681,14 +680,13 @@ In local unrecorded sessions this runs in the background: the jobId is a receipt
             const abortSignal = ctx.abortSignal
               ? AbortSignal.any([signal, ctx.abortSignal])
               : signal;
-            const result = await runDocumentVulnerability(
+            const redacted = await runDocumentVulnerability(
               { ...ctx, commandShell: shell, abortSignal },
-              { ...input, pocName: `${jobId}-${slugify(input.pocName, 12)}` },
+              input,
               toolCallId,
               output,
               jobId,
             ).finally(() => shell.dispose());
-            const redacted = redactDocumentResult(result, ctx.secretValues);
             if (
               !abortSignal.aborted &&
               redacted.success &&
@@ -785,6 +783,26 @@ async function runDocumentVulnerability(
   onProgress?: (message: string) => void,
   jobId?: string,
 ) {
+  const knownSecrets = [...(ctx.secretValues ?? [])];
+  const result = await documentFindingWithSecrets(
+    ctx,
+    input,
+    toolCallId,
+    knownSecrets,
+    onProgress,
+    jobId,
+  );
+  return redactDocumentResult(result, knownSecrets);
+}
+
+async function documentFindingWithSecrets(
+  ctx: ToolContext,
+  input: DocumentVulnerabilityInput,
+  toolCallId: string,
+  knownSecrets: string[],
+  onProgress?: (message: string) => void,
+  jobId?: string,
+) {
   const { session } = ctx;
   ctx.abortSignal?.throwIfAborted();
 
@@ -826,7 +844,6 @@ async function runDocumentVulnerability(
       targetIdentity;
 
   let pocEnv: Record<string, string> | undefined;
-  let pocSecrets: string[] | undefined;
   if (input.useBrowserSession) {
     const browserSession = await readPocBrowserSession(ctx, input.endpoint);
     if (!browserSession.ok) {
@@ -837,10 +854,16 @@ async function runDocumentVulnerability(
       };
     }
     pocEnv = browserSession.env;
-    pocSecrets = browserSession.secrets;
+    knownSecrets.push(...browserSession.secrets);
   }
-  const knownSecrets = [...(ctx.secretValues ?? []), ...(pocSecrets ?? [])];
 
+  if (jobId) {
+    const pocName = slugify(
+      redactSecretValues(input.pocName, knownSecrets),
+      12,
+    );
+    input = { ...input, pocName: `${jobId}-${pocName}` };
+  }
   let poc: ScriptPocInput;
   try {
     poc = resolvePocScript(input, ctx, pocEnv);
@@ -1385,7 +1408,7 @@ async function runDocumentVulnerability(
     const reportDatePrefix = durableAttemptId
       ? ""
       : `${timestamp.split("T")[0]}-`;
-    const sanitizedTitle = redactSecretValues(input.title, ctx.secretValues);
+    const sanitizedTitle = redactSecretValues(input.title, knownSecrets);
 
     const outputDir = isVulnerability
       ? findingsRoot(ctx)
