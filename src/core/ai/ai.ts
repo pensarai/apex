@@ -2934,7 +2934,8 @@ function streamResponseWithinOperation(
           (await isFinalStep(stopWhen, priorSteps, step.steps));
         if (opts.getPendingMessages) {
           const notifications = await opts.getPendingMessages(false, finalStep);
-          if (notifications.length)
+          if (opts.steering) stepMessages = [...stepMessages, ...notifications];
+          else if (notifications.length)
             injectedMessages.push({
               offset: stepMessages.length,
               messages: notifications,
