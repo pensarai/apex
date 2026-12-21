@@ -169,6 +169,36 @@ describe("classifyModelError", () => {
       { error: { message: "rate limit: token limit per minute" } },
       "throttle",
     ],
+    ["a string throttle", "Rate limit exceeded", "throttle"],
+    [
+      "a string throttle that also mentions a token limit",
+      "Rate limit exceeded: token limit per minute",
+      "throttle",
+    ],
+    ["a string overflow", "prompt is too long", "context_overflow"],
+    [
+      "a string asking for too many output tokens",
+      "The maximum tokens you requested exceeds the model limit",
+      "terminal",
+    ],
+    ["an unknown string", "boom", "terminal"],
+    [
+      "a string cause",
+      new Error("stream failed", { cause: "Overloaded" }),
+      "throttle",
+    ],
+    ["a string nested at error", { error: "Too many requests" }, "throttle"],
+    [
+      "a 403 whose cause is a throttle string",
+      Object.assign(apiError(403, "Forbidden"), { cause: "rate limit" }),
+      "terminal",
+    ],
+    [
+      "a record that carries its text only in its string form",
+      { toString: () => "Rate limit exceeded" },
+      "throttle",
+    ],
+    ["no error value", undefined, "terminal"],
   ])("classifies %s", (_, error, kind) => {
     expect(classifyModelError(error)).toBe(kind);
   });

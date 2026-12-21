@@ -11,10 +11,10 @@ import { isStreamTransportError } from "./streamTransportError";
 const THROTTLING_STATUSES = new Set([429, 503, 529]);
 
 /** The error and what it wraps, outermost first: a RetryError's last attempt, else its cause. */
-function* wrappedErrors(error: unknown): Generator<object> {
+function* wrappedErrors(error: unknown): Generator<unknown> {
   for (
     let current = error, depth = 0;
-    typeof current === "object" && current !== null && depth < 6;
+    current !== undefined && current !== null && depth < 6;
     depth++
   ) {
     yield current;
@@ -24,7 +24,7 @@ function* wrappedErrors(error: unknown): Generator<object> {
   }
 }
 
-function ownHttpErrorStatus(error: object): number | undefined {
+function ownHttpErrorStatus(error: unknown): number | undefined {
   const { statusCode, $metadata } = error as {
     statusCode?: unknown;
     $metadata?: { httpStatusCode?: unknown };
@@ -128,12 +128,7 @@ function describedBy(
 ): boolean {
   for (const wrapped of wrappedErrors(error)) {
     // A provider's error record keeps its text at `{ error: { message } }`.
-    const nested = (wrapped as { error?: unknown }).error;
-    if (
-      typeof nested === "object" &&
-      nested !== null &&
-      describedBy(nested, matches)
-    )
+    if (describedBy((wrapped as { error?: unknown }).error, matches))
       return true;
     const { message, name, code } = wrapped as Record<string, unknown>;
     const text: ErrorText = {
@@ -142,9 +137,10 @@ function describedBy(
       code: typeof code === "string" ? code.toLowerCase() : "",
       opaque: "",
     };
-    // Opaque Bedrock stream records carry their text only in their string form.
+    // Opaque Bedrock stream records and the plain strings OpenAI-compatible
+    // providers stream carry their text only in their string form.
     if (!text.message && !text.name)
-      text.opaque = String(wrapped).toLowerCase();
+      text.message = text.opaque = String(wrapped).toLowerCase();
     if (matches(text)) return true;
   }
   return false;
