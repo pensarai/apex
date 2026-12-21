@@ -10,7 +10,12 @@ vi.mock("./utils", async () => ({
   ...(await vi.importActual<typeof import("./utils")>("./utils")),
   getProviderModel: () => state.model,
 }));
-const { streamResponse, runWithStepContext } = await import("./ai");
+const {
+  claimCallInStep,
+  reportCallInStep,
+  streamResponse,
+  runWithStepContext,
+} = await import("./ai");
 
 const usage = {
   inputTokens: { total: 120, noCache: 10, cacheRead: 100, cacheWrite: 10 },
@@ -46,6 +51,287 @@ async function consume(result: ReturnType<typeof streamResponse>) {
   for await (const _part of result.fullStream) {
   }
 }
+
+it("retains the public model, call, recorder usage signature", async () => {
+  const record = vi.fn<UsageRecorder>();
+  await Reflect.apply(reportCallInStep, undefined, [
+    "claude-haiku-4-5",
+    {
+      startedAt: new Date(0),
+      usage: { inputTokens: 120, outputTokens: 12 },
+      slot: claimCallInStep("auxiliary"),
+    },
+    record,
+  ]);
+  expect(record).toHaveBeenCalledExactlyOnceWith(
+    "claude-haiku-4-5",
+    120,
+    12,
+    expect.objectContaining({
+      usageEventId: expect.any(String),
+      occurredAt: new Date(0).toISOString(),
+    }),
+  );
+});
+
+it("waits through the idle deadline for the finished provider receipt", async () => {
+  vi.useFakeTimers();
+  try {
+    const failure = new Error("Late receipt failure");
+    const provider = vi.fn(async () => ({
+      stream: new ReadableStream<LanguageModelV3StreamPart>({
+        start(controller) {
+          setTimeout(() => {
+            controller.enqueue(finish);
+            controller.close();
+          }, 250_000);
+        },
+      }),
+    }));
+    state.model = new MockLanguageModelV3({ doStream: provider });
+    const accept = vi.fn(async () => ({ action: "accept" as const }));
+    const record = vi.fn<UsageRecorder>(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 100_000));
+      throw failure;
+    });
+    const result = consume(
+      streamResponse({
+        model: "claude-haiku-4-5",
+        prompt: "Synthetic late receipt",
+        usageRecorder: record,
+        getTurnContinuation: accept,
+        silent: true,
+      }),
+    ).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(351_000);
+    expect(provider).toHaveBeenCalledOnce();
+    expect(await result).toBe(failure);
+    expect(accept).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("cancels an open provider source when the completed receipt fails", async () => {
+  const failure = new Error("Receipt failure");
+  const cancel = vi.fn();
+  state.model = new MockLanguageModelV3({
+    doStream: async () => ({
+      stream: new ReadableStream<LanguageModelV3StreamPart>({
+        start(controller) {
+          controller.enqueue(finish);
+        },
+        cancel,
+      }),
+    }),
+  });
+  await expect(
+    consume(
+      streamResponse({
+        model: "claude-haiku-4-5",
+        prompt: "Synthetic open source",
+        usageRecorder: async () => {
+          throw failure;
+        },
+        silent: true,
+      }),
+    ),
+  ).rejects.toBe(failure);
+  expect(cancel).toHaveBeenCalledExactlyOnceWith(failure);
+});
+
+it("keeps the idle deadline alive for buffered tool input progress", async () => {
+  vi.useFakeTimers();
+  try {
+    const execute = vi.fn(async () => "done");
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const provider = vi.fn(async () => ({
+      stream: new ReadableStream<LanguageModelV3StreamPart>({
+        start(controller) {
+          controller.enqueue({
+            type: "tool-call",
+            toolCallId: "first",
+            toolName: "hold",
+            input: "{}",
+          });
+          controller.enqueue({
+            type: "tool-input-start",
+            id: "second",
+            toolName: "hold",
+          });
+          for (let index = 1; index <= 6; index++) {
+            timers.push(
+              setTimeout(
+                () =>
+                  controller.enqueue({
+                    type: "tool-input-delta",
+                    id: "second",
+                    delta: " ",
+                  }),
+                index * 51_000,
+              ),
+            );
+          }
+          timers.push(
+            setTimeout(() => {
+              controller.enqueue({ type: "tool-input-end", id: "second" });
+              controller.enqueue({
+                type: "tool-call",
+                toolCallId: "second",
+                toolName: "hold",
+                input: "{}",
+              });
+              controller.enqueue(finish);
+              controller.close();
+            }, 307_000),
+          );
+        },
+        cancel() {
+          for (const timer of timers) clearTimeout(timer);
+        },
+      }),
+    }));
+    state.model = new MockLanguageModelV3({ doStream: provider });
+    const record = vi.fn<UsageRecorder>(async () => {
+      expect(execute).not.toHaveBeenCalled();
+    });
+    const result = consume(
+      streamResponse({
+        model: "claude-haiku-4-5",
+        prompt: "Synthetic input progress",
+        tools: { hold: { inputSchema: z.object({}), execute } },
+        usageRecorder: record,
+        silent: true,
+      }),
+    ).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(308_000);
+    expect(provider).toHaveBeenCalledOnce();
+    expect(await result).toBeUndefined();
+    expect(execute).toHaveBeenCalledTimes(2);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("does not spend the primary allowance on an error-only finish", async () => {
+  const emptyUsage = {
+    inputTokens: {
+      total: undefined,
+      noCache: undefined,
+      cacheRead: undefined,
+      cacheWrite: undefined,
+    },
+    outputTokens: { total: undefined, text: undefined, reasoning: undefined },
+  };
+  const provider = vi
+    .fn()
+    .mockResolvedValueOnce(
+      responseFrom([
+        { type: "error", error: new Error("rate limit exceeded") },
+        {
+          type: "finish",
+          finishReason: { unified: "error", raw: "error" },
+          usage: emptyUsage,
+        },
+      ]),
+    )
+    .mockResolvedValueOnce(
+      responseFrom([
+        { type: "text-start", id: "recovered" },
+        { type: "text-delta", id: "recovered", delta: "OK" },
+        { type: "text-end", id: "recovered" },
+        { ...finish, usage: emptyUsage },
+      ]),
+    );
+  state.model = new MockLanguageModelV3({ doStream: provider });
+  const record = vi.fn<UsageRecorder>();
+  await consume(
+    streamResponse({
+      model: "claude-haiku-4-5",
+      prompt: "Synthetic error finish",
+      usageRecorder: record,
+      remainingPrimarySteps: () => 1 - record.mock.calls.length,
+      silent: true,
+    }),
+  );
+  expect(provider).toHaveBeenCalledTimes(2);
+  expect(record).toHaveBeenCalledOnce();
+  expect(record.mock.calls[0]?.slice(1, 3)).toEqual([0, 0]);
+});
+
+it("reports each provider-executed repair after its own primary receipt", async () => {
+  let step = 0;
+  const provider = vi.fn(async () => {
+    step++;
+    const parts: LanguageModelV3StreamPart[] = [
+      {
+        type: "tool-call",
+        toolCallId: `remote-${step}`,
+        toolName: "count",
+        input: '{"value":"invalid"}',
+        providerExecuted: true,
+      },
+      {
+        type: "tool-call",
+        toolCallId: `local-${step}`,
+        toolName: "hold",
+        input: "{}",
+      },
+    ];
+    return {
+      stream: new ReadableStream<LanguageModelV3StreamPart>({
+        start(controller) {
+          for (const part of parts) controller.enqueue(part);
+          setTimeout(() => {
+            controller.enqueue({
+              ...finish,
+              finishReason: { unified: "tool-calls", raw: "tool-calls" },
+            });
+            controller.close();
+          }, 30);
+        },
+      }),
+    };
+  });
+  const repair = vi.fn(async () => ({
+    content: [{ type: "text" as const, text: '{"value":1}' }],
+    finishReason: { unified: "stop" as const, raw: "stop" },
+    usage,
+    warnings: [],
+  }));
+  state.model = new MockLanguageModelV3({
+    doStream: provider,
+    doGenerate: repair,
+  });
+  const record = vi.fn<UsageRecorder>();
+  await runWithStepContext({ sessionId: "repair-steps" }, () =>
+    consume(
+      streamResponse({
+        model: "claude-haiku-4-5",
+        prompt: "Synthetic per-step repair accounting",
+        usageRecorder: record,
+        tools: {
+          count: { inputSchema: z.object({ value: z.number() }) },
+          hold: { inputSchema: z.object({}), execute: async () => "done" },
+        },
+        stopWhen: stepCountIs(2),
+        silent: true,
+      }),
+    ),
+  );
+  expect(repair).toHaveBeenCalledTimes(2);
+  expect(
+    record.mock.calls.map(([, , , context]) => [
+      context?.stepSeq,
+      context?.usageKind,
+    ]),
+  ).toEqual([
+    [0, undefined],
+    [0, "repair"],
+    [1, undefined],
+    [1, "repair"],
+  ]);
+});
 
 it("does not treat a receipt write returning 429 as a provider retry", async () => {
   const failure = Object.assign(new Error("Receipt write rejected"), {

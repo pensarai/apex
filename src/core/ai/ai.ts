@@ -472,21 +472,30 @@ function normalizeProviderUsage(input: {
 
 /** Reports a call made inside the step in progress, under the slot it claimed when it started. */
 export async function reportCallInStep(
-  opts: StreamResponseOpts,
+  model: string,
   call: {
     usage: LanguageModelUsage;
     providerMetadata?: ProviderMetadata;
     startedAt: Date | undefined;
     slot: UsageSlot;
   },
+  usageRecorder: UsageRecorder | undefined,
+): Promise<void> {
+  await emitUsage(
+    model,
+    normalizeStepUsage(call),
+    resolveUsageSink(usageRecorder),
+    call,
+  );
+}
+
+/** @internal */
+export async function reportStreamCallInStep(
+  opts: StreamResponseOpts,
+  call: Parameters<typeof reportCallInStep>[1],
 ): Promise<void> {
   try {
-    await emitUsage(
-      opts.model,
-      normalizeStepUsage(call),
-      resolveUsageSink(opts.usageRecorder),
-      call,
-    );
+    await reportCallInStep(opts.model, call, opts.usageRecorder);
   } catch (error) {
     const internal = opts as InternalStreamResponseOpts;
     internal[STREAM_SETTLEMENT] ??= {};
@@ -776,6 +785,12 @@ class StreamIdleTimeoutError extends Error {
   }
 }
 
+type UpstreamProgress = {
+  resetIdleTimer?: () => void;
+  receipt?: Promise<unknown>;
+  providerFinished: boolean;
+};
+
 /**
  * Wraps an async iterable with a per-chunk idle timeout. If no chunk arrives
  * within `idleMs`, throws a {@link StreamIdleTimeoutError} so the caller can
@@ -791,6 +806,7 @@ async function* withIdleTimeout<T>(
   stream: AsyncIterable<T>,
   idleMs: number,
   isIdleTimerActive?: () => boolean,
+  upstream?: UpstreamProgress,
 ): AsyncGenerator<T> {
   const iterator = stream[Symbol.asyncIterator]();
   try {
@@ -799,17 +815,28 @@ async function* withIdleTimeout<T>(
       let result: IteratorResult<T>;
       if (timerActive) {
         let timer: ReturnType<typeof setTimeout> | undefined;
-        result = await Promise.race([
-          iterator.next(),
-          new Promise<never>((_, reject) => {
-            timer = setTimeout(
-              () => reject(new StreamIdleTimeoutError(idleMs)),
-              idleMs,
-            );
-            if (typeof timer === "object" && "unref" in timer) timer.unref();
-          }),
-        ]);
-        clearTimeout(timer);
+        try {
+          result = await Promise.race([
+            iterator.next(),
+            new Promise<never>((_, reject) => {
+              const reset = () => {
+                clearTimeout(timer);
+                if (upstream?.receipt) return;
+                timer = setTimeout(
+                  () => reject(new StreamIdleTimeoutError(idleMs)),
+                  idleMs,
+                );
+                if (typeof timer === "object" && "unref" in timer)
+                  timer.unref();
+              };
+              if (upstream) upstream.resetIdleTimer = reset;
+              reset();
+            }),
+          ]);
+        } finally {
+          if (upstream) upstream.resetIdleTimer = undefined;
+          clearTimeout(timer);
+        }
       } else {
         result = await iterator.next();
       }
@@ -1101,6 +1128,7 @@ function wrapStreamWithErrorHandler(
   drainIdleStream?: (reason: unknown) => Promise<void>,
   settleAttempt?: () => Promise<void>,
   settleStepEffects?: () => Promise<void>,
+  upstream?: UpstreamProgress,
 ): StreamTextResult<ToolSet, never> {
   const budget = retryBudgetOf(opts);
   // Create a lazy getter for fullStream that wraps it with error handling
@@ -1146,6 +1174,7 @@ function wrapStreamWithErrorHandler(
                 originalStream.fullStream,
                 getStreamIdleTimeoutMs(opts.model),
                 toolGate.shouldEnforceIdleTimeout,
+                upstream,
               )) {
                 toolGate.observe(chunk);
                 if (chunk.type === "tool-input-start")
@@ -1249,6 +1278,11 @@ function wrapStreamWithErrorHandler(
                 }
                 const steps =
                   (opts as InternalStreamResponseOpts)[STREAM_STEPS] ?? [];
+                const approvalHeld = steps
+                  .at(-1)
+                  ?.content.some(
+                    (part) => part.type === "tool-approval-request",
+                  );
                 const stopped =
                   (
                     await Promise.all(
@@ -1258,6 +1292,7 @@ function wrapStreamWithErrorHandler(
                 opts.abortSignal?.throwIfAborted();
                 const pendingBeforeCandidate =
                   opts.getTurnContinuation &&
+                  !approvalHeld &&
                   !stopped &&
                   (finish.finishReason === "stop" ||
                     finish.finishReason === "length")
@@ -1276,15 +1311,16 @@ function wrapStreamWithErrorHandler(
                 opts.abortSignal?.throwIfAborted();
                 settlingTurn = false;
                 if (
+                  !approvalHeld &&
                   continuation?.action === "continue" &&
                   primaryBudgetExhausted(opts)
                 )
                   throw new RunLimitError("Primary model call limit exhausted");
                 const notifications =
-                  continuation?.action === "continue"
-                    ? continuation.messages
-                    : continuation?.action === "accept"
-                      ? []
+                  approvalHeld || continuation?.action === "accept"
+                    ? []
+                    : continuation?.action === "continue"
+                      ? continuation.messages
                       : (pendingBeforeCandidate ??
                         (!stopped &&
                         (finish.finishReason === "stop" ||
@@ -1293,6 +1329,7 @@ function wrapStreamWithErrorHandler(
                           : []));
                 if (
                   continuation === undefined &&
+                  !approvalHeld &&
                   !stopped &&
                   notifications.length === 0 &&
                   (finish.finishReason === "stop" ||
@@ -1387,7 +1424,10 @@ function wrapStreamWithErrorHandler(
                 isStreamIdleTimeoutError(error) ||
                 incomplete ||
                 connectionReset;
-              if (transportInterruption) await drainIdleStream?.(error);
+              if (transportInterruption) {
+                await drainIdleStream?.(error);
+                if (upstream?.providerFinished) throw error;
+              }
               if (
                 opts.abortSignal?.aborted ||
                 (incomplete && currentStepToolCalls.size > 0)
@@ -2779,6 +2819,8 @@ function streamResponseWithinOperation(
       ? AbortSignal.any([abortSignal, attemptAbort.signal])
       : attemptAbort.signal;
     let cancelModelStream: ((reason: unknown) => Promise<void>) | undefined;
+    const upstream: UpstreamProgress = { providerFinished: false };
+    let receiptFailure: { error: unknown } | undefined;
     const repairs = new Set<Promise<unknown>>();
     let repairDrainFailure: unknown;
     const isDrainFailure = (error: unknown): boolean => {
@@ -2804,6 +2846,8 @@ function streamResponseWithinOperation(
             : params,
         wrapStream: async ({ doStream }) => {
           assertPrimaryBudget(opts);
+          upstream.providerFinished = false;
+          primaryUsageContext = undefined;
           // Per provider attempt, so a retried step is dated by the attempt that produced its usage.
           const startedAt = new Date();
           const pending = doStream();
@@ -2866,24 +2910,38 @@ function streamResponseWithinOperation(
                       return;
                     }
                     const part = next.value;
+                    upstream.resetIdleTimer?.();
                     if (part.type === "finish") {
+                      const usage = normalizeProviderUsage(part);
+                      const errorFinish = part.finishReason.unified === "error";
+                      const hasUsage =
+                        usage.inputTokens > 0 ||
+                        usage.outputTokens > 0 ||
+                        usage.cacheReadTokens > 0 ||
+                        usage.cacheWriteTokens > 0;
+                      upstream.providerFinished = !errorFinish || hasUsage;
                       try {
-                        primaryUsageContext = await emitUsage(
-                          model,
-                          normalizeProviderUsage(part),
-                          resolveUsageSink(usageRecorder),
-                          {
+                        if (upstream.providerFinished) {
+                          const receipt = emitUsage(model, usage, usageSink, {
                             startedAt,
-                            includeEmpty: !!(
-                              usageRecorder ??
-                              stepContextStore.getStore()?.usageSink
-                            ),
-                          },
-                        );
+                            includeEmpty:
+                              !!(
+                                usageRecorder ??
+                                stepContextStore.getStore()?.usageSink
+                              ) || errorFinish,
+                          });
+                          upstream.receipt = receipt;
+                          upstream.resetIdleTimer?.();
+                          primaryUsageContext = await receipt;
+                        }
                       } catch (error) {
+                        receiptFailure ??= { error };
                         settlement.failure ??= { error };
                         stepFailure ??= { error };
                         throw error;
+                      } finally {
+                        upstream.receipt = undefined;
+                        upstream.resetIdleTimer?.();
                       }
                       attemptSignal.throwIfAborted();
                       for (const deferred of deferredParts)
@@ -2899,8 +2957,7 @@ function streamResponseWithinOperation(
                     }
                     if (
                       usageSink &&
-                      (deferredParts.length > 0 ||
-                        (part.type === "tool-call" && !part.providerExecuted))
+                      (deferredParts.length > 0 || part.type === "tool-call")
                     ) {
                       deferredParts.push(part);
                       continue;
@@ -2930,11 +2987,12 @@ function streamResponseWithinOperation(
       const firstReason = attemptSignal.aborted ? attemptSignal.reason : reason;
       const cancellation = cancelModelStream?.(firstReason);
       const pendingRepairs = [...repairs];
+      const receipt = upstream.receipt;
       attemptAbort.abort(firstReason);
       attemptDrain = (async () => {
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
-          await Promise.race([
+          const providerDrain = Promise.race([
             Promise.all([
               cancellation,
               ...pendingRepairs.map((repair) =>
@@ -2958,6 +3016,11 @@ function streamResponseWithinOperation(
               );
             }),
           ]);
+          try {
+            await providerDrain;
+          } finally {
+            await receipt?.catch(() => {});
+          }
           if (repairDrainFailure !== undefined) throw repairDrainFailure;
         } finally {
           clearTimeout(timer);
@@ -2966,7 +3029,18 @@ function streamResponseWithinOperation(
       return attemptDrain;
     };
     const settleAttempt = async () => {
-      if (attemptSignal.aborted || repairs.size > 0) {
+      if (receiptFailure) {
+        try {
+          await drainIdleStream(receiptFailure.error);
+        } catch {
+          // Cleanup cannot replace the original receipt rejection.
+        }
+        throw receiptFailure.error;
+      } else if (
+        attemptSignal.aborted ||
+        repairs.size > 0 ||
+        upstream.receipt
+      ) {
         await drainIdleStream(
           attemptSignal.aborted
             ? attemptSignal.reason
@@ -3331,9 +3405,9 @@ function streamResponseWithinOperation(
                 response,
               }) => {
                 const startedAt = repairAttempts.startedAt();
-                const repairResponseId = response?.id ?? newAttemptId();
+                const repairResponseId = response?.id || newAttemptId();
                 try {
-                  await reportCallInStep(opts, {
+                  await reportStreamCallInStep(opts, {
                     usage: repairUsage,
                     providerMetadata: repairProviderMetadata,
                     startedAt,
@@ -3472,6 +3546,7 @@ function streamResponseWithinOperation(
           await getInferenceRecorder(opts)?.flush();
         }
       },
+      upstream,
     );
   } catch (error) {
     // Check if the error is related to context length

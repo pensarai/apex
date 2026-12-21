@@ -5,6 +5,8 @@ import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
 import { jsonSchema, simulateReadableStream } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { expect, it, vi } from "vitest";
+import { z } from "zod";
+import type { AgentInbox } from "./inbox";
 
 const state = vi.hoisted(() => ({ model: undefined as unknown }));
 
@@ -20,7 +22,7 @@ vi.mock("../tools", () => ({
   SMS_TOOL_NAMES_ACTIVE: [],
   sessionHasSmsPasswordless: () => false,
   PLAN_MODE_TOOL_NAMES: [],
-  createResponseTool: () => {},
+  createResponseTool: () => ({ inputSchema: z.object({}) }),
   RESPONSE_TOOL_NAME: "response",
   REPORT_ERROR_TOOL_NAME: "report_error",
   ASK_USER_QUESTIONS_TOOL_NAME: "ask_user_questions",
@@ -117,14 +119,27 @@ it("a call held for approval is surfaced as an approval request, never closed as
   expect(JSON.stringify(results)).not.toContain("did not complete");
 });
 
-it("a held call ends a host-accepted turn without offering a candidate", async () => {
+it.each([
+  "tool-calls",
+  "length",
+] as const)("a held call suppresses host acceptance and structured recovery on %s", async (reason) => {
+  const doStream = vi.fn(async () => ({
+    stream: simulateReadableStream({
+      chunks: chunks.map((part) =>
+        part.type === "finish"
+          ? { ...part, finishReason: { unified: reason, raw: reason } }
+          : part,
+      ),
+    }),
+  }));
   state.model = new MockLanguageModelV3({
     provider: "mock",
     modelId: "claude-haiku-4-5",
-    doStream: async () => ({ stream: simulateReadableStream({ chunks }) }),
+    doStream,
   });
   const rootPath = mkdtempSync(join(tmpdir(), "approval-"));
   const onTurnCandidate = vi.fn(async () => ({ action: "accept" as const }));
+  const drain = vi.fn<AgentInbox["drain"]>(async () => []);
   const agent = new OffensiveSecurityAgent({
     prompt: "go",
     system: "s",
@@ -150,14 +165,19 @@ it("a held call ends a host-accepted turn without offering a candidate", async (
     },
     sandbox: {},
     onTurnCandidate,
+    inbox: { drain },
+    responseSchema: z.object({}),
+    recoverIncompleteResponse: true,
   } as never);
   const approvals: string[] = [];
   agent.eventBus.on("tool-approval-request", (e) =>
     approvals.push(e.toolCallId),
   );
 
-  await agent.consume();
+  await agent.consume({ allowIncomplete: true });
 
   expect(approvals).toEqual(["c2"]);
   expect(onTurnCandidate).not.toHaveBeenCalled();
+  expect(doStream).toHaveBeenCalledOnce();
+  expect(drain.mock.calls.some(([options]) => options.wait)).toBe(false);
 });

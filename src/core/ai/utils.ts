@@ -29,6 +29,7 @@ import { ensureValidToken } from "../auth";
 import { config } from "../config";
 import type { CustomProviders } from "../config/customProviders";
 import type { HoonifyModel } from "../hoonify";
+import { newAttemptId } from "../id/id";
 import { createLogger } from "../logger/structured";
 import { createAiTelemetrySettings } from "../observability";
 import type { OllamaCatalog } from "../ollama";
@@ -44,7 +45,7 @@ import {
   modelSupportsImages,
   modelSupportsToolResultImages,
   recordContextRestart,
-  reportCallInStep,
+  reportStreamCallInStep,
   resumeMessagesWithPinned,
   type StreamResponseOpts,
   streamResponse,
@@ -907,17 +908,18 @@ async function summarizeConversation(
       // An error part still resolves these, with partial output; rethrowing keeps
       // the real provider failure instead of the generic rejection below.
       if (streamError !== undefined) throw streamError;
+      const responseId = response.id || newAttemptId();
       return {
         text,
         usage,
         finishReason,
         providerMetadata,
         toolCalls,
-        startedAt: attempts.startedAt(),
+        startedAt: attempts.startedAt()?.toISOString(),
         slot: claimCallInStep("summary", {
-          id: response.id,
+          id: responseId,
           kind: "summary",
-          usageKey: `summary:${JSON.stringify([opts.model, response.id])}`,
+          usageKey: `summary:${JSON.stringify([opts.model, responseId])}`,
         }),
       };
     } catch (error) {
@@ -945,7 +947,10 @@ async function summarizeConversation(
   ): Promise<void> => {
     if (!attempt.usage) return;
     const { usage, providerMetadata } = attempt;
-    await reportCallInStep(opts, { ...attempt, usage });
+    const startedAt = attempt.startedAt
+      ? new Date(attempt.startedAt)
+      : undefined;
+    await reportStreamCallInStep(opts, { ...attempt, usage, startedAt });
     // An auxiliary usage event has no transcript; keep the large source history out of callbacks.
     await opts.onStepFinish?.({
       text: "",
@@ -968,7 +973,7 @@ async function summarizeConversation(
       request: {},
       response: {
         id: "summarization",
-        timestamp: attempt.startedAt,
+        timestamp: startedAt,
         modelId: "",
         messages: [],
       },

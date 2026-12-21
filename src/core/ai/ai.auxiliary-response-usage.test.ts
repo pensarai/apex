@@ -22,6 +22,7 @@ it.each([
   "fresh",
   "replay",
   "no-id",
+  "empty-id",
 ] as const)("accounts for physical repair responses independently of logical tool identity (%s)", async (mode) => {
   let physicalCalls = 0;
   let completed: LanguageModelV3GenerateResult | undefined;
@@ -46,7 +47,12 @@ it.each([
         warnings: [],
         ...(mode === "no-id"
           ? {}
-          : { response: { id: `repair-response-${physicalCalls}` } }),
+          : {
+              response: {
+                id:
+                  mode === "empty-id" ? "" : `repair-response-${physicalCalls}`,
+              },
+            }),
       };
       return completed;
     },
@@ -90,6 +96,12 @@ it.each([
   expect(physicalCalls).toBe(mode === "replay" ? 1 : 2);
   expect(receipts).toHaveLength(2);
   expect(ledger.size).toBe(physicalCalls);
+  expect(new Set(receipts.map((receipt) => receipt.usageKey)).size).toBe(
+    physicalCalls,
+  );
+  expect(
+    receipts.every((receipt) => receipt.usageKey?.startsWith("repair:")),
+  ).toBe(true);
   expect([...ledger.values()].reduce((sum, tokens) => sum + tokens, 0)).toBe(
     13 * physicalCalls,
   );
@@ -101,15 +113,22 @@ it.each([
   "fresh",
   "replay",
   "no-id",
+  "empty-id",
+  "journaled-empty-id",
 ] as const)("accounts for physical summaries with identical prompts (%s)", async (mode) => {
   let physicalSummaries = 0;
   let savedSummary: LanguageModelV3StreamPart[] | undefined;
   const ledger = new Map<string, number>();
+  const keys = new Set<string>();
+  let savedCompaction: unknown;
   const record: UsageRecorder = async (_model, input, _output, context) => {
     if (context?.usageKind !== "summary") return;
     if (!context.usageEventId)
       throw new Error("Summary receipt is missing identity");
+    if (!context.usageKey?.startsWith("summary:"))
+      throw new Error("Summary receipt is missing its usage key");
     ledger.set(context.usageEventId, input);
+    keys.add(context.usageKey);
   };
   state.model = new MockLanguageModelV3({
     doStream: async (options) => {
@@ -125,7 +144,11 @@ it.each([
             : [
                 {
                   type: "response-metadata" as const,
-                  id: summary ? `summary-${physicalSummaries}` : "primary",
+                  id: summary
+                    ? mode === "empty-id" || mode === "journaled-empty-id"
+                      ? ""
+                      : `summary-${physicalSummaries}`
+                    : "primary",
                   timestamp: new Date(0),
                   modelId: "fixture",
                 },
@@ -165,6 +188,12 @@ it.each([
           prompt: "Continue.",
           silent: true,
           usageRecorder: record,
+          ...(mode === "journaled-empty-id" && {
+            runContextCompaction: async <T>(work: () => Promise<T>) => {
+              savedCompaction ??= JSON.parse(JSON.stringify(await work()));
+              return savedCompaction as T;
+            },
+          }),
           authConfig: {
             customProviders: {
               fixture: {
@@ -186,8 +215,11 @@ it.each([
       },
     );
   }
-  expect(physicalSummaries).toBe(mode === "replay" ? 1 : 2);
+  expect(physicalSummaries).toBe(
+    mode === "replay" || mode === "journaled-empty-id" ? 1 : 2,
+  );
   expect(ledger.size).toBe(physicalSummaries);
+  expect(keys.size).toBe(physicalSummaries);
   expect([...ledger.values()].reduce((sum, tokens) => sum + tokens, 0)).toBe(
     13 * physicalSummaries,
   );

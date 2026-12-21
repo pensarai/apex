@@ -60,7 +60,7 @@ vi.mock("./ai", () => ({
   getContextWindow: vi.fn(() => 128_000),
   mergeProviderOptions: vi.fn(() => undefined),
   recordContextRestart: vi.fn(async () => {}),
-  reportCallInStep: mocks.reportCallInStep,
+  reportStreamCallInStep: mocks.reportCallInStep,
   trackAttemptStart: (model: unknown) => ({
     model,
     startedAt: () => undefined,
