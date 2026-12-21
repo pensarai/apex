@@ -56,16 +56,21 @@ export class SkillsRegistry {
   // -- Query -----------------------------------------------------------------
 
   list(mode?: AgentMode): SkillEntry[] {
-    return Array.from(
-      this.skills.values(),
-      (entry) => this.get(entry.slug, mode) ?? entry,
-    );
+    return Array.from(this.skills.keys(), (slug) => this.get(slug, mode))
+      .filter((entry) => entry !== undefined)
+      .sort((a, b) => a.slug.localeCompare(b.slug));
   }
 
   get(slug: string, mode?: AgentMode): SkillEntry | undefined {
     const entry = this.skills.get(slug);
     if (mode === "default-v2" && entry?.source === "project")
       return this.installedSkills.get(slug) ?? entry;
+    if (
+      mode === "default-v2" &&
+      entry?.source === "builtin" &&
+      (slug === "threat-model" || slug === "pentest")
+    )
+      return undefined;
     return entry;
   }
 

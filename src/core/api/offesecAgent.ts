@@ -14,6 +14,7 @@ import {
 export interface RunAgentResult {
   streamResult: StreamTextResult<ToolSet, Record<string, unknown>, never>;
   session: SessionInfo;
+  messages?: import("ai").ModelMessage[];
 }
 
 /**
@@ -32,6 +33,38 @@ export async function runOffensiveSecurityAgent(
     onAgentReady?: (agent: OffensiveSecurityAgent) => void;
   },
 ): Promise<RunAgentResult> {
+  if (input.mode !== "default-v2") return executeAgent(input);
+  let release!: () => void;
+  const completed = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const path = input.session?.rootPath;
+  const previous = path ? researchRuns.get(path) : undefined;
+  if (path) researchRuns.set(path, completed);
+  let ownedPath = path;
+  try {
+    await previous;
+    input.abortSignal?.throwIfAborted();
+    return await executeAgent({
+      ...input,
+      onSessionReady: (session) => {
+        ownedPath = session.rootPath;
+        if (!path) researchRuns.set(session.rootPath, completed);
+        input.onSessionReady?.(session);
+      },
+    });
+  } finally {
+    release();
+    if (ownedPath && researchRuns.get(ownedPath) === completed)
+      researchRuns.delete(ownedPath);
+  }
+}
+
+const researchRuns = new Map<string, Promise<void>>();
+
+async function executeAgent(
+  input: Parameters<typeof runOffensiveSecurityAgent>[0],
+): Promise<RunAgentResult> {
   const resolved = resolveRootReasoning(input);
   const persisted = persistRootReasoningOverride(input);
   input = persisted ? { ...resolved, session: await persisted } : resolved;
@@ -42,10 +75,18 @@ export async function runOffensiveSecurityAgent(
   input.onSessionReady?.(agent.session);
   input.onAgentReady?.(agent);
 
-  await startAgentExecution(agent).result;
+  const execution = startAgentExecution(agent);
+  try {
+    await execution.result;
+  } catch (error) {
+    if (input.mode === "default-v2") await execution.abortAndDrain();
+    throw error;
+  }
+  if (input.mode === "default-v2") await execution.drained;
   return {
     streamResult: agent.streamResult,
     session: agent.session,
+    ...(input.mode === "default-v2" ? { messages: agent.conversation } : {}),
   };
 }
 
@@ -66,13 +107,14 @@ export type OffensiveSecurityAgentClientInput = (
  */
 export function createOffensiveSecurityAgentClient(): {
   run: (input: OffensiveSecurityAgentClientInput) => Promise<RunAgentResult>;
-  abort: () => void;
+  abort: () => Promise<void>;
   /** Ends the model step in flight so a message already in the run's inbox is read now; false when nothing could be interrupted. */
   interrupt: () => boolean;
 } {
   const controller = new AbortController();
   let agent: OffensiveSecurityAgent | undefined;
   let started = false;
+  let running: Promise<RunAgentResult> | undefined;
   return {
     run(input) {
       if (started) {
@@ -81,16 +123,18 @@ export function createOffensiveSecurityAgentClient(): {
         );
       }
       started = true;
-      return runOffensiveSecurityAgent({
+      running = runOffensiveSecurityAgent({
         ...input,
         abortSignal: controller.signal,
         onAgentReady: (ready) => {
           agent = ready;
         },
       });
+      return running;
     },
-    abort() {
+    async abort() {
       controller.abort();
+      await running?.catch(() => {});
     },
     interrupt() {
       return agent?.interrupt() ?? false;

@@ -3,13 +3,14 @@ import { z } from "zod";
 import type { ScanKind } from "../whitebox";
 import {
   profileCodebase,
-  resolvePathWithinCodebaseRoot,
-  resolveWhiteboxCodebaseRoot,
   runScanAdapter,
   selectScanAdaptersWithMeta,
   writeWhiteboxArtifact,
 } from "../whitebox";
-import { resolveWhiteboxBackend } from "./backends/whitebox";
+import {
+  resolveWhiteboxBackend,
+  resolveWhiteboxPath,
+} from "./backends/whitebox";
 import type { ToolContext } from "./types";
 
 const ScanKindSchema = z.enum([
@@ -57,15 +58,9 @@ ${verificationGuidance}`,
         .describe("A concise description of the scan"),
     }),
     execute: async ({ path, kind, scannerIds, timeoutSeconds = 120 }) => {
-      const codebaseRoot = resolveWhiteboxCodebaseRoot({
-        agentCwd: ctx.agentCwd,
-        codebasePath: ctx.session.config?.codebasePath,
-      });
       let rootPath: string;
       try {
-        rootPath = path
-          ? resolvePathWithinCodebaseRoot(codebaseRoot, path)
-          : codebaseRoot;
+        rootPath = await resolveWhiteboxPath(ctx, path);
       } catch (error) {
         return {
           success: false,

@@ -93,6 +93,10 @@ import {
   runWithNativeRolloutOperation,
   withNativeRolloutEvidenceModel,
 } from "./native-rollout-evidence";
+import {
+  nativeCompactionWindow,
+  supportsNativeCompaction,
+} from "./nativeCompaction";
 import { CONCENTRATE_GLM_5_3_MODEL_ID } from "./providers/concentrate";
 import { OPENAI_PRO_TIMEOUT_MS } from "./providers/openai-pro-fetch";
 import { PENSAR_SPEND_LIMIT_ERROR_CODE } from "./providers/pensar";
@@ -106,6 +110,7 @@ import {
 import { STREAM_DEBUG } from "./streamTelemetry";
 import { isStreamTransportError } from "./streamTransportError";
 import { unwrapStringifiedResponseResult } from "./stringifiedResponseResult";
+import { createToolResultPresenter } from "./toolResultPresentation";
 import {
   type AIAuthConfig,
   CompactionRejectedError,
@@ -1259,6 +1264,12 @@ function wrapStreamWithErrorHandler(
                 error instanceof CompactionRejectedError ||
                 checkIfContextLengthError(error);
               if (
+                isCtxError &&
+                opts.nativeCompaction &&
+                supportsNativeCompaction(opts.model)
+              )
+                throw error;
+              if (
                 opts.primaryModelOnly &&
                 (!opts.runContextCompaction || !isCtxError)
               )
@@ -1613,6 +1624,11 @@ function wrapStreamWithErrorHandler(
 
                 try {
                   if (error instanceof CompactionRejectedError) throw error;
+                  if (
+                    opts.nativeCompaction &&
+                    supportsNativeCompaction(opts.model)
+                  )
+                    throw error;
                   const summarizationStream = createSummarizationStream(
                     messagesForSummary,
                     {
@@ -2029,6 +2045,8 @@ export interface StreamResponseOpts {
   harness?: AgentHarness;
   /** Compact explicitly instead of rewriting old results or restarting without history. */
   preserveHistory?: boolean;
+  /** Provider-native compaction for supported direct OpenAI Responses models. */
+  nativeCompaction?: boolean;
   /** Disables model repair and general recovery; compaction requires explicit admission. */
   primaryModelOnly?: boolean;
   runContextCompaction?: <T>(work: () => Promise<T>) => Promise<T>;
@@ -2212,6 +2230,10 @@ function streamResponseWithinOperation(
   nativeRecovery?: NativeStreamRecovery,
 ): StreamTextResult<ToolSet, Context, never> {
   const compactionState = opts._compaction ?? {};
+  const nativeCompaction =
+    opts.nativeCompaction && supportsNativeCompaction(opts.model);
+  if (nativeCompaction && opts.messages)
+    opts = { ...opts, messages: nativeCompactionWindow(opts.messages) };
   compactionState.clearedToolResults ??= new Set();
   // One effective tool selection per stream, before any fitting: proactive
   // fit, provider schemas, execution, repair, and every continuation path
@@ -2300,7 +2322,10 @@ function streamResponseWithinOperation(
       step.response.id !== "summarization" &&
       step.response.id !== "tool-repair"
     ) {
-      responseMessages = [...responseMessages, ...step.response.messages];
+      responseMessages = [
+        ...responseMessages,
+        ...presentToolResults(step.response.messages),
+      ];
       const response = {
         ...step.response,
         messages: responseMessages as typeof step.response.messages,
@@ -2464,6 +2489,7 @@ function streamResponseWithinOperation(
       cleared: compactionState.clearedToolResults,
     });
   if (
+    !nativeCompaction &&
     preparedMessages &&
     (!opts.primaryModelOnly || opts.runContextCompaction) &&
     !opts._proactiveSummaryFailures &&
@@ -2502,7 +2528,7 @@ function streamResponseWithinOperation(
     estimateTokens(prompt ?? ""),
     systemWithToolPolicy,
   );
-  if (messages && messages.length > 0) {
+  if (!nativeCompaction && messages && messages.length > 0) {
     // Fit raw history so cleared results save their original output.
     const fitted = fitMessagesToContext(messages, {
       preserveHistory: opts.preserveHistory,
@@ -2535,6 +2561,11 @@ function streamResponseWithinOperation(
       );
     }
   }
+
+  const presentToolResults =
+    opts.preserveHistory && sessionPath
+      ? createToolResultPresenter(fittedMessages ?? [], sessionPath)
+      : (messages: ModelMessage[]) => messages;
 
   // Container reference is stable; value gets reassigned by `prepareStep`
   // and the recovery paths so nested retries read the latest compacted view.
@@ -2617,6 +2648,7 @@ function streamResponseWithinOperation(
   const providerOptions = mergeProviderOptions(
     reasoningProviderOptions,
     openRouterProviderOptions,
+    nativeCompaction ? { openai: { store: false } } : undefined,
   );
 
   const repairCapabilities = getReasoningCapabilities(
@@ -2906,7 +2938,10 @@ function streamResponseWithinOperation(
           if (notifications.length)
             await opts.onBackgroundMessages?.(stepMessages);
         }
-        if (step.stepNumber > 0) {
+        stepMessages = presentToolResults(stepMessages);
+        if (nativeCompaction)
+          stepMessages = nativeCompactionWindow(stepMessages);
+        if (!nativeCompaction && step.stepNumber > 0) {
           const preparedStep = prepareToolResults(stepMessages, {
             maxBytes: resultMaxBytes,
             sessionPath,
@@ -2990,6 +3025,32 @@ function streamResponseWithinOperation(
           messages: stepMessages,
           responseMessageOffset: responseMessageLength,
         });
+        if (nativeCompaction) {
+          const threshold = Math.max(
+            1,
+            Math.floor(
+              (contextWindow -
+                maxOutputTokens -
+                estimatedOverheadTokens -
+                inputSafetyMarginTokens) *
+                0.75,
+            ),
+          );
+          return {
+            messages: stepMessages,
+            providerOptions: mergeProviderOptions(providerOptions, {
+              openai: /^gpt-6(?:[.-]|$)/.test(model)
+                ? {
+                    compactionTrigger: preparedInputEstimateTokens >= threshold,
+                  }
+                : {
+                    contextManagement: [
+                      { type: "compaction", compactThreshold: threshold },
+                    ],
+                  },
+            }),
+          };
+        }
         // Mark the last message so the growing conversation caches incrementally
         const finalTools = finalStep
           ? // A forced toolChoice is rejected alongside Anthropic extended thinking.
@@ -3342,6 +3403,7 @@ function streamResponseWithinOperation(
       error instanceof Error ? error.message : String(error);
 
     if (isContextLengthError) {
+      if (nativeCompaction) throw error;
       if (!silent) {
         log.warn(
           `Context length error, summarizing ${messagesContainer.current.length} messages`,

@@ -1,7 +1,34 @@
 import { resolveBoundedCommandRunner } from "../../whitebox/boundedProcess";
+import {
+  resolvePathWithinCodebaseRoot,
+  resolveWhiteboxCodebaseRoot,
+} from "../../whitebox/paths";
 import { createRepoProfileIO } from "../../whitebox/profileTransport";
+import { resolveFilePath } from "../fileWorkspace";
 import type { ToolContext } from "../types";
 import { resolveBackends } from "./resolve";
+
+export async function resolveWhiteboxPath(
+  ctx: ToolContext,
+  requestedPath?: string,
+): Promise<string> {
+  const configuredRoot = ctx.session.config?.codebasePath;
+  if (ctx.mode !== "default-v2") {
+    const root = resolveWhiteboxCodebaseRoot({
+      agentCwd: ctx.agentCwd,
+      codebasePath: configuredRoot,
+    });
+    return resolvePathWithinCodebaseRoot(root, requestedPath ?? ".");
+  }
+  // A launch directory is a default location; explicit codebase and file scopes remain boundaries.
+  const path = configuredRoot
+    ? await resolveFilePath(
+        { ...ctx, fileWorkspaceRoot: configuredRoot },
+        requestedPath ?? ".",
+      )
+    : (requestedPath ?? ".");
+  return resolveFilePath(ctx, path);
+}
 
 /** Native argv/filesystem semantics for local callers; owned sandbox or injected transport otherwise. */
 export function resolveWhiteboxBackend(ctx: ToolContext) {
