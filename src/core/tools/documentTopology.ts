@@ -792,7 +792,7 @@ const UPDATABLE: Record<
   threat: [
     "category",
     "entryPoint",
-    "routes",
+    "interfaces",
     "volumetric",
     "scenario",
     "attackSteps",
@@ -842,7 +842,7 @@ Do not use it to restate a record in new words, and do not touch a record whose 
           gaps: z.string().optional(),
           category: z.enum(THREAT_CATEGORIES).optional(),
           entryPoint: z.string().optional(),
-          routes: z.array(z.string()).optional(),
+          interfaces: z.array(z.string()).optional(),
           volumetric: z.boolean().optional(),
           scenario: z.string().optional(),
           attackSteps: z.array(z.string()).optional(),
