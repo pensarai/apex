@@ -238,7 +238,7 @@ export const threatFields = {
     .array(z.string())
     .optional()
     .describe(
-      "For a weakness that repeats across routes — object ownership, role or function-level checks, mass assignment, one injection family — every route it must be checked on, each as method plus path (e.g. 'PUT /api/Addresses/:id'). The pentest checks each resource's routes as its own objective. Omit for a threat with one entry point.",
+      "For a weakness that repeats across routes — object ownership, role or function-level checks, mass assignment, one injection family — every route it must be checked on, from routers, handlers, server actions, API specs and observed client bundles and responses, each as method plus path with :param placeholders (e.g. 'PUT /api/Addresses/:id'). The pentest checks each resource's routes as its own objective, so a route left off is not tested. Omit for a threat with one entry point.",
     ),
   volumetric: z
     .boolean()
