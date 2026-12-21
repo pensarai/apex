@@ -2952,9 +2952,21 @@ function streamResponseWithinOperation(
             await opts.onBackgroundMessages?.(stepMessages);
         }
         stepMessages = presentToolResults(stepMessages);
+        if (opts.steering && cacheBreakpoint && systemWithToolPolicy)
+          stepMessages = withCachedSystemPrompt(
+            systemWithToolPolicy,
+            stepMessages,
+            cacheBreakpoint,
+          );
+        const beforeSteering = stepMessages;
+        if (opts.steering)
+          stepMessages = await opts.steering.take(stepMessages);
         if (nativeCompaction)
           stepMessages = nativeCompactionWindow(stepMessages);
-        if (!nativeCompaction && step.stepNumber > 0) {
+        if (
+          !nativeCompaction &&
+          (step.stepNumber > 0 || stepMessages !== beforeSteering)
+        ) {
           const preparedStep = prepareToolResults(stepMessages, {
             maxBytes: resultMaxBytes,
             sessionPath,
