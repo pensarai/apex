@@ -71,7 +71,12 @@ import {
   type FinalizeInterruptedStepInput,
 } from "./interruptedStepFinalization";
 import { AgentMessageWriter } from "./messagePersistence";
-import { buildBaseSystemPrompt, buildSessionWorkspaceSection } from "./prompt";
+import {
+  buildBaseSystemPrompt,
+  buildDefaultV2SystemPrompt,
+  buildSessionWorkspaceSection,
+  DEFAULT_V2_DELEGATION_GUIDANCE,
+} from "./prompt";
 import { RECORDED_EVENT_NAMES, type RecordedEvent } from "./recordedEvents";
 import { wrapRecordedTools } from "./recordedTools";
 import {
@@ -682,6 +687,7 @@ export class OffensiveSecurityAgent<TResult = void> {
     const toolCtx: ToolContext = {
       backgroundJobs: this.backgroundJobs,
       inbox: this.inbox,
+      mode: input.mode,
       findingPolicy: input.findingPolicy,
       ...(input.attackSurfaceArtifactsPath
         ? { attackSurfaceArtifactsPath: input.attackSurfaceArtifactsPath }
@@ -1113,7 +1119,7 @@ export class OffensiveSecurityAgent<TResult = void> {
       canonicalActiveTools,
       fileWorkspaceRoot,
       input.findingPolicy,
-      { sandboxed: isSandboxed(input) },
+      { sandboxed: isSandboxed(input), mode: input.mode },
     );
     // Bundled wordlist paths are host-local: advertise them only when
     // commands execute locally.

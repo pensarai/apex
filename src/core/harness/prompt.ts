@@ -86,7 +86,7 @@ export function buildSessionWorkspaceSection(
   activeTools?: readonly string[],
   fileWorkspaceRoot?: string,
   findingPolicy: FindingPolicy = "native",
-  options?: { sandboxed?: boolean },
+  options?: { sandboxed?: boolean; mode?: AgentMode },
 ): string {
   const sandboxed = options?.sandboxed === true;
   const sandboxMode = agentCwd === session.rootPath;
@@ -95,7 +95,7 @@ export function buildSessionWorkspaceSection(
     fileWorkspaceRoot,
     sandboxed,
   );
-  if (mode === "default-v2") {
+  if (!sandboxed && options?.mode === "default-v2") {
     return `
 
 # Working Environment

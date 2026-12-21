@@ -50,6 +50,7 @@ import type { SmsInbox } from "./smsInbox";
  * session or agent internals directly.
  */
 export type ToolContext = {
+  mode?: AgentMode;
   backgroundJobs?: BackgroundJobs;
   /** The run's inbox. Unset when the run cannot receive messages. */
   inbox?: AgentInbox;

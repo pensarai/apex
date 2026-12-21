@@ -1,6 +1,6 @@
 import { useKeyboard } from "@opentui/react";
 import { useCallback, useState } from "react";
-import type { FindingPolicy } from "../../../core/agents/offSecAgent";
+import type { FindingPolicy } from "../../../core/harness";
 import { useConfig } from "../../context/config";
 import { Dialog } from "../../context/dialog";
 import { useDimensions } from "../../context/dimensions";

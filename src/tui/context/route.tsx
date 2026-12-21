@@ -69,7 +69,7 @@ export type Route =
         target?: string;
         operatorMode?: import("../../core/operator").OperatorMode;
         defaultV2Mode?: boolean;
-        findingPolicy?: import("../../core/agents/offSecAgent").FindingPolicy;
+        findingPolicy?: import("../../core/harness").FindingPolicy;
         sandbox?: boolean;
         taskDriven?: boolean;
         /** Headers from wizard/CLI; replace the snapshotted global defaults. */

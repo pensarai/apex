@@ -1,8 +1,8 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { FindingPolicy } from "../agents/offSecAgent/types";
 import type { ReasoningSetting } from "../ai";
+import type { FindingPolicy } from "../harness/types";
 import { type HoonifyModel, loadHoonifyModels } from "../hoonify";
 import { getCurrentVersion } from "../installation";
 import { discoverOllama, type OllamaCatalog } from "../ollama";

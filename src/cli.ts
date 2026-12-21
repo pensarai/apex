@@ -712,9 +712,7 @@ async function runOperator() {
   let approvalGate: import("./core/operator").ApprovalGate | undefined;
   if (defaultV2Mode) {
     const { createSkillsRegistry } = await import("./core/skills");
-    const { buildDefaultV2SystemPrompt } = await import(
-      "./core/agents/offSecAgent"
-    );
+    const { buildDefaultV2SystemPrompt } = await import("./core/harness");
     const { ApprovalGate } = await import("./core/operator");
     skillsRegistry = createSkillsRegistry();
     await skillsRegistry.load({ projectRoot: process.cwd() });

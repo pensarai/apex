@@ -1,6 +1,6 @@
-import type { FindingPolicy } from "../../../core/agents/offSecAgent";
 import { getSavedReasoning } from "../../../core/cli/reasoning";
 import type { PendingModelLoad } from "../../../core/eventBus";
+import type { FindingPolicy } from "../../../core/harness";
 import { useToast } from "../../context/toast";
 /**
  * Operator Dashboard

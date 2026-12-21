@@ -14,6 +14,7 @@ import { z } from "zod";
 import type { CodeCellResult } from "../code-mode";
 import { AgentEventBus } from "../eventBus";
 import { ApprovalGate } from "../operator";
+import { SkillsRegistry } from "../skills";
 import { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
 import type { OffensiveSecurityAgentInput } from "./types";
 

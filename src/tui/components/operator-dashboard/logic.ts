@@ -6,6 +6,8 @@ import {
   type AgentInbox,
   type AgentMode,
   buildBaseSystemPrompt,
+  buildDefaultV2SystemPrompt,
+  type FindingPolicy,
   type StopOutcome,
 } from "../../../core/harness";
 import type {
