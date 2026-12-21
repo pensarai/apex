@@ -1258,6 +1258,15 @@ export class OffensiveSecurityAgent<TResult = void> {
               this.candidateAcceptancePending = true;
               await input.toolExecutionRecorder?.flush();
               const last = steps.at(-1);
+              // A call held for approval ends the turn; its decision resumes it.
+              if (
+                last?.content.some(
+                  (part) => part.type === "tool-approval-request",
+                )
+              ) {
+                this.candidateAcceptancePending = false;
+                return undefined;
+              }
               const calls: TurnCandidateToolCall[] = (
                 last?.toolCalls ?? []
               ).map((call) => {

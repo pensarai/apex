@@ -116,3 +116,48 @@ it("a call held for approval is surfaced as an approval request, never closed as
   expect(results.map((r) => r.toolCallId)).toEqual(["c1"]);
   expect(JSON.stringify(results)).not.toContain("did not complete");
 });
+
+it("a held call ends a host-accepted turn without offering a candidate", async () => {
+  state.model = new MockLanguageModelV3({
+    provider: "mock",
+    modelId: "claude-haiku-4-5",
+    doStream: async () => ({ stream: simulateReadableStream({ chunks }) }),
+  });
+  const rootPath = mkdtempSync(join(tmpdir(), "approval-"));
+  const onTurnCandidate = vi.fn(async () => ({ action: "accept" as const }));
+  const agent = new OffensiveSecurityAgent({
+    prompt: "go",
+    system: "s",
+    model: "claude-haiku-4-5",
+    session: {
+      id: "ses_approval_candidate",
+      rootPath,
+      scratchpadPath: join(rootPath, "sp"),
+    },
+    activeTools: ["list", "del"],
+    extraTools: {
+      list: {
+        description: "list",
+        inputSchema: jsonSchema({ type: "object", properties: {} }),
+        execute: async () => ({ ok: 1 }),
+      },
+      del: {
+        description: "delete",
+        inputSchema: jsonSchema({ type: "object", properties: {} }),
+        needsApproval: true,
+        execute: async () => ({ deleted: 1 }),
+      },
+    },
+    sandbox: {},
+    onTurnCandidate,
+  } as never);
+  const approvals: string[] = [];
+  agent.eventBus.on("tool-approval-request", (e) =>
+    approvals.push(e.toolCallId),
+  );
+
+  await agent.consume();
+
+  expect(approvals).toEqual(["c2"]);
+  expect(onTurnCandidate).not.toHaveBeenCalled();
+});
