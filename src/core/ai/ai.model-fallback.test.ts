@@ -1305,6 +1305,36 @@ describe("withModelFallback", () => {
     });
   });
 
+  it("waits for the provider stream's cancellation and surfaces its failure", async () => {
+    let finishCleanup: (() => void) | undefined;
+    const cleanup = new Promise<void>((resolve) => {
+      finishCleanup = resolve;
+    });
+    const doStream = async (): Promise<LanguageModelV3StreamResult> => ({
+      stream: new ReadableStream<LanguageModelV3StreamPart>({
+        async cancel() {
+          await cleanup;
+          throw new Error("provider stream cleanup failed");
+        },
+      }),
+    });
+    const model = withModelFallback(
+      new MockLanguageModelV3({ modelId: GLM, doStream }),
+      { primaryModel: GLM, fallbackModel: OPUS },
+    );
+    const { stream } = await model.doStream(call());
+
+    let settled = false;
+    const cancelled = stream.cancel("stalled").finally(() => {
+      settled = true;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(settled).toBe(false);
+
+    finishCleanup?.();
+    await expect(cancelled).rejects.toThrow("provider stream cleanup failed");
+  });
+
   describe("reasoning each model writes", () => {
     const signed = (text: string, signature: string) => ({
       type: "reasoning" as const,
