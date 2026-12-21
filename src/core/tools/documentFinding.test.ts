@@ -4160,10 +4160,22 @@ echo "execution succeeded"`,
     );
   });
 
-  it("adds the summary entry on replay when the first run stopped before it", async () => {
+  it.each([
+    true,
+    false,
+  ])("adds the summary entry on replay when the first run stopped before it (notFound: %s)", async (reportsNotFound) => {
     const base = makeToolContext(rootPath);
     const local = LocalBackends(base);
     const ctx = { ...base, backends: local };
+    if (!reportsNotFound) {
+      const readRaw = local.fs.readRaw.bind(local.fs);
+      vi.spyOn(local.fs, "readRaw").mockImplementation(async (path) => {
+        const read = await readRaw(path);
+        return read.notFound
+          ? { success: false, error: "HTTP 404", content: "", path }
+          : read;
+      });
+    }
     mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
     const write = local.fs.write.bind(local.fs);
     const summaryFail = vi

@@ -1,5 +1,12 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -169,6 +176,33 @@ describe("artifact summary append", () => {
     await expect(
       readFile(join(ctx.session.rootPath, "findings-summary.md")),
     ).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("can exclusively create a sandbox summary when its directory is absent", async () => {
+    const ctx = await context();
+    const root = ctx.fileWorkspaceRoot!;
+    await mkdir(root);
+    const directory = join(root, ".pensar");
+    const path = join(directory, "findings-summary.md");
+    const local = LocalBackends(ctx);
+    const list = vi.spyOn(local.fs, "list");
+    vi.spyOn(local.fs, "readRaw").mockResolvedValue({
+      success: false,
+      error: "HTTP 404",
+      content: "",
+      path,
+    });
+    const write = vi.spyOn(local.fs, "write");
+    ctx.backends = { ...local, sandboxed: true };
+
+    await expect(
+      appendArtifactSummary(ctx, path, "header\n", "entry\n"),
+    ).resolves.toMatchObject({ success: true });
+    expect(list.mock.calls).toEqual([[directory], [root]]);
+    expect(write).toHaveBeenCalledWith(path, "header\nentry\n", {
+      mode: "create",
+      expected: null,
+    });
   });
 });
 

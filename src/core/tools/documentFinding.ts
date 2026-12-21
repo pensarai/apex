@@ -29,6 +29,7 @@ import { scopedLogger } from "../util/lazyLogger";
 import { collectCommand } from "./backends/collectCommand";
 import {
   appendArtifactSummary,
+  confirmArtifactAbsence,
   resolveArtifactFs,
   resolveBackends,
   resolveScriptRunner,
@@ -452,25 +453,14 @@ async function readCandidate(
 
   const paths = isRealSandbox(ctx) ? posix : win32;
   const root = artifactsRoot(ctx);
-  const directories = [
+  const directories: [string, string][] = [
     [artifactPath(ctx, root, "candidates"), `${candidateId}.json`],
     [root, "candidates"],
-    ...(isRealSandbox(ctx)
-      ? [[posix.dirname(root), posix.basename(root)]]
-      : []),
   ];
-  for (const [directory, entry] of directories) {
-    const listed = await fs.list(directory).catch(() => undefined);
-    if (!listed?.success) continue;
-    if (
-      !listed.truncated &&
-      !listed.totalFoundLowerBound &&
-      (listed.totalFound ?? listed.count) <= listed.files.length &&
-      !listed.files.some((file) => paths.basename(file) === entry)
-    )
-      return undefined;
-    break;
-  }
+  if (isRealSandbox(ctx))
+    directories.push([posix.dirname(root), posix.basename(root)]);
+  if (await confirmArtifactAbsence(fs, directories, paths.basename))
+    return undefined;
   throw new Error(read.error || "Failed to read candidate record");
 }
 
