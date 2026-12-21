@@ -13,6 +13,15 @@ it("attributes OAuth state validation to the client, not the authorization serve
   );
 });
 
+it("clarifies that the judge validates submitted evidence rather than reproducing vulnerabilities itself", () => {
+  expect(FINDING_JUDGE_SYSTEM_PROMPT).toContain(
+    "not expected to independently reproduce the vulnerability yourself",
+  );
+  expect(FINDING_JUDGE_SYSTEM_PROMPT).toContain(
+    "Do not reject an otherwise supported finding solely because you cannot reproduce that step with your toolset",
+  );
+});
+
 describe("finding judge out-of-band rule", () => {
   it("accepts blind claims only on a cited callback hit, at capped confidence, when the host supplies callback domains", () => {
     const prompt = findingJudgeSystemPrompt(["probe.cb.example.net"]);
