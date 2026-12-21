@@ -14,7 +14,6 @@ import type {
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import {
   defaultSettingsMiddleware,
-  type LanguageModel,
   type ModelMessage,
   type StreamTextResult,
   simulateStreamingMiddleware,
@@ -775,7 +774,10 @@ async function summarizeConversation(
   {
     model,
     compaction,
-  }: { model: LanguageModelV3 | LanguageModelV4; compaction?: CompactionTelemetry },
+  }: {
+    model: LanguageModelV3 | LanguageModelV4;
+    compaction?: CompactionTelemetry;
+  },
 ): Promise<StreamTextResult<ToolSet, Record<string, unknown>, never>> {
   const {
     head: fullHead,
@@ -1180,7 +1182,7 @@ export function checkIfContextLengthError(error: unknown): boolean {
 export function createSummarizationStream(
   messages: ModelMessage[],
   opts: StreamResponseOpts,
-  model: LanguageModel,
+  model: LanguageModelV3 | LanguageModelV4,
 ): StreamTextResult<ToolSet, Record<string, unknown>, never> {
   const compactionState = opts._compaction ?? {};
   opts = { ...opts, _compaction: compactionState };
