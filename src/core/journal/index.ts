@@ -1,4 +1,18 @@
 export { compareJournalWithCoverage, reduceTaskJournal } from "./reducer";
+export { openSqliteTaskJournalStore } from "./sqliteStore";
+export type {
+  AdmitScopeCommand,
+  AnswerOrReferReviewCommand,
+  CloseOrWithdrawReviewCommand,
+  JournalAvailability,
+  JournalCommandBase,
+  JournalErrorCode,
+  JournalWriteResult,
+  OpenReviewCommand,
+  RecordAssignmentCommand,
+  RecordOutcomeCommand,
+  TaskJournalStore,
+} from "./store";
 export {
   type AdmittedObjective,
   AdmittedObjectiveSchema,
