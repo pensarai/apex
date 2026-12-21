@@ -1038,3 +1038,78 @@ it.each([
   ]);
   expect(cold).toEqual([uninterrupted[2]]);
 });
+
+it("does not start the host callback after a Stop during the recorder flush", async () => {
+  const controller = new AbortController();
+  const failure = new Error("Stopped by user");
+  const hook = vi.fn(async () => ({ action: "accept" as const }));
+  state.model = new MockLanguageModelV3({
+    doStream: async () => resultCall(1),
+  });
+  const agent = makeAgent({
+    abortSignal: controller.signal,
+    onTurnCandidate: hook,
+    toolExecutionRecorder: {
+      beforeExecute: async () => ({ kind: "execute" }),
+      settle: async () => {},
+      unknown: async () => {},
+      flush: async () => {
+        controller.abort(failure);
+      },
+    },
+  });
+  await expect(agent.consume()).rejects.toBe(failure);
+  expect(hook).not.toHaveBeenCalled();
+});
+
+it("refuses host acceptance when an event missed its log", async () => {
+  const lost = vi
+    .spyOn(AgentMessageWriter.prototype, "eventsLost", "get")
+    .mockReturnValue(true);
+  const hook = vi.fn(async () => ({ action: "accept" as const }));
+  state.model = new MockLanguageModelV3({
+    doStream: async () => resultCall(1),
+  });
+  try {
+    await expect(
+      makeAgent({ onTurnCandidate: hook }).consume(),
+    ).rejects.toThrow("event log is incomplete");
+    expect(hook).not.toHaveBeenCalled();
+  } finally {
+    lost.mockRestore();
+  }
+});
+
+it("reports a resolver failure to the caller without an unhandled rejection", async () => {
+  const failure = new Error("resolver failed");
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  const proto = OffensiveSecurityAgent.prototype as unknown as {
+    finalizeRun: (...args: unknown[]) => Promise<unknown>;
+  };
+  const finalizeRun = proto.finalizeRun;
+  const slowTeardown = vi
+    .spyOn(proto, "finalizeRun")
+    .mockImplementation(async function (this: unknown, ...args: unknown[]) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return finalizeRun.apply(this, args);
+    });
+  state.model = new MockLanguageModelV3({
+    doStream: async () => resultCall(1),
+  });
+  try {
+    const agent = makeAgent({
+      onTurnCandidate: async () => ({ action: "accept" as const }),
+      resolveResult: () => {
+        throw failure;
+      },
+    });
+    await expect(agent.consume()).rejects.toBe(failure);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(unhandled).toEqual([]);
+  } finally {
+    slowTeardown.mockRestore();
+    process.off("unhandledRejection", onUnhandled);
+  }
+});
