@@ -391,7 +391,7 @@ describe("preserved model history", () => {
   });
 
   it("compacts an oversized resumed conversation before dispatching the research turn", async () => {
-    const sessionPath = mkdtempSync(join(tmpdir(), "apex-resume-"));
+    const sessionPath = mkdtempSync(join(os.tmpdir(), "apex-resume-"));
     try {
       const t = setup();
       const evidence = "retained response ".repeat(5_000);
@@ -442,7 +442,7 @@ describe("preserved model history", () => {
   });
 
   it("compacts explicitly after a tool result instead of shortening consumed results", async () => {
-    const sessionPath = mkdtempSync(join(tmpdir(), "apex-history-"));
+    const sessionPath = mkdtempSync(join(os.tmpdir(), "apex-history-"));
     try {
       const t = setup({ readOutput: "new evidence ".repeat(5_000) });
       const oldOutput = "prior evidence ".repeat(700);

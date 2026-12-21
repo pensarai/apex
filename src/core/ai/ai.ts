@@ -2039,6 +2039,7 @@ export interface StreamResponseOpts {
     wait: boolean,
     finalStep?: boolean,
   ) => Promise<ModelMessage[]>;
+  onBackgroundMessages?: (messages: ModelMessage[]) => Promise<void>;
   /** Bounded structured-output correction after a natural or truncated ending. */
   getFinalResponseMessages?: (
     finishReason: "stop" | "length" | "other",
