@@ -10,6 +10,7 @@ import { listSessions } from "./listSessions";
 import { readSession } from "./readSession";
 import { searchSessions } from "./searchSessions";
 import {
+  IDLE_WAKE_NOTICE,
   listSessionsSpec,
   MAX_MESSAGE_CHARS,
   readSessionSpec,
@@ -86,12 +87,13 @@ describe("session tool specs", () => {
     );
   });
 
-  it("tells the model completion arrives as a message, not to poll, and how to wait", () => {
-    const howToWait = "end your step with no tool call";
+  it("tells the model completion arrives as a message and wakes an idle parent", () => {
+    expect(IDLE_WAKE_NOTICE).toContain("end your step with no tool call");
+    expect(IDLE_WAKE_NOTICE).toContain("woken when a message arrives");
     for (const spec of [listSessionsSpec, readSessionSpec, sendMessageSpec]) {
       expect(spec.description).toContain("completion to you as a message");
-      expect(spec.description).toContain("do not poll");
-      expect(spec.description).toContain(howToWait);
+      expect(spec.description).toContain(IDLE_WAKE_NOTICE);
+      expect(spec.description).not.toContain("do not poll");
     }
     const spawn = spawnAgent({
       spawnableAgents: [
@@ -112,8 +114,8 @@ describe("session tool specs", () => {
     ).properties.wait;
     expect(wait?.default).toBe(true);
     expect(wait?.description).toContain("delivered to you as a message");
-    expect(wait?.description).toContain("do not sleep or poll");
-    expect(wait?.description).toContain(howToWait);
+    expect(wait?.description).toContain(IDLE_WAKE_NOTICE);
+    expect(wait?.description).not.toContain("do not sleep or poll");
   });
 });
 

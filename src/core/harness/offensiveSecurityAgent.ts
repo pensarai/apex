@@ -90,6 +90,11 @@ import {
   type LiveChild,
   type SubagentSpawner,
 } from "./subagentSpawner";
+import {
+  parseSuppliedContext,
+  suppliedContextReceipt,
+  suppliedContextSection,
+} from "./suppliedContext";
 import { citingToolProtocol, withToolCallIds } from "./toolCallIds";
 import { wrapToolExecutionContext } from "./toolExecutionContext";
 import { ToolLifecycleTracker } from "./toolLifecycle";
@@ -342,6 +347,8 @@ export class OffensiveSecurityAgent<TResult = void> {
   private readonly probesRuntime: boolean;
   /** A continued run's system prompt as first sent; it is used as is, never rebuilt. */
   private readonly savedSystem?: string;
+  /** A continued run's trace prompt as first recorded, free of run-specific sections. */
+  private readonly savedTraceSystem?: string;
 
   /** The tool context whose runtime scope keys fact discovery and the sync fallback. */
   private readonly toolCtx: ToolContext;
@@ -527,6 +534,11 @@ export class OffensiveSecurityAgent<TResult = void> {
     // Observed now so a resolver failure during teardown is not unhandled; awaiting callers still receive it.
     this.responseCaptured.catch(() => {});
     this.agentMode = AgentModeSchema.parse(input.mode ?? "default");
+    // Before anything registers or subscribes, so a rejected input leaves nothing behind.
+    const suppliedContext =
+      input.suppliedContext === undefined
+        ? undefined
+        : parseSuppliedContext(input.suppliedContext);
     this.usesOllama = input.model.startsWith("ollama:");
     this.hasConnectorTools = input.connectorTools !== undefined;
     if (this.usesOllama && input.authConfig?.ollama) {
@@ -556,7 +568,11 @@ export class OffensiveSecurityAgent<TResult = void> {
     this.requiresResponse = Boolean(input.responseSchema);
     this.abortSignal = input.abortSignal;
     this.streamIdFactory = input.streamIdFactory;
-    if (input.messages?.length) this.savedSystem = input.systemPrompt;
+    // A trace prompt only stands for a saved system prompt; a rebuilt one is traced as built.
+    if (input.messages?.length && input.systemPrompt !== undefined) {
+      this.savedSystem = input.systemPrompt;
+      this.savedTraceSystem = input.traceSystemPrompt;
+    }
     this.contextRecorder = input.contextRecorder;
     this.userPrompt = input.prompt;
     this.eventBus = input.eventBus ?? new AgentEventBus();
@@ -1111,6 +1127,10 @@ export class OffensiveSecurityAgent<TResult = void> {
         findingPolicy: input.findingPolicy,
       });
     const commandPlatform = resolveCommandPlatform(toolCtx);
+    // Run-specific like the workspace section, so it stays out of the prompt-version hash.
+    const suppliedSection = suppliedContext
+      ? `\n\n${suppliedContextSection(suppliedContext)}`
+      : "";
     const workspaceSection = buildSessionWorkspaceSection(
       input.session,
       agentCwd,
@@ -1162,14 +1182,16 @@ export class OffensiveSecurityAgent<TResult = void> {
     this.createStream = (facts, connectors) => {
       // The detached resolver belongs to the stream owner, not its closing response tool.
       resolveInStreamContext = AsyncLocalStorage.snapshot();
-      // Hash only the base system prompt (excluding session workspace paths)
-      // so the hash is stable across runs with identical prompt versions. No
-      // step record can precede this init line: steps only originate from the
-      // stream created below.
+      // Hash only the base system prompt (excluding session workspace paths
+      // and supplied context) so the hash is stable across runs with identical
+      // prompt versions. A continuation never hashes its saved prompt, which
+      // carries those sections. No step record can precede this init line:
+      // steps only originate from the stream created below.
       const baseWithFacts =
-        this.savedSystem ??
+        this.savedTraceSystem ??
         assembleBaseSystemPrompt(facts, connectors?.promptSection ?? "");
-      const system = this.savedSystem ?? baseWithFacts + workspaceSection;
+      const system =
+        this.savedSystem ?? baseWithFacts + suppliedSection + workspaceSection;
       let promptAnnounced = false;
       const streamTools = connectors
         ? { ...tools, ...connectors.tools }
@@ -1213,6 +1235,10 @@ export class OffensiveSecurityAgent<TResult = void> {
             this.eventBus.emit("run-prompt", {
               text: input.prompt,
               system: effectiveSystem,
+              traceSystem: baseWithFacts,
+              ...(suppliedContext
+                ? { suppliedContext: suppliedContextReceipt(suppliedContext) }
+                : {}),
               subagentId: this.subagentId,
               sessionId: this.busSessionId,
               messageId:
