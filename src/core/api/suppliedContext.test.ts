@@ -105,9 +105,27 @@ const noSpawns: SubagentSpawner = {
   liveChildren: () => [],
 };
 
+const LEAD_OBJECTIVES = `## Objectives
+Target app (https://app.example.test):
+- objectiveIndex 0: Test login for credential stuffing
+- objectiveIndex 1: Test search for XSS
+
+Target api (https://api.example.test/v1):
+- objectiveIndex 0: Test order lookup for IDOR
+`;
+
+// The standard lead lists the scope in its task, the fallback lead in its system prompt.
 const PATHS = [
-  ["the standard lead", startPentestLead],
-  ["the fallback lead", startTargetedPentestAgent],
+  [
+    "the standard lead",
+    startPentestLead,
+    { message: "task", text: LEAD_OBJECTIVES },
+  ],
+  [
+    "the fallback lead",
+    startTargetedPentestAgent,
+    { message: "system", text: selectedTargetsSection(SCOPE) },
+  ],
 ] as const;
 
 async function render(
@@ -136,7 +154,7 @@ async function render(
   return { system: observed.system, task: observed.task, prompts };
 }
 
-describe.each(PATHS)("supplied context on %s", (_name, start) => {
+describe.each(PATHS)("supplied context on %s", (_name, start, scope) => {
   it("renders the markers once in the system prompt and leaves the task, targets and objectives unchanged", async () => {
     const shared = session();
     const without = await render(start, undefined, shared);
@@ -160,7 +178,7 @@ describe.each(PATHS)("supplied context on %s", (_name, start) => {
     expect(without.system).not.toContain("Supplied run context");
 
     // Allowed targets and objectiveIndex numbering are the scope's, in its order.
-    expect(withContext.system).toContain(selectedTargetsSection(SCOPE));
+    expect(withContext[scope.message].split(scope.text)).toHaveLength(2);
 
     expect(without.prompts[0]?.suppliedContext).toBeUndefined();
     expect(withContext.prompts[0]?.suppliedContext).toEqual({
