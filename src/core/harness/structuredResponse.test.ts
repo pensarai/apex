@@ -64,7 +64,9 @@ afterEach(() => {
 });
 
 function fixture(
-  turns: Array<{ result: unknown } | "finish" | "finish-other">,
+  turns: Array<
+    { result: unknown } | "finish" | "finish-other" | "finish-truncated"
+  >,
   validateResponse?: (result: unknown) => string | undefined,
   recoverIncompleteResponse = false,
   stopWhen?: Parameters<typeof streamText>[0]["stopWhen"],
@@ -80,7 +82,9 @@ function fixture(
         stream: simulateReadableStream<LanguageModelV3StreamPart>({
           chunks: [
             { type: "stream-start", warnings: [] },
-            ...(turn === "finish" || turn === "finish-other"
+            ...(turn === "finish" ||
+            turn === "finish-other" ||
+            turn === "finish-truncated"
               ? []
               : [
                   {
@@ -96,7 +100,7 @@ function fixture(
                 unified:
                   turn === "finish"
                     ? "stop"
-                    : turn === "finish-other"
+                    : turn === "finish-other" || turn === "finish-truncated"
                       ? "other"
                       : "tool-calls",
                 raw:
@@ -104,7 +108,9 @@ function fixture(
                     ? "stop"
                     : turn === "finish-other"
                       ? "unknown"
-                      : "tool_calls",
+                      : turn === "finish-truncated"
+                        ? undefined
+                        : "tool_calls",
               },
               usage: {
                 inputTokens: {
@@ -213,6 +219,23 @@ describe("structured response through the SDK loop", () => {
     await expect(f.agent.consume()).resolves.toEqual({ done: true });
     await f.agent.drained;
     expect(f.calls()).toBe(2);
+  });
+
+  it("resumes provider streams cut off before their stop reason without spending corrections", async () => {
+    const f = fixture(
+      [
+        "finish-truncated",
+        "finish-truncated",
+        "finish-truncated",
+        { result: { done: true } },
+      ],
+      undefined,
+      true,
+    );
+    observed.useRecovery = true;
+    await expect(f.agent.consume()).resolves.toEqual({ done: true });
+    await f.agent.drained;
+    expect(f.calls()).toBe(4);
   });
 
   it("bounds unsuccessful corrections and still fails loudly", async () => {
