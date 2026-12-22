@@ -216,6 +216,10 @@ export type AgentEventMap = {
   "run-prompt": {
     text: string;
     system: string;
+    /** `system` without run-specific sections, as the trace records it; keep it to continue the run. */
+    traceSystem?: string;
+    /** What the caller's supplied context put in `system`, without its text. */
+    suppliedContext?: import("./harness/suppliedContext").SuppliedContextReceipt;
     subagentId?: string;
     sessionId?: string;
     messageId?: string;
