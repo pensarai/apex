@@ -1266,7 +1266,8 @@ function wrapStreamWithErrorHandler(
                 (continuedAfterSuccess && opts.getTurnContinuation)
               )
                 settlement.failure ??= { error: caughtError };
-              if (settlement.failure) throw settlement.failure.error;
+              const { failure } = settlement;
+              if (failure) throw failure.error;
               // A tail-drain failure must not replace the provider error that
               // put the wrapper into drain mode.
               const error =
@@ -1310,7 +1311,15 @@ function wrapStreamWithErrorHandler(
                 isStreamIdleTimeoutError(error) ||
                 incomplete ||
                 connectionReset;
-              if (transportInterruption) await drainIdleStream?.(error);
+              try {
+                if (transportInterruption) await drainIdleStream?.(error);
+                else if (opts.getTurnContinuation) await settleAttempt?.();
+              } catch (drainError) {
+                throw settlement.failure
+                  ? settlement.failure.error
+                  : drainError;
+              }
+              if (settlement.failure) throw settlement.failure.error;
               if (
                 opts.abortSignal?.aborted ||
                 (incomplete && currentStepToolCalls.size > 0)
@@ -2305,7 +2314,10 @@ function streamResponseWithinOperation(
     // structured-output tool is included when listed and inert when omitted.
     ...resolveEffectiveTools(opts.tools, opts.activeTools),
   };
-  (opts as InternalStreamResponseOpts)[STREAM_SETTLEMENT] ??= {};
+  const internalOpts = opts as InternalStreamResponseOpts;
+  internalOpts[STREAM_SETTLEMENT] ??= {};
+  const settlement = internalOpts[STREAM_SETTLEMENT];
+  if (settlement.failure) throw settlement.failure.error;
   (opts as InternalStreamResponseOpts)[STREAM_RETRY_BUDGET] ??= {
     rateLimit: 0,
     idleResume: 0,
@@ -3264,11 +3276,15 @@ function streamResponseWithinOperation(
                       slot: usageSlot,
                     },
                     usageRecorder,
-                  );
+                  ).catch((error: unknown) => {
+                    if (opts.getTurnContinuation) {
+                      settlement.failure ??= { error };
+                      stepFailure ??= { error };
+                    }
+                    throw error;
+                  });
                 } catch (callbackError) {
                   if (isDrainFailure(callbackError)) throw callbackError;
-                  if (!attemptSignal.aborted && opts.getTurnContinuation)
-                    stepFailure ??= { error: callbackError };
                   if (!silent) {
                     log.warn("Error reporting tool repair usage", {
                       error: String(callbackError),
