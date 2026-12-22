@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
 import { httpRequest } from "../tools/httpRequest";
 import type { ToolContext } from "../tools/types";
+import type { StreamResponseOpts, UsageRecorder } from "./ai";
 import { ModelStreamDrainError } from "./modelStreamDrain";
 
 const state = vi.hoisted(() => ({ model: undefined as unknown }));
@@ -38,9 +39,10 @@ function fixture(
   options: {
     aware?: boolean;
     failure?: Error;
+    getTurnContinuation?: StreamResponseOpts["getTurnContinuation"];
     malformed?: boolean;
     usageBarrier?: ReturnType<typeof deferred>;
-    usageRecorder?: () => void;
+    usageRecorder?: UsageRecorder;
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "repair-drain-"));
@@ -99,7 +101,10 @@ function fixture(
           },
         ],
         finishReason: { unified: "stop" as const, raw: "stop" },
-        usage,
+        usage: {
+          ...usage,
+          inputTokens: { ...usage.inputTokens, total: 2, noCache: 2 },
+        },
         warnings: [],
       };
     } finally {
@@ -163,6 +168,7 @@ function fixture(
     stopWhen: stepCountIs(2),
     silent: true,
     abortSignal: abort.signal,
+    getTurnContinuation: options.getTurnContinuation,
     onStepFinish,
     usageRecorder: options.usageRecorder,
   });
@@ -210,6 +216,30 @@ async function start(f: ReturnType<typeof fixture>) {
   expect(f.generate).toHaveBeenCalledOnce();
 }
 describe("attempt-owned tool repair", () => {
+  it("rejects a hosted turn when only the repair usage write fails", async () => {
+    vi.useFakeTimers();
+    const failure = new Error("Repair usage write failed");
+    const usageRecorder = vi.fn<UsageRecorder>(async (_model, inputTokens) => {
+      if (inputTokens === 2) throw failure;
+    });
+    const getTurnContinuation = vi.fn(async () => ({
+      action: "accept" as const,
+    }));
+    const f = fixture({ getTurnContinuation, usageRecorder });
+    try {
+      await start(f);
+      f.barrier.release();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(
+        usageRecorder.mock.calls.map(([, inputTokens]) => inputTokens),
+      ).toEqual(expect.arrayContaining([1, 2]));
+      await expect(f.consumed).rejects.toBe(failure);
+      expect(getTurnContinuation).not.toHaveBeenCalled();
+    } finally {
+      await f.cleanup();
+    }
+  });
+
   it("joins ignored cancellation after provider finish and suppresses late effects", async () => {
     vi.useFakeTimers();
     const usageRecorder = vi.fn();
