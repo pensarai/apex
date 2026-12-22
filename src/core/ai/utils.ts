@@ -49,7 +49,6 @@ import {
   type StreamResponseOpts,
   servingModel,
   streamResponse,
-  streamStepFinish,
   trackAttemptStart,
 } from "./ai";
 import {
@@ -945,11 +944,10 @@ async function summarizeConversation(
   const reportSummaryUsage = async (
     attempt: Awaited<ReturnType<typeof generateSummary>>,
   ): Promise<void> => {
-    const onStepFinish = streamStepFinish(opts);
     if (!attempt.usage) return;
     const { usage, providerMetadata } = attempt;
     // An auxiliary usage event has no transcript; keep the large source history out of callbacks.
-    await onStepFinish?.({
+    await opts.onStepFinish?.({
       text: "",
       reasoning: undefined,
       reasoningDetails: [],

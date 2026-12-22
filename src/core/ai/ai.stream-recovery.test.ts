@@ -610,12 +610,12 @@ describe("accounting across a compaction", () => {
     JSON.stringify(prompt).includes("Compact this conversation");
 
   /** One tool step, then an overflow the provider streams after the request was accepted. */
-  function overflowAfterOneStep() {
+  function overflowAfterOneStep(summary = () => textStream("summary")) {
     let mainCalls = 0;
     return new MockLanguageModelV3({
       modelId: MODEL,
       doStream: async ({ prompt }) => {
-        if (isSummary(prompt)) return textStream("summary");
+        if (isSummary(prompt)) return summary();
         if (++mainCalls === 1) return probeCall();
         if (mainCalls === 2)
           return streamOf([
@@ -634,8 +634,27 @@ describe("accounting across a compaction", () => {
     },
   });
 
-  it("records the summary's usage once, in the run's step sequence", async () => {
-    state.model = overflowAfterOneStep();
+  it("records the summary's usage once, whatever the caller's cache callback does", async () => {
+    state.model = overflowAfterOneStep(() =>
+      streamOf([
+        { type: "text-start", id: "t0" },
+        { type: "text-delta", id: "t0", delta: "summary" },
+        { type: "text-end", id: "t0" },
+        {
+          type: "finish",
+          finishReason: { unified: "stop", raw: "stop" },
+          usage: {
+            ...usage,
+            inputTokens: {
+              total: 100,
+              noCache: 60,
+              cacheRead: 40,
+              cacheWrite: 0,
+            },
+          },
+        },
+      ]),
+    );
     const recorded: Array<[string, string | undefined]> = [];
     const reported: string[] = [];
 
@@ -647,6 +666,9 @@ describe("accounting across a compaction", () => {
           tools: probe(),
           stopWhen: stepCountIs(5),
           silent: true,
+          onCacheMetrics: () => {
+            throw new Error("cache metrics consumer unavailable");
+          },
           onStepFinish: (step) => {
             reported.push(step.response.id);
           },

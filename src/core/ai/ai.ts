@@ -2049,8 +2049,6 @@ interface StreamRetryBudget {
 /** Steps completed by every re-entry of one logical stream, so stop conditions span restarts. */
 const STREAM_STEPS = Symbol("stream-steps");
 const TRANSPORT_RETRY_STEPS = Symbol("transport-retry-steps");
-/** The attempt's own step handler, which records each step's usage once. */
-const STREAM_STEP_FINISH = Symbol("stream-step-finish");
 /** The provider steps of one attempt, whose result fields a replacing attempt carries on from. */
 const ATTEMPT_STEPS = Symbol("attempt-steps");
 
@@ -2065,22 +2063,7 @@ type InternalStreamResponseOpts = StreamResponseOpts & {
   [STREAM_STEPS]?: StepResult<ToolSet>[];
   [TRANSPORT_RETRY_STEPS]?: StepResult<ToolSet>[];
   [ATTEMPT_STEPS]?: StepResult<ToolSet>[];
-  [STREAM_STEP_FINISH]?: StreamResponseOpts["onStepFinish"];
 };
-
-/**
- * Reports an auxiliary model call of the stream, such as a compaction summary,
- * as a step: the caller's `onStepFinish` sees it, and its usage is recorded
- * once, against the model that served it, in the run's step sequence.
- */
-export function streamStepFinish(
-  opts: StreamResponseOpts,
-): StreamResponseOpts["onStepFinish"] {
-  return (
-    (opts as InternalStreamResponseOpts)[STREAM_STEP_FINISH] ??
-    opts.onStepFinish
-  );
-}
 
 function sumUsage(
   usages: Array<LanguageModelUsage | undefined>,
@@ -2407,7 +2390,6 @@ function streamResponseWithinOperation(
       { startedAt },
     );
   };
-  (opts as InternalStreamResponseOpts)[STREAM_STEP_FINISH] = onStepFinish;
   const providerModel =
     nativeRecovery?.model ??
     (() => {
