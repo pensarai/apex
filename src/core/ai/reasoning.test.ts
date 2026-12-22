@@ -10,6 +10,8 @@ import openRouterSnapshot from "./models/openrouter-reasoning.json";
 import { convertToBedrockFormat } from "./providers/pensarFormatters";
 import {
   buildModelReasoningOptions,
+  carryReasoningSetting,
+  getModelSettings,
   getReasoningCapabilities,
   getReasoningChoices,
   validateReasoningSetting,
@@ -21,6 +23,28 @@ import {
 } from "./utils";
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe("fallback model settings", () => {
+  const GLM = "global.zai.glm-5.4";
+  const OPUS = "global.anthropic.claude-opus-4-6-v1";
+
+  it.each([
+    [GLM, OPUS, "high", "high"],
+    [GLM, OPUS, "xhigh", "default"],
+    [OPUS, "claude-haiku-4-5", "high", "default"],
+    ["claude-haiku-4-5", OPUS, "disabled", "disabled"],
+    [OPUS, GLM, "disabled", "default"],
+    [GLM, OPUS, undefined, undefined],
+  ] as const)("carries %s's %s setting to %s as %s", (_from, to, setting, expected) => {
+    expect(carryReasoningSetting(to, setting)).toBe(expected);
+  });
+
+  it("hands a spawned child its parent's fallback model", () => {
+    expect(getModelSettings({ model: GLM, fallbackModel: OPUS })).toMatchObject(
+      { model: GLM, fallbackModel: OPUS },
+    );
+  });
+});
 
 describe("model reasoning capabilities", () => {
   it.each([

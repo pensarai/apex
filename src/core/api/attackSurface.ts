@@ -82,6 +82,7 @@ async function runWhiteboxAttackSurface(
   const result = await runWhiteboxAttackSurfaceWorkflow({
     codebasePath: input.cwd,
     model: input.model,
+    fallbackModel: input.fallbackModel,
     session: input.session,
     authConfig: input.authConfig,
     abortSignal: input.abortSignal,

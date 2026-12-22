@@ -149,6 +149,7 @@ export interface WhiteboxAttackSurfaceWorkflowInput {
   };
   codebasePath: string;
   model: AIModel;
+  fallbackModel?: AIModel;
   session: SessionInfo;
   authConfig?: AIAuthConfig;
   abortSignal?: AbortSignal;
@@ -218,6 +219,7 @@ interface IncrementalWhiteboxInput extends WhiteboxAttackSurfaceWorkflowInput {
 export interface WhiteboxAttackSurfaceAppInput {
   codebasePath: string;
   model: AIModel;
+  fallbackModel?: AIModel;
   session: SessionInfo;
   authConfig?: AIAuthConfig;
   abortSignal?: AbortSignal;
@@ -261,6 +263,7 @@ export async function runWhiteboxAttackSurfaceApp(
   const {
     codebasePath,
     model,
+    fallbackModel,
     session,
     authConfig,
     abortSignal,
@@ -318,6 +321,7 @@ export async function runWhiteboxAttackSurfaceApp(
         attackSurfaceRegistry,
         findingPolicy: hooksForApp.findingPolicy,
         model,
+        fallbackModel,
         session,
         authConfig,
         abortSignal,
@@ -408,6 +412,7 @@ export async function runWhiteboxAttackSurfaceApp(
           endpoints: surfaceResult.endpoints,
           frameworks: surfaceResult.frameworks,
           model,
+          fallbackModel,
           session,
           authConfig,
           abortSignal,
@@ -475,6 +480,7 @@ export async function runWhiteboxAttackSurfaceWorkflow(
   const {
     codebasePath,
     model,
+    fallbackModel,
     session,
     authConfig,
     abortSignal,
@@ -553,6 +559,7 @@ export async function runWhiteboxAttackSurfaceWorkflow(
       ? WHITEBOX_DISCOVERY_SYSTEM_PROMPT
       : WHITEBOX_APPS_DISCOVERY_SYSTEM_PROMPT,
     model,
+    fallbackModel,
     session,
     authConfig,
     attackSurfaceRegistry,
@@ -714,6 +721,7 @@ export async function runWhiteboxAttackSurfaceWorkflow(
   const appWorkerInput: WhiteboxAttackSurfaceAppInput = {
     codebasePath,
     model,
+    fallbackModel,
     session,
     authConfig,
     abortSignal,
@@ -1325,6 +1333,7 @@ export async function runIncrementalWhiteboxAttackSurfaceWorkflow(
     currentCommitSha,
     existingResult,
     model,
+    fallbackModel,
     session,
     authConfig,
     abortSignal,
@@ -1452,6 +1461,7 @@ export async function runIncrementalWhiteboxAttackSurfaceWorkflow(
     objective,
     system: WHITEBOX_DISCOVERY_SYSTEM_PROMPT,
     model,
+    fallbackModel,
     session,
     authConfig,
     attackSurfaceRegistry,

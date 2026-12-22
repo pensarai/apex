@@ -27,6 +27,7 @@ const mocks = vi.hoisted(() => {
         finishReason: called.then(() => "stop"),
         providerMetadata: called.then(() => undefined),
         toolCalls: called.then(() => []),
+        response: called.then(() => ({ modelId: "summary-model" })),
       };
     }),
     streamResponse: vi.fn(() => {
@@ -64,6 +65,7 @@ vi.mock("./ai", () => ({
     startedAt: () => undefined,
   }),
   resumeMessagesWithPinned: vi.fn(() => undefined),
+  servingModel: (model: string) => model,
   streamResponse: mocks.streamResponse,
 }));
 
