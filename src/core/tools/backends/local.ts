@@ -31,7 +31,10 @@ import {
 import { globImpl } from "../globImpl";
 import { grepImpl } from "../grepImpl";
 import { listFilesImpl } from "../listFilesImpl";
-import { isObservedUrlReachable } from "../observedHosts";
+import {
+  isObservedUrlReachable,
+  recordObservedRedirect,
+} from "../observedHosts";
 import { createPlaywrightBrowserBackend } from "../playwrightMcp";
 import { readFileImpl } from "../readFileImpl";
 import { SandboxBrowserBackend } from "../sandboxPlaywright";
@@ -703,6 +706,7 @@ async function fetchTargetWithRedirects(
       response.status,
       new URL(location, request.url).toString(),
     );
+    recordObservedRedirect(request.url, next.url, ctx, scope);
     await authorize(next);
     request = next;
     redirected = true;
@@ -757,6 +761,12 @@ async function fetchSandboxWithRedirects(
       request,
       response.status,
       new URL(location, request.url).toString(),
+    );
+    recordObservedRedirect(
+      request.url,
+      next.url,
+      ctx,
+      resolverSessionFromCtx(ctx),
     );
     await authorize(next);
     request = next;

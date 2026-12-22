@@ -1,28 +1,86 @@
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { format } from "node:util";
+import { describe, expect, it, vi } from "vitest";
+import { config } from "../core/config";
+import { runIssuesCommand } from "./issues";
 
-const CLI = join(import.meta.dirname, "issues.ts");
+const CLI = join(import.meta.dirname, "../cli.ts");
 
-// Cases run through this exit before any API call, so they stay offline.
-function runIssues(args: string[]) {
-  const result = spawnSync("bun", [CLI, ...args], { encoding: "utf8" });
-  return {
-    status: result.status,
-    stdout: result.stdout ?? "",
-    stderr: result.stderr ?? "",
-  };
+async function runIssues(args: string[], apiUrl?: string) {
+  let stdout = "";
+  let stderr = "";
+  const log = vi.spyOn(console, "log").mockImplementation((...args) => {
+    stdout += `${format(...args)}\n`;
+  });
+  const error = vi.spyOn(console, "error").mockImplementation((...args) => {
+    stderr += `${format(...args)}\n`;
+  });
+  const getConfig = vi.spyOn(config, "get").mockImplementation(async () => {
+    if (!apiUrl) throw new Error("Unexpected API request");
+    return { responsibleUseAccepted: false, pensarAPIKey: "test-key" };
+  });
+  const previousExitCode = process.exitCode;
+  process.exitCode = undefined;
+  if (apiUrl) vi.stubEnv("PENSAR_API_URL", apiUrl);
+  try {
+    await runIssuesCommand(args);
+    return { status: Number(process.exitCode ?? 0), stdout, stderr };
+  } finally {
+    process.exitCode = previousExitCode;
+    vi.unstubAllEnvs();
+    getConfig.mockRestore();
+    error.mockRestore();
+    log.mockRestore();
+  }
 }
 
-// Runs the CLI against a local stand-in for the Console API and returns the one request it sent.
+async function runIssuesSubprocess(
+  args: string[],
+  apiUrl = "http://127.0.0.1:0",
+  stdin = "",
+) {
+  const home = mkdtempSync(join(tmpdir(), "pensar-issues-"));
+  let stdout = "";
+  let stderr = "";
+  try {
+    const status = await new Promise<number | null>((resolve, reject) => {
+      const child = spawn("bun", [CLI, "issues", ...args], {
+        env: {
+          ...process.env,
+          HOME: home,
+          USERPROFILE: home,
+          OTEL_SDK_DISABLED: "true",
+          PENSAR_API_KEY: "test-key",
+          PENSAR_API_URL: apiUrl,
+        },
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      child.stdin.end(stdin);
+      child.stdout.on("data", (data) => {
+        stdout += data.toString();
+      });
+      child.stderr.on("data", (data) => {
+        stderr += data.toString();
+      });
+      child.on("error", reject);
+      child.on("close", resolve);
+    });
+    return { status, stdout, stderr };
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+}
+
 async function captureRequest(
   args: string[],
   response: unknown = { success: true, issue: {} },
   statusCode = 200,
-  stdin = "",
+  stdin?: string,
 ) {
   let request:
     | { method?: string; url?: string; body: Record<string, unknown> }
@@ -40,48 +98,45 @@ async function captureRequest(
       res.end(JSON.stringify(response));
     });
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  if (address === null || typeof address === "string") {
-    throw new Error("no port");
-  }
-  const home = mkdtempSync(join(tmpdir(), "pensar-issues-"));
-  let stdout = "";
-  let stderr = "";
-  let status: number | null;
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
   try {
-    status = await new Promise<number | null>((resolve, reject) => {
-      const child = spawn("bun", [CLI, ...args], {
-        env: {
-          ...process.env,
-          HOME: home,
-          PENSAR_API_KEY: "test-key",
-          PENSAR_API_URL: `http://127.0.0.1:${address.port}`,
-        },
-        stdio: ["pipe", "pipe", "pipe"],
-      });
-      child.stdin.end(stdin);
-      child.stdout.on("data", (data) => {
-        stdout += data.toString();
-      });
-      child.stderr.on("data", (data) => {
-        stderr += data.toString();
-      });
-      child.on("error", reject);
-      child.on("close", resolve);
-    });
-    expect(status).toBe(statusCode < 400 ? 0 : 1);
+    const address = server.address();
+    if (address === null || typeof address === "string") {
+      throw new Error("no port");
+    }
+    const apiUrl = `http://127.0.0.1:${address.port}`;
+    const result =
+      stdin === undefined
+        ? await runIssues(args, apiUrl)
+        : await runIssuesSubprocess(args, apiUrl, stdin);
+    expect(result.status).toBe(statusCode < 400 ? 0 : 1);
+    if (!request) throw new Error("CLI sent no request");
+    return { ...request, ...result };
   } finally {
-    server.close();
-    rmSync(home, { recursive: true, force: true });
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+      server.closeAllConnections();
+    });
   }
-  if (!request) throw new Error("CLI sent no request");
-  return { ...request, stdout, stderr, status };
 }
 
 describe("pensar issues CLI", () => {
-  it("documents the label and Console url on issue details", () => {
-    const { status, stdout } = runIssues(["--help"]);
+  it("routes issue help from the CLI entry point", async () => {
+    const { status, stdout, stderr } = await runIssuesSubprocess(["--help"]);
+    expect(status).toBe(0);
+    expect(stdout).toContain("pensar issues — Manage security issues");
+    expect(stderr).toBe("");
+  });
+
+  it("preserves the exit status for invalid arguments at the CLI entry point", async () => {
+    const { status, stderr } = await runIssuesSubprocess(["get"]);
+    expect(status).toBe(1);
+    expect(stderr).toContain("issue ID is required");
+  });
+
+  it("documents the label and Console url on issue details", async () => {
+    const { status, stdout } = await runIssues(["--help"]);
 
     expect(status).toBe(0);
     expect(stdout).toContain('Issue details include "label"');
@@ -98,8 +153,8 @@ describe("pensar issues CLI", () => {
     "prs",
     "comments",
     "comment",
-  ])("prints help for `%s --help` instead of treating it as an issue id", (sub) => {
-    const { status, stdout, stderr } = runIssues([sub, "--help"]);
+  ])("prints help for `%s --help` instead of treating it as an issue id", async (sub) => {
+    const { status, stdout, stderr } = await runIssues([sub, "--help"]);
 
     expect(status).toBe(0);
     expect(stdout).toContain("pensar issues — Manage security issues");
@@ -116,14 +171,126 @@ describe("pensar issues CLI", () => {
     expect(request.body).toEqual({});
   });
 
-  it("requires an issue ID to launch a retest", () => {
-    const { status, stderr } = runIssues(["retest"]);
+  it("retests the remediation version named with --remediation-id", async () => {
+    const remediationId = "44444444-4444-4444-8444-444444444444";
+    const request = await captureRequest([
+      "retest",
+      "VULN-000123",
+      "--remediation-id",
+      remediationId,
+    ]);
+    expect(request.url).toBe("/issues/VULN-000123/retest");
+    expect(request.body).toEqual({ remediationId });
+  });
+
+  it("links a pull request to the remediation version it applies", async () => {
+    const remediationId = "44444444-4444-4444-8444-444444444444";
+    const url = "https://github.com/acme/app/pull/42";
+    const request = await captureRequest([
+      "link-pr",
+      "VULN-000123",
+      "--remediation-id",
+      remediationId,
+      "--url",
+      url,
+    ]);
+    expect(request.method).toBe("POST");
+    expect(request.url).toBe("/issues/VULN-000123/pull-requests");
+    expect(request.body).toEqual({ url, remediationId });
+  });
+
+  it("accepts --remediation-id=<id> on retest and link-pr", async () => {
+    const remediationId = "44444444-4444-4444-8444-444444444444";
+    const retest = await captureRequest([
+      "retest",
+      "VULN-000123",
+      `--remediation-id=${remediationId}`,
+    ]);
+    expect(retest.body).toEqual({ remediationId });
+    const url = "https://github.com/acme/app/pull/42";
+    const link = await captureRequest([
+      "link-pr",
+      "VULN-000123",
+      "--url",
+      url,
+      `--remediation-id=${remediationId}`,
+    ]);
+    expect(link.body).toEqual({ url, remediationId });
+  });
+
+  it.each([
+    [
+      ["retest", "VULN-000123", "--remediation-id="],
+      "--remediation-id needs a value",
+    ],
+    [
+      ["retest", "VULN-000123", "--remediation-id"],
+      "--remediation-id needs a value",
+    ],
+    [
+      [
+        "retest",
+        "VULN-000123",
+        "--remediation-id",
+        "--url",
+        "https://x.test/pr/1",
+      ],
+      "--remediation-id needs a value",
+    ],
+    [
+      [
+        "retest",
+        "VULN-000123",
+        "--remediation-id=44444444-4444-4444-8444-444444444444",
+        "--remediation-id",
+        "55555555-5555-4555-8555-555555555555",
+      ],
+      "--remediation-id is given more than once",
+    ],
+    [
+      [
+        "link-pr",
+        "VULN-000123",
+        "--url",
+        "https://x.test/pr/1",
+        "--remediation-id",
+      ],
+      "--remediation-id needs a value",
+    ],
+    [
+      [
+        "link-pr",
+        "VULN-000123",
+        "--url",
+        "https://x.test/pr/1",
+        "--url",
+        "https://x.test/pr/2",
+      ],
+      "--url is given more than once",
+    ],
+    [
+      ["retest", "VULN-000123", "VULN-000124"],
+      'unexpected argument "VULN-000124"',
+    ],
+    [["get", "VULN-000123", "--jsn"], "unknown option --jsn"],
+    [["comment", "VULN-000123", "--body="], "--body needs a value"],
+    [["get", "VULN-000123", "--json=yes"], "--json takes no value"],
+  ])("refuses %j, naming the offending flag or argument", async (args, message) => {
+    const { status, stderr } = await runIssues(args);
+    expect(status).toBe(1);
+    expect(stderr).toContain(`Error: ${message}`);
+    expect(stderr).not.toContain("issue ID");
+    expect(stderr).toContain("Usage: pensar issues");
+  });
+
+  it("requires an issue ID to launch a retest", async () => {
+    const { status, stderr } = await runIssues(["retest"]);
     expect(status).toBe(1);
     expect(stderr).toContain("Usage: pensar issues retest <issueId>");
   });
 
-  it("documents the close disposition on update", () => {
-    const { status, stdout } = runIssues(["--help"]);
+  it("documents the close disposition on update", async () => {
+    const { status, stdout } = await runIssues(["--help"]);
 
     expect(status).toBe(0);
     expect(stdout).toContain("--disposition <value>");
@@ -131,8 +298,8 @@ describe("pensar issues CLI", () => {
     expect(stdout).toContain("--duplicate-of <issueId>");
   });
 
-  it("rejects a disposition outside the accepted set, naming the set", () => {
-    const { status, stderr } = runIssues([
+  it("rejects a disposition outside the accepted set, naming the set", async () => {
+    const { status, stderr } = await runIssues([
       "update",
       "VULN-000001",
       "--disposition",
@@ -146,8 +313,8 @@ describe("pensar issues CLI", () => {
     );
   });
 
-  it("requires --duplicate-of to close as a duplicate", () => {
-    const { status, stderr } = runIssues([
+  it("requires --duplicate-of to close as a duplicate", async () => {
+    const { status, stderr } = await runIssues([
       "update",
       "VULN-000001",
       "--status",
@@ -174,8 +341,12 @@ describe("pensar issues CLI", () => {
         "VULN-000002",
       ],
     ],
-  ])("rejects --duplicate-of without the duplicate disposition (%j)", (flags) => {
-    const { status, stderr } = runIssues(["update", "VULN-000001", ...flags]);
+  ])("rejects --duplicate-of without the duplicate disposition (%j)", async (flags) => {
+    const { status, stderr } = await runIssues([
+      "update",
+      "VULN-000001",
+      ...flags,
+    ]);
 
     expect(status).toBe(1);
     expect(stderr).toContain("--duplicate-of requires --disposition duplicate");
@@ -202,22 +373,22 @@ describe("pensar issues CLI", () => {
     });
   });
 
-  it("prints help for `-h` on a subcommand", () => {
-    const { status, stdout } = runIssues(["update", "-h"]);
+  it("prints help for `-h` on a subcommand", async () => {
+    const { status, stdout } = await runIssues(["update", "-h"]);
 
     expect(status).toBe(0);
     expect(stdout).toContain("pensar issues — Manage security issues");
   });
 
-  it("still requires an issue ID when help was not requested", () => {
-    const { status, stderr } = runIssues(["get"]);
+  it("still requires an issue ID when help was not requested", async () => {
+    const { status, stderr } = await runIssues(["get"]);
 
     expect(status).toBe(1);
     expect(stderr).toContain("Usage: pensar issues get <issueId>");
   });
 
-  it("requires an issue ID to read a thread", () => {
-    const { status, stderr } = runIssues(["comments"]);
+  it("requires an issue ID to read a thread", async () => {
+    const { status, stderr } = await runIssues(["comments"]);
 
     expect(status).toBe(1);
     expect(stderr).toContain("Usage: pensar issues comments <issueId>");
@@ -225,22 +396,33 @@ describe("pensar issues CLI", () => {
 
   // Without this the flag is swallowed as the issue id and the request goes
   // out with an empty comment.
-  it("requires --body to post a comment", () => {
-    const { status, stderr } = runIssues(["comment", "VULN-000123"]);
+  it("requires --body to post a comment", async () => {
+    const { status, stderr } = await runIssues(["comment", "VULN-000123"]);
 
     expect(status).toBe(1);
     expect(stderr).toContain("issue ID and --body are required");
   });
 
-  it("does not mistake a flag for the issue id when posting", () => {
-    const { status, stderr } = runIssues(["comment", "--body", "hi"]);
+  it("does not mistake a flag for the issue id when posting", async () => {
+    const { status, stderr } = await runIssues(["comment", "--body", "hi"]);
 
     expect(status).toBe(1);
     expect(stderr).toContain("issue ID and --body are required");
   });
 
-  it("says posting needs a user login, not just an API key", () => {
-    const { status, stdout } = runIssues(["--help"]);
+  it("posts a comment whose body starts with a Markdown bullet", async () => {
+    const request = await captureRequest([
+      "comment",
+      "VULN-000123",
+      "--body",
+      "- Patch deployed",
+    ]);
+    expect(request.url).toBe("/issues/VULN-000123/comments");
+    expect(request.body).toEqual({ body: "- Patch deployed" });
+  });
+
+  it("says posting needs a user login, not just an API key", async () => {
+    const { status, stdout } = await runIssues(["--help"]);
 
     expect(status).toBe(0);
     expect(stdout).toContain("Posting requires a user login");
@@ -357,8 +539,8 @@ describe("issue renames", () => {
     expect(request.stderr).not.toContain("    at ");
   });
 
-  it("refuses a flag where the new title should be, sending nothing", () => {
-    const { status, stderr } = runIssues([
+  it("refuses a flag where the new title should be, sending nothing", async () => {
+    const { status, stderr } = await runIssues([
       "update",
       "VULN-000045",
       "--name",
@@ -374,8 +556,8 @@ describe("staff-only commands", () => {
   const VECTOR =
     "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N";
 
-  it("keeps create and every staff flag out of the main help", () => {
-    const { stdout } = runIssues(["--help"]);
+  it("keeps create and every staff flag out of the main help", async () => {
+    const { stdout } = await runIssues(["--help"]);
     for (const hidden of [
       "issues create",
       "--name",
@@ -386,8 +568,8 @@ describe("staff-only commands", () => {
     }
   });
 
-  it("lists them under help --staff", () => {
-    const { status, stdout } = runIssues(["help", "--staff"]);
+  it("lists them under help --staff", async () => {
+    const { status, stdout } = await runIssues(["help", "--staff"]);
     expect(status).toBe(0);
     for (const listed of [
       "issues create",
@@ -452,8 +634,12 @@ describe("staff-only commands", () => {
     }
   });
 
-  it("requires a name and description to create", () => {
-    const { status, stderr } = runIssues(["create", "--name", "Only a title"]);
+  it("requires a name and description to create", async () => {
+    const { status, stderr } = await runIssues([
+      "create",
+      "--name",
+      "Only a title",
+    ]);
     expect(status).toBe(1);
     expect(stderr).toContain("--name and --description are required");
   });
@@ -481,8 +667,8 @@ describe("staff-only commands", () => {
     });
   });
 
-  it("refuses two issue IDs instead of updating only the first", () => {
-    const { status, stderr } = runIssues([
+  it("refuses two issue IDs instead of updating only the first", async () => {
+    const { status, stderr } = await runIssues([
       "update",
       "VULN-000045",
       "VULN-000046",
@@ -490,11 +676,11 @@ describe("staff-only commands", () => {
       "CWE-79",
     ]);
     expect(status).toBe(1);
-    expect(stderr).toContain("give exactly one issue ID");
+    expect(stderr).toContain('unexpected argument "VULN-000046"');
   });
 
-  it("refuses a line number that is not a number, sending nothing", () => {
-    const { status, stderr } = runIssues([
+  it("refuses a line number that is not a number, sending nothing", async () => {
+    const { status, stderr } = await runIssues([
       "update",
       "VULN-000045",
       "--start-line",
@@ -672,9 +858,9 @@ describe("finding reads", () => {
     "get",
     "evidence",
     "retests",
-  ])("rejects missing IDs and flags as IDs for %s", (command) => {
+  ])("rejects missing IDs and flags as IDs for %s", async (command) => {
     for (const args of [[command], [command, "--json"]]) {
-      const result = runIssues(args);
+      const result = await runIssues(args);
       expect(result.status).toBe(1);
       expect(result.stderr).toContain(
         `Usage: pensar issues ${command} <issueId> [--json]`,
@@ -699,8 +885,8 @@ describe("linking issues to an application", () => {
   const APP = "33333333-3333-4333-8333-333333333333";
   const OTHER_APP = "44444444-4444-4444-8444-444444444444";
 
-  it("documents --application on update and bulk-update", () => {
-    const { stdout } = runIssues(["--help"]);
+  it("documents --application on update and bulk-update", async () => {
+    const { stdout } = await runIssues(["--help"]);
     expect(stdout).toMatch(/Update options:[\s\S]*--application <id>/);
     expect(stdout).toMatch(/Bulk-update options:[\s\S]*--application <id>/);
   });
@@ -747,14 +933,14 @@ describe("linking issues to an application", () => {
     });
   });
 
-  it("requires a status or an application on bulk-update, sending nothing", () => {
-    const { status, stderr } = runIssues(["bulk-update", "VULN-000045"]);
+  it("requires a status or an application on bulk-update, sending nothing", async () => {
+    const { status, stderr } = await runIssues(["bulk-update", "VULN-000045"]);
     expect(status).toBe(1);
     expect(stderr).toContain("--status or --application");
   });
 
-  it("refuses --application together with a different --application-id", () => {
-    const { status, stderr } = runIssues([
+  it("refuses --application together with a different --application-id", async () => {
+    const { status, stderr } = await runIssues([
       "update",
       "VULN-000045",
       "--application",

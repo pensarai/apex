@@ -1,0 +1,150 @@
+---
+title: "pensar remediations"
+description: "Read, request and refine an issue's remediation versions, and hand one to a coding agent, via the Pensar Console API"
+---
+
+## Overview
+
+A remediation is an issue's patch, kept as numbered versions. Pensar's patching agent writes a version, and you can save your own patch as the next one. Each version carries a `prompt` that hands it to a coding agent: the finding, the patch, acceptance criteria, and the steps that link the result back.
+
+The loop from the CLI:
+
+1. `pensar remediations handoff <issueId>` reads the prompt for the current version.
+2. A coding agent applies the patch and opens a pull request.
+3. `pensar issues link-pr <issueId> --url <url> --remediation-id <id>` records which version the pull request carries. Merging it does not mark the version applied.
+4. Once it is deployed, `pensar issues retest <issueId> --remediation-id <id>` records that version as applied and retests the issue; a passing retest verifies it.
+
+## Usage
+
+```bash
+pensar remediations list <issueId>               # List versions, newest first
+pensar remediations get <remediationId>          # Get a version
+pensar remediations get --issue <issueId>        # Get the issue's current version
+pensar remediations handoff <issueId> [--remediation-id <id>]
+                                                 # Get the coding-agent prompt
+pensar remediations request <issueId>            # Queue a new version
+pensar remediations refine <remediationId> --patch-file <file|->
+                                                 # Save your own patch as the next version
+```
+
+<Note>
+`<issueId>` accepts either the issue UUID or its label — e.g. `VULN-000123`. Output is the API's JSON.
+</Note>
+
+## Prerequisites
+
+You must be connected to Pensar Console via [`pensar login`](/apex/cli-commands/pensar-login) before using this command.
+
+## Subcommands
+
+### List Versions
+
+```bash
+pensar remediations list <issueId>
+```
+
+Lists the issue's versions, newest first. `isCurrent` marks the version the issue's fixes hold now. `origin` says where a version came from (`patching`, `chat`, `refine` or `recorded`), and `createdBy` is the user who refined it or saved it in chat (null otherwise).
+
+### Get a Version
+
+```bash
+pensar remediations get <remediationId>
+pensar remediations get --issue <issueId>
+```
+
+Returns a version with its `files`, the combined `patch` that `git apply` accepts, the `baseSha` it applies to, the patching agent's `selfCheck` (reported, never verified), a suggested pull request title and body, and the handoff `prompt`. With `--issue`, returns the issue's current version.
+
+### Hand Off to a Coding Agent
+
+```bash
+pensar remediations handoff <issueId> [--remediation-id <id>]
+```
+
+Returns `{ remediation, prompt }`: the prompt hands the issue and a version (the current one, or the one `--remediation-id` names) to a coding agent, with the steps that link its pull request back. An issue with no remediation still gets a prompt, and `remediation` is null.
+
+### Request a Version
+
+```bash
+pensar remediations request <issueId>
+```
+
+Queues Pensar's patching agent to generate a new version, replacing the current patch. Earlier versions stay readable. Returns the queued job.
+
+### Refine a Version
+
+```bash
+pensar remediations refine <remediationId> --patch-file <file|->
+```
+
+Saves your own patch as the issue's next version, attributed to you, and returns it: its `id` is the new version's, which is the one to link and retest. The patch replaces the whole version: a unified diff with `diff --git` headers, in UTF-8, covering every file the version should change. Stage those files, new ones included, and take the diff of the index, as `git -c core.quotePath=false diff --cached HEAD --no-renames` prints it; a plain `git diff` leaves out files Git does not track yet. `-` reads it from stdin. A patch that is not valid UTF-8 is refused before anything is sent.
+
+The API refuses a refinement with a 409 when `<remediationId>` is no longer the current version, so you never overwrite a newer one, and with a 403 for a workspace API key, which has no user to attribute the version to.
+
+## Examples
+
+Hand the current version to a coding agent:
+
+```bash
+pensar remediations handoff VULN-000123 | jq -r .prompt
+```
+
+Refine the current version yourself, open a pull request for it, and verify it once it is deployed. These are three steps, run at different times: a retest that names a version records it as applied, so it waits until that version is deployed.
+
+**1. Refine and open a pull request.** Run it as one script, from a clean checkout at the version's `baseSha`. It applies the patch once, and stops at the first failure: if a newer version is saved after it reads the current one, the refine fails with a 409 and nothing is committed or pushed.
+
+```bash
+set -euo pipefail
+
+# Read the current version's patch and id from one response
+current=$(pensar remediations get --issue VULN-000123)
+current_id=$(printf '%s\n' "$current" | jq -r .id)
+
+# Apply its patch to the working tree and the index
+printf '%s\n' "$current" | jq -r .patch | git apply --index
+
+# ...edit the files, then stage every file the version should change, new ones included
+git add src/routes/search.ts src/lib/escape-html.ts
+
+# Save the staged diff as the next version, and print its id for the next steps
+refined=$(git -c core.quotePath=false diff --cached HEAD --no-renames \
+  | pensar remediations refine "$current_id" --patch-file - | jq -r .id)
+echo "Refined version: $refined"
+
+# Commit the fix on a branch, push it and open its pull request
+git switch -c fix/vuln-000123
+git commit -m "Fix VULN-000123: escape search results"
+git push -u origin fix/vuln-000123
+gh pr create --fill
+```
+
+**2. Link the pull request** to the version it carries, with the id the refine printed. Merging it does not mark the version applied.
+
+```bash
+pensar issues link-pr VULN-000123 --url https://github.com/acme/api/pull/42 \
+  --remediation-id 44444444-4444-4444-8444-444444444444
+```
+
+**3. Once the pull request is merged and deployed,** retest the issue with the same version: Pensar records it as applied, and a passing retest verifies it.
+
+```bash
+pensar issues retest VULN-000123 --remediation-id 44444444-4444-4444-8444-444444444444
+```
+
+## Related Commands
+
+<CardGroup cols={2}>
+  <Card
+    title="pensar issues"
+    icon="bug"
+    href="/apex/cli-commands/pensar-issues"
+  >
+    Link pull requests and retest the issue a version fixes
+  </Card>
+  <Card
+    title="pensar fixes"
+    icon="wrench"
+    href="/apex/cli-commands/pensar-fixes"
+  >
+    Read the current version's files one at a time
+  </Card>
+</CardGroup>

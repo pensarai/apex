@@ -13,9 +13,9 @@ import {
   DestructiveActionError,
 } from "../destructiveGuard";
 import {
+  assertBrowserNavigateInScope,
   assertCommandInScope,
   assertRequestInScope,
-  assertUrlInScope,
   ScopeViolationError,
 } from "../scopeGuard";
 import type { ToolContext } from "../types";
@@ -122,7 +122,7 @@ export const defaultPolicy: ToolPolicy = {
     if (call.backend === "browser" && call.op === "navigate") {
       const { url } = call.args as BrowserNavigatePolicyArgs;
       try {
-        assertUrlInScope(url, ctx);
+        assertBrowserNavigateInScope(url, ctx);
       } catch (e) {
         if (e instanceof ScopeViolationError) {
           return { allow: false, reason: e.message };
