@@ -117,6 +117,8 @@ navigation:
             path: ./docs/cli/apps.mdx
           - page: pensar fixes
             path: ./docs/cli/fixes.mdx
+          - page: pensar remediations
+            path: ./docs/cli/remediations.mdx
           - page: pensar knowledge
             path: ./docs/cli/knowledge.mdx
           - page: pensar logs
