@@ -91,6 +91,8 @@ const OperatorSettingsObject = z.object({
   enableSuggestions: z.boolean().default(true),
   /** Explicitly adopted when an operator continues a retired workflow. */
   workflow: z.literal("standard").optional(),
+  defaultV2Mode: z.boolean().optional(),
+  findingPolicy: z.enum(["native", "external"]).optional(),
 });
 
 export type OperatorSettings = z.infer<typeof OperatorSettingsObject>;
@@ -934,6 +936,7 @@ async function adoptOperatorWorkflow(id: string): Promise<SessionInfo> {
     session.config.operatorSettings = OperatorSettingsObject.parse({
       ...session.config.operatorSettings,
       workflow: "standard",
+      findingPolicy: "native",
     });
   });
 }
@@ -969,6 +972,12 @@ export async function updateOperatorSettings(
     if (settings.enableSuggestions !== undefined) {
       session.config.operatorSettings.enableSuggestions =
         settings.enableSuggestions;
+    }
+    if (settings.defaultV2Mode !== undefined) {
+      session.config.operatorSettings.defaultV2Mode = settings.defaultV2Mode;
+    }
+    if (settings.findingPolicy !== undefined) {
+      session.config.operatorSettings.findingPolicy = settings.findingPolicy;
     }
   });
 }

@@ -104,10 +104,14 @@ describe("flagIsSet", () => {
   });
 
   it.each(flags)("reads %s given as a prompt as the prompt", (flag) => {
-    expect(
-      flagIsSet(["pentest", "--prompt", flag, "--target", "x"], flag),
-    ).toBe(false);
-    expect(flagIsSet(["pentest", "--objective", flag], flag)).toBe(false);
+    // Use a different option to carry the value so the option itself cannot match.
+    for (const option of ["-p", "--prompt", "--objective"]) {
+      if (option !== flag) {
+        expect(
+          flagIsSet(["pentest", option, flag, "--target", "x"], flag),
+        ).toBe(false);
+      }
+    }
   });
 
   it.each(flags)("finds %s in every position it is a flag", (flag) => {
