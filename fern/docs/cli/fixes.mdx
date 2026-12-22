@@ -30,7 +30,7 @@ You must be connected to Pensar Console via [`pensar login`](/apex/cli-commands/
 pensar fixes <issueId>
 ```
 
-Lists all suggested fixes for a given issue. Returns a JSON array of fix objects.
+Lists the files of the issue's current [remediation](/apex/cli-commands/pensar-remediations) version. Returns a JSON array of fix objects, each with its `remediationId`, `version` and `category` (all null for a patch of unknown origin). Earlier versions are read with `pensar remediations`.
 
 ### Get Fix Details
 
@@ -38,7 +38,7 @@ Lists all suggested fixes for a given issue. Returns a JSON array of fix objects
 pensar fixes get <fixId>
 ```
 
-Returns detailed information about a specific fix, including the code diff.
+Returns detailed information about a specific fix of the current version, including the code diff.
 
 ## Examples
 

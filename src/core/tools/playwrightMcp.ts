@@ -162,20 +162,22 @@ export function transformScriptToFunction(script: string): string {
 }
 
 // Starts recording on the first call, then hands over what was recorded since.
-// A redirect hop is skipped: the page did not choose where it leads.
+// Fetch/XHR redirect hops are skipped so third-party open redirects cannot
+// widen PoC scope; top-level document redirects are flagged so the host layer
+// can retain same-registrable-domain sign-in redirects.
 const OBSERVED_REQUESTS_FUNCTION = `async (page) => {
   const context = page.context();
   if (!context.__apexObservedRequests) {
     const seen = (context.__apexObservedRequests = []);
     context.on('request', (request) => {
       try {
+        if (seen.length >= 500) return;
         const type = request.resourceType();
-        if (
-          (type === 'fetch' || type === 'xhr') &&
-          !request.redirectedFrom() &&
-          seen.length < 500
-        ) {
+        const prev = request.redirectedFrom();
+        if ((type === 'fetch' || type === 'xhr') && !prev) {
           seen.push({ url: request.url(), pageUrl: request.frame().url() });
+        } else if (type === 'document' && prev) {
+          seen.push({ url: request.url(), pageUrl: prev.url(), isRedirect: true });
         }
       } catch {}
     });
