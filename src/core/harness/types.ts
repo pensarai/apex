@@ -51,6 +51,7 @@ import type { AgentInbox } from "./inbox";
 import type { RecordedEvent } from "./recordedEvents";
 import type { SubagentDepth } from "./subagentDepth";
 import type { SubagentSpawner } from "./subagentSpawner";
+import type { SuppliedContext } from "./suppliedContext";
 
 // Backward-compatible Finding schema (toolCallDescription is optional for parsing old findings)
 export const ApexFindingObject = z.object({
@@ -312,6 +313,12 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
 
   /** With `messages`: the system prompt the run was first sent, used as is instead of building one. */
   systemPrompt?: string;
+
+  /** With `systemPrompt`: the `traceSystem` its run first emitted, so the trace stays free of run-specific sections. */
+  traceSystemPrompt?: string;
+
+  /** Caller-supplied context for this run, rendered once in the system prompt; never passed to children. */
+  suppliedContext?: SuppliedContext;
 
   /** Condition(s) under which the agent should stop */
   stopWhen?:
@@ -625,6 +632,12 @@ export interface SpecializedAgentInput extends AgentHooks {
 
   /** With `messages`: the system prompt the run was first sent, used as is instead of building one. */
   systemPrompt?: string;
+
+  /** With `systemPrompt`: the `traceSystem` its run first emitted, so the trace stays free of run-specific sections. */
+  traceSystemPrompt?: string;
+
+  /** Caller-supplied context for this run, rendered once in the system prompt; never passed to children. */
+  suppliedContext?: SuppliedContext;
 
   /** Callback fired after each agent step */
   onStepFinish?: StreamResponseOpts["onStepFinish"];
