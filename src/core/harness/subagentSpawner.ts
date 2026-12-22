@@ -37,6 +37,7 @@ import {
   loadSubagentEvents,
   loadSubagentMessages,
   loadSubagentSystemPrompt,
+  loadSubagentTraceSystemPrompt,
   saveSubagentSystemPrompt,
 } from "../session/persistence";
 import type { SkillsRegistry } from "../skills/registry";
@@ -883,6 +884,7 @@ async function runNativeChild(
     task: resolved.task,
     messages: history?.messages,
     systemPrompt: history?.systemPrompt,
+    traceSystemPrompt: history?.traceSystemPrompt,
     recordedEvents: history?.recordedEvents,
     agents,
     findingPolicy: ctx.findingPolicy,
@@ -1209,6 +1211,10 @@ class InProcessSubagentSpawner implements SubagentSpawner {
           messages: closeDanglingToolCalls(messages),
           recordedEvents,
           systemPrompt: loadSubagentSystemPrompt(opts.runtime.session, childId),
+          traceSystemPrompt: loadSubagentTraceSystemPrompt(
+            opts.runtime.session,
+            childId,
+          ),
         },
       );
     } catch (error) {
@@ -1340,6 +1346,7 @@ class InProcessSubagentSpawner implements SubagentSpawner {
               opts.runtime.session,
               childId,
               event.system,
+              event.traceSystem,
             );
         });
 
@@ -1523,6 +1530,7 @@ interface ChildHistory {
   messages: ModelMessage[];
   /** Undefined for a child saved before its system prompt was kept: it is rebuilt. */
   systemPrompt?: string;
+  traceSystemPrompt?: string;
   /** What its earlier runs recorded, replayed into its trackers. */
   recordedEvents?: RecordedEvent[];
   generation: number;
