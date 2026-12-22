@@ -303,6 +303,51 @@ try {
     expect(contend()).toBe("acquired");
   });
 
+  it("preserves an existing database transaction while acquiring a run lock", async () => {
+    const dbPath = tempDb();
+    const script = join(tempDir("recoverystore-db-contender-"), "contender.ts");
+    writeFileSync(
+      script,
+      `
+import { Database } from "bun:sqlite";
+let db;
+try {
+  db = new Database(process.argv[2]);
+  db.exec("PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE; ROLLBACK");
+  console.log("acquired");
+} catch (error) {
+  if (!(error instanceof Error) || !error.message.includes("database is locked")) throw error;
+  console.log("blocked");
+} finally {
+  db?.close();
+}
+`,
+    );
+    const contend = () => {
+      const child = spawnSync("bun", [script, dbPath], {
+        encoding: "utf8",
+        timeout: 20_000,
+      });
+      expect(child.error).toBeUndefined();
+      expect(child.status, child.stderr).toBe(0);
+      return child.stdout.trim();
+    };
+    const db = rawDb(dbPath);
+    try {
+      db.exec("CREATE TABLE held(value INTEGER); BEGIN EXCLUSIVE");
+      expect(contend()).toBe("blocked");
+      const lock = await acquireLocalRunLock("run_database_lock", dbPath);
+      try {
+        expect(contend()).toBe("blocked");
+      } finally {
+        lock.release();
+      }
+    } finally {
+      db.close();
+    }
+    expect(contend()).toBe("acquired");
+  });
+
   it("excludes a live process and releases after SIGKILL", async () => {
     const dbPath = tempDb();
     const fixtureDir = tempDir("recoverystore-lock-fixture-");
@@ -372,6 +417,12 @@ await new Promise<never>(() => {});
     await expect(acquireLocalRunLock("../escape", tempDb())).rejects.toThrow(
       /not a valid lock file component/,
     );
+  });
+
+  it("rejects a directory as the database path", async () => {
+    await expect(
+      acquireLocalRunLock("run_database_dir", tempDir("recoverystore-dir-")),
+    ).rejects.toThrow();
   });
 });
 
