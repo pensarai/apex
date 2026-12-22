@@ -73,7 +73,10 @@ import {
   truncateWithMarker,
 } from "./contextManagement";
 import { projectFailedToolCalls } from "./failedToolCallHistory";
-import { isIncompleteModelStreamError } from "./incompleteModelStream";
+import {
+  IncompleteModelStreamError,
+  isIncompleteModelStreamError,
+} from "./incompleteModelStream";
 import {
   getInferenceRecorder,
   type InferenceRecorder,
@@ -1142,6 +1145,18 @@ function wrapStreamWithErrorHandler(
                   // later mark is a no-op on an ended span.
                   generationSpans?.markFailed(streamError);
                   continue;
+                }
+                // A provider stream that closes before its stop event reports
+                // "other" with no raw reason: the turn was cut off, not ended.
+                if (
+                  streamError === undefined &&
+                  chunk.type === "finish-step" &&
+                  chunk.finishReason === "other" &&
+                  chunk.rawFinishReason === undefined &&
+                  currentStepToolCalls.size === 0
+                ) {
+                  streamError = new IncompleteModelStreamError();
+                  generationSpans?.markFailed(streamError);
                 }
                 // Keep tool outcomes visible while draining; defer step closure until recovery decides its outcome.
                 if (streamError !== undefined) {
