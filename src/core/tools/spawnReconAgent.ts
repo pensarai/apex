@@ -13,6 +13,7 @@ import {
 import { type SpawnOptions, spawnBatch } from "../harness/subagentSpawner";
 import { describeMapForWorker } from "./documentTopology";
 import { assertUrlInScope, ScopeViolationError } from "./scopeGuard";
+import { IDLE_WAKE_NOTICE } from "./sessions/spec";
 import { startInBackground } from "./spawnAgent";
 import type { ToolContext } from "./types";
 
@@ -72,7 +73,7 @@ Returns an array of results with each worker's text output. With wait: false the
         .boolean()
         .optional()
         .describe(
-          "Defaults to true. false runs the workers in the background: you get their session ids at once and keep working. Each completion will be delivered to you as a message; do not sleep or poll for it. To wait for them, end your step with no tool call; your run sleeps until the next message arrives. Read a worker's progress with read_session, message it with send_message and stop it with stop_agent.",
+          `Defaults to true. false runs the workers in the background: you get their session ids at once and keep working. Each completion will be delivered to you as a message. ${IDLE_WAKE_NOTICE} Read a worker's progress with read_session, message it with send_message and stop it with stop_agent.`,
         ),
       toolCallDescription: z
         .string()
@@ -162,7 +163,7 @@ Returns an array of results with each worker's text output. With wait: false the
           totalTasks: total,
           failedTasks: refused,
           results: started,
-          message: `${total - refused}/${total} recon workers running in the background. Each completion will be delivered to you as a message; do not sleep or poll for it. To wait for them, end your step with no tool call; your run sleeps until the next message arrives.`,
+          message: `${total - refused}/${total} recon workers running in the background. Each completion will be delivered to you as a message. ${IDLE_WAKE_NOTICE}`,
         };
       }
       const settled = await spawnBatch(

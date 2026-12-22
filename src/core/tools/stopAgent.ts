@@ -1,11 +1,11 @@
 import { tool } from "ai";
 import { z } from "zod";
 import { STOP_CONFIRM_TIMEOUT_MS } from "../harness/subagentSpawner";
+import { IDLE_WAKE_NOTICE } from "./sessions/spec";
 import type { ToolContext } from "./types";
 
 export const stopAgentSpec = {
-  description:
-    "Stop a running agent you started, when its work is no longer needed or it has gone off track. Waits briefly for it to stop. Its completion, marked stopped, is delivered to you as a message; do not poll or sleep waiting for it. To wait for it, end your step with no tool call; your run sleeps until the next message arrives.",
+  description: `Stop a running agent you started, when its work is no longer needed or it has gone off track. Waits briefly for it to stop. Its completion, marked stopped, is delivered to you as a message. ${IDLE_WAKE_NOTICE}`,
   input: z.object({
     sessionId: z.string().min(1).describe("The running agent to stop"),
     toolCallDescription: z
