@@ -287,6 +287,7 @@ export interface ObservingBrowserBackend extends BrowserBackend {
 export interface ObservedRequest {
   url: string;
   pageUrl: string;
+  isRedirect?: boolean;
 }
 
 /** One request a session test domain received. */
