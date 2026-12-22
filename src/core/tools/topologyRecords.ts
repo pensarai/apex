@@ -166,13 +166,15 @@ export function readRecordFiles(sessionRoot: string): StoredTopologyRecord[] {
   return sortStored(stored);
 }
 
-// Order by write time; the filename breaks ties within one millisecond.
+// Order by write time; recordedSeq breaks ties within one millisecond, then filename for legacy files.
 function sortStored(stored: Stored[]): Stored[] {
   return [...stored].sort(
     (a, b) =>
       String(a.record.recordedAt ?? "").localeCompare(
         String(b.record.recordedAt ?? ""),
-      ) || a.file.localeCompare(b.file),
+      ) ||
+      Number(a.record.recordedSeq ?? 0) - Number(b.record.recordedSeq ?? 0) ||
+      a.file.localeCompare(b.file),
   );
 }
 
@@ -287,6 +289,8 @@ export function resolveTopology(
   };
 }
 
+let nextRecordedSeq = 1;
+
 /** Append a version of a record. `record.id` is its identity across versions. */
 export function writeRecord(
   sessionRoot: string,
@@ -297,7 +301,9 @@ export function writeRecord(
 ): string {
   const dir = topologyDir(sessionRoot);
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const recordedAt = new Date().toISOString();
+  const recordedSeq = nextRecordedSeq++;
+  const timestamp = recordedAt.replace(/[:.]/g, "-");
   // Identity and order live in the contents; the name only has to fit NAME_MAX and stay unique.
   const slug = sanitize(key);
   const name =
@@ -307,11 +313,7 @@ export function writeRecord(
   const filepath = join(dir, `${kind}_${name}_${timestamp}.json`);
   writeFileSync(
     filepath,
-    JSON.stringify(
-      { ...record, recordedAt: new Date().toISOString(), sessionId },
-      null,
-      2,
-    ),
+    JSON.stringify({ ...record, recordedAt, recordedSeq, sessionId }, null, 2),
   );
   return filepath;
 }
@@ -349,6 +351,7 @@ export function seedFromBaseline(
 const PROVENANCE = new Set([
   "id",
   "recordedAt",
+  "recordedSeq",
   "sessionId",
   "evidence",
   "status",
