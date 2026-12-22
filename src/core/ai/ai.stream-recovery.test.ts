@@ -14,6 +14,7 @@ import {
 import { MockLanguageModelV3 } from "ai/test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { setLogSink } from "../logger/structured";
 import { createRunInferenceRecorder } from "../runtime/runInference";
 import type { RunModelStore } from "../runtime/runModelStore";
 import type { ModelRetryDecision } from "./inference-attempt";
@@ -41,6 +42,188 @@ const usage = {
   inputTokens: { total: 100, noCache: 100, cacheRead: 0, cacheWrite: 0 },
   outputTokens: { total: 10, text: 10, reasoning: undefined },
 };
+
+const noUsage = {
+  inputTokens: {
+    total: undefined,
+    noCache: undefined,
+    cacheRead: undefined,
+    cacheWrite: undefined,
+  },
+  outputTokens: { total: undefined, text: undefined, reasoning: undefined },
+};
+
+const emptyOther = () =>
+  streamOf([
+    {
+      type: "finish",
+      finishReason: { unified: "other", raw: "provider_eof" },
+      usage: noUsage,
+    },
+  ]);
+
+const emptyFinishDiagnostics = {
+  model: MODEL,
+  rawFinishReason: "provider_eof",
+  inputTokens: null,
+  outputTokens: null,
+  totalTokens: null,
+};
+
+describe("empty provider endings", () => {
+  it("retries an empty other ending with backoff without spending structured recovery", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    const captured: string[] = [];
+    const { recorder, retries } = recordingRetries();
+    const getFinalResponseMessages = vi.fn(() => []);
+    const doStream = vi
+      .fn()
+      .mockImplementationOnce(async () => emptyOther())
+      .mockImplementationOnce(async () => emptyOther())
+      .mockImplementationOnce(async () => textStream("Recovered"));
+    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+
+    setLogSink((line) => captured.push(line));
+    try {
+      const result = streamResponse({
+        model: MODEL,
+        prompt: "test prompt, not log metadata",
+        silent: true,
+        inferenceRecorder: recorder,
+        getFinalResponseMessages,
+      });
+      await drain(result);
+      expect(await result.finishReason).toBe("stop");
+    } finally {
+      setLogSink(null);
+    }
+
+    expect(doStream).toHaveBeenCalledTimes(3);
+    expect(getFinalResponseMessages.mock.calls).toEqual([
+      ["stop", expect.anything()],
+    ]);
+    expect(
+      retries
+        .filter((r) => r.authority === "stream-empty-finish")
+        .map((r) => [r.count, r.delayMs]),
+    ).toEqual([
+      [1, 1500],
+      [2, 3000],
+    ]);
+    expect(captured.map((line) => JSON.parse(line))).toContainEqual(
+      expect.objectContaining({
+        msg: "Retrying empty provider response",
+        attempt: 1,
+        maxRetries: 6,
+        finishReason: "other",
+        ...emptyFinishDiagnostics,
+      }),
+    );
+    expect(captured.join("\n")).not.toContain("test prompt, not log metadata");
+  });
+
+  it("preserves rejected submissions in steps after an empty ending retry", async () => {
+    const submit = vi.fn(async () => "accepted");
+    const doStream = vi
+      .fn()
+      .mockImplementationOnce(async () =>
+        streamOf([
+          {
+            type: "tool-call",
+            toolCallId: "rejected",
+            toolName: "submit_result",
+            input: "{}",
+          },
+          {
+            type: "finish",
+            finishReason: { unified: "tool-calls", raw: "tool_use" },
+            usage,
+          },
+        ]),
+      )
+      .mockImplementationOnce(async () => emptyOther())
+      .mockImplementationOnce(async () => textStream("Done"));
+    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+
+    const result = streamResponse({
+      model: MODEL,
+      prompt: "p",
+      silent: true,
+      getPendingMessages: async () => [],
+      stopWhen: stepCountIs(8),
+      tools: {
+        submit_result: {
+          inputSchema: z.object({ value: z.string() }),
+          execute: submit,
+        },
+      },
+    });
+    await drain(result);
+
+    expect(doStream).toHaveBeenCalledTimes(3);
+    expect(submit).not.toHaveBeenCalled();
+    expect(
+      (await result.steps).flatMap((step) => step.toolCalls),
+    ).toContainEqual(
+      expect.objectContaining({
+        toolCallId: "rejected",
+        toolName: "submit_result",
+      }),
+    );
+  });
+
+  it("hands a persistent empty ending to structured recovery after six retries", async () => {
+    const { recorder, retries } = recordingRetries();
+    const getFinalResponseMessages = vi.fn(() => []);
+    const doStream = vi.fn(async () => emptyOther());
+    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+
+    const result = streamResponse({
+      model: MODEL,
+      prompt: "p",
+      silent: true,
+      inferenceRecorder: recorder,
+      getFinalResponseMessages,
+    });
+    await drain(result);
+
+    expect(await result.finishReason).toBe("other");
+    expect(doStream).toHaveBeenCalledTimes(7);
+    expect(
+      retries.filter((r) => r.authority === "stream-empty-finish"),
+    ).toHaveLength(6);
+    expect(getFinalResponseMessages).toHaveBeenCalledExactlyOnceWith(
+      "other",
+      emptyFinishDiagnostics,
+    );
+  });
+
+  it("does not retry an other ending that reported usage", async () => {
+    const getFinalResponseMessages = vi.fn(() => []);
+    const doStream = vi.fn(async () =>
+      streamOf([
+        {
+          type: "finish",
+          finishReason: { unified: "other", raw: "provider_eof" },
+          usage,
+        },
+      ]),
+    );
+    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+
+    await drain(
+      streamResponse({
+        model: MODEL,
+        prompt: "p",
+        silent: true,
+        getFinalResponseMessages,
+      }),
+    );
+
+    expect(doStream).toHaveBeenCalledTimes(1);
+    expect(getFinalResponseMessages).toHaveBeenCalledOnce();
+  });
+});
 
 function recordingRetries() {
   const retries: ModelRetryDecision[] = [];

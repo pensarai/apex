@@ -685,6 +685,10 @@ export function restrictToolsToActive(
 
 const MAX_RATE_LIMIT_RETRIES = 20;
 const MAX_IDLE_RESUME_RETRIES = 3;
+// Empty `other` endings arrive in provider bursts lasting minutes; ~2 min of backoff spans one.
+const MAX_EMPTY_FINISH_RETRIES = 6;
+const EMPTY_FINISH_BASE_DELAY_MS = 2000;
+const EMPTY_FINISH_MAX_DELAY_MS = 60_000;
 const STREAM_IDLE_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
 
 // Observe the existing depth allowance only for accepted restarts.
@@ -706,6 +710,28 @@ function getStreamIdleTimeoutMs(model: AIModel): number {
   return /^(?:openai\/)?gpt-5\.5-pro(?:-|$)/.test(model)
     ? OPENAI_PRO_TIMEOUT_MS
     : STREAM_IDLE_TIMEOUT_MS;
+}
+
+/** A step the provider ended with `other`, no content and no token usage: a transient provider failure. */
+class EmptyProviderFinishError extends Error {
+  constructor(readonly diagnostics: ReturnType<typeof finishDiagnostics>) {
+    super("Provider finished without content or token usage");
+    this.name = "EmptyProviderFinishError";
+  }
+}
+
+function hasNoUsage(usage: LanguageModelUsage): boolean {
+  return !usage.inputTokens && !usage.outputTokens && !usage.totalTokens;
+}
+
+function isEmptyProviderFinish(
+  step: StepResult<ToolSet> | undefined,
+): step is StepResult<ToolSet> {
+  return (
+    step?.finishReason === "other" &&
+    step.content.length === 0 &&
+    hasNoUsage(step.usage)
+  );
 }
 
 class StreamIdleTimeoutError extends Error {
@@ -1162,6 +1188,7 @@ function wrapStreamWithErrorHandler(
                   pendingToolInputs.clear();
                   budget.rateLimit = 0;
                   budget.idleResume = 0;
+                  if (!hasNoUsage(chunk.usage)) budget.emptyFinish = 0;
                 }
 
                 if (
@@ -1192,6 +1219,16 @@ function wrapStreamWithErrorHandler(
                   )
                 ).some(Boolean);
                 opts.abortSignal?.throwIfAborted();
+                const lastStep = steps.at(-1);
+                if (
+                  !stopped &&
+                  !opts.primaryModelOnly &&
+                  isEmptyProviderFinish(lastStep) &&
+                  budget.emptyFinish < MAX_EMPTY_FINISH_RETRIES
+                )
+                  throw new EmptyProviderFinishError(
+                    finishDiagnostics(lastStep, opts.model),
+                  );
                 const notifications =
                   !stopped &&
                   (finish.finishReason === "stop" ||
@@ -1206,8 +1243,10 @@ function wrapStreamWithErrorHandler(
                     finish.finishReason === "other")
                 ) {
                   notifications.push(
-                    ...(opts.getFinalResponseMessages?.(finish.finishReason) ??
-                      []),
+                    ...(opts.getFinalResponseMessages?.(
+                      finish.finishReason,
+                      finishDiagnostics(steps.at(-1), opts.model),
+                    ) ?? []),
                   );
                 }
                 opts.abortSignal?.throwIfAborted();
@@ -1252,6 +1291,55 @@ function wrapStreamWithErrorHandler(
 
               // SDK RetryError can wrap a critical failure after a prior provider retry.
               await getInferenceRecorder(opts)?.flush();
+
+              if (error instanceof EmptyProviderFinishError) {
+                const attempt = ++budget.emptyFinish;
+                const backoffMs = Math.min(
+                  EMPTY_FINISH_BASE_DELAY_MS * 2 ** (attempt - 1),
+                  EMPTY_FINISH_MAX_DELAY_MS,
+                );
+                const delayMs = Math.floor(
+                  (backoffMs / 2) * (1 + Math.random()),
+                );
+                await getInferenceRecorder(opts)?.retry({
+                  authority: "stream-empty-finish",
+                  count: attempt,
+                  maxRetries: MAX_EMPTY_FINISH_RETRIES,
+                  delayMs,
+                });
+                log.warn("Retrying empty provider response", {
+                  attempt,
+                  maxRetries: MAX_EMPTY_FINISH_RETRIES,
+                  delayMs,
+                  finishReason: "other",
+                  ...error.diagnostics,
+                });
+                await delay(delayMs, undefined, { signal: opts.abortSignal });
+                opts.abortSignal?.throwIfAborted();
+                const history =
+                  messagesContainer.completed ?? messagesContainer.current;
+                const retriedStream = streamResponse({
+                  ...opts,
+                  messages:
+                    history.length > 0
+                      ? normalizeResumeMessages(history)
+                      : undefined,
+                });
+                finalAttempt = retriedStream;
+                continuedAfterSuccess = true;
+                for await (const chunk of retriedStream.fullStream) {
+                  yield chunk.type === "finish" && finish
+                    ? {
+                        ...chunk,
+                        totalUsage: combineUsage(
+                          finish.totalUsage,
+                          chunk.totalUsage,
+                        ),
+                      }
+                    : chunk;
+                }
+                return;
+              }
 
               // Check context length FIRST — these should never be retried
               // as-is; the prompt must be reduced via summarization.
@@ -2043,6 +2131,7 @@ export interface StreamResponseOpts {
   /** Bounded structured-output correction after a natural or truncated ending. */
   getFinalResponseMessages?: (
     finishReason: "stop" | "length" | "other",
+    diagnostics: ReturnType<typeof finishDiagnostics>,
   ) => ModelMessage[];
   messages?: Array<ModelMessage>;
   /** Tools the model may call on the step the stop conditions make its last. */
@@ -2121,6 +2210,23 @@ export interface StreamResponseOpts {
   _initialPrompt?: string;
 }
 
+function finishDiagnostics(
+  step: StepResult<ToolSet> | undefined,
+  model: AIModel,
+) {
+  const rawFinishReason = step?.rawFinishReason;
+  return {
+    model,
+    rawFinishReason:
+      rawFinishReason && /^[a-z0-9_.:-]{1,64}$/i.test(rawFinishReason)
+        ? rawFinishReason
+        : null,
+    inputTokens: step?.usage.inputTokens ?? null,
+    outputTokens: step?.usage.outputTokens ?? null,
+    totalTokens: step?.usage.totalTokens ?? null,
+  };
+}
+
 const NATIVE_STREAM_RECOVERY = Symbol("native-stream-recovery");
 
 interface NativeStreamRecovery {
@@ -2134,6 +2240,7 @@ const STREAM_RETRY_BUDGET = Symbol("stream-retry-budget");
 interface StreamRetryBudget {
   rateLimit: number;
   idleResume: number;
+  emptyFinish: number;
 }
 
 /** Steps completed by every re-entry of one logical stream, so stop conditions span restarts. */
@@ -2265,6 +2372,7 @@ function streamResponseWithinOperation(
   (opts as InternalStreamResponseOpts)[STREAM_RETRY_BUDGET] ??= {
     rateLimit: 0,
     idleResume: 0,
+    emptyFinish: 0,
   };
   const streamSteps: StepResult<ToolSet>[] =
     (opts as InternalStreamResponseOpts)[STREAM_STEPS] ?? [];
@@ -2331,6 +2439,19 @@ function streamResponseWithinOperation(
   let stepStartedAt: Date | undefined;
   const onStepFinish: typeof userOnStepFinish = async (step) => {
     const stepUsage = normalizeStepUsage(step);
+    if (
+      step.finishReason === "other" &&
+      step.content.length === 0 &&
+      !step.usage.inputTokens &&
+      !step.usage.outputTokens &&
+      !step.usage.totalTokens
+    ) {
+      log.warn("Provider finished without content or token usage", {
+        sessionId,
+        finishReason: step.finishReason,
+        ...finishDiagnostics(step, opts.model),
+      });
+    }
     if (
       preparedInputEstimateTokens > 0 &&
       stepUsage.inputTokens > 0 &&
