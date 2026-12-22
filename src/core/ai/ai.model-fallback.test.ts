@@ -1,3 +1,6 @@
+import { crc32 } from "node:zlib";
+import { createAmazonBedrock } from "@ai-sdk/amazon-bedrock";
+import { createOpenAI } from "@ai-sdk/openai";
 import type {
   LanguageModelV3CallOptions,
   LanguageModelV3Content,
@@ -8,6 +11,7 @@ import type {
 } from "@ai-sdk/provider";
 import {
   APICallError,
+  generateText,
   type ModelMessage,
   RetryError,
   type StepResult,
@@ -99,6 +103,58 @@ const contextTooLong = () =>
     isRetryable: false,
   });
 
+/** One AWS event-stream frame, as Bedrock's converse-stream sends it. */
+function bedrockEvent(type: string, body: unknown): Buffer {
+  const headers = Buffer.concat(
+    Object.entries({ ":message-type": "event", ":event-type": type }).flatMap(
+      ([name, value]) => {
+        const length = Buffer.alloc(2);
+        length.writeUInt16BE(value.length);
+        return [
+          Buffer.from([name.length]),
+          Buffer.from(name),
+          Buffer.from([7]),
+          length,
+          Buffer.from(value),
+        ];
+      },
+    ),
+  );
+  const payload = Buffer.from(JSON.stringify(body));
+  const checksum = (bytes: Buffer) => {
+    const out = Buffer.alloc(4);
+    out.writeUInt32BE(crc32(bytes));
+    return out;
+  };
+  const prelude = Buffer.alloc(8);
+  prelude.writeUInt32BE(headers.length + payload.length + 16, 0);
+  prelude.writeUInt32BE(headers.length, 4);
+  const message = Buffer.concat([prelude, checksum(prelude), headers, payload]);
+  return Buffer.concat([message, checksum(message)]);
+}
+
+/** The real Bedrock adapter over a stubbed HTTP response. */
+function bedrockModel(id: string, respond: (body: string) => Response) {
+  return createAmazonBedrock({
+    apiKey: "synthetic-key",
+    region: "us-east-1",
+    fetch: Object.assign(
+      async (_url: RequestInfo | URL, init?: RequestInit) =>
+        respond(String(init?.body)),
+      { preconnect: () => {} },
+    ),
+  })(id);
+}
+
+async function* partsOf(stream: ReadableStream<LanguageModelV3StreamPart>) {
+  const reader = stream.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    yield value;
+  }
+}
+
 type DoStream = (
   options: LanguageModelV3CallOptions,
 ) => Promise<LanguageModelV3StreamResult>;
@@ -156,6 +212,7 @@ beforeEach(() => {
 afterEach(() => {
   setLogSink(null);
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -389,7 +446,38 @@ describe("streamResponse fallback model", () => {
     });
   });
 
-  it("does not switch on a throttle after the stream started; it retries the primary as today", async () => {
+  it("switches after Bedrock streams a throttle as its first event on three calls", async () => {
+    let requests = 0;
+    const bedrock = bedrockModel(GLM, () => {
+      requests++;
+      return new Response(
+        new Uint8Array(
+          bedrockEvent("throttlingException", {
+            message: "Too many tokens, please wait before trying again.",
+          }),
+        ),
+      );
+    });
+    mockModel(GLM, async (options) => bedrock.doStream(options));
+    const fallback = mockModel(OPUS, async () => textStream("served"));
+
+    expect(
+      await drain(
+        streamResponse({
+          prompt: "p",
+          model: GLM,
+          fallbackModel: OPUS,
+          silent: true,
+        }),
+      ),
+    ).toBe("served");
+
+    expect(requests).toBe(3);
+    expect(fallback).toHaveBeenCalledTimes(1);
+    expect(fallbackWarnings()).toHaveLength(1);
+  });
+
+  it("retries the primary after a single throttle streamed before any output", async () => {
     let calls = 0;
     const primary = mockModel(GLM, async () =>
       ++calls === 1
@@ -1257,6 +1345,127 @@ describe("withModelFallback", () => {
     await send();
     expect(fallback).not.toHaveBeenCalled();
     expect(await send()).toBe(GLM);
+  });
+
+  describe("a throttle inside the stream", () => {
+    const throttle = { type: "error" as const, error: rejected(429) };
+    const finish: LanguageModelV3StreamPart = {
+      type: "finish",
+      finishReason: { unified: "error", raw: undefined },
+      usage,
+    };
+
+    /** The model that served each call, one per scripted primary stream. */
+    async function serving(streams: LanguageModelV3StreamPart[][]) {
+      const model = withModelFallback(
+        new MockLanguageModelV3({
+          modelId: GLM,
+          doStream: async () => streamOf(streams.shift() ?? []),
+        }),
+        {
+          primaryModel: GLM,
+          fallbackModel: OPUS,
+          createFallbackLanguageModel: () =>
+            new MockLanguageModelV3({
+              modelId: OPUS,
+              doStream: async () => textStream("fallback"),
+            }),
+        },
+      );
+      const served: unknown[] = [];
+      for (let calls = streams.length; calls > 0; calls--) {
+        const { stream } = await model.doStream(call());
+        for await (const part of partsOf(stream))
+          if (part.type === "response-metadata") served.push(part.modelId);
+      }
+      return served;
+    }
+
+    it("counts when only reasoning came before it", async () => {
+      const throttled: LanguageModelV3StreamPart[] = [
+        { type: "stream-start", warnings: [] },
+        { type: "reasoning-start", id: "r" },
+        { type: "reasoning-delta", id: "r", delta: "thinking" },
+        throttle,
+        finish,
+      ];
+      expect(
+        await serving([throttled, throttled, throttled, throttled]),
+      ).toEqual([GLM, GLM, GLM, OPUS]);
+    });
+
+    it.each<[string, LanguageModelV3StreamPart]>([
+      ["text", { type: "text-delta", id: "t", delta: "partial" }],
+      [
+        "a tool call",
+        { type: "tool-call", toolCallId: "tc", toolName: "probe", input: "{}" },
+      ],
+    ])("never counts after %s, and restarts the count", async (_, output) => {
+      const early = [throttle, finish];
+      const late = [output, throttle, finish];
+      expect(
+        await serving([early, early, late, late, late, early, early, early]),
+      ).toEqual([GLM, GLM, GLM, GLM, GLM, GLM, GLM, GLM]);
+    });
+  });
+
+  it("downloads an image URL only the primary accepts", async () => {
+    const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+    const imageUrl = "https://images.example.test/shot";
+    const download = vi.fn(async () => new Response(png));
+    vi.stubGlobal("fetch", download);
+    const primaryBodies: string[] = [];
+    const fallbackBodies: string[] = [];
+    const openai = createOpenAI({
+      apiKey: "synthetic-key",
+      fetch: Object.assign(
+        async (_url: RequestInfo | URL, init?: RequestInit) => {
+          primaryBodies.push(String(init?.body));
+          return Response.json(
+            { error: { message: "rate limited", type: "rate_limit" } },
+            { status: 429, headers: { "retry-after-ms": "0" } },
+          );
+        },
+        { preconnect: () => {} },
+      ),
+    })("gpt-5.4");
+    const model = withModelFallback(openai, {
+      primaryModel: "gpt-5.4",
+      fallbackModel: OPUS,
+      createFallbackLanguageModel: () =>
+        bedrockModel(OPUS, (body) => {
+          fallbackBodies.push(body);
+          return Response.json({
+            output: {
+              message: { role: "assistant", content: [{ text: "ok" }] },
+            },
+            stopReason: "end_turn",
+            usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+          });
+        }),
+    });
+
+    const { text } = await generateText({
+      model,
+      maxRetries: 2,
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "What is this?" },
+            { type: "image", image: new URL(imageUrl) },
+          ],
+        },
+      ],
+    });
+
+    expect(text).toBe("ok");
+    expect(primaryBodies).toHaveLength(3);
+    expect(primaryBodies[0]).toContain(imageUrl);
+    expect(download).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fallbackBodies[0] ?? "").messages[0].content[1]).toEqual({
+      image: { format: "png", source: { bytes: png.toString("base64") } },
+    });
   });
 
   it("logs the host's workspace with the switch", async () => {
