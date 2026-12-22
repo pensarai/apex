@@ -329,6 +329,18 @@ describe("hosted pentest launch API", () => {
     await dispatchPentest(input);
     expect(apiRequest).toHaveBeenCalledWith("POST", "/pentests", input);
   });
+
+  it("sends exact credential scope in the launch request", async () => {
+    const input = { credentialIds: [ISSUE_ID] };
+    await dispatchPentest(input);
+    expect(apiRequest).toHaveBeenCalledWith("POST", "/pentests", input);
+  });
+
+  it("sends an empty credentialIds array for an unauthenticated launch", async () => {
+    const input = { credentialIds: [] as string[] };
+    await dispatchPentest(input);
+    expect(apiRequest).toHaveBeenCalledWith("POST", "/pentests", input);
+  });
 });
 
 describe("finding evidence and retest reads", () => {

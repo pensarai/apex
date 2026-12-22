@@ -507,6 +507,7 @@ export interface DispatchPentestInput {
   endpointIds?: string[];
   applicationIds?: string[];
   knowledgeEntryIds?: string[];
+  credentialIds?: string[];
   customTest?: {
     /** The custom objectives. */
     brief: string;
