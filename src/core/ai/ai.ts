@@ -738,22 +738,26 @@ async function* withIdleTimeout<T>(
       let result: IteratorResult<T>;
       if (timerActive) {
         let timer: ReturnType<typeof setTimeout> | undefined;
-        result = await Promise.race([
-          iterator.next(),
-          new Promise<never>((_, reject) => {
-            // A pause that began after the timer was armed restarts it rather than failing the stream.
-            const arm = () => {
-              timer = setTimeout(() => {
-                if (isIdleTimerActive?.() ?? true)
-                  reject(new StreamIdleTimeoutError(idleMs));
-                else arm();
-              }, idleMs);
-              if (typeof timer === "object" && "unref" in timer) timer.unref();
-            };
-            arm();
-          }),
-        ]);
-        clearTimeout(timer);
+        try {
+          result = await Promise.race([
+            iterator.next(),
+            new Promise<never>((_, reject) => {
+              // A pause that began after the timer was armed restarts it rather than failing the stream.
+              const arm = () => {
+                timer = setTimeout(() => {
+                  if (isIdleTimerActive?.() ?? true)
+                    reject(new StreamIdleTimeoutError(idleMs));
+                  else arm();
+                }, idleMs);
+                if (typeof timer === "object" && "unref" in timer)
+                  timer.unref();
+              };
+              arm();
+            }),
+          ]);
+        } finally {
+          clearTimeout(timer);
+        }
       } else {
         result = await iterator.next();
       }
