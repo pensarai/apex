@@ -299,6 +299,7 @@ const recordBase = {
   conflicts: z.array(z.string()).optional(),
   agentFields: z.array(z.string()).optional(),
   recordedAt: z.string().optional(),
+  recordedSeq: z.number().int().nonnegative().optional(),
   sessionId: z.string().optional(),
 };
 

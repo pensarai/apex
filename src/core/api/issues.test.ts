@@ -4,19 +4,35 @@ const apiRequest = vi.hoisted(() => vi.fn());
 
 vi.mock("./apiClient", () => ({ apiRequest }));
 
-import type { IssueDetail, IssueSummary } from "./issues";
+import type {
+  FixDetail,
+  FixSummary,
+  IssueDetail,
+  IssueSummary,
+  Remediation,
+} from "./issues";
 import {
   dispatchPentest,
+  getCurrentRemediation,
+  getFix,
   getIssue,
   getIssueEvidence,
   getPentestReportDownload,
+  getRemediation,
+  getRemediationHandoff,
+  linkPullRequest,
+  listFixes,
   listIssueRetests,
   listIssues,
   listPentestReports,
+  listRemediations,
+  refineRemediation,
+  requestRemediation,
   retestIssue,
 } from "./issues";
 
 const ISSUE_ID = "11111111-1111-1111-1111-111111111111";
+const REMEDIATION_ID = "44444444-4444-4444-8444-444444444444";
 
 const ISSUE_SUMMARY: IssueSummary = {
   id: ISSUE_ID,
@@ -42,10 +58,185 @@ describe("retestIssue", () => {
   it("POSTs to the issue retest endpoint", async () => {
     await retestIssue(ISSUE_ID);
 
-    expect(apiRequest).toHaveBeenCalledWith(
+    expect(apiRequest).toHaveBeenCalledExactlyOnceWith(
       "POST",
       `/issues/${ISSUE_ID}/retest`,
+      undefined,
     );
+  });
+
+  it("names the deployed remediation version so a pass verifies it", async () => {
+    await retestIssue(ISSUE_ID, { remediationId: REMEDIATION_ID });
+
+    expect(apiRequest).toHaveBeenCalledExactlyOnceWith(
+      "POST",
+      `/issues/${ISSUE_ID}/retest`,
+      { remediationId: REMEDIATION_ID },
+    );
+  });
+});
+
+describe("linkPullRequest", () => {
+  beforeEach(() => apiRequest.mockReset());
+
+  const url = "https://github.com/acme/app/pull/42";
+
+  it("links only the URL when no version is named", async () => {
+    await linkPullRequest(ISSUE_ID, url);
+    expect(apiRequest).toHaveBeenCalledExactlyOnceWith(
+      "POST",
+      `/issues/${ISSUE_ID}/pull-requests`,
+      { url },
+    );
+  });
+
+  it("links the remediation version the pull request applies", async () => {
+    await linkPullRequest(ISSUE_ID, url, { remediationId: REMEDIATION_ID });
+    expect(apiRequest).toHaveBeenCalledExactlyOnceWith(
+      "POST",
+      `/issues/${ISSUE_ID}/pull-requests`,
+      { url, remediationId: REMEDIATION_ID },
+    );
+  });
+});
+
+describe("an explicitly empty remediationId", () => {
+  beforeEach(() => apiRequest.mockReset());
+
+  it.each([
+    "",
+    "  ",
+  ])("is refused by retest, PR link and handoff, sending nothing (%j)", async (remediationId) => {
+    const calls = [
+      () => retestIssue(ISSUE_ID, { remediationId }),
+      () =>
+        linkPullRequest(ISSUE_ID, "https://github.com/acme/app/pull/42", {
+          remediationId,
+        }),
+      () => getRemediationHandoff(ISSUE_ID, { remediationId }),
+    ];
+    for (const call of calls) {
+      const error = await call().catch((e: Error) => e);
+      expect(error).toBeInstanceOf(Error);
+      // Shared by all three: only handoff falls back to the current version when it is left out.
+      expect((error as Error).message).toMatch(/^remediationId is empty/);
+      expect((error as Error).message).not.toMatch(/current/i);
+    }
+    expect(apiRequest).not.toHaveBeenCalled();
+  });
+});
+
+describe("remediations API", () => {
+  beforeEach(() => apiRequest.mockReset());
+
+  it("lists an issue's versions", async () => {
+    await listRemediations("VULN-000123");
+    expect(apiRequest).toHaveBeenCalledExactlyOnceWith(
+      "GET",
+      "/issues/VULN-000123/remediations",
+    );
+  });
+
+  it("reads a version by id and the current version by issue", async () => {
+    await getRemediation(REMEDIATION_ID);
+    await getCurrentRemediation(ISSUE_ID);
+    expect(apiRequest.mock.calls).toEqual([
+      ["GET", `/remediations/${REMEDIATION_ID}`],
+      ["GET", `/issues/${ISSUE_ID}/remediations/current`],
+    ]);
+  });
+
+  it("reads the handoff for the current or a named version", async () => {
+    await getRemediationHandoff("VULN-000123");
+    await getRemediationHandoff("VULN-000123", {
+      remediationId: REMEDIATION_ID,
+    });
+    expect(apiRequest.mock.calls).toEqual([
+      ["GET", "/issues/VULN-000123/handoff"],
+      ["GET", `/issues/VULN-000123/handoff?remediationId=${REMEDIATION_ID}`],
+    ]);
+  });
+
+  it("queues a patching run for the issue", async () => {
+    await requestRemediation(ISSUE_ID);
+    expect(apiRequest).toHaveBeenCalledExactlyOnceWith(
+      "POST",
+      `/issues/${ISSUE_ID}/remediations`,
+    );
+  });
+
+  it("saves a refined patch against the version it was based on", async () => {
+    const patch = "diff --git a/x b/x\n";
+    await refineRemediation(REMEDIATION_ID, patch);
+    expect(apiRequest).toHaveBeenCalledExactlyOnceWith(
+      "POST",
+      `/remediations/${REMEDIATION_ID}/refinements`,
+      { patch },
+    );
+  });
+});
+
+// Console's REST contract allows null filePath, diff and explanation on a fix
+// and on a remediation's files; these typed fixtures fail `tsc` if the SDK
+// narrows any of them back to string.
+describe("nullable fix and remediation file fields", () => {
+  beforeEach(() => apiRequest.mockReset());
+
+  const FIX_ID = "55555555-5555-4555-8555-555555555555";
+
+  it("returns fixes whose filePath, diff and explanation are null", async () => {
+    const summary: FixSummary = {
+      id: FIX_ID,
+      filePath: null,
+      remediationId: null,
+      version: null,
+      category: null,
+    };
+    const detail: FixDetail = {
+      ...summary,
+      diff: null,
+      explanation: null,
+      issueId: ISSUE_ID,
+    };
+    apiRequest.mockResolvedValueOnce([summary]).mockResolvedValueOnce(detail);
+
+    const [listed] = await listFixes(ISSUE_ID);
+    const fix = await getFix(FIX_ID);
+
+    expect(listed?.filePath).toBeNull();
+    expect(fix).toMatchObject({
+      filePath: null,
+      diff: null,
+      explanation: null,
+    });
+  });
+
+  it("returns a remediation whose file has null filePath, diff and explanation", async () => {
+    const remediation: Remediation = {
+      id: REMEDIATION_ID,
+      issueId: ISSUE_ID,
+      version: 1,
+      previousVersionId: null,
+      category: "source_code",
+      isCurrent: true,
+      origin: "patching",
+      createdBy: null,
+      createdAt: "2026-12-17T00:00:00.000Z",
+      files: [{ fixId: FIX_ID, filePath: null, diff: null, explanation: null }],
+      patch: "",
+      baseSha: null,
+      selfCheck: null,
+      pullRequestTitle: null,
+      pullRequestBody: null,
+      prompt: "Fix VULN-000123",
+    };
+    apiRequest.mockResolvedValue(remediation);
+
+    const { files } = await getRemediation(REMEDIATION_ID);
+
+    expect(files).toEqual([
+      { fixId: FIX_ID, filePath: null, diff: null, explanation: null },
+    ]);
   });
 });
 
@@ -92,6 +283,7 @@ describe("issue label and url", () => {
       closedComments: null,
       closedDisposition: null,
       duplicateOf: null,
+      appliedRemediation: null,
       workspaceId: "33333333-3333-3333-3333-333333333333",
       createdAt: "2026-08-27T00:00:00.000Z",
     };
