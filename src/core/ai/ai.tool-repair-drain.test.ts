@@ -222,7 +222,9 @@ describe("attempt-owned tool repair", () => {
     const usageRecorder = vi.fn<UsageRecorder>(async (_model, inputTokens) => {
       if (inputTokens === 2) throw failure;
     });
-    const getTurnContinuation = vi.fn(async () => []);
+    const getTurnContinuation = vi.fn(async () => ({
+      action: "accept" as const,
+    }));
     const f = fixture({ getTurnContinuation, usageRecorder });
     try {
       await start(f);
