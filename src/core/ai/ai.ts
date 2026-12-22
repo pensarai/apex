@@ -1442,7 +1442,8 @@ function wrapStreamWithErrorHandler(
                 (continuedAfterSuccess && opts.getTurnContinuation)
               )
                 settlement.failure ??= { error: caughtError };
-              if (settlement.failure) throw settlement.failure.error;
+              const { failure } = settlement;
+              if (failure) throw failure.error;
               // A tail-drain failure must not replace the provider error that
               // put the wrapper into drain mode.
               const error =
@@ -1486,11 +1487,18 @@ function wrapStreamWithErrorHandler(
                 isStreamIdleTimeoutError(error) ||
                 incomplete ||
                 connectionReset;
-              if (transportInterruption) {
-                if (delegated) throw error;
-                await drainIdleStream?.(error);
-                if (upstream?.providerFinished) throw error;
+              if (transportInterruption && delegated) throw error;
+              try {
+                if (transportInterruption) await drainIdleStream?.(error);
+                else if (opts.getTurnContinuation) await settleAttempt?.();
+              } catch (drainError) {
+                throw settlement.failure
+                  ? settlement.failure.error
+                  : drainError;
               }
+              if (settlement.failure) throw settlement.failure.error;
+              if (transportInterruption && upstream?.providerFinished)
+                throw error;
               if (
                 opts.abortSignal?.aborted ||
                 (incomplete && currentStepToolCalls.size > 0)

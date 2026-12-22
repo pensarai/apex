@@ -41,6 +41,7 @@ function fixture(
     failure?: Error;
     getTurnContinuation?: StreamResponseOpts["getTurnContinuation"];
     malformed?: boolean;
+    providerError?: Error;
     usageBarrier?: ReturnType<typeof deferred>;
     usageRecorder?: UsageRecorder;
   } = {},
@@ -131,6 +132,7 @@ function fixture(
                 toolCallId: "call-1",
                 toolName: "http_request",
                 input,
+                ...(options.providerError && { providerExecuted: true }),
               },
             ]
           : [
@@ -150,6 +152,8 @@ function fixture(
               },
               usage,
             });
+            if (providerCalls === 1 && options.providerError)
+              c.enqueue({ type: "error", error: options.providerError });
             c.close();
           },
         }),
@@ -234,6 +238,45 @@ describe("attempt-owned tool repair", () => {
         usageRecorder.mock.calls.map(([, inputTokens]) => inputTokens),
       ).toEqual(expect.arrayContaining([1, 2]));
       await expect(f.consumed).rejects.toBe(failure);
+      expect(getTurnContinuation).not.toHaveBeenCalled();
+    } finally {
+      await f.cleanup();
+    }
+  });
+
+  it.each([
+    "provider error",
+    "idle cancellation",
+  ] as const)("does not retry a hosted turn when the repair usage write fails during %s", async (interruption) => {
+    vi.useFakeTimers();
+    const failure = new Error("Repair usage write failed");
+    const providerError =
+      interruption === "provider error"
+        ? new Error("rate limit exceeded")
+        : undefined;
+    const usageRecorder = vi.fn<UsageRecorder>(async (_model, inputTokens) => {
+      if (inputTokens === 2) throw failure;
+    });
+    const getTurnContinuation = vi.fn(async () => ({
+      action: "accept" as const,
+    }));
+    const f = fixture({ getTurnContinuation, providerError, usageRecorder });
+    try {
+      await start(f);
+      if (!providerError) {
+        await vi.advanceTimersByTimeAsync(300001);
+        expect(f.repairSignals[0]?.reason).toMatchObject({
+          name: "StreamIdleTimeoutError",
+        });
+        expect(f.providerCalls).toBe(1);
+      }
+      f.barrier.release();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(
+        usageRecorder.mock.calls.map(([, inputTokens]) => inputTokens),
+      ).toContain(2);
+      await expect(f.consumed).rejects.toBe(failure);
+      expect(f.providerCalls).toBe(1);
       expect(getTurnContinuation).not.toHaveBeenCalled();
     } finally {
       await f.cleanup();
