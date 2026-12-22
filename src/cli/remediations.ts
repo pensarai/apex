@@ -88,9 +88,11 @@ const USAGE = {
 } as const;
 
 // The API takes the patch as UTF-8 text: decode it byte-exact (a BOM kept) or refuse it.
-async function readPatch(file: string): Promise<string> {
-  const bytes =
-    file === "-" ? await buffer(process.stdin) : await readFile(file);
+async function readPatch(
+  file: string,
+  stdin: NodeJS.ReadableStream,
+): Promise<string> {
+  const bytes = file === "-" ? await buffer(stdin) : await readFile(file);
   try {
     return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
       bytes,
@@ -103,7 +105,11 @@ async function readPatch(file: string): Promise<string> {
   }
 }
 
-async function run(sub: string, args: string[]): Promise<unknown> {
+async function run(
+  sub: string,
+  args: string[],
+  stdin: NodeJS.ReadableStream,
+): Promise<unknown> {
   if (sub === "list" || sub === "request") {
     const { positionals } = parseCommandArgs(args, {
       options: {},
@@ -159,7 +165,7 @@ async function run(sub: string, args: string[]): Promise<unknown> {
         USAGE.refine,
       );
     }
-    const patch = await readPatch(file);
+    const patch = await readPatch(file, stdin);
     if (!patch.trim()) throw new UsageError("the patch is empty", USAGE.refine);
     return refineRemediation(id, patch);
   }
@@ -169,8 +175,10 @@ async function run(sub: string, args: string[]): Promise<unknown> {
   return undefined;
 }
 
-async function main(): Promise<void> {
-  const args = process.argv.slice(2);
+export async function runRemediationsCommand(
+  args: string[],
+  stdin: NodeJS.ReadableStream = process.stdin,
+): Promise<void> {
   const sub = args[0];
 
   if (
@@ -184,7 +192,7 @@ async function main(): Promise<void> {
   }
 
   try {
-    const result = await run(sub, args.slice(1));
+    const result = await run(sub, args.slice(1), stdin);
     if (result !== undefined) console.log(JSON.stringify(result, null, 2));
   } catch (err) {
     if (err instanceof UsageError) {
@@ -198,5 +206,3 @@ async function main(): Promise<void> {
     markCommandFailed();
   }
 }
-
-await main();

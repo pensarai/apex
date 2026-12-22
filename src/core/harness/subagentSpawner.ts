@@ -957,7 +957,11 @@ class InProcessSubagentSpawner implements SubagentSpawner {
   /** Children starting again, with the messages that reached them before their inbox exists. */
   private readonly continuing = new Map<
     string,
-    { inbound: InboundMessage[]; outcome: Promise<ContinueOutcome> }
+    {
+      inbound: InboundMessage[];
+      outcome: Promise<ContinueOutcome>;
+      cancel: AbortController;
+    }
   >();
 
   constructor(
@@ -1080,7 +1084,10 @@ class InProcessSubagentSpawner implements SubagentSpawner {
     // Called without a child when the parent finishes: its children can no longer be continued.
     if (childId === undefined)
       for (const [id, { child }] of this.started)
-        if (child.parentId === parentId) this.saved.delete(id);
+        if (child.parentId === parentId) {
+          this.saved.delete(id);
+          this.continuing.get(id)?.cancel.abort();
+        }
     const cancelled = this.liveChildren(parentId).filter(
       (child) => childId === undefined || child.childId === childId,
     );
@@ -1135,10 +1142,18 @@ class InProcessSubagentSpawner implements SubagentSpawner {
         refused: `Concurrent subagent limit reached (${concurrency}). Do not retry; wait for a completion message.`,
       };
     const inbound = [message];
+    const cancel = new AbortController();
     const outcome = holdStartSlot(parentId, () =>
-      this.restart(childId, saved, inbound, parentInbox, abortSignal),
+      this.restart(
+        childId,
+        saved,
+        inbound,
+        parentInbox,
+        abortSignal,
+        cancel.signal,
+      ),
     );
-    this.continuing.set(childId, { inbound, outcome });
+    this.continuing.set(childId, { inbound, outcome, cancel });
     return outcome;
   }
 
@@ -1148,6 +1163,7 @@ class InProcessSubagentSpawner implements SubagentSpawner {
     inbound: InboundMessage[],
     parentInbox: InProcessInbox,
     parentSignal: AbortSignal | undefined,
+    cancelSignal: AbortSignal,
   ): Promise<ContinueOutcome> {
     const { opts } = saved;
     const agent = opts.spec.type === "agent" ? opts.spec.agent : opts.spec.type;
@@ -1155,7 +1171,9 @@ class InProcessSubagentSpawner implements SubagentSpawner {
     const previousSaved = await settlesWithin(
       saved.drained(),
       PREVIOUS_RUN_SAVE_MS,
-      parentSignal,
+      parentSignal
+        ? AbortSignal.any([parentSignal, cancelSignal])
+        : cancelSignal,
     );
     // Its parent was stopped, or finished and forgot it, while it waited.
     if (parentSignal?.aborted || this.saved.get(childId) !== saved) {

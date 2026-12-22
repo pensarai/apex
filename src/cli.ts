@@ -955,14 +955,14 @@ try {
     const { runIssuesCommand } = await import("./cli/issues");
     await runIssuesCommand(args.slice(1));
   } else if (command === "knowledge") {
-    process.argv = [process.argv[0], process.argv[1], ...args.slice(1)];
-    await import("./cli/knowledge");
+    const { runKnowledgeCommand } = await import("./cli/knowledge");
+    await runKnowledgeCommand(args.slice(1));
   } else if (command === "fixes") {
     process.argv = [process.argv[0], process.argv[1], ...args.slice(1)];
     await import("./cli/fixes");
   } else if (command === "remediations") {
-    process.argv = [process.argv[0], process.argv[1], ...args.slice(1)];
-    await import("./cli/remediations");
+    const { runRemediationsCommand } = await import("./cli/remediations");
+    await runRemediationsCommand(args.slice(1));
   } else if (command === "logs") {
     process.argv = [process.argv[0], process.argv[1], ...args.slice(1)];
     await import("./cli/logs");
