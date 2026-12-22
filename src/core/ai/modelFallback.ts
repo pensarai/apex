@@ -2,11 +2,14 @@ import type {
   LanguageModelV3,
   LanguageModelV3CallOptions,
   LanguageModelV3Content,
+  LanguageModelV3GenerateResult,
   LanguageModelV3Prompt,
   LanguageModelV3StreamPart,
+  LanguageModelV3StreamResult,
   SharedV3ProviderOptions,
 } from "@ai-sdk/provider";
 import { type ModelMessage, wrapLanguageModel } from "ai";
+import { convertToLanguageModelPrompt } from "ai/internal";
 import { createLogger } from "../logger/structured";
 import { scopedLogger } from "../util/lazyLogger";
 import {
@@ -189,13 +192,55 @@ function withFallbackCachePoints(
 }
 
 /**
+ * The SDK prepares attachments for the primary's `supportedUrls`. Running its own
+ * preparation again for `model` downloads the URLs only the primary accepts.
+ */
+async function withAttachmentsFor(
+  prompt: LanguageModelV3Prompt,
+  model: LanguageModelV3,
+): Promise<LanguageModelV3Prompt> {
+  const messages = prompt.map((message) =>
+    message.role !== "user"
+      ? message
+      : {
+          ...message,
+          content: message.content.map((part) =>
+            // The SDK detects a downloaded image's real type only from an image part.
+            part.type === "file" && part.mediaType === "image/*"
+              ? {
+                  type: "image",
+                  image: part.data,
+                  providerOptions: part.providerOptions,
+                }
+              : part,
+          ),
+        },
+  ) as unknown as ModelMessage[];
+  return convertToLanguageModelPrompt({
+    prompt: { system: undefined, messages },
+    supportedUrls: await model.supportedUrls,
+    download: undefined,
+  });
+}
+
+/** Stream parts that carry the model's text or tool calls; a call that produced one is never switched. */
+const OUTPUT_PARTS = new Set<LanguageModelV3StreamPart["type"]>([
+  "text-delta",
+  "tool-input-start",
+  "tool-call",
+  "file",
+]);
+
+/**
  * Wraps `model` so a call the provider still rejects as rate limited or
  * overloaded (429, 503, 529) after two consecutive retries is re-sent to
  * `fallbackModel`. Retries are the caller's own: the wrapper counts consecutive
  * throttled calls and answers the third from the fallback; any other outcome
- * restarts the count. Once switched, every later call on this instance goes to
- * the fallback, and there is no second fallback. A throttle inside a stream that
- * has already started is not switched. Responses report the Apex id of the
+ * restarts the count. A throttle streamed before any text or tool call counts
+ * too; the third one still fails its own stream, and the caller's retry goes to
+ * the fallback. A throttle after text or a tool call never counts. Once switched,
+ * every later call on this instance goes to the fallback, and there is no second
+ * fallback. Responses report the Apex id of the
  * model that served them as `modelId`, and tag the reasoning each model writes,
  * so neither model is sent reasoning the other wrote.
  */
@@ -221,9 +266,9 @@ export function withModelFallback(
     providerOptions: withoutNamespace(params.providerOptions),
   });
 
-  const fallbackParams = (
+  const fallbackParams = async (
     params: LanguageModelV3CallOptions,
-  ): LanguageModelV3CallOptions => {
+  ): Promise<LanguageModelV3CallOptions> => {
     if (fallbackModel === primaryModel) return primaryParams(params);
     // Structured calls are one-shot, and Apex sends them uncached on the primary too.
     const structured = params.responseFormat?.type === "json";
@@ -254,7 +299,10 @@ export function withModelFallback(
               authConfig?.ollama,
             ),
           );
-    const prompt = promptFor(params.prompt, fallbackModel, true);
+    const prompt = await withAttachmentsFor(
+      promptFor(params.prompt, fallbackModel, true),
+      fallbackLanguageModel(),
+    );
     return {
       ...params,
       prompt: structured
@@ -275,39 +323,109 @@ export function withModelFallback(
     };
   };
 
+  /** Counts a failed primary call; true once the primary is given up for the fallback. */
+  const primaryFailed = (
+    error: unknown,
+    { abortSignal }: LanguageModelV3CallOptions,
+  ): boolean => {
+    if (abortSignal?.aborted || classifyModelError(error) !== "throttle") {
+      throttledCalls = 0;
+      return false;
+    }
+    if (++throttledCalls <= PRIMARY_RATE_LIMIT_RETRIES) return false;
+    if (!switched)
+      log.warn("Model rate limited; switching to its fallback model", {
+        workspaceId: options.workspaceId ?? authConfig?.workspaceId,
+        sessionId: options.sessionId,
+        primaryModel,
+        fallbackModel,
+        status: httpErrorStatus(error),
+        error: error instanceof Error ? error.message : String(error),
+      });
+    switched = true;
+    return true;
+  };
+  const primaryAnswered = () => {
+    throttledCalls = 0;
+  };
+
   async function serve<T>(
     params: LanguageModelV3CallOptions,
     onPrimary: (params: LanguageModelV3CallOptions) => PromiseLike<T>,
     onFallback: (params: LanguageModelV3CallOptions) => PromiseLike<T>,
-    servedBy: (result: T, modelId: AIModel) => T,
   ): Promise<T> {
     if (!switched) {
       try {
-        const result = await onPrimary(primaryParams(params));
-        throttledCalls = 0;
-        return servedBy(result, primaryModel);
+        return await onPrimary(primaryParams(params));
       } catch (error) {
-        if (
-          params.abortSignal?.aborted ||
-          classifyModelError(error) !== "throttle"
-        ) {
-          throttledCalls = 0;
-          throw error;
-        }
-        if (++throttledCalls <= PRIMARY_RATE_LIMIT_RETRIES) throw error;
-        switched = true;
-        log.warn("Model rate limited; switching to its fallback model", {
-          workspaceId: options.workspaceId ?? authConfig?.workspaceId,
-          sessionId: options.sessionId,
-          primaryModel,
-          fallbackModel,
-          status: httpErrorStatus(error),
-          error: error instanceof Error ? error.message : String(error),
-        });
+        if (!primaryFailed(error, params)) throw error;
       }
     }
-    return servedBy(await onFallback(fallbackParams(params)), fallbackModel);
+    return onFallback(await fallbackParams(params));
   }
+
+  const generatedBy = (
+    result: LanguageModelV3GenerateResult,
+    modelId: AIModel,
+  ): LanguageModelV3GenerateResult => ({
+    ...result,
+    content: result.content.map(
+      (part): LanguageModelV3Content => writtenBy(part, modelId),
+    ),
+    response: { ...result.response, modelId },
+  });
+
+  /** `outcome` is told once how the call went: at its first output, its end or its failure. */
+  const streamedBy = (
+    result: LanguageModelV3StreamResult,
+    modelId: AIModel,
+    outcome?: { answered: () => void; failed: (error: unknown) => void },
+  ): LanguageModelV3StreamResult => {
+    let announced = false;
+    let pending = outcome;
+    const answered = () => {
+      pending?.answered();
+      pending = undefined;
+    };
+    const failed = (error: unknown) => {
+      pending?.failed(error);
+      pending = undefined;
+    };
+    const reader = result.stream.getReader();
+    // Pulled rather than piped, so a cancel waits for the provider stream and rejects when its cleanup fails.
+    return {
+      ...result,
+      stream: new ReadableStream<LanguageModelV3StreamPart>({
+        async pull(controller) {
+          const next = await reader.read().catch((error: unknown) => {
+            failed(error);
+            throw error;
+          });
+          if (next.done) {
+            answered();
+            controller.close();
+            return;
+          }
+          const part = next.value;
+          if (part.type === "error") failed(part.error);
+          else if (OUTPUT_PARTS.has(part.type)) answered();
+          if (!announced && part.type !== "stream-start") {
+            announced = true;
+            controller.enqueue({ type: "response-metadata", modelId });
+          }
+          controller.enqueue(
+            part.type === "response-metadata"
+              ? { ...part, modelId }
+              : writtenBy(part, modelId),
+          );
+        },
+        cancel: (reason) => {
+          answered();
+          return reader.cancel(reason);
+        },
+      }),
+    };
+  };
 
   const wrapped = wrapLanguageModel({
     model,
@@ -316,49 +434,30 @@ export function withModelFallback(
       wrapGenerate: ({ params }) =>
         serve(
           params,
-          (params) => model.doGenerate(params),
-          (params) => fallbackLanguageModel().doGenerate(params),
-          (result, modelId) => ({
-            ...result,
-            content: result.content.map(
-              (part): LanguageModelV3Content => writtenBy(part, modelId),
+          async (params) => {
+            const result = await model.doGenerate(params);
+            primaryAnswered();
+            return generatedBy(result, primaryModel);
+          },
+          async (params) =>
+            generatedBy(
+              await fallbackLanguageModel().doGenerate(params),
+              fallbackModel,
             ),
-            response: { ...result.response, modelId },
-          }),
         ),
       wrapStream: ({ params }) =>
         serve(
           params,
-          (params) => model.doStream(params),
-          (params) => fallbackLanguageModel().doStream(params),
-          (result, modelId) => {
-            let announced = false;
-            const reader = result.stream.getReader();
-            // Pulled rather than piped, so a cancel waits for the provider stream and rejects when its cleanup fails.
-            return {
-              ...result,
-              stream: new ReadableStream<LanguageModelV3StreamPart>({
-                async pull(controller) {
-                  const next = await reader.read();
-                  if (next.done) {
-                    controller.close();
-                    return;
-                  }
-                  const part = next.value;
-                  if (!announced && part.type !== "stream-start") {
-                    announced = true;
-                    controller.enqueue({ type: "response-metadata", modelId });
-                  }
-                  controller.enqueue(
-                    part.type === "response-metadata"
-                      ? { ...part, modelId }
-                      : writtenBy(part, modelId),
-                  );
-                },
-                cancel: (reason) => reader.cancel(reason),
-              }),
-            };
-          },
+          async (params) =>
+            streamedBy(await model.doStream(params), primaryModel, {
+              answered: primaryAnswered,
+              failed: (error) => primaryFailed(error, params),
+            }),
+          async (params) =>
+            streamedBy(
+              await fallbackLanguageModel().doStream(params),
+              fallbackModel,
+            ),
         ),
     },
   });
