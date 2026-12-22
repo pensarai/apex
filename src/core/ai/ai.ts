@@ -3304,6 +3304,8 @@ function streamResponseWithinOperation(
                 } catch (callbackError) {
                   if (stepFailure) throw stepFailure.error;
                   if (isDrainFailure(callbackError)) throw callbackError;
+                  if (!attemptSignal.aborted && opts.getTurnContinuation)
+                    stepFailure ??= { error: callbackError };
                   if (!silent) {
                     log.warn("Error reporting tool repair usage", {
                       error: String(callbackError),
