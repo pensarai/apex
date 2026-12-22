@@ -243,6 +243,8 @@ export interface IssueCommentSummary {
   /** Comment text as written; `@handle` mentions are left in place. */
   body: string;
   author: CommentAuthor | null;
+  /** True when the comment was posted using an API key. */
+  sentViaApi: boolean;
   createdAt: string;
   /** Null if the comment has never been edited. */
   editedAt: string | null;
@@ -662,8 +664,9 @@ export async function bulkUpdateIssues(
 }
 
 /**
- * The review thread on an issue, oldest first. Posting requires a user
- * credential — a workspace API key has no author to attribute a comment to.
+ * The review thread on an issue, oldest first. API keys require
+ * `issues:readComments` to list and `issues:writeComments` (or `issues:write`)
+ * to post; API-key comments are attributed to the key owner (`sentViaApi: true`).
  */
 export async function listIssueComments(
   issueId: string,
