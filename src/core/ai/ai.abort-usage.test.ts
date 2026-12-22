@@ -208,6 +208,61 @@ it.each(
 
 it.each(
   streamPaths,
+)("rejects after a successful first step when the second receipt fails with buffered text (%s)", async (path) => {
+  const failure = new Error("Second receipt failed");
+  const step = (number: number) => {
+    const id = `step-${number}`;
+    const call = {
+      type: "tool-call",
+      toolCallId: id,
+      toolName: "echo",
+      input: "{}",
+    } satisfies LanguageModelV3StreamPart;
+    const textStart = {
+      type: "text-start",
+      id,
+    } satisfies LanguageModelV3StreamPart;
+    const text: LanguageModelV3StreamPart[] = [
+      { type: "text-delta", id, delta: `step ${number}` },
+      { type: "text-end", id },
+    ];
+    return responseFrom([
+      textStart,
+      ...(number === 1 ? [...text, call] : [call, ...text]),
+      { ...finish, finishReason: { unified: "tool-calls", raw: "tool-calls" } },
+    ]);
+  };
+  const provider = vi
+    .fn(async () => step(1))
+    .mockImplementationOnce(async () => step(1))
+    .mockImplementationOnce(async () => step(2));
+  state.model = new MockLanguageModelV3({ doStream: provider });
+  const usageRecorder = vi
+    .fn<UsageRecorder>()
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(failure);
+  const execute = vi.fn(async () => "done");
+  const onStepFinish = vi.fn();
+  const result = streamResponse({
+    model: "claude-haiku-4-5",
+    prompt: "Synthetic two-step receipt failure",
+    usageRecorder,
+    tools: { echo: { inputSchema: z.object({}), execute } },
+    stopWhen: stepCountIs(2),
+    onStepFinish,
+    silent: true,
+  });
+  await expect(consumePath(result, path)).rejects.toBe(failure);
+  expect(onStepFinish).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ text: "step 1" }),
+  );
+  expect(execute).toHaveBeenCalledOnce();
+  expect(usageRecorder).toHaveBeenCalledTimes(2);
+  expect(provider).toHaveBeenCalledTimes(2);
+});
+
+it.each(
+  streamPaths,
 )("surfaces the receipt failure within the drain bound when cancellation stalls (%s)", async (path) => {
   vi.useFakeTimers();
   try {

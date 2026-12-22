@@ -2931,9 +2931,16 @@ function streamResponseWithinOperation(
     const attemptSignal = abortSignal
       ? AbortSignal.any([abortSignal, attemptAbort.signal])
       : attemptAbort.signal;
+    const repairAbort = new AbortController();
+    const repairSignal = AbortSignal.any([attemptSignal, repairAbort.signal]);
     let cancelModelStream: ((reason: unknown) => Promise<void>) | undefined;
     const upstream: UpstreamProgress = { providerFinished: false };
     let receiptFailure: { error: unknown } | undefined;
+    const abortAttemptWork = (reason: unknown) => {
+      // Aborting the SDK here can make it return a previous completed step instead of the receipt error.
+      if (receiptFailure) repairAbort.abort(reason);
+      else attemptAbort.abort(reason);
+    };
     const repairs = new Set<Promise<unknown>>();
     let repairDrainFailure: unknown;
     const isDrainFailure = (error: unknown): boolean => {
@@ -3104,7 +3111,7 @@ function streamResponseWithinOperation(
       const cancellation = cancelModelStream?.(firstReason);
       const pendingRepairs = [...repairs];
       const receipt = upstream.receipt;
-      attemptAbort.abort(firstReason);
+      abortAttemptWork(firstReason);
       attemptDrain = (async () => {
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
@@ -3496,7 +3503,7 @@ function streamResponseWithinOperation(
                         "IMPORTANT: For enum fields like 'severity' or 'riskLevel', use ONLY the exact values from the enum (e.g., 'HIGH', 'CRITICAL', 'MEDIUM', 'LOW').",
                         "Do not add prefixes, suffixes, or formatting characters like '>', '-', '!', etc.",
                       ].join("\n"),
-                      abortSignal: attemptSignal,
+                      abortSignal: repairSignal,
                       experimental_telemetry: createAiTelemetrySettings({
                         operation: "apex.tool.repair",
                         sessionId,
@@ -3541,7 +3548,7 @@ function streamResponseWithinOperation(
                 try {
                   // An abandoned attempt's repair was still billed: record its
                   // usage, but none of the step's late effects.
-                  if (!attemptSignal.aborted) {
+                  if (!repairSignal.aborted) {
                     await onStepFinish({
                       text: "",
                       reasoning: undefined,
@@ -3587,7 +3594,7 @@ function streamResponseWithinOperation(
             );
 
             if (stepFailure) throw stepFailure.error;
-            attemptSignal.throwIfAborted();
+            repairSignal.throwIfAborted();
             if (repairedArgs === undefined || repairedArgs === null) {
               if (!silent) {
                 log.warn(
@@ -3600,7 +3607,7 @@ function streamResponseWithinOperation(
           } catch (repairError) {
             if (stepFailure) throw stepFailure.error;
             if (isDrainFailure(repairError)) throw repairError;
-            attemptSignal.throwIfAborted();
+            repairSignal.throwIfAborted();
             if (!silent) {
               log.warn("Error repairing tool call", {
                 error: String(repairError),
@@ -3617,7 +3624,7 @@ function streamResponseWithinOperation(
           (error: unknown) => {
             if (isDrainFailure(error)) {
               repairDrainFailure = error;
-              attemptAbort.abort(error);
+              abortAttemptWork(error);
             }
             repairs.delete(repair);
           },
