@@ -96,7 +96,7 @@ ignore:
     package:
       name: tar
       location: /usr/local/lib/node_modules/npm/**
-    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 7.5.24, arrives with the first npm release that bundles it; revisit by 2026-12-21."
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 7.5.24, arrives with the first npm release that bundles it; revisit by 2027-01-07."
   - vulnerability: GHSA-343g-5v7x-x325
     package:
       name: tar
@@ -208,12 +208,12 @@ ignore:
     package:
       name: erb
       type: gem
-    reason: "no-upstream-fix: Kali ruby3.3 ships the erb 4.0.3 default gem; fixed in erb 4.0.3.1, arrives with a Kali ruby3.3 update; revisit by 2026-12-21."
+    reason: "no-upstream-fix: Kali ruby3.3 ships the erb 4.0.3 default gem; fixed in erb 4.0.3.1, arrives with a Kali ruby3.3 update; revisit by 2027-01-07."
   - vulnerability: GHSA-vcgp-9326-pqcp
     package:
       name: net-imap
       type: gem
-    reason: "no-upstream-fix: Kali ruby3.3 ships net-imap 0.4.19; fixed in net-imap 0.4.24, arrives with a Kali ruby3.3 update; revisit by 2026-12-21."
+    reason: "no-upstream-fix: Kali ruby3.3 ships net-imap 0.4.19; fixed in net-imap 0.4.24, arrives with a Kali ruby3.3 update; revisit by 2027-01-07."
   - vulnerability: CVE-2026-107696
     package:
       location: /var/lib/dpkg/status
@@ -325,37 +325,37 @@ ignore:
     package:
       name: nodemailer
       location: /usr/local/install/global/**
-    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs nodemailer 8.0.11; fixed in nodemailer 9.1.0, arrives with @pensar/apex 2.8.0; revisit by 2026-12-21."
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs nodemailer 8.0.11; fixed in nodemailer 9.1.0, arrives with @pensar/apex 2.8.0; revisit by 2027-01-07."
   - vulnerability: GHSA-p6gq-j5cr-w38f
     package:
       name: nodemailer
       location: /usr/local/install/global/**
-    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs nodemailer 8.0.11; fixed in nodemailer 9.0.1, arrives with @pensar/apex 2.8.0; revisit by 2026-12-21."
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs nodemailer 8.0.11; fixed in nodemailer 9.0.1, arrives with @pensar/apex 2.8.0; revisit by 2027-01-07."
   - vulnerability: GHSA-v53p-9fqp-m79j
     package:
       name: nodemailer
       location: /usr/local/install/global/**
-    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs nodemailer 8.0.11; fixed in nodemailer 10.0.6, arrives with @pensar/apex 2.8.0; revisit by 2026-12-21."
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs nodemailer 8.0.11; fixed in nodemailer 10.0.6, arrives with @pensar/apex 2.8.0; revisit by 2027-01-07."
   - vulnerability: GHSA-f88m-g3jw-g9cj
     package:
       name: sharp
       location: /usr/local/install/global/**
-    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs sharp 0.34.5; fixed in sharp 0.35.0, arrives with @pensar/apex 2.8.0; revisit by 2026-12-21."
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs sharp 0.34.5; fixed in sharp 0.35.0, arrives with @pensar/apex 2.8.0; revisit by 2027-01-07."
   - vulnerability: GHSA-rgj7-g3m4-5g8c
     package:
       name: sharp
       location: /usr/local/install/global/**
-    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs sharp 0.34.5; fixed in sharp 0.35.4, arrives with @pensar/apex 2.8.0; revisit by 2026-12-21."
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs sharp 0.34.5; fixed in sharp 0.35.4, arrives with @pensar/apex 2.8.0; revisit by 2027-01-07."
   - vulnerability: GHSA-wq5f-xc86-pv6w
     package:
       name: sharp
       location: /usr/local/install/global/**
-    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs sharp 0.34.5; fixed in sharp 0.35.5, arrives with @pensar/apex 2.8.0; revisit by 2026-12-21."
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs sharp 0.34.5; fixed in sharp 0.35.5, arrives with @pensar/apex 2.8.0; revisit by 2027-01-07."
   - vulnerability: GHSA-mrhx-c7xc-m3w5
     package:
       name: zod
       location: /usr/local/install/global/**
-    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs zod 3.25.76 through jimp; fixed in zod 4.6.6, arrives with @pensar/apex 2.8.0, which no longer pulls jimp; revisit by 2026-12-21."
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs zod 3.25.76 through jimp; fixed in zod 4.6.6, arrives with @pensar/apex 2.8.0, which no longer pulls jimp; revisit by 2027-01-07."
   - vulnerability: GHSA-37g9-w4hg-h9qr
     package:
       name: ws
