@@ -14,6 +14,7 @@ import {
 import { MockLanguageModelV3 } from "ai/test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { createUpdateGoalTool, goalStopCondition } from "../goals/tool";
 import { createRunInferenceRecorder } from "../runtime/runInference";
 import type { RunModelStore } from "../runtime/runModelStore";
 import type { ModelRetryDecision } from "./inference-attempt";
@@ -34,7 +35,8 @@ vi.mock("node:timers/promises", async () => ({
   )),
   setTimeout: async () => undefined,
 }));
-const { generateObjectResponse, streamResponse } = await import("./ai");
+const { generateObjectResponse, runWithStepContext, streamResponse } =
+  await import("./ai");
 
 const MODEL = "claude-haiku-4-5";
 const usage = {
@@ -534,6 +536,182 @@ describe("stream recovery is one logical stream", () => {
     void result.fullStream;
 
     expect(await result.text).toBe("Unread");
+  });
+});
+
+describe("a step that a streamed provider error ends", () => {
+  const providerError = (statusCode: number, message: string) =>
+    new APICallError({
+      message,
+      url: "https://example.test",
+      requestBodyValues: {},
+      statusCode,
+      isRetryable: statusCode === 429,
+    });
+  const throttle = providerError(429, "Too many requests");
+  const overflow = providerError(400, "prompt is too long: 300000 tokens");
+  const rejected = "{}";
+  const accepted = JSON.stringify({ status: "blocked", summary: "No access" });
+
+  it.each([
+    ["throttle", "rejected", throttle, rejected],
+    ["throttle", "accepted", throttle, accepted],
+    ["overflow", "rejected", overflow, rejected],
+    ["overflow", "accepted", overflow, accepted],
+  ])("is discarded and run again: %s after a goal update that was %s", async (_error, _update, error, input) => {
+    let mainCalls = 0;
+    state.model = new MockLanguageModelV3({
+      modelId: MODEL,
+      doStream: async ({ prompt }) => {
+        if (JSON.stringify(prompt).includes("Compact this conversation"))
+          return textStream("summary");
+        return ++mainCalls === 1
+          ? streamOf([
+              {
+                type: "tool-call",
+                toolCallId: "goal",
+                toolName: "update_goal",
+                input,
+              },
+              { type: "error", error },
+            ])
+          : textStream("done");
+      },
+    });
+
+    const stream = streamResponse({
+      prompt: "p",
+      model: MODEL,
+      harness: "general",
+      tools: { update_goal: createUpdateGoalTool() },
+      stopWhen: [stepCountIs(5), goalStopCondition],
+      silent: true,
+    });
+    await drain(stream);
+
+    expect(mainCalls).toBe(2);
+    expect(await stream.text).toBe("done");
+    expect((await stream.steps).map((step) => step.finishReason)).toEqual([
+      "stop",
+    ]);
+  });
+});
+
+describe("accounting across a compaction", () => {
+  const contextOverflow = () =>
+    new APICallError({
+      message: "prompt is too long: 300000 tokens > 200000 maximum",
+      url: "https://example.test",
+      requestBodyValues: {},
+      statusCode: 400,
+      isRetryable: false,
+    });
+  const isSummary = (prompt: unknown) =>
+    JSON.stringify(prompt).includes("Compact this conversation");
+
+  /** One tool step, then an overflow the provider streams after the request was accepted. */
+  function overflowAfterOneStep(summary = () => textStream("summary")) {
+    let mainCalls = 0;
+    return new MockLanguageModelV3({
+      modelId: MODEL,
+      doStream: async ({ prompt }) => {
+        if (isSummary(prompt)) return summary();
+        if (++mainCalls === 1) return probeCall();
+        if (mainCalls === 2)
+          return streamOf([
+            { type: "stream-start", warnings: [] },
+            { type: "error", error: contextOverflow() },
+          ]);
+        return textStream("done");
+      },
+    });
+  }
+
+  const probe = () => ({
+    probe: {
+      inputSchema: z.object({ target: z.string() }),
+      execute: async () => "probed",
+    },
+  });
+
+  it("records the summary's usage once, whatever the caller's cache callback does", async () => {
+    state.model = overflowAfterOneStep(() =>
+      streamOf([
+        { type: "text-start", id: "t0" },
+        { type: "text-delta", id: "t0", delta: "summary" },
+        { type: "text-end", id: "t0" },
+        {
+          type: "finish",
+          finishReason: { unified: "stop", raw: "stop" },
+          usage: {
+            ...usage,
+            inputTokens: {
+              total: 100,
+              noCache: 60,
+              cacheRead: 40,
+              cacheWrite: 0,
+            },
+          },
+        },
+      ]),
+    );
+    const recorded: Array<[string, string | undefined]> = [];
+    const reported: string[] = [];
+
+    await runWithStepContext({ sessionId: "ses_summary" }, () =>
+      drain(
+        streamResponse({
+          prompt: "p",
+          model: MODEL,
+          tools: probe(),
+          stopWhen: stepCountIs(5),
+          silent: true,
+          onCacheMetrics: () => {
+            throw new Error("cache metrics consumer unavailable");
+          },
+          onStepFinish: (step) => {
+            reported.push(step.response.id);
+          },
+          usageRecorder: async (model, _input, _output, context) => {
+            recorded.push([model, context?.usageEventId]);
+          },
+        }),
+      ),
+    );
+
+    expect(reported.filter((id) => id === "summarization")).toHaveLength(1);
+    // The overflowed call holds seq 1 with no tokens; the summary shares the step it precedes.
+    expect(recorded.map(([, usageEventId]) => usageEventId)).toEqual([
+      "ses_summary:0:0",
+      "ses_summary:2:summary:0",
+      "ses_summary:2:0",
+    ]);
+    expect(recorded.every(([model]) => model === MODEL)).toBe(true);
+  });
+
+  it("keeps the steps and usage completed before the compaction", async () => {
+    state.model = overflowAfterOneStep();
+
+    const stream = streamResponse({
+      prompt: "p",
+      model: MODEL,
+      tools: probe(),
+      stopWhen: stepCountIs(5),
+      silent: true,
+    });
+    let finish: unknown;
+    for await (const part of stream.fullStream)
+      if (part.type === "finish") finish = part.totalUsage;
+
+    const steps = await stream.steps;
+    expect(steps.map((step) => step.finishReason)).toEqual([
+      "tool-calls",
+      "stop",
+    ]);
+    expect(await stream.totalUsage).toEqual(
+      expect.objectContaining({ inputTokens: 200, outputTokens: 20 }),
+    );
+    expect(finish).toEqual(await stream.totalUsage);
   });
 });
 
