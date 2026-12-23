@@ -784,19 +784,28 @@ export async function listRemediations(
   );
 }
 
+/** Console servers released before `longTermRecommendation` omit it. */
+async function readRemediation(path: string): Promise<Remediation> {
+  const remediation = await apiRequest<
+    Omit<Remediation, "longTermRecommendation"> &
+      Partial<Pick<Remediation, "longTermRecommendation">>
+  >("GET", path);
+  return {
+    ...remediation,
+    longTermRecommendation: remediation.longTermRecommendation ?? null,
+  };
+}
+
 export async function getRemediation(
   remediationId: string,
 ): Promise<Remediation> {
-  return apiRequest<Remediation>("GET", `/remediations/${remediationId}`);
+  return readRemediation(`/remediations/${remediationId}`);
 }
 
 export async function getCurrentRemediation(
   issueId: string,
 ): Promise<Remediation> {
-  return apiRequest<Remediation>(
-    "GET",
-    `/issues/${issueId}/remediations/current`,
-  );
+  return readRemediation(`/issues/${issueId}/remediations/current`);
 }
 
 /**
