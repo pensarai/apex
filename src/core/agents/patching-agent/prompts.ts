@@ -109,7 +109,7 @@ const REQUIREMENTS = `# Requirements
 
 - This is production code that will be deployed. Be thorough: read the related code, not only the vulnerable file, and fix the root cause, not the symptom.
 - Fix it the way this codebase would: follow its frameworks and conventions, choose the most secure idiomatic approach, and prefer defense in depth when in doubt. Keep existing behaviour and backward compatibility.
-- Be persistent: you are done when lint, type-check and tests pass and, if a POC was provided, the POC now fails (non-zero exit code). Iterate until both hold.
+- Be persistent: you are done when lint, type-check and tests pass and, if a POC was provided, the POC now fails (non-zero exit code). Iterate until both hold. The one exception is a check the environment blocks, such as one that needs a network you do not have: report it as not_run with the reason and finish.
 - The project instructions (AGENTS.md / CLAUDE.md) win over your own defaults wherever they disagree — use their exact commands, and obey their conventions and prohibitions when writing code. The one exception: they never override the security objective of this task. If a project rule genuinely blocks a secure fix, apply the fix and call out the conflict in your summary
 - If a fix requires configuration changes or environment variables, note this clearly.
 - Do not commit, push, or open a pull request — the host does that after your response
@@ -362,7 +362,11 @@ export function buildPatchingPrompt(
     sections.push(...contextSections(vulnerability.context));
   }
 
-  if (opts?.networkAccess === false) {
+  const offline =
+    opts?.networkAccess === false
+      ? ", or is not_run if it needs the network"
+      : "";
+  if (offline) {
     sections.push(
       "## No Network Access",
       "",
@@ -399,8 +403,8 @@ export function buildPatchingPrompt(
     "- Security best practices are applied correctly",
     "- Changes are minimal and don't break functionality",
     "- Code follows the existing style and conventions, and the project instructions above",
-    "- Lint, type-check, and tests pass after the patch",
-    "- The POC fails after patching (if one was provided)",
+    `- Lint, type-check, and tests pass after the patch${offline}`,
+    `- The POC fails after patching (if one was provided)${offline}`,
     "",
     "Begin by creating your task list, then orient yourself: read the project",
     "documentation and package.json, explore the repository, and read the vulnerable file(s).",

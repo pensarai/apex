@@ -285,6 +285,19 @@ describe("buildPatchingPrompt network access", () => {
     );
   });
 
+  it("lets a check the network blocks finish the run, in both prompts", () => {
+    const prompt = buildPatchingPrompt(VULN, "/r", undefined, {
+      networkAccess: false,
+    });
+    const criteria = prompt.slice(prompt.indexOf("## Success Criteria"));
+    expect(
+      criteria.match(/or is not_run if it needs the network/g),
+    ).toHaveLength(2);
+    expect(buildSystemPrompt()).toMatch(
+      /Iterate until both hold\. The one exception is a check the environment blocks/,
+    );
+  });
+
   it.each([
     undefined,
     true,
