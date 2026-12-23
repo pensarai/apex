@@ -1335,7 +1335,7 @@ function wrapStreamWithErrorHandler(
                 connectionReset;
               try {
                 if (transportInterruption) await drainIdleStream?.(error);
-                else if (opts.getTurnContinuation) await settleAttempt?.();
+                if (opts.getTurnContinuation) await settleAttempt?.();
               } catch (drainError) {
                 throw settlement.failure
                   ? settlement.failure.error
@@ -2497,14 +2497,20 @@ function streamResponseWithinOperation(
     if (!startedAt) log.warn("Model step finished without a recorded start");
     await emitUsage(model, stepUsage, sink, { startedAt });
   };
+  const pendingStepWrites = new Set<Promise<void>>();
   const onStepFinish: typeof userOnStepFinish = async (step) => {
-    try {
-      await finishStep(step);
-    } catch (error) {
+    const write = finishStep(step).catch((error: unknown) => {
       // SDK notify() swallows callback failures; a host must never accept uncommitted work.
+      if (opts.getTurnContinuation) settlement.failure ??= { error };
       if (step.response?.id !== "tool-repair" || opts.getTurnContinuation)
         stepFailure ??= { error };
       throw error;
+    });
+    pendingStepWrites.add(write);
+    try {
+      await write;
+    } finally {
+      pendingStepWrites.delete(write);
     }
   };
   const providerModel =
@@ -2910,12 +2916,19 @@ function streamResponseWithinOperation(
       return attemptDrain;
     };
     const settleAttempt = async () => {
-      if (attemptSignal.aborted || repairs.size > 0) {
-        await drainIdleStream(
-          attemptSignal.aborted
-            ? attemptSignal.reason
-            : new DOMException("Model stream consumption ended", "AbortError"),
-        );
+      try {
+        if (attemptSignal.aborted || repairs.size > 0) {
+          await drainIdleStream(
+            attemptSignal.aborted
+              ? attemptSignal.reason
+              : new DOMException(
+                  "Model stream consumption ended",
+                  "AbortError",
+                ),
+          );
+        }
+      } finally {
+        await Promise.allSettled(pendingStepWrites);
       }
       if (repairDrainFailure !== undefined) throw repairDrainFailure;
     };
