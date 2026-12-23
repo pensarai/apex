@@ -84,7 +84,10 @@ describe("patching result with the remediation fields", () => {
         poc: { status: "passed" },
       },
     });
-    expect(result.details).toEqual(INSTRUCTIONS);
+    expect(result.details).toEqual({
+      ...INSTRUCTIONS,
+      steps: [{ content: INSTRUCTIONS.steps[0].content }],
+    });
     expect(result.selfCheck?.poc.status).toBe("passed");
   });
 
@@ -234,6 +237,19 @@ describe("remediation steps", () => {
 
   it("parses a stored step in the earlier shape unchanged", () => {
     expect(withSteps(INSTRUCTIONS.steps).data).toEqual(INSTRUCTIONS);
+  });
+
+  it("drops a snippet label the agent puts on a markdown step", () => {
+    const content = "### Confirm it\n\n```bash\ncurl -i https://app\n```";
+    const result = PatchResultSchema.parse({
+      ...CODE_RESULT,
+      details: {
+        ...INSTRUCTIONS,
+        steps: [{ format: "cli", language: "bash", content }],
+      },
+    });
+    expect(result.details).toMatchObject({ steps: [{ content }] });
+    expect(result.details).not.toHaveProperty("steps.0.format");
   });
 
   it("rejects an empty step", () => {

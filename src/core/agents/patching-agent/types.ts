@@ -55,6 +55,9 @@ export type DependencyUpgradeDetails = z.infer<
   typeof DependencyUpgradeDetailsSchema
 >;
 
+const STEPS_DESCRIPTION =
+  "The steps in order, one entry per step, ending with how to confirm it";
+
 export const RemediationInstructionsSchema = z.object({
   summary: z.string().describe("One paragraph: what to change and why"),
   steps: z
@@ -64,7 +67,7 @@ export const RemediationInstructionsSchema = z.object({
           .enum(["cli", "iac", "console"])
           .optional()
           .describe(
-            "Omit for a markdown step. Set it only when content is one raw snippet: cli, iac or console",
+            "Only on stored versions whose content is one raw snippet: cli, iac or console",
           ),
         language: z
           .string()
@@ -79,9 +82,7 @@ export const RemediationInstructionsSchema = z.object({
       }),
     )
     .min(1)
-    .describe(
-      "The steps in order, one entry per step, ending with how to confirm it",
-    ),
+    .describe(STEPS_DESCRIPTION),
   requiredPermissions: z
     .array(z.string())
     .describe("Permissions the person applying it needs"),
@@ -149,6 +150,16 @@ export const SelfCheckSchema = z.object({
 });
 export type SelfCheck = z.infer<typeof SelfCheckSchema>;
 
+/** What the agent may submit: markdown steps only, so it cannot label one as a raw snippet. */
+const SubmittedInstructionsSchema = RemediationInstructionsSchema.extend({
+  steps: z
+    .array(
+      RemediationInstructionsSchema.shape.steps.element.pick({ content: true }),
+    )
+    .min(1)
+    .describe(STEPS_DESCRIPTION),
+});
+
 /**
  * Structured result returned by the patching agent via the `response` tool.
  * `category`, `permanence`, `details` and `selfCheck` are optional so older
@@ -167,9 +178,16 @@ export const PatchResultSchema = z.object({
   prDescription: z.string().describe("Description for the pull request"),
   category: RemediationCategorySchema.optional(),
   permanence: RemediationPermanenceSchema.optional(),
-  details: RemediationDetailsSchema.optional().describe(
-    "dependency_upgrade: the upgrade facts; configuration, cloud_infrastructure, edge_mitigation, manual_procedure: the instructions; none_available or no_fix_planned: the reason. Omit for source_code.",
-  ),
+  details: z
+    .union([
+      DependencyUpgradeDetailsSchema,
+      SubmittedInstructionsSchema,
+      RemediationUnavailableSchema,
+    ])
+    .optional()
+    .describe(
+      "dependency_upgrade: the upgrade facts; configuration, cloud_infrastructure, edge_mitigation, manual_procedure: the instructions; none_available or no_fix_planned: the reason. Omit for source_code.",
+    ),
   selfCheck: SelfCheckSchema.optional().describe(
     "What you ran to verify the remediation and the outcome of each check",
   ),
