@@ -32,14 +32,14 @@ Read the schema, migrations, models and configuration for every table, column, r
 ## Say that it is temporary
 
 - Permanence is `mitigation`, or `workaround` when the customer has to work differently. It describes the whole finding: one path that is closed for now makes the remediation a mitigation, even when the others are fixed for good.
-- The PR description, and the steps when there are any, say:
-  - what this change closes, and what it does not;
-  - the lasting fix, concretely: what to add or change, and where, so that the rule is enforced in one place;
-  - why it was not done here;
-  - when this mitigation can be removed.
+- `longTermRecommendation` carries the lasting fix:
+  - `change`: concretely what to add or change, and where, so that the rule is enforced in one place, and when this mitigation can be removed;
+  - `category`: the kind of change that is, which may differ from this one's;
+  - `reason`: why it was not done here.
+- The PR description, and the steps when there are any, say what this change closes and what it does not, and name the lasting fix in a sentence.
 
 ## Leave out
 
 - "Fixed" or "resolved" for a path that is only closed or limited.
 - A draft of the lasting change, such as a migration, inside the patch. Describe it.
-- A lasting-fix recommendation when the change already fixes the root cause.
+- A `longTermRecommendation` when the change already fixes the root cause.

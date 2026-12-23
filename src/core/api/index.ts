@@ -156,6 +156,7 @@ export type {
   RefinedRemediation,
   Remediation,
   RemediationHandoff,
+  RemediationLongTermRecommendation,
   RemediationSelfCheckEntry,
   RemediationSummary,
   RequestRemediationResult,

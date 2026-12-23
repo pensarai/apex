@@ -345,6 +345,15 @@ export interface RemediationSelfCheckEntry {
   reason?: string;
 }
 
+/** The lasting fix a temporary version recommends: advice, not a tracked remediation. */
+export interface RemediationLongTermRecommendation {
+  /** What to change and where, as markdown. */
+  change: string;
+  category: string;
+  /** Why it was not done in this version. */
+  reason: string;
+}
+
 export interface Remediation extends RemediationSummary {
   files: {
     fixId: string;
@@ -361,6 +370,8 @@ export interface Remediation extends RemediationSummary {
     tests: RemediationSelfCheckEntry;
     poc: RemediationSelfCheckEntry;
   } | null;
+  /** Null when the version recommends no further change, or predates the field. */
+  longTermRecommendation: RemediationLongTermRecommendation | null;
   pullRequestTitle: string | null;
   pullRequestBody: string | null;
   /** Hands this version to a coding agent, with the steps that link the result back. */

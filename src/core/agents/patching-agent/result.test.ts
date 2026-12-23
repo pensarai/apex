@@ -310,6 +310,72 @@ describe("patching input context", () => {
   });
 });
 
+describe("long-term recommendation", () => {
+  const recommendation = {
+    change: "Add `account_id` to documents and check it in the store.",
+    category: "source_code" as const,
+    reason: "Needs a schema change, which is frozen until January.",
+  };
+  const mitigation: PatchResult = {
+    ...CODE_RESULT,
+    category: "source_code",
+    permanence: "mitigation",
+    longTermRecommendation: recommendation,
+  };
+
+  it.each([
+    "mitigation",
+    "workaround",
+  ] as const)("is accepted beside a %s", (permanence) => {
+    const answer = { ...mitigation, permanence };
+    expect(PatchResultSchema.parse(answer)).toEqual(answer);
+    expect(validatePatchResult(answer)).toBeUndefined();
+  });
+
+  it("may be another kind of change than the remediation it accompanies", () => {
+    expect(
+      validatePatchResult({
+        ...mitigation,
+        category: "edge_mitigation",
+        details: INSTRUCTIONS,
+        filesChanged: [],
+        longTermRecommendation: {
+          ...recommendation,
+          category: "dependency_upgrade",
+        },
+      }),
+    ).toBeUndefined();
+  });
+
+  it("is refused beside a permanent fix, which leaves nothing to recommend", () => {
+    expect(validatePatchResult({ ...mitigation, permanence: "fix" })).toMatch(
+      /Omit longTermRecommendation/,
+    );
+  });
+
+  it("needs a category on the remediation", () => {
+    expect(
+      validatePatchResult({
+        ...CODE_RESULT,
+        longTermRecommendation: recommendation,
+      }),
+    ).toMatch(/Set category/);
+  });
+
+  it.each([
+    ["an empty change", { change: "" }],
+    ["an empty reason", { reason: "" }],
+    ["an unknown category", { category: "architecture" }],
+  ])("rejects %s", (_name, override) => {
+    expect(
+      PatchResultSchema.safeParse({
+        ...mitigation,
+        longTermRecommendation: { ...recommendation, ...override },
+      }).success,
+    ).toBe(false);
+  });
+});
+
 describe("patching input issue id", () => {
   const vulnerability = { name: "x", severity: "low", description: "d" };
 

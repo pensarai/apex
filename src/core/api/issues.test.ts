@@ -226,6 +226,7 @@ describe("nullable fix and remediation file fields", () => {
       patch: "",
       baseSha: null,
       selfCheck: null,
+      longTermRecommendation: null,
       pullRequestTitle: null,
       pullRequestBody: null,
       prompt: "Fix VULN-000123",
