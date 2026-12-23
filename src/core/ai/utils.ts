@@ -93,7 +93,14 @@ export class CompactionRejectedError extends Error {}
 const STREAMING_FETCH_TIMEOUT_MS = 35 * 60 * 1000;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  if (proto !== Object.prototype && proto !== null) {
+    return false;
+  }
+  return typeof (value as { toJSON?: unknown }).toJSON !== "function";
 }
 
 /**
