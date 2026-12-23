@@ -353,6 +353,23 @@ describe("long-term recommendation", () => {
     );
   });
 
+  it.each([
+    ["none_available", { reason: "The code is in a vendored binary." }],
+    ["no_fix_planned", { reason: "The service is being retired." }],
+    [undefined, undefined],
+  ] as const)("is refused beside permanence %s, which is no temporary remediation", (permanence, details) => {
+    expect(
+      validatePatchResult({
+        ...mitigation,
+        permanence,
+        details,
+        filesChanged: details ? [] : mitigation.filesChanged,
+      }),
+    ).toMatch(
+      /longTermRecommendation needs permanence mitigation or workaround/,
+    );
+  });
+
   it("needs a category on the remediation", () => {
     expect(
       validatePatchResult({

@@ -28,6 +28,12 @@ export const UNAVAILABLE_PERMANENCE: readonly RemediationPermanence[] = [
   "no_fix_planned",
 ];
 
+/** The permanence values of a temporary remediation, which leaves a lasting fix to recommend. */
+export const TEMPORARY_PERMANENCE: readonly RemediationPermanence[] = [
+  "workaround",
+  "mitigation",
+];
+
 /** Categories applied outside the repository, so they change no files. */
 export const OUT_OF_REPO_CATEGORIES: readonly RemediationCategory[] = [
   "cloud_infrastructure",
@@ -211,7 +217,7 @@ export const PatchResultSchema = z.object({
       "dependency_upgrade: the upgrade facts; configuration, cloud_infrastructure, edge_mitigation, manual_procedure: the instructions; none_available or no_fix_planned: the reason. Omit for source_code.",
     ),
   longTermRecommendation: LongTermRecommendationSchema.optional().describe(
-    "Only when this remediation is not the lasting fix, because that is architectural, too large for this change or out of your reach. Omit it when permanence is fix.",
+    "Only when this remediation is not the lasting fix, because that is architectural, too large for this change or out of your reach. Needs permanence mitigation or workaround.",
   ),
   selfCheck: SelfCheckSchema.optional().describe(
     "What you ran to verify the remediation and the outcome of each check",

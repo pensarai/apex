@@ -10,6 +10,7 @@ import {
   PatchResultSchema,
   RemediationInstructionsSchema,
   RemediationUnavailableSchema,
+  TEMPORARY_PERMANENCE,
   UNAVAILABLE_PERMANENCE,
   type VulnerabilityDetails,
 } from "./types";
@@ -95,6 +96,12 @@ export function validatePatchResult(answer: PatchResult): string | undefined {
   }
   if (longTermRecommendation && permanence === "fix") {
     return "permanence fix means the root cause is resolved, so there is no lasting fix left to recommend. Omit longTermRecommendation; if part of the finding is only closed off or limited, permanence is mitigation or workaround instead.";
+  }
+  if (
+    longTermRecommendation &&
+    !(permanence && TEMPORARY_PERMANENCE.includes(permanence))
+  ) {
+    return "longTermRecommendation needs permanence mitigation or workaround: it goes beside a remediation that is applied until the lasting fix. Set that permanence, or omit longTermRecommendation; when nothing can be produced, details.reason says why.";
   }
   if (permanence && UNAVAILABLE_PERMANENCE.includes(permanence)) {
     if (filesChanged.length > 0) {
