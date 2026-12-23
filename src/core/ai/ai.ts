@@ -3143,15 +3143,21 @@ function streamResponseWithinOperation(
       attemptDrain = (async () => {
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
-          const providerDrain = Promise.race([
-            Promise.all([
+          await Promise.race([
+            Promise.allSettled([
               cancellation,
+              Promise.allSettled(pendingStepWrites),
+              receipt,
               ...pendingRepairs.map((repair) =>
                 repair.catch((error: unknown) => {
                   if (isDrainFailure(error)) throw error;
                 }),
               ),
-            ]),
+            ]).then((results) => {
+              for (const result of results) {
+                if (result.status === "rejected") throw result.reason;
+              }
+            }),
             new Promise<never>((_, reject) => {
               timer = setTimeout(
                 () =>
@@ -3167,11 +3173,6 @@ function streamResponseWithinOperation(
               );
             }),
           ]);
-          try {
-            await providerDrain;
-          } finally {
-            await receipt?.catch(() => {});
-          }
           if (repairDrainFailure !== undefined) throw repairDrainFailure;
         } finally {
           clearTimeout(timer);
@@ -3180,27 +3181,24 @@ function streamResponseWithinOperation(
       return attemptDrain;
     };
     const settleAttempt = async () => {
-      try {
-        const { failure } = settlement;
-        if (
-          failure ||
-          attemptSignal.aborted ||
-          repairs.size > 0 ||
-          upstream.receipt
-        ) {
-          await drainIdleStream(
-            failure
-              ? failure.error
-              : attemptSignal.aborted
-                ? attemptSignal.reason
-                : new DOMException(
-                    "Model stream consumption ended",
-                    "AbortError",
-                  ),
-          );
-        }
-      } finally {
-        await Promise.allSettled(pendingStepWrites);
+      const { failure } = settlement;
+      if (
+        failure ||
+        attemptSignal.aborted ||
+        repairs.size > 0 ||
+        upstream.receipt ||
+        pendingStepWrites.size > 0
+      ) {
+        await drainIdleStream(
+          failure
+            ? failure.error
+            : attemptSignal.aborted
+              ? attemptSignal.reason
+              : new DOMException(
+                  "Model stream consumption ended",
+                  "AbortError",
+                ),
+        );
       }
       if (repairDrainFailure !== undefined) throw repairDrainFailure;
     };
