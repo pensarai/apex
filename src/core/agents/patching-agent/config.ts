@@ -38,6 +38,7 @@ export const PATCHING_TOOLS = [
   "git_status",
   "git_diff",
   "execute_command",
+  "read_skill",
 ] as const;
 
 /** The patching agent's tools, ending in the `response` tool. */
@@ -69,6 +70,10 @@ const VulnerabilityDetailsSchema: z.ZodType<VulnerabilityDetails> = z.object({
 export const PatchingInputSchema: z.ZodType<PatchingInput> = z.object({
   cwd: z.string().describe("Root path of the cloned repository"),
   vulnerability: VulnerabilityDetailsSchema,
+  networkAccess: z
+    .boolean()
+    .optional()
+    .describe("Whether shell commands can reach the network; absent: unknown"),
 });
 
 /**
@@ -128,7 +133,12 @@ export const patchingAgentConfig = defineAgentConfig<
   input: PatchingInputSchema,
   prompt: { system: PATCHING_SYSTEM_PROMPT, task: patchingTask },
   tools: PATCHING_TOOLS,
-  skills: [],
+  skills: [
+    "edge-mitigations",
+    "configuration-hardening",
+    "temporary-mitigations",
+    "dependency-upgrades",
+  ],
   output: PatchResultSchema,
   reportError: false,
   limits: {},

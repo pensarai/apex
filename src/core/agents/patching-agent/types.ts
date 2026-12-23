@@ -62,18 +62,26 @@ export const RemediationInstructionsSchema = z.object({
       z.object({
         format: z
           .enum(["cli", "iac", "console"])
+          .optional()
           .describe(
-            "cli: shell commands; iac: an infrastructure-as-code snippet; console: steps in a web console",
+            "Omit for a markdown step. Set it only when content is one raw snippet: cli, iac or console",
           ),
         language: z
           .string()
           .optional()
-          .describe("Language of the content, e.g. bash, hcl, yaml"),
-        content: z.string().min(1),
+          .describe("Language of a raw snippet, e.g. bash, hcl, yaml"),
+        content: z
+          .string()
+          .min(1)
+          .describe(
+            "The step as markdown: what to do and where, with fenced code where it helps",
+          ),
       }),
     )
     .min(1)
-    .describe("Ways to apply the change, one entry per format that applies"),
+    .describe(
+      "The steps in order, one entry per step, ending with how to confirm it",
+    ),
   requiredPermissions: z
     .array(z.string())
     .describe("Permissions the person applying it needs"),
@@ -92,7 +100,7 @@ export const RemediationInstructionsSchema = z.object({
       }),
     )
     .describe(
-      "Values the customer must supply, such as the account or resource the steps target",
+      "Values the customer must supply, such as the provider, account or resource the steps target",
     ),
   target: z
     .object({ provider: z.string(), resourceId: z.string() })
@@ -214,6 +222,9 @@ export interface PatchingInput {
 
   /** Vulnerability details to patch */
   vulnerability: VulnerabilityDetails;
+
+  /** False when the host blocks network access for shell commands; absent when it does not say. */
+  networkAccess?: boolean;
 }
 
 /**

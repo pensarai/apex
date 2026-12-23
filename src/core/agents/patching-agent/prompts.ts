@@ -41,7 +41,9 @@ const REVIEW_STEP = `4. **Review the Code**:
    - Understand the data flow: Where does user input come from? Where does it go?`;
 
 const PLAN_STEP = `5. **Plan Your Fix**:
-   - Decide which kind of remediation fixes the root cause (see "Remediation Categories" below). Most findings are fixed in code; do not force a code change when the fix belongs elsewhere
+   - Decide which kind of remediation fixes the root cause (see "Remediation Categories" below). Most findings are fixed in code; do not force a code change when the fix belongs elsewhere. Code added here does not protect a component whose requests never reach it
+   - When read_skill is offered, load the skill that matches before you settle the plan: when the fix is outside the code, upgrades a dependency, or cannot be completed in this change
+   - Rely only on tables, columns, services and settings you confirmed exist. When the complete fix needs one that does not, make the remediation a \`mitigation\` and tell the customer what is missing
    - Identify the exact code that needs to change
    - Determine the appropriate security control (input validation, parameterized queries, access control, etc.)
    - Consider side effects: Will this break existing functionality?
@@ -98,9 +100,9 @@ Classify the remediation in your response:
   - \`dependency_upgrade\`: upgrade a vulnerable dependency to the smallest version that fixes it, through its direct parent when it is transitive. Edit the manifest (and lockfile when you can) and give the upgrade facts in details, including what the upgrade may break
   - \`configuration\`: a configuration change inside this repository. Make the edits and describe them in details
   - \`cloud_infrastructure\`, \`edge_mitigation\` (WAF, CDN, rate limiting), \`manual_procedure\`: changes made outside this repository. Do not edit files; give instructions in details
-- **permanence**: \`fix\` (resolves the root cause), \`workaround\` or \`mitigation\` (reduces exposure until a fix), \`none_available\` or \`no_fix_planned\` (nothing can be produced; change no files and give the reason in details)
+- **permanence**: \`fix\` (resolves the root cause of everything the finding reports), \`workaround\` or \`mitigation\` (reduces exposure until a fix), \`none_available\` or \`no_fix_planned\` (nothing can be produced; change no files and give the reason in details)
 
-When no source-code patch can fix the finding, the instructions in details are a step-by-step remediation guide built from what you learned about the attack surface, the environment and its trust boundaries: number the steps in order, say what to change and where, and end with how to confirm the finding is fixed. Give every format that applies (CLI commands, an infrastructure-as-code snippet, console steps), the permissions needed and the operational impact. Name a specific resource as the target only when the provided context identifies it; otherwise list it under requiredInputs with commands that discover it.`;
+When no source-code patch can fix the finding, the instructions in details are a step-by-step remediation guide built from what you learned about the attack surface, the environment and its trust boundaries: number the steps in order, say what to change and where, and end with how to confirm the finding is fixed. Write each step as markdown, with commands or snippets where they help, and give the permissions needed and the operational impact. A provider is never a requirement: when you do not know it, say what the change must do in terms any provider supports and list the provider under requiredInputs; label a provider-specific snippet as an example. Name a specific resource as the target only when the provided context identifies it; otherwise list it under requiredInputs with commands that discover it.`;
 
 const REQUIREMENTS = `# Requirements
 
@@ -165,6 +167,8 @@ export interface BuildPatchingPromptOptions {
    * runtime. Only used when `agentsMd` is not inlined.
    */
   runtimeInstructions?: boolean;
+  /** False: tell the agent its shell commands cannot reach the network. */
+  networkAccess?: boolean;
 }
 
 /**
@@ -355,6 +359,21 @@ export function buildPatchingPrompt(
 
   if (vulnerability.context && vulnerability.context.length > 0) {
     sections.push(...contextSections(vulnerability.context));
+  }
+
+  if (opts?.networkAccess === false) {
+    sections.push(
+      "## No Network Access",
+      "",
+      "Shell commands in this run cannot reach the network. Package installs (npm",
+      "install, pip install and the like), downloads and requests to the live",
+      "application hang until they time out, so do not run them, and do not rebuild",
+      "missing dependencies by hand. Verify with what is already installed: a syntax",
+      "check, or a short script that exercises the changed code. Report every check",
+      "that needs the network, the POC included, as not_run with that reason, then",
+      "finish: such a check does not keep the run open.",
+      "",
+    );
   }
 
   sections.push(

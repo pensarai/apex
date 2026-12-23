@@ -4,7 +4,11 @@ import {
   patchingAgentConfig,
   validatePatchResult,
 } from "./config";
-import { type PatchResult, PatchResultSchema } from "./types";
+import {
+  type PatchResult,
+  PatchResultSchema,
+  RemediationInstructionsSchema,
+} from "./types";
 
 const CODE_RESULT: PatchResult = {
   filesChanged: [{ filePath: "src/db.ts", changesDescription: "parameterize" }],
@@ -207,6 +211,47 @@ describe("patching result with the remediation fields", () => {
     expect(
       validatePatchResult({ ...CODE_RESULT, ...fields } as PatchResult),
     ).toMatch(message);
+  });
+});
+
+describe("remediation steps", () => {
+  const withSteps = (steps: unknown) =>
+    RemediationInstructionsSchema.safeParse({ ...INSTRUCTIONS, steps });
+
+  it("accepts a markdown step with no format or language", () => {
+    const steps = [{ content: "**Block** any `file` value with `..`." }];
+    expect(withSteps(steps).data?.steps).toEqual(steps);
+    expect(
+      validatePatchResult({
+        ...CODE_RESULT,
+        category: "edge_mitigation",
+        permanence: "mitigation",
+        filesChanged: [],
+        details: { ...INSTRUCTIONS, steps },
+      }),
+    ).toBeUndefined();
+  });
+
+  it("parses a stored step in the earlier shape unchanged", () => {
+    expect(withSteps(INSTRUCTIONS.steps).data).toEqual(INSTRUCTIONS);
+  });
+
+  it("rejects an empty step", () => {
+    expect(withSteps([{ content: "" }]).success).toBe(false);
+  });
+
+  it.each([
+    "summary",
+    "requiredPermissions",
+    "operationalImpact",
+    "requiredInputs",
+  ])("still requires %s", (field) => {
+    expect(
+      RemediationInstructionsSchema.safeParse({
+        ...INSTRUCTIONS,
+        [field]: undefined,
+      }).success,
+    ).toBe(false);
   });
 });
 

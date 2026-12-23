@@ -270,6 +270,54 @@ describe("buildSystemPrompt remediation output", () => {
   });
 });
 
+describe("buildPatchingPrompt network access", () => {
+  const section = "## No Network Access";
+
+  it("tells the agent not to install packages when the host blocks the network", () => {
+    const prompt = buildPatchingPrompt(VULN, "/r", undefined, {
+      networkAccess: false,
+    });
+    const text = prompt.slice(prompt.indexOf(section));
+    expect(text).toMatch(/npm\s+install/);
+    expect(text).toContain("not_run");
+    expect(prompt.indexOf(section)).toBeLessThan(
+      prompt.indexOf("## Your Task"),
+    );
+  });
+
+  it.each([
+    undefined,
+    true,
+  ])("says nothing when networkAccess is %s", (value) => {
+    expect(
+      buildPatchingPrompt(VULN, "/r", undefined, { networkAccess: value }),
+    ).toBe(buildPatchingPrompt(VULN, "/r"));
+  });
+});
+
+describe("buildSystemPrompt playbook skills", () => {
+  const planStep = () => {
+    const prompt = buildSystemPrompt();
+    return prompt.slice(
+      prompt.indexOf("**Plan Your Fix**"),
+      prompt.indexOf("**Apply the Patch**"),
+    );
+  };
+
+  it("loads the matching skill while planning, only when read_skill is offered", () => {
+    expect(planStep()).toMatch(/When read_skill is offered, load the skill/);
+  });
+
+  it("makes a fix that needs something missing a mitigation instead of a guess", () => {
+    expect(planStep()).toMatch(/you confirmed exist/);
+    expect(planStep()).toContain("`mitigation`");
+  });
+
+  it("never makes a provider a requirement", () => {
+    expect(buildSystemPrompt()).toContain("A provider is never a requirement");
+  });
+});
+
 describe("buildPatchingPrompt issue id", () => {
   const ISSUE_ID = "92107fd0-2b5b-4b4a-8cbd-8e115c64f419";
 
