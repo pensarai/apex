@@ -2386,7 +2386,9 @@ function streamResponseWithinOperation(
   // provider metadata is never parsed twice.
   let stepStartedAt: Date | undefined;
   let stepFailure: { error: unknown } | undefined;
-  const finishStep: typeof userOnStepFinish = async (step) => {
+  const finishStep = async (
+    step: Parameters<NonNullable<typeof userOnStepFinish>>[0],
+  ) => {
     const stepUsage = normalizeStepUsage(step);
     if (
       preparedInputEstimateTokens > 0 &&
