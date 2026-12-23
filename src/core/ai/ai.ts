@@ -1,5 +1,6 @@
 import { AsyncLocalStorage, AsyncResource } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
+import { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AnthropicMessagesModelId } from "@ai-sdk/anthropic/internal";
 import type { OpenAIChatModelId } from "@ai-sdk/openai/internal";
@@ -1188,6 +1189,18 @@ function wrapStreamWithErrorHandler(
   upstream?: UpstreamProgress,
 ): StreamTextResult<ToolSet, never> {
   const budget = retryBudgetOf(opts);
+  const settlement = (opts as InternalStreamResponseOpts)[STREAM_SETTLEMENT];
+  if (!settlement) throw new Error("Stream settlement state missing");
+  const checkSettlement = () => {
+    if (settlement.failure) throw settlement.failure.error;
+  };
+  const settleConsumption = async () => {
+    try {
+      await settleAttempt?.();
+    } finally {
+      checkSettlement();
+    }
+  };
   // Create a lazy getter for fullStream that wraps it with error handling
   let wrappedStream: AsyncIterable<TextStreamPart<ToolSet>> | null = null;
   // Result fields must describe the attempt that produced the consumed
@@ -1432,11 +1445,6 @@ function wrapStreamWithErrorHandler(
               }
             } catch (caughtError) {
               // Shared across recursive compaction/recovery wrappers; preserve the original host error.
-              const settlement = (opts as InternalStreamResponseOpts)[
-                STREAM_SETTLEMENT
-              ];
-              if (!settlement)
-                throw new Error("Stream settlement state missing");
               if (
                 settlingTurn ||
                 (continuedAfterSuccess && opts.getTurnContinuation)
@@ -1490,13 +1498,10 @@ function wrapStreamWithErrorHandler(
               if (transportInterruption && delegated) throw error;
               try {
                 if (transportInterruption) await drainIdleStream?.(error);
-                else if (opts.getTurnContinuation) await settleAttempt?.();
-              } catch (drainError) {
-                throw settlement.failure
-                  ? settlement.failure.error
-                  : drainError;
+              } finally {
+                if (opts.getTurnContinuation) await settleConsumption();
+                checkSettlement();
               }
-              if (settlement.failure) throw settlement.failure.error;
               if (transportInterruption && upstream?.providerFinished)
                 throw error;
               if (
@@ -1961,7 +1966,7 @@ function wrapStreamWithErrorHandler(
               }
             } finally {
               try {
-                await settleAttempt?.();
+                await settleConsumption();
               } finally {
                 settleAttempts();
               }
@@ -1971,6 +1976,17 @@ function wrapStreamWithErrorHandler(
         return wrappedStream;
       }
 
+      if (prop === "textStream" && !delegated) {
+        return NodeReadableStream.from(
+          (async function* () {
+            try {
+              yield* originalStream.textStream;
+            } finally {
+              await settleConsumption();
+            }
+          })(),
+        );
+      }
       const value = (
         originalStream as unknown as Record<string | symbol, unknown>
       )[prop];
@@ -2012,10 +2028,16 @@ function wrapStreamWithErrorHandler(
                   ];
             })
           : original();
-      return Promise.resolve(value).then(
+      const result = Promise.resolve(value).then(
         (resolved) => fromFinalAttempt(() => resolved),
         (rejected) => fromFinalAttempt(() => Promise.reject(rejected)),
       );
+      return prop === "text"
+        ? result.finally(async () => {
+            if (consumptionStarted) checkSettlement();
+            else await settleConsumption();
+          })
+        : result;
     },
   };
 
@@ -2580,7 +2602,9 @@ function streamResponseWithinOperation(
 
   let primaryUsageContext: UsageStepContext | undefined;
   let stepFailure: { error: unknown } | undefined;
-  const finishStep: typeof userOnStepFinish = async (step) => {
+  const finishStep = async (
+    step: Parameters<NonNullable<typeof userOnStepFinish>>[0],
+  ) => {
     const stepUsage = normalizeStepUsage(step);
     if (
       preparedInputEstimateTokens > 0 &&
@@ -2648,14 +2672,20 @@ function streamResponseWithinOperation(
     // Preserve the SDK step's prototype getters (text, toolCalls, etc.).
     await userOnStepFinish?.(Object.assign(step, { contextWindow }));
   };
+  const pendingStepWrites = new Set<Promise<void>>();
   const onStepFinish: typeof userOnStepFinish = async (step) => {
-    try {
-      await finishStep(step);
-    } catch (error) {
+    const write = finishStep(step).catch((error: unknown) => {
       // SDK notify() swallows callback failures; a host must never accept uncommitted work.
+      if (opts.getTurnContinuation) settlement.failure ??= { error };
       if (step.response?.id !== "tool-repair" || opts.getTurnContinuation)
         stepFailure ??= { error };
       throw error;
+    });
+    pendingStepWrites.add(write);
+    try {
+      await write;
+    } finally {
+      pendingStepWrites.delete(write);
     }
   };
   const providerModel =
@@ -2935,10 +2965,9 @@ function streamResponseWithinOperation(
     const repairSignal = AbortSignal.any([attemptSignal, repairAbort.signal]);
     let cancelModelStream: ((reason: unknown) => Promise<void>) | undefined;
     const upstream: UpstreamProgress = { providerFinished: false };
-    let receiptFailure: { error: unknown } | undefined;
     const abortAttemptWork = (reason: unknown) => {
       // Aborting the SDK here can make it return a previous completed step instead of the receipt error.
-      if (receiptFailure) repairAbort.abort(reason);
+      if (settlement.failure) repairAbort.abort(reason);
       else attemptAbort.abort(reason);
     };
     const repairs = new Set<Promise<unknown>>();
@@ -3055,7 +3084,6 @@ function streamResponseWithinOperation(
                           primaryUsageContext = await receipt;
                         }
                       } catch (error) {
-                        receiptFailure ??= { error };
                         settlement.failure ??= { error };
                         stepFailure ??= { error };
                         await drainIdleStream(error).catch(() => {
@@ -3152,23 +3180,27 @@ function streamResponseWithinOperation(
       return attemptDrain;
     };
     const settleAttempt = async () => {
-      if (receiptFailure) {
-        try {
-          await drainIdleStream(receiptFailure.error);
-        } catch {
-          // Cleanup cannot replace the original receipt rejection.
+      try {
+        const { failure } = settlement;
+        if (
+          failure ||
+          attemptSignal.aborted ||
+          repairs.size > 0 ||
+          upstream.receipt
+        ) {
+          await drainIdleStream(
+            failure
+              ? failure.error
+              : attemptSignal.aborted
+                ? attemptSignal.reason
+                : new DOMException(
+                    "Model stream consumption ended",
+                    "AbortError",
+                  ),
+          );
         }
-        throw receiptFailure.error;
-      } else if (
-        attemptSignal.aborted ||
-        repairs.size > 0 ||
-        upstream.receipt
-      ) {
-        await drainIdleStream(
-          attemptSignal.aborted
-            ? attemptSignal.reason
-            : new DOMException("Model stream consumption ended", "AbortError"),
-        );
+      } finally {
+        await Promise.allSettled(pendingStepWrites);
       }
       if (repairDrainFailure !== undefined) throw repairDrainFailure;
     };

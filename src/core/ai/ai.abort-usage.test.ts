@@ -207,9 +207,20 @@ it.each(
 });
 
 it.each(
-  streamPaths,
-)("rejects after a successful first step when the second receipt fails with buffered text (%s)", async (path) => {
+  streamPaths.flatMap((path) =>
+    (["failure", "stop failure", "stop success"] as const).map((outcome) => ({
+      path,
+      outcome,
+    })),
+  ),
+)("settles the second receipt after a successful first step with buffered text ($path, $outcome)", async ({
+  path,
+  outcome,
+}) => {
   const failure = new Error("Second receipt failed");
+  const abort = new AbortController();
+  const started = deferred();
+  const release = deferred();
   const step = (number: number) => {
     const id = `step-${number}`;
     const call = {
@@ -240,7 +251,11 @@ it.each(
   const usageRecorder = vi
     .fn<UsageRecorder>()
     .mockResolvedValueOnce(undefined)
-    .mockRejectedValueOnce(failure);
+    .mockImplementationOnce(async () => {
+      started.resolve();
+      await release.promise;
+      if (outcome !== "stop success") throw failure;
+    });
   const execute = vi.fn(async () => "done");
   const onStepFinish = vi.fn();
   const result = streamResponse({
@@ -250,9 +265,26 @@ it.each(
     tools: { echo: { inputSchema: z.object({}), execute } },
     stopWhen: stepCountIs(2),
     onStepFinish,
+    abortSignal: abort.signal,
     silent: true,
   });
-  await expect(consumePath(result, path)).rejects.toBe(failure);
+  const settled = vi.fn();
+  const completion = consumePath(result, path).finally(settled);
+  void completion.catch(() => {});
+  await started.promise;
+  if (outcome !== "failure") {
+    abort.abort();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  release.resolve();
+  expect(settled).not.toHaveBeenCalled();
+  if (outcome === "stop success") {
+    await expect(completion).resolves.toBe(
+      path === "text" ? "step 1" : undefined,
+    );
+  } else {
+    await expect(completion).rejects.toBe(failure);
+  }
   expect(onStepFinish).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ text: "step 1" }),
   );
@@ -799,13 +831,15 @@ it.each([
 });
 
 it.each([
-  "valid",
-  "invalid",
-  "refused",
-  "provider-error",
-  "zero-primary",
-  "record-error",
-] as const)("accounts for completed repair independently of tool result (%s)", async (outcome) => {
+  ["valid", "fullStream"],
+  ["invalid", "fullStream"],
+  ["refused", "fullStream"],
+  ["provider-error", "fullStream"],
+  ["zero-primary", "fullStream"],
+  ["record-error", "fullStream"],
+  ["record-error", "text"],
+  ["record-error", "textStream"],
+] as const)("accounts for completed repair independently of tool result (%s, %s)", async (outcome, path) => {
   const persistenceFailure = Object.assign(
     new Error("Repair usage write rejected"),
     { code: "ECONNRESET" },
@@ -847,6 +881,13 @@ it.each([
     doStream: async () => ({
       stream: new ReadableStream<LanguageModelV3StreamPart>({
         start(controller) {
+          controller.enqueue({ type: "text-start", id: "text" });
+          controller.enqueue({
+            type: "text-delta",
+            id: "text",
+            delta: "step 1",
+          });
+          controller.enqueue({ type: "text-end", id: "text" });
           controller.enqueue({
             type: "tool-call",
             toolCallId: "call-repair",
@@ -886,8 +927,7 @@ it.each([
         },
         silent: true,
       });
-      for await (const _part of stream.fullStream) {
-      }
+      return consumePath(stream, path);
     },
   );
   if (outcome === "record-error")
