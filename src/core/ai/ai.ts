@@ -2856,6 +2856,7 @@ function streamResponseWithinOperation(
           await Promise.race([
             Promise.all([
               cancellation,
+              Promise.allSettled(pendingStepWrites),
               ...pendingRepairs.map((repair) =>
                 repair.catch((error: unknown) => {
                   if (isDrainFailure(error)) throw error;
@@ -2886,7 +2887,11 @@ function streamResponseWithinOperation(
     };
     const settleAttempt = async () => {
       try {
-        if (attemptSignal.aborted || repairs.size > 0) {
+        if (
+          attemptSignal.aborted ||
+          repairs.size > 0 ||
+          pendingStepWrites.size > 0
+        ) {
           await drainIdleStream(
             attemptSignal.aborted
               ? attemptSignal.reason
@@ -2896,9 +2901,10 @@ function streamResponseWithinOperation(
                 ),
           );
         }
-      } finally {
-        await Promise.allSettled(pendingStepWrites);
+      } catch (error) {
+        throw settlement.failure ? settlement.failure.error : error;
       }
+      if (settlement.failure) throw settlement.failure.error;
       if (repairDrainFailure !== undefined) throw repairDrainFailure;
     };
     let attemptFailed = false;
