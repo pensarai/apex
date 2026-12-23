@@ -345,6 +345,15 @@ export interface RemediationSelfCheckEntry {
   reason?: string;
 }
 
+/** The lasting fix a temporary version recommends: advice, not a tracked remediation. */
+export interface RemediationLongTermRecommendation {
+  /** What to change and where, as markdown. */
+  change: string;
+  category: string;
+  /** Why it was not done in this version. */
+  reason: string;
+}
+
 export interface Remediation extends RemediationSummary {
   files: {
     fixId: string;
@@ -361,6 +370,8 @@ export interface Remediation extends RemediationSummary {
     tests: RemediationSelfCheckEntry;
     poc: RemediationSelfCheckEntry;
   } | null;
+  /** Null when the version recommends no further change, or predates the field. */
+  longTermRecommendation: RemediationLongTermRecommendation | null;
   pullRequestTitle: string | null;
   pullRequestBody: string | null;
   /** Hands this version to a coding agent, with the steps that link the result back. */
@@ -773,19 +784,28 @@ export async function listRemediations(
   );
 }
 
+/** Console servers released before `longTermRecommendation` omit it. */
+async function readRemediation(path: string): Promise<Remediation> {
+  const remediation = await apiRequest<
+    Omit<Remediation, "longTermRecommendation"> &
+      Partial<Pick<Remediation, "longTermRecommendation">>
+  >("GET", path);
+  return {
+    ...remediation,
+    longTermRecommendation: remediation.longTermRecommendation ?? null,
+  };
+}
+
 export async function getRemediation(
   remediationId: string,
 ): Promise<Remediation> {
-  return apiRequest<Remediation>("GET", `/remediations/${remediationId}`);
+  return readRemediation(`/remediations/${remediationId}`);
 }
 
 export async function getCurrentRemediation(
   issueId: string,
 ): Promise<Remediation> {
-  return apiRequest<Remediation>(
-    "GET",
-    `/issues/${issueId}/remediations/current`,
-  );
+  return readRemediation(`/issues/${issueId}/remediations/current`);
 }
 
 /**

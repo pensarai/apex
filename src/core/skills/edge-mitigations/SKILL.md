@@ -36,7 +36,7 @@ You rarely know which product is at the edge. It is an input, never a requiremen
 
 ## Permanence
 
-`mitigation`: the component is still vulnerable behind the rule. Name the lasting fix, such as the vendor release or the code change, and say when the rule can be removed, both in the steps and in the PR description.
+`mitigation`: the component is still vulnerable behind the rule. Give the lasting fix, such as the vendor release or the code change, as `longTermRecommendation`, with when the rule can be removed. Name it in the steps and in the PR description too.
 
 ## Leave out
 

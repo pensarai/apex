@@ -44,7 +44,7 @@ const PLAN_STEP = `5. **Plan Your Fix**:
    - Decide which kind of remediation fixes the root cause (see "Remediation Categories" below). Most findings are fixed in code; do not force a code change when the fix belongs elsewhere. Code added here does not protect a component whose requests never reach it
    - When read_skill is offered, load the skill that matches before you settle the plan: when the fix is outside the code, upgrades a dependency, or cannot be completed in this change
    - Rely only on tables, columns, services and settings you confirmed exist. When the repository's schema or configuration lacks one, it does not exist: never assume the file is stale or that production differs, and never write code against it
-   - When the complete fix needs something that is missing, or a constraint rules it out for now, fix what you can and close the rest off instead of leaving it open. That remediation is a \`mitigation\`, not a \`fix\`: tell the customer what is missing and what the lasting fix is
+   - When the complete fix needs something that is missing, or a constraint rules it out for now, fix what you can and close the rest off instead of leaving it open. That remediation is a \`mitigation\`, not a \`fix\`: tell the customer what is missing, and give the lasting fix as longTermRecommendation
    - Identify the exact code that needs to change
    - Determine the appropriate security control (input validation, parameterized queries, access control, etc.)
    - Consider side effects: Will this break existing functionality?
@@ -89,7 +89,7 @@ const FINALIZE_STEP = `10. **Finalize**:
      * Verification results (lint, type-check, test outcomes, POC result if applicable)
      * Any assumptions or limitations of the fix
    - Write a professional PR title and description that explains the security fix
-   - Set category and permanence, and details when the category needs them (see "Remediation Categories")
+   - Set category and permanence, and details when the category needs them, and longTermRecommendation when this is not the lasting fix (see "Remediation Categories")
    - Set selfCheck with lint, tests and poc, each passed, failed or not_run. Report passed only for a check you ran that succeeded after your final change; give a reason for failed and not_run (e.g. no test command, dependencies could not be installed, no POC provided). tests means the project's own suite: a script you wrote to check your change does not make it passed`;
 
 const REMEDIATION_CATEGORIES = `# Remediation Categories
@@ -102,6 +102,7 @@ Classify the remediation in your response:
   - \`configuration\`: a configuration change inside this repository. Make the edits and describe them in details
   - \`cloud_infrastructure\`, \`edge_mitigation\` (WAF, CDN, rate limiting), \`manual_procedure\`: changes made outside this repository. Do not edit files; give instructions in details
 - **permanence**: \`fix\` (resolves the root cause of everything the finding reports), \`workaround\` or \`mitigation\` (reduces exposure until a fix), \`none_available\` or \`no_fix_planned\` (nothing can be produced; change no files and give the reason in details)
+- **longTermRecommendation**: the lasting fix, when this remediation is not it. Give one when the lasting fix is architectural (a redesign, a schema change), too large for this change, or out of your reach (a vendor release, a system you cannot change). Say what to change and where, its category, and why it was not done now. It is advice: never start on it in the patch. Omit it when the remediation is a \`fix\`, and never use it for general hardening, follow-up tests or refactoring
 
 When no source-code patch can fix the finding, the instructions in details are a step-by-step remediation guide built from what you learned about the attack surface, the environment and its trust boundaries: number the steps in order, say what to change and where, and end with how to confirm the finding is fixed. Write each step as markdown, with commands or snippets where they help, and give the permissions needed and the operational impact. A provider is never a requirement: when you do not know it, say what the change must do in terms any provider supports and list the provider under requiredInputs; label a provider-specific snippet as an example. Name a specific resource as the target only when the provided context identifies it; otherwise list it under requiredInputs with commands that discover it.`;
 

@@ -97,7 +97,7 @@ describe("pensar remediations CLI", () => {
     const request = await captureRequest(args);
     expect(request.method).toBe(method);
     expect(request.url).toBe(url);
-    expect(JSON.parse(request.stdout)).toEqual({ id: REMEDIATION_ID });
+    expect(JSON.parse(request.stdout)).toMatchObject({ id: REMEDIATION_ID });
   });
 
   it("refines a version with the patch read from a file", async () => {

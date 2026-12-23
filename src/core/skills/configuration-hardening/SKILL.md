@@ -31,7 +31,7 @@ For a change in an account, say which resource it applies to only when the conte
 
 ## Permanence
 
-`fix` when the setting was the root cause. `mitigation` when it only limits what an attacker gains from a flaw that remains.
+`fix` when the setting was the root cause. `mitigation` when it only limits what an attacker gains from a flaw that remains: give the fix for that flaw as `longTermRecommendation`.
 
 ## Leave out
 

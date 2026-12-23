@@ -327,6 +327,13 @@ describe("buildSystemPrompt playbook skills", () => {
     expect(planStep()).toMatch(/is a `mitigation`, not a `fix`/);
   });
 
+  it("gives the lasting fix as a recommendation, and none beside a fix", () => {
+    expect(planStep()).toMatch(/the lasting fix as longTermRecommendation/);
+    const system = buildSystemPrompt();
+    expect(system).toMatch(/architectural .*too large .*out of your reach/);
+    expect(system).toMatch(/Omit it when the remediation is a `fix`/);
+  });
+
   it("does not let a script the agent wrote pass as the project's tests", () => {
     expect(buildSystemPrompt()).toMatch(/tests means the project's own suite/);
   });

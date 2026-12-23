@@ -10,6 +10,7 @@ import {
   PatchResultSchema,
   RemediationInstructionsSchema,
   RemediationUnavailableSchema,
+  TEMPORARY_PERMANENCE,
   UNAVAILABLE_PERMANENCE,
   type VulnerabilityDetails,
 } from "./types";
@@ -77,15 +78,30 @@ export const PatchingInputSchema: z.ZodType<PatchingInput> = z.object({
 });
 
 /**
- * Checks that `details` and `filesChanged` fit the declared category and
- * permanence. An answer without a category is accepted as before.
+ * Checks that `details`, `filesChanged` and `longTermRecommendation` fit the
+ * declared category and permanence. An answer without a category is accepted as before.
  */
 export function validatePatchResult(answer: PatchResult): string | undefined {
-  const { category, permanence, details, filesChanged } = answer;
+  const {
+    category,
+    permanence,
+    details,
+    longTermRecommendation,
+    filesChanged,
+  } = answer;
   if (!category) {
-    return details || permanence
-      ? "Set category whenever you set permanence or details."
+    return details || permanence || longTermRecommendation
+      ? "Set category whenever you set permanence, details or longTermRecommendation."
       : undefined;
+  }
+  if (longTermRecommendation && permanence === "fix") {
+    return "permanence fix means the root cause is resolved, so there is no lasting fix left to recommend. Omit longTermRecommendation; if part of the finding is only closed off or limited, permanence is mitigation or workaround instead.";
+  }
+  if (
+    longTermRecommendation &&
+    !(permanence && TEMPORARY_PERMANENCE.includes(permanence))
+  ) {
+    return "longTermRecommendation needs permanence mitigation or workaround: it goes beside a remediation that is applied until the lasting fix. Set that permanence, or omit longTermRecommendation; when nothing can be produced, details.reason says why.";
   }
   if (permanence && UNAVAILABLE_PERMANENCE.includes(permanence)) {
     if (filesChanged.length > 0) {

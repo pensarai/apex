@@ -28,6 +28,12 @@ export const UNAVAILABLE_PERMANENCE: readonly RemediationPermanence[] = [
   "no_fix_planned",
 ];
 
+/** The permanence values of a temporary remediation, which leaves a lasting fix to recommend. */
+export const TEMPORARY_PERMANENCE: readonly RemediationPermanence[] = [
+  "workaround",
+  "mitigation",
+];
+
 /** Categories applied outside the repository, so they change no files. */
 export const OUT_OF_REPO_CATEGORIES: readonly RemediationCategory[] = [
   "cloud_infrastructure",
@@ -132,6 +138,28 @@ export const RemediationDetailsSchema = z.union([
 ]);
 export type RemediationDetails = z.infer<typeof RemediationDetailsSchema>;
 
+/** Advice on the lasting fix, beside a remediation that is not it. Never tracked as a remediation. */
+export const LongTermRecommendationSchema = z.object({
+  change: z
+    .string()
+    .min(1)
+    .describe(
+      "The lasting fix as markdown: what to add or change and where, concrete enough to plan the work",
+    ),
+  category: RemediationCategorySchema.describe(
+    "What kind of change the lasting fix is; it may differ from the remediation's own category",
+  ),
+  reason: z
+    .string()
+    .min(1)
+    .describe(
+      "Why it was not done in this remediation, e.g. needs a schema change, waits for a vendor release",
+    ),
+});
+export type LongTermRecommendation = z.infer<
+  typeof LongTermRecommendationSchema
+>;
+
 export const SelfCheckStatusSchema = z.enum(["passed", "failed", "not_run"]);
 export type SelfCheckStatus = z.infer<typeof SelfCheckStatusSchema>;
 
@@ -162,8 +190,8 @@ const SubmittedInstructionsSchema = RemediationInstructionsSchema.extend({
 
 /**
  * Structured result returned by the patching agent via the `response` tool.
- * `category`, `permanence`, `details` and `selfCheck` are optional so older
- * consumers can ignore them.
+ * `category`, `permanence`, `details`, `longTermRecommendation` and `selfCheck`
+ * are optional so older consumers can ignore them.
  */
 export const PatchResultSchema = z.object({
   filesChanged: z.array(
@@ -188,6 +216,9 @@ export const PatchResultSchema = z.object({
     .describe(
       "dependency_upgrade: the upgrade facts; configuration, cloud_infrastructure, edge_mitigation, manual_procedure: the instructions; none_available or no_fix_planned: the reason. Omit for source_code.",
     ),
+  longTermRecommendation: LongTermRecommendationSchema.optional().describe(
+    "Only when this remediation is not the lasting fix, because that is architectural, too large for this change or out of your reach. Needs permanence mitigation or workaround.",
+  ),
   selfCheck: SelfCheckSchema.optional().describe(
     "What you ran to verify the remediation and the outcome of each check",
   ),

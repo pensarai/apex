@@ -138,6 +138,7 @@ describe("remediations API", () => {
   });
 
   it("reads a version by id and the current version by issue", async () => {
+    apiRequest.mockResolvedValue({ id: REMEDIATION_ID });
     await getRemediation(REMEDIATION_ID);
     await getCurrentRemediation(ISSUE_ID);
     expect(apiRequest.mock.calls).toEqual([
@@ -226,6 +227,7 @@ describe("nullable fix and remediation file fields", () => {
       patch: "",
       baseSha: null,
       selfCheck: null,
+      longTermRecommendation: null,
       pullRequestTitle: null,
       pullRequestBody: null,
       prompt: "Fix VULN-000123",
@@ -237,6 +239,58 @@ describe("nullable fix and remediation file fields", () => {
     expect(files).toEqual([
       { fixId: FIX_ID, filePath: null, diff: null, explanation: null },
     ]);
+  });
+});
+
+describe("a remediation's long-term recommendation", () => {
+  beforeEach(() => apiRequest.mockReset());
+
+  const getters = [
+    ["getRemediation", () => getRemediation(REMEDIATION_ID)],
+    ["getCurrentRemediation", () => getCurrentRemediation(ISSUE_ID)],
+  ] as const;
+
+  it.each(
+    getters,
+  )("%s reads null from a server that predates the field", async (_name, get) => {
+    // The whole response of a Console released before the field.
+    const response = {
+      id: REMEDIATION_ID,
+      issueId: ISSUE_ID,
+      version: 1,
+      previousVersionId: null,
+      category: "source_code",
+      isCurrent: true,
+      origin: "patching",
+      createdBy: null,
+      createdAt: "2026-12-17T00:00:00.000Z",
+      files: [],
+      patch: "",
+      baseSha: null,
+      selfCheck: null,
+      pullRequestTitle: null,
+      pullRequestBody: null,
+      prompt: "Fix VULN-000123",
+    };
+    apiRequest.mockResolvedValue(response);
+
+    expect(await get()).toEqual({ ...response, longTermRecommendation: null });
+  });
+
+  it.each(getters)("%s keeps the one the server sends", async (_name, get) => {
+    const longTermRecommendation = {
+      change: "Add `account_id` to documents.",
+      category: "source_code",
+      reason: "Needs a schema change.",
+    };
+    apiRequest.mockResolvedValue({
+      id: REMEDIATION_ID,
+      longTermRecommendation,
+    });
+
+    expect((await get()).longTermRecommendation).toEqual(
+      longTermRecommendation,
+    );
   });
 });
 
