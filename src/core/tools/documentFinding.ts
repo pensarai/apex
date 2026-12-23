@@ -1338,9 +1338,10 @@ async function documentFindingWithSecrets(
         ? impactAssessment
         : undefined;
     if (
-      !judgeResult.valid ||
+      judgeResult.decision !== "confirmed" ||
       judgeResult.error ||
-      (isVulnerability && !demonstratedImpact)
+      !isVulnerability ||
+      !demonstratedImpact
     ) {
       if (candidate) {
         await writeCandidate(
@@ -1350,10 +1351,14 @@ async function documentFindingWithSecrets(
           candidate,
         );
       }
+      const confirmed =
+        judgeResult.decision === "confirmed" && !judgeResult.error;
       const reasons = [
-        judgeResult.valid && !judgeResult.error
-          ? `The evidence does not establish the claimed security impact. ${judgeResult.reasoning}`
-          : judgeResult.reasoning,
+        !confirmed
+          ? judgeResult.reasoning
+          : isVulnerability
+            ? `The evidence does not establish the claimed security impact. ${judgeResult.reasoning}`
+            : `The judge classified this as ${judgeResult.findingType}, not an exploitable vulnerability. ${judgeResult.reasoning}`,
       ];
       if (
         isVulnerability &&
@@ -1419,9 +1424,7 @@ async function documentFindingWithSecrets(
       : `${timestamp.split("T")[0]}-`;
     const sanitizedTitle = redactSecretValues(input.title, knownSecrets);
 
-    const outputDir = isVulnerability
-      ? findingsRoot(ctx)
-      : artifactPath(ctx, artifactsRoot(ctx), "informational");
+    const outputDir = findingsRoot(ctx);
 
     let evidenceForPrompt = materializedEvidence;
 
@@ -1444,9 +1447,8 @@ async function documentFindingWithSecrets(
         `\n... [truncated — full output saved to ${evidenceFilename}]`;
       if (!evidenceWrite.replayed)
         ownedArtifacts.set(evidenceFilePath, { content: materializedEvidence });
-      const pathPrefix = isVulnerability ? "findings" : "informational";
       evidenceFiles.push({
-        path: `${pathPrefix}/${evidenceFilename}`,
+        path: `findings/${evidenceFilename}`,
         type: "raw-evidence",
         description: `Full evidence output (${materializedEvidence.length} bytes)`,
       });
@@ -1455,83 +1457,68 @@ async function documentFindingWithSecrets(
     let cvssResult: CVSSScorerResult = FALLBACK_CVSS;
     let cvssWarning: string | undefined;
 
-    if (!isVulnerability) {
-      cvssResult = {
-        score: 0,
-        severity: "LOW",
-        vectorString: "",
-        metrics: FALLBACK_CVSS.metrics,
-        scoreType: "N/A",
-        reasoning: `Classified as ${judgeResult.findingType} — CVSS scoring skipped.`,
-        cwes: [],
-      };
-      cvssWarning = `Classified as ${judgeResult.findingType} — not scored.`;
-    } else if (demonstratedImpact) {
-      onProgress?.(
-        "Finding Judge accepted the finding. Calculating CVSS severity…",
+    onProgress?.(
+      "Finding Judge accepted the finding. Calculating CVSS severity…",
+    );
+    const cvssInput: CVSSScorerInput = {
+      finding: {
+        title: input.title,
+        description: input.description,
+        impact: demonstratedImpact.effect,
+        evidence: evidenceForPrompt,
+        endpoint: input.endpoint,
+        remediation: input.remediation,
+        vulnerabilityClass: input.vulnerabilityClass,
+      },
+      verifiedImpact: {
+        effect: demonstratedImpact.effect,
+        prerequisites: demonstratedImpact.prerequisites,
+      },
+      agentMessages: [],
+    };
+
+    // Deliberately no retry: an identical re-prompt seconds later has
+    // never recovered a scorer failure.
+    try {
+      cvssResult = await scoreFindingWithCVSS(
+        cvssInput,
+        ctx.model!,
+        ctx.authConfig,
+        ctx.abortSignal,
+        ctx.session.id,
+        {
+          reasoning: ctx.reasoning,
+          languageModelMiddleware: ctx.languageModelMiddleware,
+          usageRecorder: ctx.usageRecorder,
+        },
       );
-      const cvssInput: CVSSScorerInput = {
-        finding: {
-          title: input.title,
-          description: input.description,
-          impact: demonstratedImpact.effect,
-          evidence: evidenceForPrompt,
-          endpoint: input.endpoint,
-          remediation: input.remediation,
-          vulnerabilityClass: input.vulnerabilityClass,
-        },
-        verifiedImpact: {
-          effect: demonstratedImpact.effect,
-          prerequisites: demonstratedImpact.prerequisites,
-        },
-        agentMessages: [],
-      };
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const cancelled = ctx.abortSignal?.aborted === true;
 
-      // Deliberately no retry: an identical re-prompt seconds later has
-      // never recovered a scorer failure.
-      try {
-        cvssResult = await scoreFindingWithCVSS(
-          cvssInput,
-          ctx.model!,
-          ctx.authConfig,
-          ctx.abortSignal,
-          ctx.session.id,
-          {
-            reasoning: ctx.reasoning,
-            languageModelMiddleware: ctx.languageModelMiddleware,
-            usageRecorder: ctx.usageRecorder,
-          },
-        );
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
-        const cancelled = ctx.abortSignal?.aborted === true;
+      cvssWarning = cancelled
+        ? `CVSS scoring cancelled, using estimated MEDIUM severity.`
+        : `CVSS scoring failed (${msg}), using estimated MEDIUM severity.`;
+      cvssResult = FALLBACK_CVSS;
 
-        cvssWarning = cancelled
-          ? `CVSS scoring cancelled, using estimated MEDIUM severity.`
-          : `CVSS scoring failed (${msg}), using estimated MEDIUM severity.`;
-        cvssResult = FALLBACK_CVSS;
-
-        log.warn("CVSS scoring fell back to estimated MEDIUM severity", {
-          error: msg,
-          cancelled,
-          model: ctx.model,
-          sessionId: session.id,
-          finding: input.title,
-        });
-      }
+      log.warn("CVSS scoring fell back to estimated MEDIUM severity", {
+        error: msg,
+        cancelled,
+        model: ctx.model,
+        sessionId: session.id,
+        finding: input.title,
+      });
     }
 
     ctx.abortSignal?.throwIfAborted();
     onProgress?.("Validation complete. Saving finding…");
     const severity =
       cvssResult.severity === "NONE" ? "LOW" : cvssResult.severity;
-    const impact = demonstratedImpact
-      ? `${demonstratedImpact.effect}${
-          demonstratedImpact.prerequisites.length
-            ? `\n\n**Prerequisites:**\n\n${demonstratedImpact.prerequisites.map((prerequisite) => `- ${prerequisite}`).join("\n")}`
-            : ""
-        }`
-      : input.impact;
+    const impact = `${demonstratedImpact.effect}${
+      demonstratedImpact.prerequisites.length
+        ? `\n\n**Prerequisites:**\n\n${demonstratedImpact.prerequisites.map((prerequisite) => `- ${prerequisite}`).join("\n")}`
+        : ""
+    }`;
 
     // Phase 4: Build finding and register with dedup
     const finding: Finding = {
@@ -1554,7 +1541,7 @@ async function documentFindingWithSecrets(
       credentialIds,
     };
 
-    if (isVulnerability && ctx.findingsRegistry) {
+    if (ctx.findingsRegistry) {
       const check = await ctx.findingsRegistry.register(finding);
       if (check.duplicate) {
         const matchTitle = redactSecretValues(
@@ -1601,7 +1588,6 @@ async function documentFindingWithSecrets(
           judgeResult.observation === undefined
             ? undefined
             : redactSecretValues(judgeResult.observation, knownSecrets),
-        valid: judgeResult.valid,
         findingType: judgeResult.findingType,
         confidence: judgeResult.confidence,
         reasoning: judgeResult.reasoning,
@@ -1701,10 +1687,7 @@ ${reportedFinding.evidenceFiles.map((ef) => `- **[${ef.type}]** \`${ef.path}\` �
         `**Session:** ${reportedFinding.sessionId}`,
       ];
 
-      const impactSection =
-        reportedFinding.judge.impactAssessment?.status === "demonstrated"
-          ? `**Verified effect:** ${reportedFinding.impact}`
-          : reportedFinding.impact;
+      const impactSection = `**Verified effect:** ${reportedFinding.impact}`;
 
       const markdown = `# ${reportedFinding.title}
 
@@ -1749,11 +1732,9 @@ ${reportedFinding.references ? `## References\n\n${reportedFinding.references}` 
       }
       if (!mdWrite.replayed) ownedArtifacts.set(mdPath, { content: markdown });
 
-      if (isVulnerability) {
-        await reconcileFindingSummary(ctx, reportedFinding, mdFilename);
-      }
+      await reconcileFindingSummary(ctx, reportedFinding, mdFilename);
     } catch (writeError: unknown) {
-      if (isVulnerability && ctx.findingsRegistry) {
+      if (ctx.findingsRegistry) {
         await ctx.findingsRegistry.unregister(finding);
       }
       throw writeError;
@@ -1775,11 +1756,8 @@ ${reportedFinding.references ? `## References\n\n${reportedFinding.references}` 
         log.warn(candidateUpdateWarning, { candidateId, error });
       }
     }
-    if (isVulnerability) ctx.documentedFindingTitles?.add(finding.title.trim());
-    const typeTag =
-      reportedFinding.judge.findingType === "vulnerability"
-        ? reportedFinding.severity
-        : reportedFinding.judge.findingType.toUpperCase();
+    ctx.documentedFindingTitles?.add(finding.title.trim());
+    const typeTag = reportedFinding.severity;
     const reportWarning = reportWarningFor(reportedFinding);
     const resultMessage = reportWarning
       ? `Finding documented: [${typeTag}] ${reportedFinding.title} (${reportWarning})`

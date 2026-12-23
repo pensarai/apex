@@ -126,7 +126,7 @@ export async function judgeFinding(
 export function createJudgeFailureResult(
   err: unknown,
   model: AIModel | undefined,
-): NormalizedFindingJudgeResult {
+): NormalizedFindingJudgeResult & { valid: false } {
   const errObj =
     typeof err === "object" && err !== null
       ? (err as Record<string, unknown>)

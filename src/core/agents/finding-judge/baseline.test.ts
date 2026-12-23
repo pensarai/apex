@@ -242,7 +242,6 @@ describe("offline Finding Judge baseline", () => {
     const { result } = await replay(fixture, true);
     expect(result).toMatchObject({
       decision: "inconclusive",
-      valid: false,
       unavailableReason: "judge-timeout",
     });
     expect(result.error).toBeDefined();

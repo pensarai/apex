@@ -77,7 +77,7 @@ Reject or lower confidence when:
 - Classify as informational when the observation is real but not currently exploitable or not security-impacting.
 - Classify as expected-behavior when the behavior is clearly by design.
 - Reject when the PoC fabricates evidence, does not demonstrate the claim, or the demonstrated impact fundamentally mismatches the finding.
-- When the demonstrated result is weaker than the claimed impact, use valid: false and explain the narrower effect that the evidence supports.
+- When the demonstrated result is weaker than the claimed impact, set impactAssessment to partial and explain the narrower effect that the evidence supports.
 
 ## Response Requirements
 
@@ -85,11 +85,10 @@ Call the response tool exactly once. Include:
 - decision: confirmed, contradicted, or inconclusive, as defined above.
 - observation: for confirmed or contradicted, a verbatim excerpt of at least one full line from output your own tool calls returned. Text you sent or copied from the submitted PoC is not a tool observation. A decision whose observation is not found in your tool output is recorded as inconclusive. Empty when inconclusive.
 - unavailableReason: for inconclusive, authentication-lost, control-absent, target-unreachable, or tooling-failed; otherwise none.
-- valid: true only when decision is confirmed and the finding should be persisted as an exploitable vulnerability. Use valid: false for informational, expected-behavior, CVSS 0.0, non-exploitable, or merely best-practice observations.
-- findingType: vulnerability, informational, or expected-behavior.
+- findingType: vulnerability, informational, or expected-behavior. Only a confirmed vulnerability whose impactAssessment is demonstrated is published as a finding.
 - confidence: calibrated 0.0 to 1.0. Below 0.7 requires concerns.
 - reasoning: concise explanation grounded in concrete observations.
-- concerns: actionable concerns; empty only for valid high-confidence results.
+- concerns: actionable concerns; empty only for a confirmed high-confidence vulnerability.
 - verificationSteps: actions you performed.
 - toolEvidence: concrete observations from provided artifacts or tool outputs.
 - reproducedPoc: whether you reran or independently reproduced the PoC.

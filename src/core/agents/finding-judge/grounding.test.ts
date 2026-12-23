@@ -198,7 +198,6 @@ describe("finding judge grounds its decision in its own tool output", () => {
     expect(result).toMatchObject({
       decision: "confirmed",
       observation: LEAK,
-      valid: true,
     });
   });
 
@@ -210,7 +209,6 @@ describe("finding judge grounds its decision in its own tool output", () => {
     expect(result).toMatchObject({
       decision: "inconclusive",
       unavailableReason: "observation-not-independent",
-      valid: false,
     });
     expect(result.observation).toBeUndefined();
   });
@@ -399,7 +397,6 @@ describe("finding judge grounds its decision in its own tool output", () => {
     expect(result).toMatchObject({
       decision: "contradicted",
       observation: DENIED,
-      valid: false,
     });
   });
 
@@ -418,7 +415,6 @@ describe("finding judge grounds its decision in its own tool output", () => {
     expect(result).toMatchObject({
       decision: "inconclusive",
       unavailableReason,
-      valid: false,
     });
   });
 });
