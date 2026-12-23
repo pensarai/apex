@@ -143,13 +143,8 @@ async function login(): Promise<void> {
       expiresIn: deviceInfo.expires_in,
     });
 
-    await config.update({
-      accessToken: tokens.accessToken,
-      refreshToken: tokens.refreshToken,
-    });
-
     console.log("\nAuthenticated successfully. Fetching workspaces...");
-    await handleWorkspaces(apiUrl, tokens.accessToken);
+    await handleWorkspaces(apiUrl, tokens);
   } else {
     const { deviceInfo } = flowInfo;
 
@@ -174,15 +169,13 @@ async function login(): Promise<void> {
 
     await config.update({
       pensarAPIKey: apiKey,
+      accessToken: null,
+      refreshToken: null,
       gatewaySigningKey: data.signingKey ?? null,
+      gatewayUrl: null,
+      workspaceId: data.workspace?.id ?? null,
+      workspaceSlug: data.workspace?.slug ?? null,
     });
-
-    if (data.workspace) {
-      await config.update({
-        workspaceId: data.workspace.id,
-        workspaceSlug: data.workspace.slug,
-      });
-    }
 
     console.log("\n✓ Connected to Pensar Console");
     if (data.workspace) {
@@ -196,10 +189,12 @@ async function login(): Promise<void> {
   }
 }
 
-async function handleWorkspaces(
+/** @internal Exported for concurrency regression tests. */
+export async function handleWorkspaces(
   apiUrl: string,
-  accessToken: string,
+  tokens: { accessToken: string; refreshToken: string },
 ): Promise<void> {
+  const { accessToken, refreshToken } = tokens;
   const wsResult = await fetchWorkspaces(apiUrl, accessToken);
   let workspaces = wsResult.workspaces;
 
@@ -229,10 +224,16 @@ async function handleWorkspaces(
   const result = await selectWorkspace(apiUrl, accessToken, workspaceId);
   const workspace = result.workspace;
 
+  // Commit browser tokens, workspace, and gateway signing key together so a
+  // concurrent API-key login can never end up paired with this workspace.
   await config.update({
+    accessToken,
+    refreshToken,
+    pensarAPIKey: null,
     workspaceId: workspace.id,
     workspaceSlug: workspace.slug,
     gatewaySigningKey: result.signingKey ?? null,
+    gatewayUrl: null,
   });
 
   console.log(
@@ -304,11 +305,16 @@ async function loginWithApiKey(): Promise<void> {
     workspace?: { id: string; name: string; slug: string };
   };
 
+  let gatewayError: string | null = null;
   const gateway = await validateGateway({
     token: apiKey,
     workspaceId: workspace?.id ?? null,
     persist: false,
-  }).catch(() => null);
+    timeoutMs: 10_000,
+  }).catch((err: unknown) => {
+    gatewayError = err instanceof Error ? err.message : String(err);
+    return null;
+  });
 
   // An API key replaces any browser session; save credential, workspace, and
   // gateway metadata together so overlapping logins cannot mix workspaces.
@@ -328,6 +334,10 @@ async function loginWithApiKey(): Promise<void> {
   }
   if (gateway) {
     console.log(`  Credits: $${gateway.credits.balance.toFixed(2)}`);
+  } else {
+    console.warn(
+      `\n⚠ Console API access is ready, but Pensar Gateway setup failed (${gatewayError ?? "unavailable"}).\n  Managed inference will not work until gateway validation succeeds.\n  Retry with \`pensar login status\` or re-run \`pensar login --with-api-key\`.`,
+    );
   }
 }
 
@@ -400,6 +410,15 @@ async function status(): Promise<void> {
     }
   }
 
+  // If gateway setup previously failed (no signing key), retry validation now.
+  if (!appConfig.gatewaySigningKey) {
+    try {
+      await validateGateway({ timeoutMs: 10_000 });
+    } catch {
+      // Non-fatal — status still reports Console connection state
+    }
+  }
+
   const authMethod = appConfig.accessToken ? "WorkOS" : "API key";
   console.log(
     `✓ Connected to Pensar Console\n  Workspace: ${appConfig.workspaceSlug ?? "not set"}\n  Auth: ${authMethod}`,
@@ -459,4 +478,6 @@ async function main(): Promise<void> {
   }
 }
 
-await main();
+if (!process.env.PENSAR_AUTH_NO_AUTO_MAIN) {
+  await main();
+}

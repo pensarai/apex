@@ -16,6 +16,7 @@ export interface ValidateGatewayOptions {
   workspaceId?: string | null;
   gatewayUrl?: string;
   persist?: boolean;
+  timeoutMs?: number;
 }
 
 /**
@@ -67,6 +68,10 @@ export async function validateGateway(
     return fetch(`${gatewayUrl}/gateway/validate`, {
       method: "GET",
       headers,
+      signal:
+        options?.timeoutMs !== undefined
+          ? AbortSignal.timeout(options.timeoutMs)
+          : undefined,
     });
   };
 
