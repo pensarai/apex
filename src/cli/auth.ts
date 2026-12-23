@@ -350,7 +350,7 @@ function unattendedLoginHint(): string {
 async function logout(): Promise<void> {
   const appConfig = await config.get();
 
-  if (!isConnected(appConfig)) {
+  if (!isConnected(appConfig) && !appConfig.credentialRecordId) {
     console.log("Not currently connected to Pensar Console.");
     return;
   }

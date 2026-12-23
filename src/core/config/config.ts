@@ -9,6 +9,7 @@ import { discoverOllama, type OllamaCatalog } from "../ollama";
 import { discoverBaseten } from "./baseten";
 import {
   type CredentialKeyring,
+  type CredentialRecord,
   credentialKeyring,
   SECRET_FIELDS,
 } from "./credential-store";
@@ -86,6 +87,8 @@ export interface Config {
   refreshToken?: string | null;
   workspaceId?: string | null;
   workspaceSlug?: string | null;
+  /** Opaque ID of the OS keyring record holding this config home's Console secrets. */
+  credentialRecordId?: string | null;
   // Gateway request signing key (server-issued)
   gatewaySigningKey?: string | null;
   // Gateway URL for inference (server-issued, bypasses CloudFront timeout)
@@ -165,17 +168,72 @@ function hasFileSecrets(stored: Partial<Config>): boolean {
   return SECRET_FIELDS.some((field) => field in stored);
 }
 
-/** Moves secrets into the keyring; an explicit null in the file clears the keyring entry. */
-function moveSecretsToKeyring(
-  stored: Partial<Config>,
-  keyring: CredentialKeyring,
-) {
+function hasAnySecret(record: CredentialRecord): boolean {
+  return SECRET_FIELDS.some(
+    (field) => typeof record[field] === "string" && record[field].length > 0,
+  );
+}
+
+function normalizeRecord(record: CredentialRecord): CredentialRecord {
+  const out: CredentialRecord = {};
   for (const field of SECRET_FIELDS) {
-    if (!(field in stored)) continue;
-    const value = stored[field];
-    if (value == null) keyring.delete(field);
-    else keyring.set(field, value);
-    delete stored[field];
+    const value = record[field];
+    if (typeof value === "string" && value.length > 0) {
+      out[field] = value;
+    }
+  }
+  return out;
+}
+
+function mergeSecrets(
+  base: CredentialRecord | null,
+  overlay: Partial<Config>,
+): CredentialRecord {
+  const merged: CredentialRecord = { ...(base ?? {}) };
+  for (const field of SECRET_FIELDS) {
+    if (!(field in overlay)) continue;
+    merged[field] = overlay[field] ?? null;
+  }
+  return normalizeRecord(merged);
+}
+
+/**
+ * Atomically publishes a keyring credential record alongside `config.json`:
+ * stages the complete record under a fresh ID, swaps `config.json` via rename,
+ * rolls back the staged record if the rename fails, and retires the previous
+ * record only after the new config file is durable.
+ */
+async function publishWithKeyring(
+  file: string,
+  previousRecordId: string | null | undefined,
+  nextConfig: Partial<Config>,
+  nextSecrets: CredentialRecord,
+  keyring: CredentialKeyring,
+): Promise<void> {
+  for (const field of SECRET_FIELDS) {
+    delete nextConfig[field];
+  }
+  const normalized = normalizeRecord(nextSecrets);
+  if (hasAnySecret(normalized)) {
+    const nextRecordId = randomUUID();
+    keyring.setRecord(nextRecordId, normalized);
+    nextConfig.credentialRecordId = nextRecordId;
+    try {
+      await writeConfigFile(file, nextConfig);
+    } catch (error) {
+      keyring.deleteRecord(nextRecordId);
+      throw error;
+    }
+    if (previousRecordId && previousRecordId !== nextRecordId) {
+      keyring.deleteRecord(previousRecordId);
+    }
+    return;
+  }
+
+  delete nextConfig.credentialRecordId;
+  await writeConfigFile(file, nextConfig);
+  if (previousRecordId) {
+    keyring.deleteRecord(previousRecordId);
   }
 }
 
@@ -194,11 +252,14 @@ async function readWithKeyringSecrets(
     options?: { preserveFileSecrets?: boolean },
   ) => {
     const merged = { ...stored };
+    const record = stored.credentialRecordId
+      ? keyring.getRecord(stored.credentialRecordId)
+      : null;
     for (const field of SECRET_FIELDS) {
       if (options?.preserveFileSecrets && field in stored) {
         continue;
       }
-      merged[field] = keyring.get(field);
+      merged[field] = record?.[field] ?? null;
     }
     return merged;
   };
@@ -209,8 +270,19 @@ async function readWithKeyringSecrets(
         const { file } = configPaths();
         const current = await readConfigFile(file);
         if (current && hasFileSecrets(current)) {
-          moveSecretsToKeyring(current, keyring);
-          await writeConfigFile(file, current);
+          const base = current.credentialRecordId
+            ? keyring.getRecord(current.credentialRecordId)
+            : null;
+          const nextSecrets = mergeSecrets(base, current);
+          const previousRecordId = current.credentialRecordId;
+          await publishWithKeyring(
+            file,
+            previousRecordId,
+            current,
+            nextSecrets,
+            keyring,
+          );
+          return overlay(current);
         }
       }
       return overlay(stored);
@@ -245,20 +317,50 @@ export async function commitRefreshedTokens(
       (await readConfigFile(file)) ?? DEFAULT_CONFIG;
     const keyring = await credentialKeyring();
     if (keyring) {
-      if (hasFileSecrets(currentConfig)) {
-        moveSecretsToKeyring(currentConfig, keyring);
-        await writeConfigFile(file, currentConfig);
-      }
-      const storedRefreshToken = keyring.get("refreshToken");
-      if (storedRefreshToken !== expectedRefreshToken) {
+      const base = currentConfig.credentialRecordId
+        ? keyring.getRecord(currentConfig.credentialRecordId)
+        : null;
+      const currentSecrets = hasFileSecrets(currentConfig)
+        ? mergeSecrets(base, currentConfig)
+        : normalizeRecord(base ?? {});
+      if (currentSecrets.refreshToken !== expectedRefreshToken) {
+        if (hasFileSecrets(currentConfig)) {
+          await publishWithKeyring(
+            file,
+            currentConfig.credentialRecordId,
+            { ...currentConfig },
+            currentSecrets,
+            keyring,
+          );
+        }
         return {
           saved: false,
-          accessToken: keyring.get("accessToken") ?? null,
+          accessToken: currentSecrets.accessToken ?? null,
+          workspaceId: currentConfig.workspaceId ?? null,
         };
       }
-      keyring.set("accessToken", next.accessToken);
-      keyring.set("refreshToken", next.refreshToken);
-      return { saved: true, accessToken: next.accessToken };
+      const nextSecrets: CredentialRecord = {
+        ...currentSecrets,
+        accessToken: next.accessToken,
+        refreshToken: next.refreshToken,
+      };
+      const newConfig = stripRetiredSettings({ ...currentConfig });
+      delete newConfig.ollama;
+      delete newConfig.hoonifyModels;
+      delete newConfig.hoonifyCatalogError;
+      delete newConfig.basetenCatalogError;
+      await publishWithKeyring(
+        file,
+        currentConfig.credentialRecordId,
+        newConfig,
+        nextSecrets,
+        keyring,
+      );
+      return {
+        saved: true,
+        accessToken: next.accessToken,
+        workspaceId: newConfig.workspaceId ?? null,
+      };
     }
     if (currentConfig.refreshToken !== expectedRefreshToken) {
       return {
@@ -292,11 +394,18 @@ export async function credentialStoreName(): Promise<string> {
     : configPaths().file.replace(os.homedir(), "~");
 }
 
-/** Remove every credential from the OS keyring, if one is in use. */
+/** Remove this config home's credential record from the OS keyring, if one was stored. */
 export async function clearKeyringCredentials(): Promise<void> {
+  const stored = await readConfigFile(configPaths().file);
+  const recordId = stored?.credentialRecordId;
+  if (!recordId) return;
   const keyring = await credentialKeyring();
-  if (!keyring) return;
-  for (const field of SECRET_FIELDS) keyring.delete(field);
+  if (!keyring) {
+    throw new Error(
+      "Config references an OS keyring credential record, but the OS keyring could not be opened to remove it.",
+    );
+  }
+  keyring.deleteRecord(recordId);
 }
 
 /** The stored WorkOS tokens and workspace, read without provider discovery. */
@@ -468,14 +577,27 @@ export async function update(config: Partial<Config>) {
     delete newConfig.basetenCatalogError;
     const keyring = await credentialKeyring();
     if (keyring) {
+      const previousRecordId = currentConfig.credentialRecordId;
+      const base = previousRecordId
+        ? keyring.getRecord(previousRecordId)
+        : null;
+      const hasSecretChanges =
+        hasFileSecrets(currentConfig) || hasFileSecrets(config);
+      if (hasSecretChanges) {
+        const currentSecrets = mergeSecrets(base, currentConfig);
+        const nextSecrets = mergeSecrets(currentSecrets, config);
+        await publishWithKeyring(
+          file,
+          previousRecordId,
+          newConfig,
+          nextSecrets,
+          keyring,
+        );
+        return;
+      }
       for (const field of SECRET_FIELDS) {
-        if (!(field in config)) continue;
-        const value = config[field];
-        if (value == null) keyring.delete(field);
-        else keyring.set(field, value);
         delete newConfig[field];
       }
-      moveSecretsToKeyring(newConfig, keyring);
     }
     await writeConfigFile(file, newConfig);
   });

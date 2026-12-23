@@ -9,6 +9,8 @@ export const SECRET_FIELDS = [
 
 export type SecretField = (typeof SECRET_FIELDS)[number];
 
+export type CredentialRecord = Partial<Record<SecretField, string | null>>;
+
 type CredentialStoreMode = "auto" | "keyring" | "file";
 
 const CREDENTIAL_STORE_MODES: readonly CredentialStoreMode[] = [
@@ -18,9 +20,9 @@ const CREDENTIAL_STORE_MODES: readonly CredentialStoreMode[] = [
 ];
 
 export interface CredentialKeyring {
-  get(field: SecretField): string | null;
-  set(field: SecretField, value: string): void;
-  delete(field: SecretField): void;
+  getRecord(recordId: string): CredentialRecord | null;
+  setRecord(recordId: string, record: CredentialRecord): void;
+  deleteRecord(recordId: string): void;
 }
 
 function requestedMode(): CredentialStoreMode {
@@ -35,18 +37,47 @@ function requestedMode(): CredentialStoreMode {
   return mode;
 }
 
+function parseRecord(raw: string | null): CredentialRecord | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return null;
+    }
+    const record: CredentialRecord = {};
+    for (const field of SECRET_FIELDS) {
+      const value = (parsed as Record<string, unknown>)[field];
+      if (typeof value === "string") {
+        record[field] = value;
+      } else if (value === null) {
+        record[field] = null;
+      }
+    }
+    return record;
+  } catch {
+    return null;
+  }
+}
+
 async function openKeyring(): Promise<CredentialKeyring> {
   const { Entry } = await import("@napi-rs/keyring");
   // Pinned to Secret Service: the kernel keyring fallback loses credentials on reboot.
-  const entry = (field: SecretField) =>
-    new Entry(KEYRING_SERVICE, field, { linux: { store: "secret-service" } });
+  const entry = (account: string) =>
+    new Entry(KEYRING_SERVICE, account, { linux: { store: "secret-service" } });
   // Linux without a Secret Service daemon fails here rather than on the first write.
-  entry("accessToken").getPassword();
+  entry("credentials:probe").getPassword();
   return {
-    get: (field) => entry(field).getPassword(),
-    set: (field, value) => entry(field).setPassword(value),
-    delete: (field) => {
-      entry(field).deleteCredential();
+    getRecord: (recordId) =>
+      parseRecord(entry(`credentials:${recordId}`).getPassword()),
+    setRecord: (recordId, record) => {
+      entry(`credentials:${recordId}`).setPassword(JSON.stringify(record));
+    },
+    deleteRecord: (recordId) => {
+      try {
+        entry(`credentials:${recordId}`).deleteCredential();
+      } catch {
+        // Ignore missing/already-deleted entries during cleanup.
+      }
     },
   };
 }
