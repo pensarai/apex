@@ -116,16 +116,18 @@ describe("apiRequest 401 refresh and retry", () => {
     vi.mocked(refreshTokenAfterUnauthorized).mockResolvedValue(null);
   });
 
-  it("refreshes and retries once after a 401 on a WorkOS token", async () => {
+  it("refreshes and retries once after a 401 on a WorkOS token and cancels the 401 body", async () => {
     vi.mocked(refreshTokenAfterUnauthorized).mockResolvedValue({
       token: "tok_fresh",
       type: "workos",
     });
+    const cancelFirstBody = vi.fn(async () => {});
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce({
         ok: false,
         status: 401,
+        body: { cancel: cancelFirstBody },
         text: async () => JSON.stringify({ error: "token_expired" }),
       })
       .mockResolvedValueOnce({
@@ -139,9 +141,31 @@ describe("apiRequest 401 refresh and retry", () => {
 
     expect(res).toEqual({ ok: true });
     expect(refreshTokenAfterUnauthorized).toHaveBeenCalledTimes(1);
-    expect(refreshTokenAfterUnauthorized).toHaveBeenCalledWith("tok");
+    expect(refreshTokenAfterUnauthorized).toHaveBeenCalledWith("tok", {
+      workspaceId: "ws-1",
+    });
+    expect(cancelFirstBody).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(sentHeaders().Authorization).toBe("Bearer tok_fresh");
+  });
+
+  it("preserves the original 401 error body without cancelling when refresh fails", async () => {
+    vi.mocked(refreshTokenAfterUnauthorized).mockResolvedValue(null);
+    const cancelFirstBody = vi.fn(async () => {});
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: false,
+        status: 401,
+        body: { cancel: cancelFirstBody },
+        text: async () => JSON.stringify({ error: "session_revoked" }),
+      })),
+    );
+
+    await expect(apiRequest("GET", "/issues")).rejects.toThrow(
+      "API error (401): session_revoked",
+    );
+    expect(cancelFirstBody).not.toHaveBeenCalled();
   });
 
   it("does not refresh on 401 for legacy API key auth", async () => {

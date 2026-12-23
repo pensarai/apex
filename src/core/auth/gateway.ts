@@ -32,6 +32,7 @@ export async function validateGateway(): Promise<GatewayValidateResult | null> {
     accessToken: cfg.accessToken,
     refreshToken: cfg.refreshToken,
     pensarAPIKey: cfg.pensarAPIKey,
+    workspaceId: cfg.workspaceId,
   });
 
   if (!tokenResult) return null;
@@ -53,8 +54,11 @@ export async function validateGateway(): Promise<GatewayValidateResult | null> {
   let response = await send(tokenResult.token);
 
   if (response.status === 401 && tokenResult.type === "workos") {
-    const refreshed = await refreshTokenAfterUnauthorized(tokenResult.token);
+    const refreshed = await refreshTokenAfterUnauthorized(tokenResult.token, {
+      workspaceId: cfg.workspaceId,
+    });
     if (refreshed) {
+      await response.body?.cancel().catch(() => {});
       response = await send(refreshed.token);
     }
   }

@@ -7,6 +7,7 @@ import type {
   LanguageModelV3Usage,
   SharedV3Warning,
 } from "@ai-sdk/provider";
+import { APICallError } from "ai";
 import { createLogger } from "../../logger/structured";
 import { scopedLogger } from "../../util/lazyLogger";
 import { isMantleResponsesModelId } from "../mantle";
@@ -94,6 +95,15 @@ export function createPensarModel(
   logInfo(
     `createPensarModel: model=${bedrockModelId}, baseUrl=${config.baseUrl}`,
   );
+
+  // One-shot refreshed WorkOS token queued for the next doStream retry so the
+  // retry routes through the outer recording boundary (PDR-011) instead of
+  // issuing a second hidden fetch inside doStream.
+  let pendingRefreshedAuth: {
+    token: string;
+    type: "workos" | "legacy";
+  } | null = null;
+  let lastRefreshedToken: string | null = null;
 
   /**
    * Build request headers, resolving the token via getToken() if available.
@@ -329,17 +339,39 @@ export function createPensarModel(
         return { response, resolvedAuth };
       };
 
-      let { response, resolvedAuth } = await sendRequest();
+      const override = pendingRefreshedAuth ?? undefined;
+      pendingRefreshedAuth = null;
+      const { response, resolvedAuth } = await sendRequest(override);
 
       if (
         response.status === 401 &&
         resolvedAuth?.type === "workos" &&
-        config.refreshToken
+        config.refreshToken &&
+        resolvedAuth.token !== lastRefreshedToken
       ) {
         const refreshed = await config.refreshToken(resolvedAuth.token);
         if (refreshed) {
-          ({ response } = await sendRequest(refreshed));
+          await response.body?.cancel().catch(() => {});
+          pendingRefreshedAuth = refreshed;
+          lastRefreshedToken = refreshed.token;
+          const responseHeaders: Record<string, string> = {};
+          response.headers.forEach((value, key) => {
+            responseHeaders[key] = value;
+          });
+          throw new APICallError({
+            message:
+              "Pensar Gateway authentication refreshed after 401; retrying request",
+            url,
+            requestBodyValues: { modelId: bedrockModelId },
+            statusCode: 401,
+            responseHeaders,
+            isRetryable: true,
+          });
         }
+      }
+
+      if (response.ok) {
+        lastRefreshedToken = null;
       }
 
       const contentType = response.headers.get("content-type") ?? "unknown";

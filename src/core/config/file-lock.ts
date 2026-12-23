@@ -18,20 +18,52 @@ function errorCode(error: unknown): string | undefined {
 }
 
 async function createExclusive(file: string, owner: string): Promise<boolean> {
+  let handle: fs.FileHandle;
   try {
-    const handle = await fs.open(file, "wx", 0o600);
-    await handle.writeFile(owner);
-    await handle.close();
-    return true;
+    handle = await fs.open(file, "wx", 0o600);
   } catch (error) {
     if (errorCode(error) === "EEXIST") return false;
     throw error;
+  }
+  let written = false;
+  try {
+    await handle.writeFile(owner);
+    written = true;
+    return true;
+  } finally {
+    await handle.close().catch(() => {});
+    if (!written) {
+      await fs.rm(file, { force: true }).catch(() => {});
+    }
+  }
+}
+
+function parseOwnerPid(contents: string): number | null {
+  const match = /^(\d+)\s+\S+/.exec(contents.trim());
+  if (!match) return null;
+  const pid = Number(match[1]);
+  return Number.isSafeInteger(pid) && pid > 0 ? pid : null;
+}
+
+function isPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return errorCode(error) !== "ESRCH";
   }
 }
 
 async function isStale(file: string): Promise<boolean> {
   const stat = await fs.stat(file).catch(() => null);
-  return stat !== null && Date.now() - stat.mtimeMs > STALE_LOCK_MS;
+  if (stat === null || Date.now() - stat.mtimeMs <= STALE_LOCK_MS) {
+    return false;
+  }
+  const contents = await fs.readFile(file, "utf8").catch(() => null);
+  if (contents === null) return false;
+  const pid = parseOwnerPid(contents);
+  if (pid !== null && isPidAlive(pid)) return false;
+  return true;
 }
 
 /**
@@ -41,7 +73,7 @@ async function isStale(file: string): Promise<boolean> {
  */
 async function removeStaleLock(lockPath: string): Promise<void> {
   const takeover = `${lockPath}.takeover`;
-  if (!(await createExclusive(takeover, randomUUID()))) {
+  if (!(await createExclusive(takeover, `${process.pid} ${randomUUID()}\n`))) {
     if (await isStale(takeover)) await fs.rm(takeover, { force: true });
     return;
   }

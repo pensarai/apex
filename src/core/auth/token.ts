@@ -84,6 +84,31 @@ async function refreshErrorCode(response: Response): Promise<string> {
     : `${response.status} ${response.statusText}`;
 }
 
+function tokenSubject(token: string | null | undefined): string | null {
+  if (!token) return null;
+  const payload = decodeJwtPayload(token);
+  return typeof payload?.sub === "string" ? payload.sub : null;
+}
+
+function sameLoginIdentity(
+  expected: { accessToken?: string | null; workspaceId?: string | null },
+  stored: { accessToken?: string | null; workspaceId?: string | null },
+): boolean {
+  if (!stored.accessToken) return false;
+  if (
+    expected.workspaceId !== undefined &&
+    (stored.workspaceId ?? null) !== (expected.workspaceId ?? null)
+  ) {
+    return false;
+  }
+  const expectedSub = tokenSubject(expected.accessToken);
+  const storedSub = tokenSubject(stored.accessToken);
+  if (expectedSub && storedSub && expectedSub !== storedSub) {
+    return false;
+  }
+  return true;
+}
+
 /**
  * Refresh a WorkOS access token using the refresh token.
  * Updates the stored config with new tokens on success.
@@ -93,6 +118,7 @@ async function refreshErrorCode(response: Response): Promise<string> {
 async function refreshAccessToken(
   clientId: string,
   refreshToken: string,
+  expected?: { accessToken?: string | null; workspaceId?: string | null },
 ): Promise<string | null> {
   try {
     const response = await fetch(
@@ -112,12 +138,14 @@ async function refreshAccessToken(
     if (!response.ok) {
       const code = await refreshErrorCode(response);
       if (response.status === 400 && code === "invalid_grant") {
-        // Recover if an older unlocked CLI process or concurrent login rotated the token.
+        // Recover if an older unlocked CLI process rotated the token for the
+        // same login identity/workspace.
         const latest = await config.readStoredTokens();
         if (
           latest.refreshToken !== refreshToken &&
           latest.accessToken &&
-          !isTokenExpired(latest.accessToken)
+          !isTokenExpired(latest.accessToken) &&
+          (!expected || sameLoginIdentity(expected, latest))
         ) {
           return latest.accessToken;
         }
@@ -140,16 +168,24 @@ async function refreshAccessToken(
     if (committed.saved) {
       return data.access_token;
     }
-    return committed.accessToken && !isTokenExpired(committed.accessToken)
-      ? committed.accessToken
-      : null;
+    if (
+      committed.accessToken &&
+      !isTokenExpired(committed.accessToken) &&
+      (!expected || sameLoginIdentity(expected, committed))
+    ) {
+      return committed.accessToken;
+    }
+    return null;
   } catch (err) {
     console.error("[pensar] Token refresh error:", err);
     return null;
   }
 }
 
-let inFlightRefresh: Promise<string | null> | null = null;
+let inFlightRefresh: {
+  promise: Promise<string | null>;
+  forceIfMatches?: string;
+} | null = null;
 
 /**
  * WorkOS refresh tokens are single-use, so every pensar process refreshes under
@@ -160,57 +196,89 @@ let inFlightRefresh: Promise<string | null> | null = null;
  */
 function refreshStoredToken(options?: {
   forceIfMatches?: string;
+  expectedAccessToken?: string | null;
+  workspaceId?: string | null;
 }): Promise<string | null> {
-  inFlightRefresh ??= config
-    .withAuthRefreshLock(async () => {
-      const stored = await config.readStoredTokens();
-      if (options?.forceIfMatches) {
-        if (
+  if (!inFlightRefresh) {
+    const expected =
+      options?.expectedAccessToken !== undefined ||
+      options?.workspaceId !== undefined
+        ? {
+            accessToken: options?.expectedAccessToken,
+            workspaceId: options?.workspaceId,
+          }
+        : undefined;
+    const promise = config
+      .withAuthRefreshLock(async () => {
+        const stored = await config.readStoredTokens();
+        if (expected && !sameLoginIdentity(expected, stored)) {
+          return null;
+        }
+        if (options?.forceIfMatches) {
+          if (
+            stored.accessToken &&
+            stored.accessToken !== options.forceIfMatches &&
+            !isTokenExpired(stored.accessToken)
+          ) {
+            return stored.accessToken;
+          }
+        } else if (
           stored.accessToken &&
-          stored.accessToken !== options.forceIfMatches &&
-          !isTokenExpired(stored.accessToken)
+          !isTokenExpired(stored.accessToken, REFRESH_WINDOW_SECONDS)
         ) {
           return stored.accessToken;
         }
-      } else if (
-        stored.accessToken &&
-        !isTokenExpired(stored.accessToken, REFRESH_WINDOW_SECONDS)
-      ) {
-        return stored.accessToken;
-      }
-      if (!stored.refreshToken) return null;
-      const clientId = await fetchWorkOSClientId();
-      if (!clientId) return null;
-      return refreshAccessToken(clientId, stored.refreshToken);
-    })
-    .catch((err) => {
-      console.error("[pensar] Token refresh error:", err);
-      return null;
-    })
-    .finally(() => {
-      inFlightRefresh = null;
-    });
-  return inFlightRefresh;
+        if (!stored.refreshToken) return null;
+        const clientId = await fetchWorkOSClientId();
+        if (!clientId) return null;
+        return refreshAccessToken(clientId, stored.refreshToken, expected);
+      })
+      .catch((err) => {
+        console.error("[pensar] Token refresh error:", err);
+        return null;
+      })
+      .finally(() => {
+        inFlightRefresh = null;
+      });
+    inFlightRefresh = { promise, forceIfMatches: options?.forceIfMatches };
+  }
+  return inFlightRefresh.promise;
 }
 
 /**
  * Force-refresh a WorkOS session after a server rejects `rejectedToken` with 401.
  * Serialized through the same cross-process refresh lock; if another caller or
- * process already rotated past `rejectedToken`, returns the stored token without
- * hitting WorkOS again.
+ * process already rotated past `rejectedToken` for the same login/workspace,
+ * returns the stored token without hitting WorkOS again.
  */
 export async function refreshTokenAfterUnauthorized(
   rejectedToken: string,
+  options?: { workspaceId?: string | null },
 ): Promise<ValidToken | null> {
   if (inFlightRefresh) {
-    const pending = await inFlightRefresh;
+    const { promise, forceIfMatches } = inFlightRefresh;
+    const pending = await promise;
     if (pending && pending !== rejectedToken) {
-      return { token: pending, type: "workos" };
+      const stored = await config.readStoredTokens();
+      if (
+        sameLoginIdentity(
+          { accessToken: rejectedToken, workspaceId: options?.workspaceId },
+          { accessToken: pending, workspaceId: stored.workspaceId },
+        )
+      ) {
+        return { token: pending, type: "workos" };
+      }
+      return null;
+    }
+    if (forceIfMatches === rejectedToken) {
+      return null;
     }
   }
 
   const newToken = await refreshStoredToken({
     forceIfMatches: rejectedToken,
+    expectedAccessToken: rejectedToken,
+    workspaceId: options?.workspaceId,
   });
   return newToken ? { token: newToken, type: "workos" } : null;
 }
@@ -225,6 +293,7 @@ export async function ensureValidToken(cfg: {
   accessToken?: string | null;
   refreshToken?: string | null;
   pensarAPIKey?: string | null;
+  workspaceId?: string | null;
 }): Promise<ValidToken | null> {
   if (cfg.accessToken) {
     if (!isTokenExpired(cfg.accessToken, REFRESH_WINDOW_SECONDS)) {
@@ -232,14 +301,26 @@ export async function ensureValidToken(cfg: {
     }
 
     if (cfg.refreshToken) {
-      const newToken = await refreshStoredToken();
+      const newToken = await refreshStoredToken({
+        expectedAccessToken: cfg.accessToken,
+        workspaceId: cfg.workspaceId,
+      });
       if (newToken) {
         return { token: newToken, type: "workos" };
       }
     }
 
     if (!isTokenExpired(cfg.accessToken)) {
-      return { token: cfg.accessToken, type: "workos" };
+      const current = await config.readStoredTokens();
+      if (
+        current.accessToken === cfg.accessToken &&
+        sameLoginIdentity(
+          { accessToken: cfg.accessToken, workspaceId: cfg.workspaceId },
+          current,
+        )
+      ) {
+        return { token: cfg.accessToken, type: "workos" };
+      }
     }
   }
 

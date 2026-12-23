@@ -100,12 +100,31 @@ function configPaths() {
   };
 }
 
+async function resolveConfigFileTarget(file: string): Promise<string> {
+  try {
+    return await fs.realpath(file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      try {
+        const linkTarget = await fs.readlink(file);
+        return path.resolve(path.dirname(file), linkTarget);
+      } catch {
+        return file;
+      }
+    }
+    throw error;
+  }
+}
+
 // The config holds credentials: owner-only, and never observed half-written.
+// Follows symlinks so managed config links are updated in place instead of replaced.
 async function writeConfigFile(file: string, config: Partial<Config>) {
-  const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
+  const target = await resolveConfigFileTarget(file);
+  await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+  const temporary = `${target}.${process.pid}.${randomUUID()}.tmp`;
   try {
     await fs.writeFile(temporary, JSON.stringify(config), { mode: 0o600 });
-    await fs.rename(temporary, file);
+    await fs.rename(temporary, target);
   } finally {
     await fs.rm(temporary, { force: true });
   }
@@ -133,7 +152,11 @@ export async function withAuthRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
 export async function commitRefreshedTokens(
   expectedRefreshToken: string,
   next: { accessToken: string; refreshToken: string },
-): Promise<{ saved: boolean; accessToken: string | null }> {
+): Promise<{
+  saved: boolean;
+  accessToken: string | null;
+  workspaceId: string | null;
+}> {
   const { file } = configPaths();
   return withConfigLock(async () => {
     const exists = await fs
@@ -147,6 +170,7 @@ export async function commitRefreshedTokens(
       return {
         saved: false,
         accessToken: currentConfig.accessToken ?? null,
+        workspaceId: currentConfig.workspaceId ?? null,
       };
     }
     const newConfig = stripRetiredSettings({
@@ -159,13 +183,17 @@ export async function commitRefreshedTokens(
     delete newConfig.hoonifyCatalogError;
     delete newConfig.basetenCatalogError;
     await writeConfigFile(file, newConfig);
-    return { saved: true, accessToken: next.accessToken };
+    return {
+      saved: true,
+      accessToken: next.accessToken,
+      workspaceId: newConfig.workspaceId ?? null,
+    };
   });
 }
 
-/** The stored WorkOS tokens, read straight from disk without provider discovery. */
+/** The stored WorkOS tokens and workspace, read straight from disk without provider discovery. */
 export async function readStoredTokens(): Promise<
-  Pick<Config, "accessToken" | "refreshToken">
+  Pick<Config, "accessToken" | "refreshToken" | "workspaceId">
 > {
   const stored: Partial<Config> = await fs
     .readFile(configPaths().file, "utf8")
@@ -174,7 +202,11 @@ export async function readStoredTokens(): Promise<
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
       throw error;
     });
-  return { accessToken: stored.accessToken, refreshToken: stored.refreshToken };
+  return {
+    accessToken: stored.accessToken,
+    refreshToken: stored.refreshToken,
+    workspaceId: stored.workspaceId,
+  };
 }
 
 export async function init() {

@@ -627,9 +627,13 @@ export function getProviderModel(
             accessToken: freshConfig.accessToken,
             refreshToken: freshConfig.refreshToken,
             pensarAPIKey: freshConfig.pensarAPIKey,
+            workspaceId: authConfig?.workspaceId ?? freshConfig.workspaceId,
           });
         };
-        modelConfig.refreshToken = refreshTokenAfterUnauthorized;
+        modelConfig.refreshToken = (rejectedToken) =>
+          refreshTokenAfterUnauthorized(rejectedToken, {
+            workspaceId: authConfig?.workspaceId,
+          });
       }
 
       providerModel = createPensarModel(bedrockModelId, modelConfig);

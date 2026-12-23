@@ -360,4 +360,77 @@ describe("refreshTokenAfterUnauthorized", () => {
     expect(refreshCount).toBe(0);
     expect(result).toBeNull();
   });
+
+  it("does not return a replacement login token when the workspace changed", async () => {
+    const original = jwt(1800);
+    const replacement = jwt(7200);
+    writeStoredConfig({
+      accessToken: replacement,
+      refreshToken: "refresh_ws_b",
+      workspaceId: "ws-b",
+    });
+
+    const { refreshTokenAfterUnauthorized } = await freshTokenModule();
+    const result = await refreshTokenAfterUnauthorized(original, {
+      workspaceId: "ws-a",
+    });
+
+    expect(refreshCount).toBe(0);
+    expect(result).toBeNull();
+  });
+
+  it("does not fall back to a soon-expiring token after logout cleared config during proactive refresh", async () => {
+    const soonExpiring = jwt(120);
+    writeStoredConfig({
+      accessToken: null,
+      refreshToken: null,
+      workspaceId: null,
+    });
+
+    const { ensureValidToken } = await freshTokenModule();
+    const result = await ensureValidToken({
+      accessToken: soonExpiring,
+      refreshToken: "refresh_1",
+      workspaceId: "ws-a",
+    });
+
+    expect(refreshCount).toBe(0);
+    expect(result).toBeNull();
+  });
+
+  it("shares a failed refresh among concurrent 401 callers for the same rejected token", async () => {
+    const rejected = jwt(1800);
+    writeStoredConfig({ accessToken: rejected, refreshToken: "refresh_dead" });
+
+    let releaseRefresh!: () => void;
+    const refreshGate = new Promise<void>((resolve) => {
+      releaseRefresh = resolve;
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.endsWith("/api/cli/config")) {
+          return new Response(
+            JSON.stringify({ workosClientId: "client_test" }),
+            { status: 200 },
+          );
+        }
+        refreshCount += 1;
+        await refreshGate;
+        return new Response(JSON.stringify({ error: "invalid_grant" }), {
+          status: 400,
+        });
+      }),
+    );
+
+    const { refreshTokenAfterUnauthorized } = await freshTokenModule();
+    const first = refreshTokenAfterUnauthorized(rejected);
+    const second = refreshTokenAfterUnauthorized(rejected);
+    releaseRefresh();
+
+    expect(await Promise.all([first, second])).toEqual([null, null]);
+    expect(refreshCount).toBe(1);
+  });
 });

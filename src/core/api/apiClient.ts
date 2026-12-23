@@ -38,6 +38,7 @@ async function resolveAuth(): Promise<{
     accessToken: cfg.accessToken,
     refreshToken: cfg.refreshToken,
     pensarAPIKey: cfg.pensarAPIKey,
+    workspaceId: cfg.workspaceId,
   });
 
   if (!validToken) {
@@ -73,8 +74,11 @@ export async function apiRequest<T>(
   let response = await send(token.token);
 
   if (response.status === 401 && token.type === "workos") {
-    const refreshed = await refreshTokenAfterUnauthorized(token.token);
+    const refreshed = await refreshTokenAfterUnauthorized(token.token, {
+      workspaceId,
+    });
     if (refreshed) {
+      await response.body?.cancel().catch(() => {});
       response = await send(refreshed.token);
     }
   }

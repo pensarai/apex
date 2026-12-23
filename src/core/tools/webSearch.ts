@@ -267,8 +267,11 @@ export async function postPensarWebSearch(
   let response = await send(tokenResult.token);
 
   if (response.status === 401 && tokenResult.type === "workos") {
-    const refreshed = await refreshTokenAfterUnauthorized(tokenResult.token);
+    const refreshed = await refreshTokenAfterUnauthorized(tokenResult.token, {
+      workspaceId,
+    });
     if (refreshed) {
+      await response.body?.cancel().catch(() => {});
       response = await send(refreshed.token);
     }
   }
