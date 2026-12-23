@@ -121,7 +121,9 @@ const CONTEXT_LENGTHS: Record<string, number> = {
   "mistral.pixtral": 128000,
   "openai.gpt-oss": 8000,
   "deepseek.r1": 64000,
+  "deepseek.v3.2": 163840,
   "moonshotai.kimi-k3.1": 1000000,
+  "moonshotai.kimi-k3": 1048576,
   "moonshotai.kimi": 262000,
   "openai.gpt-6.3": 1050000,
   "openai.gpt-6.2": 1050000,
@@ -721,6 +723,7 @@ const BEDROCK_TOOL_RESULT_IMAGE_SUPPORT: Record<string, boolean> = {
   "zai.glm-5.4": false,
   "moonshotai.kimi-k2.5": false,
   "moonshotai.kimi-k3.1": false,
+  "moonshotai.kimi-k3": false,
   "openai.gpt-6.3-astra": false,
   "openai.gpt-6-astra": false,
   "openai.gpt-6.2-sol": false,
@@ -931,6 +934,9 @@ function main() {
     "global.openai.gpt-6.1-terra",
     "us.moonshotai.kimi-k3.1",
     "global.moonshotai.kimi-k3.1",
+    "us.moonshotai.kimi-k3",
+    "global.moonshotai.kimi-k3",
+    "deepseek.v3.2",
   ]);
 
   const bedrockRegionalIds = generateBedrockRegionalVariants(bedrockBaseIds);

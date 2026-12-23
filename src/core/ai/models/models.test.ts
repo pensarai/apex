@@ -222,6 +222,25 @@ describe("getMaxOutputTokens", () => {
     }
   });
 
+  it("registers the Bedrock open-weight models with the limits Bedrock enforces", () => {
+    for (const id of ["us.moonshotai.kimi-k3", "global.moonshotai.kimi-k3"]) {
+      expect(getModelInfo(id)).toMatchObject({
+        provider: "bedrock",
+        contextLength: 1_048_576,
+        inputModalities: ["text", "image"],
+        toolResultModalities: ["text"],
+      });
+      expect(getMaxOutputTokens(id)).toBe(128_000);
+    }
+    expect(getModelInfo("deepseek.v3.2")).toMatchObject({
+      name: "DeepSeek V3.2 (Bedrock)",
+      provider: "bedrock",
+      contextLength: 163_840,
+      inputModalities: ["text"],
+    });
+    expect(getMaxOutputTokens("us.moonshotai.kimi-k3.1")).toBe(131_072);
+  });
+
   it("pins latest-tier Claude (4.6 + 4.7 + 4.8) to 128K output", () => {
     // These ship the 128K window; they MUST not fall through to the
     // generic `claude-opus-4-` / `claude-sonnet-4-` catch-alls (32K/64K)

@@ -900,4 +900,27 @@ export const BEDROCK_MODELS: ModelInfo[] = [
     inputModalities: ["text", "image"],
     toolResultModalities: ["text"],
   },
+  {
+    id: "us.moonshotai.kimi-k3",
+    name: "Moonshot AI Kimi K3 (US)",
+    provider: "bedrock",
+    contextLength: 1048576,
+    inputModalities: ["text", "image"],
+    toolResultModalities: ["text"],
+  },
+  {
+    id: "global.moonshotai.kimi-k3",
+    name: "Moonshot AI Kimi K3 (Global)",
+    provider: "bedrock",
+    contextLength: 1048576,
+    inputModalities: ["text", "image"],
+    toolResultModalities: ["text"],
+  },
+  {
+    id: "deepseek.v3.2",
+    name: "DeepSeek V3.2 (Bedrock)",
+    provider: "bedrock",
+    contextLength: 163840,
+    inputModalities: ["text"],
+  },
 ];
