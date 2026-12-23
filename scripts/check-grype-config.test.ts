@@ -23,7 +23,7 @@ const RELEASE_AGE_WAIT =
 describe("checkGrypeConfig", () => {
   it("accepts the committed baseline", () => {
     const text = readFileSync(join(__dirname, "..", ".grype.yaml"), "utf8");
-    expect(checkGrypeConfig(text)).toEqual([]);
+    expect(checkGrypeConfig(text, "1970-01-01")).toEqual([]);
   });
 
   it("accepts a path rule for the two categories that may accept a whole path", () => {
