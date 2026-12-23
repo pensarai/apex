@@ -310,7 +310,12 @@ describe("buildSystemPrompt playbook skills", () => {
 
   it("makes a fix that needs something missing a mitigation instead of a guess", () => {
     expect(planStep()).toMatch(/you confirmed exist/);
-    expect(planStep()).toContain("`mitigation`");
+    expect(planStep()).toMatch(/never assume the file is stale/);
+    expect(planStep()).toMatch(/is a `mitigation`, not a `fix`/);
+  });
+
+  it("does not let a script the agent wrote pass as the project's tests", () => {
+    expect(buildSystemPrompt()).toMatch(/tests means the project's own suite/);
   });
 
   it("never makes a provider a requirement", () => {

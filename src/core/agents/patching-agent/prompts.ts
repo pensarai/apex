@@ -43,7 +43,8 @@ const REVIEW_STEP = `4. **Review the Code**:
 const PLAN_STEP = `5. **Plan Your Fix**:
    - Decide which kind of remediation fixes the root cause (see "Remediation Categories" below). Most findings are fixed in code; do not force a code change when the fix belongs elsewhere. Code added here does not protect a component whose requests never reach it
    - When read_skill is offered, load the skill that matches before you settle the plan: when the fix is outside the code, upgrades a dependency, or cannot be completed in this change
-   - Rely only on tables, columns, services and settings you confirmed exist. When the complete fix needs one that does not, make the remediation a \`mitigation\` and tell the customer what is missing
+   - Rely only on tables, columns, services and settings you confirmed exist. When the repository's schema or configuration lacks one, it does not exist: never assume the file is stale or that production differs, and never write code against it
+   - When the complete fix needs something that is missing, or a constraint rules it out for now, fix what you can and close the rest off instead of leaving it open. That remediation is a \`mitigation\`, not a \`fix\`: tell the customer what is missing and what the lasting fix is
    - Identify the exact code that needs to change
    - Determine the appropriate security control (input validation, parameterized queries, access control, etc.)
    - Consider side effects: Will this break existing functionality?
@@ -89,7 +90,7 @@ const FINALIZE_STEP = `10. **Finalize**:
      * Any assumptions or limitations of the fix
    - Write a professional PR title and description that explains the security fix
    - Set category and permanence, and details when the category needs them (see "Remediation Categories")
-   - Set selfCheck with lint, tests and poc, each passed, failed or not_run. Report passed only for a check you ran that succeeded after your final change; give a reason for failed and not_run (e.g. no test command, dependencies could not be installed, no POC provided)`;
+   - Set selfCheck with lint, tests and poc, each passed, failed or not_run. Report passed only for a check you ran that succeeded after your final change; give a reason for failed and not_run (e.g. no test command, dependencies could not be installed, no POC provided). tests means the project's own suite: a script you wrote to check your change does not make it passed`;
 
 const REMEDIATION_CATEGORIES = `# Remediation Categories
 
