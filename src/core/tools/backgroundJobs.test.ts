@@ -46,6 +46,24 @@ function fixture(onChange?: ConstructorParameters<typeof BackgroundJobs>[0]) {
 }
 
 describe("background command tools", () => {
+  it("publishes an inconclusive decision without changing the legacy verdict", async () => {
+    const updates: import("../eventBus").BackgroundJobState[] = [];
+    const { jobs } = fixture((state) => updates.push(state));
+    jobs.startTool("document_vulnerability", "Fixture", async () => ({
+      success: false,
+      decision: "inconclusive",
+      verificationInconclusive: true,
+    }));
+
+    await jobs.notifications(true);
+
+    expect(updates.at(-1)).toMatchObject({
+      status: "completed",
+      verificationDecision: "inconclusive",
+      verdict: undefined,
+    });
+  });
+
   it("delivers a settled result before its finalizer publishes the timestamp", async () => {
     const updates: import("../eventBus").BackgroundJobState[] = [];
     const { jobs } = fixture((state) => updates.push(state));

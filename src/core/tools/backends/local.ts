@@ -185,6 +185,9 @@ export function LocalBackends(
           error: errMessage(err),
           content: "",
           path: resolved,
+          ...((err as NodeJS.ErrnoException)?.code === "ENOENT"
+            ? { notFound: true }
+            : {}),
         };
       }
     },
@@ -238,15 +241,18 @@ export function LocalBackends(
 
     async delete(path: string, o?: DeleteOpts): Promise<void> {
       await checkPolicy("fs", "delete", { path });
-      const resolved = await resolveFilePath(ctx, path, {
+      const deletionContext =
+        o?.cleanupAfterAbort && o.expected !== undefined
+          ? { ...ctx, abortSignal: undefined }
+          : ctx;
+      const resolved = await resolveFilePath(deletionContext, path, {
         confineToCwd: o?.confineToCwd ?? true,
         followFinal: false,
       });
-      await deleteWorkspaceFile(
-        ctx,
-        resolved,
-        o?.expected !== undefined ? { expected: o.expected } : undefined,
-      );
+      await deleteWorkspaceFile(deletionContext, resolved, {
+        expected: o?.expected,
+        maxBytes: fileOptions.maxTextFileBytes,
+      });
     },
 
     async applyPatch(diff: string): Promise<ApplyPatchResult> {

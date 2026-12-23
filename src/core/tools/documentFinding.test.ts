@@ -14,9 +14,14 @@ import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { scoreFindingWithCVSS } from "../../lib/cvss/scorer";
+import { getResultSummary } from "../../tui/components/shared/result-registry";
 import { CredentialManager } from "../credentials";
 import { AgentEventBus, type AgentEventMap } from "../eventBus";
-import { type FindingJudgeResult, judgeFinding } from "../findings/judge";
+import {
+  type NormalizedFindingJudgeResult as FindingJudgeResult,
+  judgeFinding,
+} from "../findings/judge";
+import { FindingsRegistry } from "../findings/registry";
 import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
 import type { Finding } from "../harness/types";
 import { setLogSink } from "../logger/structured";
@@ -35,6 +40,13 @@ import { recordObservedRequests } from "./observedHosts";
 import { PerCommandShell } from "./perCommandShell";
 import { resolverSessionFromCtx } from "./scopeGuard";
 import type { ScriptSyntaxResult } from "./scriptSyntaxCheck";
+
+vi.mock("@opentui/core", () => ({
+  StyledText: class StyledText {},
+}));
+vi.mock("../../tui/components/shared/syntax-highlight", () => ({
+  highlightCode: () => null,
+}));
 
 vi.mock("node:path", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:path")>();
@@ -120,6 +132,40 @@ type DocumentToolResult = {
     };
   };
 };
+
+type CandidateFields = {
+  decision?: string;
+  verificationInconclusive?: boolean;
+  unavailableReason?: string;
+  candidateId?: string;
+  pocPath?: string;
+  duplicate?: boolean;
+  matchedFinding?: string;
+  message?: string;
+  judgeObservation?: string;
+};
+
+function findingFiles(rootPath: string): string[] {
+  return readdirSync(join(rootPath, "findings")).filter((name) =>
+    name.endsWith(".json"),
+  );
+}
+
+function readCandidateFile(rootPath: string, candidateId: string) {
+  return JSON.parse(
+    readFileSync(join(rootPath, "candidates", `${candidateId}.json`), "utf8"),
+  ) as {
+    status: string;
+    title: string;
+    findingId?: string;
+    pocPath?: string;
+    attempts: {
+      decision: string;
+      unavailableReason?: string;
+      writeId?: string;
+    }[];
+  };
+}
 
 function makeDocumentInput() {
   return {
@@ -462,6 +508,7 @@ describe("documentVulnerability judge handling", () => {
 
   it("cleans up the POC and returns judgeRejected when a completed judge rejects", async () => {
     mockedJudgeFinding.mockResolvedValue({
+      decision: "contradicted",
       valid: false,
       findingType: "vulnerability",
       confidence: 0.9,
@@ -506,7 +553,7 @@ describe("documentVulnerability judge handling", () => {
     );
   });
 
-  it("rejects a PoC-backed finding when the judge agent fails", async () => {
+  it("keeps the claim as an unverified candidate when the judge agent fails", async () => {
     mockedJudgeFinding.mockRejectedValue(new Error("provider overloaded"));
 
     const ctx = makeToolContext(rootPath);
@@ -514,15 +561,20 @@ describe("documentVulnerability judge handling", () => {
     const result = (await tool.execute?.(makeDocumentInput(), {
       toolCallId: "test",
       messages: [],
-    })) as DocumentToolResult;
+    })) as DocumentToolResult & CandidateFields;
 
     expect(result.success).toBe(false);
-    expect(result.judgeRejected).toBe(true);
+    expect(result.judgeRejected).toBeUndefined();
+    expect(result).toMatchObject({
+      verificationInconclusive: true,
+      unavailableReason: "judge-unavailable",
+    });
     expect(result.judgeConfidence).toBe(0.4);
     expect(result.judgeConcerns?.[0]).toContain("infrastructure failed");
     expect(existsSync(join(ctx.session.pocsPath, "poc_admin_data.sh"))).toBe(
-      false,
+      true,
     );
+    expect(findingFiles(rootPath)).toEqual([]);
   });
 
   it.each([
@@ -697,6 +749,7 @@ describe("documentVulnerability judge handling", () => {
 
 function makeAcceptedJudgeResult(): FindingJudgeResult {
   return {
+    decision: "confirmed",
     valid: true,
     findingType: "vulnerability",
     confidence: 0.95,
@@ -1446,7 +1499,7 @@ describe("documentVulnerability writes through ctx.backends.fs", () => {
       expect.objectContaining({ timeout: 60, cwd: remoteRoot }),
     );
     const remotePath = posix.join(remoteRoot, ".pensar/pocs/poc_admin_data.sh");
-    expect(existsSync(remotePath)).toBe(outcome === "accepted");
+    expect(existsSync(remotePath)).toBe(false);
     await remoteShell.dispose();
     expect(hostExecute).not.toHaveBeenCalled();
     expect(existsSync(join(ctx.session.pocsPath, "poc_admin_data.sh"))).toBe(
@@ -1480,7 +1533,8 @@ describe("documentVulnerability writes through ctx.backends.fs", () => {
             return { success: true, path, error: "" };
           },
           readRaw: async (path: string) => ({
-            success: true,
+            success: !path.includes("/candidates/"),
+            notFound: path.includes("/candidates/"),
             content: "",
             path,
             error: "",
@@ -1503,7 +1557,13 @@ describe("documentVulnerability writes through ctx.backends.fs", () => {
       { toolCallId: "remote", messages: [] },
     );
     expect(result).toMatchObject({ success: true });
-    expect(writes).toContain(`${artifactsRoot}/pocs/poc_admin_data.sh`);
+    expect(
+      writes.some((path) =>
+        new RegExp(
+          `^${artifactsRoot}/pocs/poc_admin_data-[0-9a-f]{64}\\.sh$`,
+        ).test(path),
+      ),
+    ).toBe(true);
     expect(
       writes.some(
         (path) =>
@@ -1529,9 +1589,11 @@ describe("documentVulnerability writes through ctx.backends.fs", () => {
 
     expect(result.success).toBe(true);
 
-    const pocPath = join(ctx.session.pocsPath, "poc_admin_data.sh");
     const writtenPaths = writeSpy.mock.calls.map((c) => c[0]);
-    expect(writtenPaths).toContain(pocPath);
+    const pocPath =
+      writtenPaths.find((p) => /poc_admin_data-[0-9a-f]{64}\.sh$/.test(p)) ??
+      "";
+    expect(pocPath.startsWith(ctx.session.pocsPath)).toBe(true);
     expect(writtenPaths.some((p) => p.endsWith(".json"))).toBe(true);
     expect(writtenPaths.some((p) => p.endsWith(".md"))).toBe(true);
 
@@ -1722,6 +1784,35 @@ describe("documentVulnerability native syntax checks", () => {
     );
   });
 
+  it.each([
+    false,
+    true,
+  ])("removes only the current staged script (preexisting: %s)", async (preexisting) => {
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+    const { ctx, remoteRoot } = sandboxContext();
+    const stagedDir = posix.join(remoteRoot, ".pensar/pocs");
+    const staged = posix.join(stagedDir, "poc_admin_data.sh");
+    if (preexisting) {
+      mkdirSync(stagedDir, { recursive: true });
+      writeFileSync(staged, "previous staged copy");
+    }
+
+    const result = await documentVulnerability(ctx).execute?.(
+      makeDocumentInput(),
+      { toolCallId: "staged-cleanup", messages: [] },
+    );
+
+    expect(result).toMatchObject({ success: true });
+    expect(readdirSync(stagedDir)).toEqual(
+      preexisting ? ["poc_admin_data.sh"] : [],
+    );
+    if (preexisting)
+      expect(readFileSync(staged, "utf8")).toBe("previous staged copy");
+    expect(existsSync(join(ctx.session.pocsPath, "poc_admin_data.sh"))).toBe(
+      true,
+    );
+  });
+
   it("checks generated JavaScript with node before executing it", async () => {
     mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
     const { ctx, commands, remoteRoot } = sandboxContext();
@@ -1794,9 +1885,13 @@ describe("documentVulnerability native syntax checks", () => {
     )) as DocumentToolResult;
 
     expect(result).toMatchObject({ success: true });
-    const staged = join(ctx.session.pocsPath, "poc_admin_data.sh");
-    const check = run.mock.calls.find((c) => c[0] === `bash -n '${staged}'`);
-    const executed = run.mock.calls.find((c) => c[0] === `bash '${staged}'`);
+    const durablePoc = /poc_admin_data-[0-9a-f]{64}\.sh'$/;
+    const check = run.mock.calls.find(
+      (c) => c[0].startsWith("bash -n '") && durablePoc.test(c[0]),
+    );
+    const executed = run.mock.calls.find(
+      (c) => c[0].startsWith("bash '") && durablePoc.test(c[0]),
+    );
     expect(check?.[1]).toMatchObject({
       envVars: { PATH: "/custom/bin", APEX_ENV_MARKER: "configured" },
     });
@@ -1900,20 +1995,24 @@ describe("documentVulnerability native syntax checks", () => {
   it("documents a generator whose declared emitted artifact parses, certifying it by hash", async () => {
     mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
     const { ctx, remoteRoot } = sandboxContext();
+    const secret = "synthetic-path-token";
+    ctx.secretValues = [secret];
+    const artifactPath = `poc_good_emit_${secret}.js`;
     const emitted = 'console.log("emitted ok");\n';
     const input = {
       ...makeDocumentInput(),
       pocType: "python" as const,
       pocName: "gen_good",
       pocContent: [
-        'with open("poc_good_emit.js", "w") as f:',
+        `with open("${artifactPath}", "w") as f:`,
         '    f.write("console.log(" + chr(34) + "emitted ok" + chr(34) + ");")',
         "    f.write(chr(10))",
         'print("emitted")',
       ].join("\n"),
       generatedExecutableArtifacts: [
-        { path: "poc_good_emit.js", language: "javascript" as const },
+        { path: artifactPath, language: "javascript" as const },
       ],
+      attackPath: [{ relationshipType: `relationship ${secret}` }],
     };
 
     const result = (await documentVulnerability(ctx).execute?.(input, {
@@ -1929,18 +2028,23 @@ describe("documentVulnerability native syntax checks", () => {
       >;
     };
 
-    expect(result).toMatchObject({ success: true });
+    expect(result).toMatchObject({
+      success: true,
+      finding: {
+        attackPath: [{ relationshipType: "relationship [REDACTED]" }],
+      },
+    });
     expect(result.syntaxCheck?.status).toBe("valid");
     expect(result.generatedArtifactChecks).toHaveLength(1);
     expect(result.generatedArtifactChecks?.[0]).toMatchObject({
-      path: "poc_good_emit.js",
+      path: "poc_good_emit_[REDACTED].js",
       language: "javascript",
       status: "valid",
     });
     expect(result.generatedArtifactChecks?.[0]?.contentHash).toBe(
       sha256(emitted),
     );
-    expect(existsSync(posix.join(remoteRoot, "poc_good_emit.js"))).toBe(true);
+    expect(existsSync(posix.join(remoteRoot, artifactPath))).toBe(true);
   });
 
   it("surfaces unchecked, without blocking, when a declared artifact is absent after the run", async () => {
@@ -2180,7 +2284,10 @@ describe("documentVulnerability injected Windows backend declarations", () => {
       yield { type: "end" as const, exitCode: 0, timedOut: false };
     });
     const readRaw = vi.fn(async (path: string) => ({
-      success: true,
+      success:
+        !path.includes("/candidates/") && !path.includes("\\candidates\\"),
+      notFound:
+        path.includes("/candidates/") || path.includes("\\candidates\\"),
       error: "",
       content: 'console.log("emitted ok");\n',
       path,
@@ -2497,6 +2604,7 @@ describe("background vulnerability validation", () => {
     >
   >;
   const verdict: FindingJudgeResult = {
+    decision: "contradicted",
     valid: false,
     findingType: "vulnerability",
     confidence: 0.95,
@@ -2679,6 +2787,7 @@ describe("background vulnerability validation", () => {
   it("keeps accepted informational notes out of the issue handoff", async () => {
     mockedJudgeFinding.mockResolvedValue({
       ...verdict,
+      decision: "confirmed",
       valid: true,
       findingType: "informational",
     });
@@ -2700,6 +2809,7 @@ describe("background vulnerability validation", () => {
     ] as const) {
       mockedJudgeFinding.mockResolvedValue({
         ...(findingType === "vulnerability" ? acceptedVerdict : verdict),
+        decision: "confirmed",
         valid: true,
         findingType,
       });
@@ -3089,5 +3199,1438 @@ describe("documentVulnerability browser session handoff", () => {
       error: expect.stringContaining("found no browser cookies"),
     });
     expect(mockedJudgeFinding).not.toHaveBeenCalled();
+  });
+});
+
+describe("documentVulnerability verification decisions", () => {
+  let rootPath: string;
+
+  beforeEach(() => {
+    rootPath = mkdtempSync(join(tmpdir(), "apex-document-decision-"));
+    mockedJudgeFinding.mockReset();
+  });
+
+  afterEach(() => {
+    rmSync(rootPath, { recursive: true, force: true });
+  });
+
+  function inconclusive(
+    unavailableReason:
+      | "judge-timeout"
+      | "authentication-lost"
+      | "control-absent"
+      | "observation-not-independent",
+  ): FindingJudgeResult {
+    return {
+      decision: "inconclusive",
+      unavailableReason,
+      valid: false,
+      findingType: "vulnerability",
+      confidence: 0.3,
+      reasoning: `Verification stopped: ${unavailableReason}.`,
+      concerns: [],
+      verificationSteps: [],
+      toolEvidence: [],
+      reproducedPoc: false,
+      webResearchUsed: false,
+      limitations: [],
+    };
+  }
+
+  const contradicted: FindingJudgeResult = {
+    decision: "contradicted",
+    observation: '{"error":"forbidden: session required"}',
+    valid: false,
+    findingType: "expected-behavior",
+    confidence: 0.9,
+    reasoning: "The endpoint refused the unauthenticated request.",
+    concerns: ["The endpoint requires a session."],
+    verificationSteps: ["Requested /admin without a session."],
+    toolEvidence: ['{"error":"forbidden: session required"}'],
+    reproducedPoc: false,
+    webResearchUsed: false,
+    limitations: [],
+  };
+
+  async function document(
+    ctx: ReturnType<typeof makeToolContext>,
+    overrides: Partial<ReturnType<typeof makeDocumentInput>> & {
+      candidateId?: string;
+      targetId?: string;
+    } = {},
+    toolCallId = "test",
+  ) {
+    return (await documentVulnerability(ctx).execute?.(
+      { ...makeDocumentInput(), ...overrides },
+      { toolCallId, messages: [] },
+    )) as DocumentToolResult & CandidateFields;
+  }
+
+  it.each([
+    "judge-timeout",
+    "authentication-lost",
+    "control-absent",
+  ] as const)("keeps a %s claim unverified, not rejected", async (reason) => {
+    mockedJudgeFinding.mockResolvedValue(inconclusive(reason));
+    const ctx = makeToolContext(rootPath);
+
+    const result = await document(ctx);
+
+    expect(result).toMatchObject({
+      success: false,
+      verificationInconclusive: true,
+      unavailableReason: reason,
+    });
+    expect(result.judgeRejected).toBeUndefined();
+    expect(findingFiles(rootPath)).toEqual([]);
+    const candidate = readCandidateFile(rootPath, result.candidateId ?? "");
+    expect(candidate).toMatchObject({
+      status: "inconclusive",
+      attempts: [{ decision: "inconclusive", unavailableReason: reason }],
+    });
+    expect(
+      candidate.pocPath && existsSync(join(rootPath, candidate.pocPath)),
+    ).toBe(true);
+  });
+
+  it("rejects a contradicted claim with the observation that contradicted it", async () => {
+    mockedJudgeFinding.mockResolvedValue(contradicted);
+    const ctx = makeToolContext(rootPath);
+
+    const result = await document(ctx);
+
+    expect(result).toMatchObject({
+      success: false,
+      judgeRejected: true,
+      decision: "contradicted",
+      judgeObservation: '{"error":"forbidden: session required"}',
+    });
+    expect(result.verificationInconclusive).toBeUndefined();
+    expect(existsSync(join(rootPath, "candidates"))).toBe(false);
+  });
+
+  it("does not ask the worker to retry an unchanged ungrounded candidate", async () => {
+    mockedJudgeFinding.mockResolvedValue(
+      inconclusive("observation-not-independent"),
+    );
+    const result = await document(makeToolContext(rootPath));
+    expect(result).toMatchObject({
+      verificationInconclusive: true,
+      message: expect.stringContaining(
+        "Do not retry this unchanged candidate.",
+      ),
+    });
+    expect(result.message).not.toContain("Resolve the cause");
+  });
+
+  it("preserves a candidate's saved PoC when a same-name retry fails", async () => {
+    const ctx = makeToolContext(rootPath);
+    mockedJudgeFinding.mockResolvedValueOnce(inconclusive("control-absent"));
+    const first = await document(ctx);
+    const candidateId = first.candidateId ?? "";
+    const candidate = readCandidateFile(rootPath, candidateId);
+    const pocPath = join(rootPath, candidate.pocPath ?? "");
+    const saved = readFileSync(pocPath, "utf8");
+    const files = readdirSync(ctx.session.pocsPath);
+
+    const retry = await document(ctx, {
+      candidateId,
+      pocContent: 'echo "retry failed"\nexit 1',
+    });
+
+    expect(retry).toMatchObject({ success: false, pocFailed: true });
+    expect(readCandidateFile(rootPath, candidateId)).toEqual(candidate);
+    expect(readFileSync(pocPath, "utf8")).toBe(saved);
+    expect(readdirSync(ctx.session.pocsPath)).toEqual(files);
+  });
+
+  it.each([
+    "throws",
+    "returns",
+  ] as const)("does not save a candidate and cleans up when a cancelled judge %s", async (behavior) => {
+    const ctx = makeToolContext(rootPath);
+    const controller = new AbortController();
+    ctx.abortSignal = controller.signal;
+    mockedJudgeFinding.mockImplementationOnce(async () => {
+      controller.abort(new DOMException("Judge cancelled", "AbortError"));
+      if (behavior === "throws") throw controller.signal.reason;
+      return inconclusive("judge-timeout");
+    });
+
+    const result = await document(ctx);
+
+    expect(result).toMatchObject({ success: false, error: "Judge cancelled" });
+    expect(result.candidateId).toBeUndefined();
+    expect(existsSync(join(rootPath, "candidates"))).toBe(false);
+    expect(readdirSync(ctx.session.pocsPath)).toEqual([]);
+  });
+
+  it("settles a later verification on the same candidate without a duplicate finding", async () => {
+    const ctx = makeToolContext(rootPath);
+    mockedJudgeFinding.mockResolvedValueOnce(
+      inconclusive("authentication-lost"),
+    );
+    const first = await document(ctx);
+    const candidateId = first.candidateId ?? "";
+    expect(candidateId).toMatch(/^[a-f0-9]{16}$/);
+    const oldPoc = join(rootPath, first.pocPath ?? "");
+
+    mockedJudgeFinding.mockResolvedValueOnce(makeAcceptedJudgeResult());
+    const settled = await document(ctx, { candidateId });
+    expect(settled).toMatchObject({
+      success: true,
+      decision: "confirmed",
+      candidateId,
+    });
+    expect(findingFiles(rootPath)).toHaveLength(1);
+    const candidate = readCandidateFile(rootPath, candidateId);
+    expect(candidate.status).toBe("confirmed");
+    expect(candidate.findingId).toBeTruthy();
+    expect(existsSync(oldPoc)).toBe(true);
+    expect(existsSync(`${oldPoc}.output.json`)).toBe(true);
+    expect(readdirSync(ctx.session.pocsPath)).toHaveLength(4);
+    expect(candidate.attempts.map((attempt) => attempt.decision)).toEqual([
+      "inconclusive",
+      "confirmed",
+    ]);
+
+    const again = await document(ctx, { candidateId });
+    expect(again).toMatchObject({
+      success: false,
+      duplicate: true,
+      matchedFinding: candidate.findingId,
+    });
+    expect(mockedJudgeFinding).toHaveBeenCalledTimes(2);
+    expect(findingFiles(rootPath)).toHaveLength(1);
+    const summary = readFileSync(join(rootPath, "findings-summary.md"), "utf8");
+    expect(summary.split(`findings/${candidate.findingId}.md`).length - 1).toBe(
+      1,
+    );
+  });
+
+  it("preserves a saved finding's PoC and output when a same-name submission is cancelled", async () => {
+    const ctx = makeToolContext(rootPath);
+    mockedJudgeFinding.mockResolvedValueOnce(makeAcceptedJudgeResult());
+    expect(await document(ctx)).toMatchObject({ success: true });
+    const readPocs = () =>
+      readdirSync(ctx.session.pocsPath)
+        .sort()
+        .map((file) => [
+          file,
+          readFileSync(join(ctx.session.pocsPath, file), "utf8"),
+        ]);
+    const saved = readPocs();
+    expect(saved).toHaveLength(2);
+
+    const controller = new AbortController();
+    ctx.abortSignal = controller.signal;
+    mockedJudgeFinding.mockImplementationOnce(async () => {
+      controller.abort(new DOMException("Judge cancelled", "AbortError"));
+      return inconclusive("judge-timeout");
+    });
+
+    expect(
+      await document(ctx, { pocContent: 'echo "another submission"' }),
+    ).toMatchObject({ success: false, error: "Judge cancelled" });
+    expect(readPocs()).toEqual(saved);
+  });
+
+  it("preserves the earlier report when a same-title foreground save aborts", async () => {
+    const base = makeToolContext(rootPath);
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+    const first = await document(base);
+    expect(first.success).toBe(true);
+    const files = readdirSync(base.session.findingsPath).sort();
+    const before = files.map((file) =>
+      readFileSync(join(base.session.findingsPath, file), "utf8"),
+    );
+    const controller = new AbortController();
+    const local = LocalBackends(base);
+    const write = local.fs.write;
+    vi.spyOn(local.fs, "write").mockImplementation(
+      async (path, content, options) => {
+        controller.signal.throwIfAborted();
+        const result = await write(path, content, options);
+        if (
+          path.startsWith(base.session.findingsPath) &&
+          path.endsWith(".json")
+        )
+          controller.abort(new Error("save cancelled"));
+        return result;
+      },
+    );
+    const ctx = {
+      ...base,
+      abortSignal: controller.signal,
+      backends: local,
+    };
+    expect(await document(ctx)).toMatchObject({ success: false });
+    expect(readdirSync(base.session.findingsPath).sort()).toEqual(files);
+    expect(
+      files.map((file) =>
+        readFileSync(join(base.session.findingsPath, file), "utf8"),
+      ),
+    ).toEqual(before);
+  });
+
+  it("reports the original durable write path when a tool call replays on another date", async () => {
+    const base = makeToolContext(rootPath);
+    const local = LocalBackends(base);
+    const receipts = new Map<
+      number,
+      Awaited<ReturnType<typeof local.fs.write>>
+    >();
+    const reads = new Map<
+      number,
+      Awaited<ReturnType<typeof local.fs.readRaw>>
+    >();
+    let index = 0;
+    let readIndex = 0;
+    const ctx = {
+      ...base,
+      backends: {
+        ...local,
+        fs: {
+          ...local.fs,
+          async readRaw(path: string) {
+            const key = readIndex++;
+            const saved = reads.get(key);
+            if (saved) return saved;
+            const result = await local.fs.readRaw(path);
+            reads.set(key, result);
+            return result;
+          },
+          async write(...args: Parameters<typeof local.fs.write>) {
+            const key = index++;
+            const saved = receipts.get(key);
+            if (saved) return saved;
+            const result = await local.fs.write(...args);
+            receipts.set(key, result);
+            return result;
+          },
+        },
+      },
+    };
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+    const now = vi.spyOn(Date.prototype, "toISOString");
+    try {
+      now.mockReturnValue("2026-12-17T23:59:59.000Z");
+      const first = await document(ctx);
+      expect(first.success).toBe(true);
+      index = 0;
+      readIndex = 0;
+      now.mockReturnValue("2026-12-18T00:00:01.000Z");
+      const replay = await document(ctx);
+      expect(replay).toMatchObject({ success: true, filepath: first.filepath });
+      expect(existsSync(replay.filepath ?? "")).toBe(true);
+      expect(findingFiles(rootPath)).toHaveLength(1);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("settles an inconclusive candidate as contradicted on a later verification", async () => {
+    const ctx = makeToolContext(rootPath);
+    mockedJudgeFinding.mockResolvedValueOnce(inconclusive("control-absent"));
+    const first = await document(ctx);
+
+    mockedJudgeFinding.mockResolvedValueOnce(contradicted);
+    const settled = await document(ctx, { candidateId: first.candidateId });
+
+    expect(settled).toMatchObject({
+      judgeRejected: true,
+      decision: "contradicted",
+      candidateId: first.candidateId,
+    });
+    const candidate = readCandidateFile(rootPath, first.candidateId ?? "");
+    expect(candidate.status).toBe("contradicted");
+    expect(candidate.pocPath).toBeUndefined();
+    const kept = posix.basename(first.pocPath ?? "");
+    expect(readdirSync(ctx.session.pocsPath).sort()).toEqual([
+      kept,
+      `${kept}.output.json`,
+    ]);
+    expect(findingFiles(rootPath)).toEqual([]);
+  });
+
+  it.each([
+    "admin_data",
+    "!",
+  ])("keeps the superseded PoC and output for the run after an inconclusive retry of %s", async (pocName) => {
+    const ctx = makeToolContext(rootPath);
+    mockedJudgeFinding.mockResolvedValue(inconclusive("control-absent"));
+    const first = await document(ctx, { pocName });
+    const second = await document(ctx, {
+      candidateId: first.candidateId,
+      pocName,
+    });
+
+    expect(second.pocPath).not.toBe(first.pocPath);
+    expect(readCandidateFile(rootPath, first.candidateId ?? "").pocPath).toBe(
+      second.pocPath,
+    );
+    const kept = [first.pocPath, second.pocPath].flatMap((path) => {
+      const filename = posix.basename(path ?? "");
+      return [filename, `${filename}.output.json`];
+    });
+    expect(readdirSync(ctx.session.pocsPath).sort()).toEqual(kept.sort());
+  });
+
+  it("preserves the prior candidate and output when the new sidecar fails", async () => {
+    const base = makeToolContext(rootPath);
+    const local = LocalBackends(base);
+    const write = vi.spyOn(local.fs, "write");
+    const ctx = { ...base, backends: local };
+    mockedJudgeFinding.mockResolvedValue(inconclusive("control-absent"));
+    const first = await document(ctx);
+    const id = first.candidateId ?? "";
+    const saved = readCandidateFile(rootPath, id);
+    const previousFiles = readdirSync(ctx.session.pocsPath).sort();
+    write.mockImplementation((path, content, options) =>
+      path.endsWith(".output.json")
+        ? Promise.resolve({
+            success: false,
+            error: "sidecar unavailable",
+            path,
+          })
+        : LocalBackends(base).fs.write(path, content, options),
+    );
+
+    expect(await document(ctx, { candidateId: id }, "retry")).toMatchObject({
+      success: false,
+      error: "sidecar unavailable",
+    });
+    expect(readCandidateFile(rootPath, id)).toEqual(saved);
+    expect(readdirSync(ctx.session.pocsPath).sort()).toEqual(previousFiles);
+  });
+
+  it("does not link a preexisting output sidecar to a new report", async () => {
+    const ctx = makeToolContext(rootPath);
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+    const oldOutput = join(
+      ctx.session.pocsPath,
+      "poc_admin_data.sh.output.json",
+    );
+    writeFileSync(oldOutput, "output from a previous attempt");
+
+    const result = await document(ctx);
+
+    expect(result.success).toBe(true);
+    expect(result.finding).not.toHaveProperty("evidenceFiles");
+    expect(readFileSync(oldOutput, "utf8")).toBe(
+      "output from a previous attempt",
+    );
+  });
+
+  it("removes the replacement PoC when foreground candidate metadata fails", async () => {
+    const base = makeToolContext(rootPath);
+    const local = LocalBackends(base);
+    const originalWrite = local.fs.write;
+    const ctx = { ...base, backends: local };
+    mockedJudgeFinding.mockResolvedValue(inconclusive("control-absent"));
+    const first = await document(ctx);
+    const id = first.candidateId ?? "";
+    const saved = readCandidateFile(rootPath, id);
+    const files = readdirSync(ctx.session.pocsPath).sort();
+    vi.spyOn(local.fs, "write").mockImplementation((path, content, options) =>
+      path.endsWith(`/candidates/${id}.json`)
+        ? Promise.resolve({
+            success: false,
+            error: "metadata unavailable",
+            path,
+          })
+        : originalWrite(path, content, options),
+    );
+
+    expect(await document(ctx, { candidateId: id })).toMatchObject({
+      success: false,
+      error: "metadata unavailable",
+    });
+    expect(readCandidateFile(rootPath, id)).toEqual(saved);
+    expect(readdirSync(ctx.session.pocsPath).sort()).toEqual(files);
+  });
+
+  it("rejects a candidate update after an intervening edit", async () => {
+    const base = makeToolContext(rootPath);
+    const backends = LocalBackends(base);
+    const ctx = { ...base, backends };
+    mockedJudgeFinding.mockResolvedValueOnce(inconclusive("control-absent"));
+    const first = await document(ctx);
+    const path = join(rootPath, "candidates", `${first.candidateId}.json`);
+    const original = readFileSync(path, "utf8");
+    const edited = `${original}\n`;
+    mockedJudgeFinding.mockImplementationOnce(async () => {
+      writeFileSync(path, edited);
+      return inconclusive("authentication-lost");
+    });
+    expect(
+      await document(ctx, { candidateId: first.candidateId }, "separate-call"),
+    ).toMatchObject({
+      success: false,
+      error: expect.stringContaining("File changed since it was read"),
+    });
+    expect(readFileSync(path, "utf8")).toBe(edited);
+  });
+
+  it("returns the saved report when updating the candidate fails", async () => {
+    const base = makeToolContext(rootPath);
+    const local = LocalBackends(base);
+    const originalWrite = local.fs.write;
+    const ctx = { ...base, backends: local };
+    mockedJudgeFinding.mockResolvedValue(inconclusive("control-absent"));
+    const first = await document(ctx);
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+    vi.spyOn(local.fs, "write").mockImplementation((path, content, options) =>
+      path.endsWith(`/candidates/${first.candidateId}.json`)
+        ? Promise.resolve({
+            success: false,
+            error: "metadata unavailable",
+            path,
+          })
+        : originalWrite(path, content, options),
+    );
+    const result = await document(ctx, { candidateId: first.candidateId });
+    expect(result).toMatchObject({
+      success: true,
+      candidateUpdateWarning: expect.stringContaining("candidate record"),
+    });
+    expect(existsSync(result.filepath ?? "")).toBe(true);
+  });
+
+  it.each([
+    inconclusive("control-absent"),
+    contradicted,
+  ])("redacts the foreground and expanded details of a $decision verdict", async (verdict) => {
+    const secret = "synthetic-secret-value";
+    const ctx = { ...makeToolContext(rootPath), secretValues: [secret] };
+    mockedJudgeFinding.mockResolvedValue({
+      ...verdict,
+      reasoning: `Saw ${secret} in the response.`,
+      concerns: [`Do not expose ${secret}.`],
+    });
+    const result = await document(ctx);
+    expect(result).toMatchObject({
+      decision: verdict.decision,
+      judgeReasoning: expect.stringContaining("[REDACTED]"),
+      message: expect.stringContaining("[REDACTED]"),
+    });
+    expect(JSON.stringify(result)).not.toContain(secret);
+    const expanded = getResultSummary(result, "document_vulnerability");
+    expect(expanded?.fullText).toContain("[REDACTED]");
+    expect(expanded?.fullText).not.toContain(secret);
+  });
+
+  it("redacts known secrets from the serialized candidate and PoC description", async () => {
+    const sessionSecret = "synthetic-cookie-value";
+    const ctx = {
+      ...makeToolContext(rootPath),
+      target: "https://example.com/?token=synthetic-secret-value",
+      secretValues: ["synthetic-secret-value"],
+    };
+    const local = LocalBackends(ctx);
+    ctx.backends = {
+      ...local,
+      browser: {
+        ...local.browser,
+        getCookies: async () => ({
+          success: true,
+          cookies: [
+            {
+              name: "sid",
+              value: sessionSecret,
+              domain: "example.com",
+              path: "/",
+              httpOnly: true,
+              secure: true,
+            },
+          ],
+        }),
+      },
+    };
+    mockedJudgeFinding.mockResolvedValue({
+      ...inconclusive("control-absent"),
+      reasoning: `Saw synthetic-secret-value and ${sessionSecret} in the response.`,
+      observation: `token=synthetic-secret-value, sid=${sessionSecret}`,
+    });
+    const input = {
+      title: `Finding ${sessionSecret} synthetic-secret-value`,
+      endpoint: "/example?token=synthetic-secret-value",
+      pocName: "leak_synthetic-secret-value",
+      vulnerabilityClass: "class synthetic-secret-value",
+      pocDescription: `Description synthetic-secret-value and ${sessionSecret}`,
+      useBrowserSession: true,
+    } as Parameters<typeof document>[1];
+    const result = await document(ctx, input);
+    expect(result).toMatchObject({ verificationInconclusive: true });
+    expect(JSON.stringify(result)).not.toContain(sessionSecret);
+    const expanded = getResultSummary(result, "document_vulnerability");
+    expect(expanded?.fullText).toContain("[REDACTED]");
+    expect(expanded?.fullText).not.toContain(sessionSecret);
+    expect(result.pocPath).not.toContain("synthetic-secret-value");
+    const candidatePath = join(
+      rootPath,
+      "candidates",
+      `${result.candidateId}.json`,
+    );
+    expect(readFileSync(candidatePath, "utf8")).not.toContain(
+      "synthetic-secret-value",
+    );
+    expect(readFileSync(candidatePath, "utf8")).not.toContain(sessionSecret);
+    expect(readCandidateFile(rootPath, result.candidateId ?? "")).toMatchObject(
+      {
+        target: "https://example.com/?token=[REDACTED]",
+        targetIdentity: expect.stringMatching(/^[a-f0-9]{64}$/),
+        attempts: [
+          {
+            reasoning: "Saw [REDACTED] and [REDACTED] in the response.",
+          },
+        ],
+      },
+    );
+    const retry = await document(
+      ctx,
+      { candidateId: result.candidateId },
+      "retry",
+    );
+    expect(retry.candidateId).toBe(result.candidateId);
+    expect(
+      readCandidateFile(rootPath, result.candidateId ?? "").attempts,
+    ).toHaveLength(2);
+    const script = join(rootPath, result.pocPath ?? "");
+    expect(readFileSync(script, "utf8")).not.toContain(
+      "synthetic-secret-value",
+    );
+    const sidecar = readFileSync(`${script}.output.json`, "utf8");
+    expect(sidecar).not.toContain("synthetic-secret-value");
+    expect(sidecar).not.toContain(sessionSecret);
+    expect(JSON.parse(sidecar).description).toBe(
+      "Description [REDACTED] and [REDACTED]",
+    );
+
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+    const settledInput = { ...input, candidateId: result.candidateId };
+    const settled = await document(ctx, settledInput, "confirm");
+    expect(settled).toMatchObject({ success: true });
+    const candidate = readCandidateFile(rootPath, result.candidateId ?? "");
+    expect(candidate.findingId).toContain("finding-redacted-redacted");
+    expect(candidate.findingId).not.toContain(sessionSecret);
+    expect(settled.filepath).toBe(
+      join(rootPath, "findings", `${candidate.findingId}.md`),
+    );
+    expect(JSON.stringify(settled)).not.toContain(sessionSecret);
+    const summaryPath = join(rootPath, "findings-summary.md");
+    rmSync(summaryPath);
+    await document(ctx, settledInput, "confirm");
+    expect(readFileSync(summaryPath, "utf8")).toContain(candidate.title);
+  });
+
+  it.each([
+    false,
+    true,
+  ])("keeps only a redacted copy of the executed script (injected: %s)", async (injected) => {
+    const secret = "synthetic-secret-value";
+    const ctx = { ...makeToolContext(rootPath), secretValues: [secret] };
+    if (injected) {
+      ctx.backends = LocalBackends(ctx);
+      const readRaw = ctx.backends.fs.readRaw;
+      vi.spyOn(ctx.backends.fs, "readRaw").mockImplementation(async (path) => {
+        const read = await readRaw(path);
+        return read.success
+          ? { ...read, content: read.content.replaceAll(secret, "[redacted]") }
+          : read;
+      });
+    }
+    mockedJudgeFinding.mockResolvedValueOnce(inconclusive("control-absent"));
+    const result = await document(ctx, {
+      pocContent: `value='${secret}'
+test "${"$"}value" = 'synthetic-''secret-value' || exit 9
+echo "execution succeeded"`,
+    });
+    expect(result).toMatchObject({ verificationInconclusive: true });
+    expect(mockedJudgeFinding.mock.calls[0]?.[0].pocOutput.stdout).toContain(
+      "execution succeeded",
+    );
+    const scriptPath = join(rootPath, result.pocPath ?? "");
+    const script = readFileSync(scriptPath, "utf8");
+    expect(script).toContain("[REDACTED]");
+    expect(script).not.toContain(secret);
+    expect(readdirSync(join(rootPath, "pocs")).sort()).toEqual(
+      [
+        scriptPath.split("/").at(-1),
+        `${scriptPath.split("/").at(-1)}.output.json`,
+      ].sort(),
+    );
+  });
+
+  it.each([
+    false,
+    true,
+  ])("checks scratch ownership after cancellation (edited: %s)", async (edited) => {
+    const secret = "synthetic-scratch-value";
+    const controller = new AbortController();
+    const base = {
+      ...makeToolContext(rootPath),
+      secretValues: [secret],
+      abortSignal: controller.signal,
+    };
+    const ctx = { ...base, backends: LocalBackends(base) };
+    let scratch = "";
+    mockedJudgeFinding.mockImplementationOnce(async () => {
+      const name = readdirSync(ctx.session.pocsPath).find((file) =>
+        file.startsWith(".execution-"),
+      );
+      expect(name).toBeDefined();
+      scratch = join(ctx.session.pocsPath, name ?? "");
+      expect(readFileSync(scratch, "utf8")).toContain(secret);
+      if (edited) writeFileSync(scratch, "A different file's contents.");
+      controller.abort();
+      return inconclusive("control-absent");
+    });
+    await document(ctx, { pocContent: `printf '%s' '${secret}'` });
+    expect(scratch).not.toBe("");
+    if (edited) {
+      expect(readFileSync(scratch, "utf8")).toBe(
+        "A different file's contents.",
+      );
+    } else {
+      expect(existsSync(scratch)).toBe(false);
+    }
+  });
+
+  it("preserves typed verdicts when a known secret equals an enum value", async () => {
+    const ctx = { ...makeToolContext(rootPath), secretValues: ["confirmed"] };
+    mockedJudgeFinding.mockResolvedValueOnce({
+      ...makeAcceptedJudgeResult(),
+      reasoning: "Saw confirmed in the response.",
+    });
+    expect(await document(ctx)).toMatchObject({
+      success: true,
+      decision: "confirmed",
+      finding: {
+        judge: {
+          decision: "confirmed",
+          reasoning: "Saw [REDACTED] in the response.",
+        },
+      },
+    });
+  });
+
+  it("redacts the Judge observation before saving report JSON", async () => {
+    const secret = "synthetic-observation-value";
+    const ctx = { ...makeToolContext(rootPath), secretValues: [secret] };
+    mockedJudgeFinding.mockResolvedValueOnce({
+      ...makeAcceptedJudgeResult(),
+      observation: `Observed ${secret}`,
+    });
+    const result = await document(ctx);
+    expect(result.success).toBe(true);
+    const json = readFileSync(
+      (result.filepath ?? "").replace(/\.md$/, ".json"),
+      "utf8",
+    );
+    expect(json).not.toContain(secret);
+    expect(JSON.parse(json).judge.observation).toBe("Observed [REDACTED]");
+  });
+
+  it("uses a redacted title in the report filename and the candidate's finding ID", async () => {
+    const ctx = {
+      ...makeToolContext(rootPath),
+      secretValues: ["synthetic-secret-value"],
+    };
+    const input = { title: "Finding synthetic-secret-value" };
+    mockedJudgeFinding.mockResolvedValueOnce(inconclusive("control-absent"));
+    const first = await document(ctx, input);
+    mockedJudgeFinding.mockResolvedValueOnce(makeAcceptedJudgeResult());
+    const result = await document(ctx, {
+      ...input,
+      candidateId: first.candidateId,
+    });
+    expect(result.success).toBe(true);
+    expect(result.filepath).toContain("finding-redacted-");
+    expect(
+      readCandidateFile(rootPath, first.candidateId ?? "").findingId,
+    ).toContain("finding-redacted-");
+  });
+
+  it("redacts a copied registry title in the duplicate record and response", async () => {
+    const ctx = {
+      ...makeToolContext(rootPath),
+      secretValues: ["synthetic-secret-value"],
+    };
+    mockedJudgeFinding.mockResolvedValueOnce(inconclusive("control-absent"));
+    const first = await document(ctx);
+    const matchedFinding = { title: "Existing synthetic-secret-value" };
+    ctx.findingsRegistry = {
+      isDuplicate: () => ({
+        duplicate: true,
+        matchType: "exact",
+        matchedFinding,
+      }),
+    } as unknown as typeof ctx.findingsRegistry;
+
+    expect(
+      await document(ctx, { candidateId: first.candidateId }),
+    ).toMatchObject({
+      duplicate: true,
+      matchedFinding: "Existing [REDACTED]",
+    });
+    expect(readCandidateFile(rootPath, first.candidateId ?? "")).toMatchObject({
+      duplicateOf: "Existing [REDACTED]",
+    });
+  });
+
+  it("does not replace candidate history after an unreadable record", async () => {
+    const base = makeToolContext(rootPath);
+    const local = LocalBackends(base);
+    const read = local.fs.readRaw;
+    const ctx = { ...base, backends: local };
+    mockedJudgeFinding.mockResolvedValue(inconclusive("control-absent"));
+    const first = await document(ctx);
+    const id = first.candidateId ?? "";
+    const saved = readCandidateFile(rootPath, id);
+    vi.spyOn(local.fs, "readRaw").mockImplementation((path) =>
+      path.includes("/candidates/")
+        ? Promise.resolve({
+            success: false,
+            error: "read temporarily unavailable",
+            path,
+            content: "",
+          })
+        : read(path),
+    );
+    expect(await document(ctx)).toMatchObject({
+      success: false,
+      error: "read temporarily unavailable",
+    });
+    expect(readCandidateFile(rootPath, id)).toEqual(saved);
+  });
+
+  it("redacts a known secret split across command chunks before saving output", async () => {
+    const base = {
+      ...makeToolContext(rootPath),
+      secretValues: ["synthetic-secret-value"],
+    };
+    const local = LocalBackends(base);
+    const run = local.command.run.bind(local.command);
+    vi.spyOn(local.command, "run").mockImplementation(
+      async function* (cmd, options) {
+        if (!cmd.startsWith("bash ") || cmd.startsWith("bash -n ")) {
+          yield* run(cmd, options);
+          return;
+        }
+        yield { type: "stdout", seq: 0, bytes: "synthetic-" };
+        yield { type: "stdout", seq: 1, bytes: "secret-value" };
+        yield { type: "stderr", seq: 2, bytes: "synthetic-secret-" };
+        yield { type: "stderr", seq: 3, bytes: "value" };
+        yield { type: "end", exitCode: 0, timedOut: false };
+      },
+    );
+    mockedJudgeFinding.mockResolvedValue(inconclusive("control-absent"));
+    const result = await document({ ...base, backends: local });
+    expect(result).toMatchObject({ verificationInconclusive: true });
+    const path = join(rootPath, result.pocPath ?? "");
+    expect(
+      JSON.parse(readFileSync(`${path}.output.json`, "utf8")),
+    ).toMatchObject({
+      stdout: "[REDACTED]",
+      stderr: "[REDACTED]",
+    });
+  });
+
+  it("leaves both candidate records intact when a copied record has the wrong ID", async () => {
+    const ctx = makeToolContext(rootPath);
+    mockedJudgeFinding.mockResolvedValue(inconclusive("control-absent"));
+    const original = await document(ctx);
+    const copy = await document(ctx, { title: "Another candidate" });
+    expect(original.candidateId).toBeTruthy();
+    expect(copy.candidateId).toBeTruthy();
+    const originalPath = join(
+      rootPath,
+      "candidates",
+      `${original.candidateId}.json`,
+    );
+    const copyPath = join(rootPath, "candidates", `${copy.candidateId}.json`);
+    const bytes = readFileSync(originalPath, "utf8");
+    writeFileSync(copyPath, bytes);
+    const pocs = readdirSync(ctx.session.pocsPath).sort();
+
+    expect(
+      await document(ctx, { candidateId: copy.candidateId }),
+    ).toMatchObject({
+      success: false,
+      error: "Stored candidate ID does not match the requested record",
+    });
+    expect(readFileSync(originalPath, "utf8")).toBe(bytes);
+    expect(readFileSync(copyPath, "utf8")).toBe(bytes);
+    expect(readdirSync(ctx.session.pocsPath).sort()).toEqual(pocs);
+    expect(mockedJudgeFinding).toHaveBeenCalledTimes(2);
+  });
+
+  it("removes large foreground evidence after a report write fails", async () => {
+    const base = makeToolContext(rootPath);
+    const local = LocalBackends(base, undefined, {
+      maxTextFileBytes: Infinity,
+    });
+    const originalWrite = local.fs.write;
+    const ctx = { ...base, backends: local };
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+    let largePath: string | undefined;
+    vi.spyOn(local.fs, "write").mockImplementation((path, content, options) => {
+      if (path.endsWith("-evidence.txt")) largePath = path;
+      if (path.startsWith(base.session.findingsPath) && path.endsWith(".json"))
+        return Promise.resolve({
+          success: false,
+          error: "report unavailable",
+          path,
+        });
+      return originalWrite(path, content, options);
+    });
+    expect(
+      await document(ctx, { evidence: "A".repeat(1024 * 1024 + 1) }),
+    ).toMatchObject({
+      success: false,
+      error: "report unavailable",
+    });
+    expect(largePath).toBeDefined();
+    expect(existsSync(largePath ?? "")).toBe(false);
+  });
+
+  it("keeps a user edit to a superseded candidate PoC", async () => {
+    const ctx = makeToolContext(rootPath);
+    mockedJudgeFinding.mockResolvedValue(inconclusive("control-absent"));
+    const first = await document(ctx);
+    const oldPoc = join(rootPath, first.pocPath ?? "");
+    writeFileSync(oldPoc, "edited by the user");
+    const retry = await document(ctx, { candidateId: first.candidateId });
+    expect(retry).toMatchObject({ verificationInconclusive: true });
+    expect(retry.pocPath).not.toBe(first.pocPath);
+    expect(readFileSync(oldPoc, "utf8")).toBe("edited by the user");
+    expect(existsSync(`${oldPoc}.output.json`)).toBe(true);
+  });
+
+  it("publishes once at the same path when a durable call replays over its own files", async () => {
+    const base = makeToolContext(rootPath);
+    const ctx = { ...base, backends: LocalBackends(base) };
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+
+    const first = await document(ctx, {}, "replayed-call");
+    expect(first).toMatchObject({ success: true });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const replay = await document(ctx, {}, "replayed-call");
+
+    expect(replay).toMatchObject({ success: true, filepath: first.filepath });
+    expect(findingFiles(rootPath)).toHaveLength(1);
+    const summary = readFileSync(join(rootPath, "findings-summary.md"), "utf8");
+    const reportName = posix.basename(first.filepath ?? "");
+    expect(summary.split(reportName).length - 1).toBe(1);
+  });
+
+  it("keeps another claim's PoC when a durable submission reusing it is rejected", async () => {
+    const base = makeToolContext(rootPath);
+    const ctx = { ...base, backends: LocalBackends(base) };
+    mockedJudgeFinding.mockResolvedValueOnce(inconclusive("control-absent"));
+    const first = await document(ctx, {}, "first-claim");
+    expect(first).toMatchObject({ verificationInconclusive: true });
+    const firstPoc = join(rootPath, first.pocPath ?? "");
+
+    mockedJudgeFinding.mockResolvedValueOnce(contradicted);
+    const second = await document(
+      ctx,
+      { title: "A different claim", endpoint: "/other" },
+      "second-claim",
+    );
+
+    expect(second).toMatchObject({ judgeRejected: true });
+    expect(existsSync(firstPoc)).toBe(true);
+  });
+
+  it("keeps the committed report and a user edit when a durable call replays", async () => {
+    const base = makeToolContext(rootPath);
+    const ctx = { ...base, backends: LocalBackends(base) };
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+    const first = await document(ctx, {}, "replayed-call");
+    const md = first.filepath ?? "";
+    const edited = `${readFileSync(md, "utf8")}\nReviewer note.\n`;
+    writeFileSync(md, edited);
+
+    const replay = await document(ctx, {}, "replayed-call");
+
+    expect(replay).toMatchObject({ success: true, filepath: md });
+    expect(readFileSync(md, "utf8")).toBe(edited);
+  });
+
+  it("returns the saved finding when a durable replay scores it differently", async () => {
+    const base = makeToolContext(rootPath);
+    const local = LocalBackends(base);
+    const ctx = { ...base, backends: local };
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+    const first = await document(ctx, {}, "replayed-call");
+    const jsonPath = (first.filepath ?? "").replace(/\.md$/, ".json");
+    const saved = JSON.parse(readFileSync(jsonPath, "utf8"));
+    writeFileSync(jsonPath, JSON.stringify({ ...saved, severity: "LOW" }));
+    rmSync(first.filepath ?? "");
+    const readRaw = local.fs.readRaw.bind(local.fs);
+    let reportReads = 0;
+    vi.spyOn(local.fs, "readRaw").mockImplementation(async (path) =>
+      path === jsonPath && ++reportReads > 1
+        ? { success: false, path, content: "", error: "transient read failure" }
+        : readRaw(path),
+    );
+
+    const replay = await document(ctx, {}, "replayed-call");
+
+    expect(reportReads).toBe(1);
+    expect(replay.finding).toMatchObject({ severity: "LOW" });
+    expect(replay.message).toContain("Finding documented: [LOW]");
+    expect(readFileSync(first.filepath ?? "", "utf8")).toContain(
+      "**Severity:** LOW",
+    );
+    const summary = readFileSync(join(rootPath, "findings-summary.md"), "utf8");
+    expect(summary.split(posix.basename(first.filepath ?? "")).length - 1).toBe(
+      1,
+    );
+  });
+
+  it.each([
+    true,
+    false,
+  ])("adds the summary entry on replay when the first run stopped before it (notFound: %s)", async (reportsNotFound) => {
+    const base = makeToolContext(rootPath);
+    const local = LocalBackends(base);
+    const ctx = { ...base, backends: local };
+    if (!reportsNotFound) {
+      const readRaw = local.fs.readRaw.bind(local.fs);
+      vi.spyOn(local.fs, "readRaw").mockImplementation(async (path) => {
+        const read = await readRaw(path);
+        return read.notFound
+          ? { success: false, error: "HTTP 404", content: "", path }
+          : read;
+      });
+    }
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+    const write = local.fs.write.bind(local.fs);
+    const summaryFail = vi
+      .spyOn(local.fs, "write")
+      .mockImplementation((path, content, options) =>
+        path.endsWith("findings-summary.md")
+          ? Promise.resolve({ success: false, error: "stopped", path })
+          : write(path, content, options),
+      );
+    const first = await document(ctx, {}, "replayed-call");
+    summaryFail.mockRestore();
+
+    await document(ctx, {}, "replayed-call");
+
+    const summary = readFileSync(join(rootPath, "findings-summary.md"), "utf8");
+    expect(summary.split(posix.basename(first.filepath ?? "")).length - 1).toBe(
+      1,
+    );
+  });
+
+  it("reconciles the summary for a candidate already linked to a report", async () => {
+    const base = makeToolContext(rootPath);
+    const local = LocalBackends(base);
+    const ctx = { ...base, backends: local };
+    mockedJudgeFinding.mockResolvedValueOnce(inconclusive("control-absent"));
+    const candidate = await document(ctx, {}, "first-attempt");
+    mockedJudgeFinding.mockResolvedValueOnce(makeAcceptedJudgeResult());
+    const write = local.fs.write.bind(local.fs);
+    const unavailable = vi
+      .spyOn(local.fs, "write")
+      .mockImplementation((path, content, options) =>
+        path.endsWith("findings-summary.md")
+          ? Promise.resolve({
+              success: false,
+              error: "summary unavailable",
+              path,
+            })
+          : write(path, content, options),
+      );
+    const input = { candidateId: candidate.candidateId };
+    const first = await document(ctx, input, "confirm-candidate");
+    expect(first.success).toBe(true);
+    const summaryPath = join(rootPath, "findings-summary.md");
+    expect(existsSync(summaryPath)).toBe(false);
+    unavailable.mockRestore();
+
+    const unrelatedSummary = "# Findings Summary\n\n- Unrelated finding\n";
+    writeFileSync(summaryPath, unrelatedSummary);
+    const readRaw = local.fs.readRaw.bind(local.fs);
+    const summaryReadFailure = vi
+      .spyOn(local.fs, "readRaw")
+      .mockImplementation((path) =>
+        path === summaryPath
+          ? Promise.resolve({
+              success: false,
+              error: "transient summary read failure",
+              content: "",
+              path,
+            })
+          : readRaw(path),
+      );
+
+    const calls = mockedJudgeFinding.mock.calls.length;
+    expect(await document(ctx, input, "confirm-candidate")).toMatchObject({
+      duplicate: true,
+      candidateId: candidate.candidateId,
+    });
+    expect(mockedJudgeFinding).toHaveBeenCalledTimes(calls);
+    expect(readFileSync(summaryPath, "utf8")).toBe(unrelatedSummary);
+    summaryReadFailure.mockRestore();
+
+    await document(ctx, input, "confirm-candidate");
+    await document(ctx, input, "confirm-candidate");
+    expect(mockedJudgeFinding).toHaveBeenCalledTimes(calls);
+    const summary = readFileSync(summaryPath, "utf8");
+    expect(summary.startsWith(unrelatedSummary)).toBe(true);
+    expect(summary.split(posix.basename(first.filepath ?? "")).length - 1).toBe(
+      1,
+    );
+  });
+
+  it("writes a recovered summary entry from the saved report", async () => {
+    const base = makeToolContext(rootPath);
+    const local = LocalBackends(base);
+    const ctx = { ...base, backends: local };
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+    const write = local.fs.write.bind(local.fs);
+    const summaryFail = vi
+      .spyOn(local.fs, "write")
+      .mockImplementation((path, content, options) =>
+        path.endsWith("findings-summary.md")
+          ? Promise.resolve({ success: false, error: "stopped", path })
+          : write(path, content, options),
+      );
+    const first = await document(ctx, {}, "replayed-call");
+    summaryFail.mockRestore();
+    const jsonPath = (first.filepath ?? "").replace(/\.md$/, ".json");
+    const saved = JSON.parse(readFileSync(jsonPath, "utf8"));
+    writeFileSync(jsonPath, JSON.stringify({ ...saved, severity: "LOW" }));
+
+    await document(ctx, {}, "replayed-call");
+
+    const summary = readFileSync(join(rootPath, "findings-summary.md"), "utf8");
+    expect(summary).toContain("- [LOW]");
+  });
+
+  it("keeps a committed report when a durable replay fails partway", async () => {
+    const base = makeToolContext(rootPath);
+    const local = LocalBackends(base);
+    const ctx = { ...base, backends: local };
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+    const first = await document(ctx, {}, "replayed-call");
+    const before = readdirSync(join(rootPath, "findings")).sort();
+    const write = local.fs.write.bind(local.fs);
+    vi.spyOn(local.fs, "write").mockImplementation((path, content, options) =>
+      path.endsWith("findings-summary.md")
+        ? Promise.reject(new Error("summary unavailable"))
+        : write(path, content, options),
+    );
+
+    await document(ctx, {}, "replayed-call");
+
+    expect(existsSync(first.filepath ?? "")).toBe(true);
+    expect(readdirSync(join(rootPath, "findings")).sort()).toEqual(before);
+  });
+
+  it("never overwrites another finding's file at a replayed call's report path", async () => {
+    const base = makeToolContext(rootPath);
+    const ctx = { ...base, backends: LocalBackends(base) };
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+
+    const first = await document(ctx, {}, "replayed-call");
+    expect(first).toMatchObject({ success: true });
+    const jsonPath = join(
+      rootPath,
+      "findings",
+      findingFiles(rootPath)[0] ?? "",
+    );
+    const foreign = JSON.stringify({
+      sessionId: "other",
+      title: "Other finding",
+    });
+    writeFileSync(jsonPath, foreign);
+
+    const replay = await document(ctx, {}, "replayed-call");
+
+    expect(replay).toMatchObject({ success: false });
+    expect(readFileSync(jsonPath, "utf8")).toBe(foreign);
+  });
+
+  it("saves a first sandbox candidate and keeps edits even when delete ignores expected", async () => {
+    const base = makeToolContext(rootPath);
+    base.session.config = { remoteFileWorkspaceRoot: rootPath };
+    const local = LocalBackends(base);
+    const remove = vi.fn((path: string) => local.fs.delete(path));
+    const ctx = {
+      ...base,
+      backends: {
+        ...local,
+        sandboxed: true,
+        fs: {
+          ...local.fs,
+          async readRaw(path: string) {
+            const result = await local.fs.readRaw(path);
+            return result.notFound
+              ? { success: false, error: "HTTP 404", content: "", path }
+              : result;
+          },
+          delete: remove,
+        },
+      },
+    };
+    mockedJudgeFinding.mockResolvedValue(inconclusive("control-absent"));
+
+    const first = await document(ctx);
+    expect(first).toMatchObject({ verificationInconclusive: true });
+    const root = join(rootPath, ".pensar");
+    const saved = readCandidateFile(root, first.candidateId ?? "");
+    const oldPoc = join(root, first.pocPath ?? "");
+    writeFileSync(oldPoc, "edited retained file");
+    const retry = await document(
+      ctx,
+      { candidateId: first.candidateId },
+      "retry",
+    );
+    expect(retry).toMatchObject({ verificationInconclusive: true });
+    expect(
+      readCandidateFile(root, first.candidateId ?? "").attempts,
+    ).toHaveLength(saved.attempts.length + 1);
+    expect(readFileSync(oldPoc, "utf8")).toBe("edited retained file");
+    expect(remove.mock.calls.some(([path]) => path === oldPoc)).toBe(false);
+    expect(existsSync(`${oldPoc}.output.json`)).toBe(true);
+
+    const accept = makeAcceptedJudgeResult();
+    mockedJudgeFinding.mockResolvedValue(accept);
+    const write = local.fs.write;
+    let editedReport: string | undefined;
+    vi.spyOn(ctx.backends.fs, "write").mockImplementation(
+      async (path, content, options) => {
+        if (path.endsWith(".md") && path.includes("/findings/")) {
+          if (editedReport)
+            writeFileSync(editedReport, "edited uncommitted file");
+          return { success: false, error: "report unavailable", path };
+        }
+        const result = await write(path, content, options);
+        if (
+          result.success &&
+          path.endsWith(".json") &&
+          path.includes("/findings/")
+        )
+          editedReport = path;
+        return result;
+      },
+    );
+    expect(
+      await document(ctx, { candidateId: first.candidateId }, "failed-report"),
+    ).toMatchObject({
+      success: false,
+      error: "report unavailable",
+    });
+    expect(readFileSync(editedReport ?? "", "utf8")).toBe(
+      "edited uncommitted file",
+    );
+    expect(remove.mock.calls.some(([path]) => path === editedReport)).toBe(
+      false,
+    );
+  });
+
+  it("records candidate history once per durable submission", async () => {
+    const base = makeToolContext(rootPath);
+    const ctx = { ...base, backends: LocalBackends(base) };
+    mockedJudgeFinding.mockResolvedValue(inconclusive("control-absent"));
+    const first = await document(ctx, {}, "first-submission");
+    const id = first.candidateId ?? "";
+    expect(first.verificationInconclusive).toBe(true);
+    const original = readCandidateFile(rootPath, id).attempts;
+    expect(original).toHaveLength(1);
+    expect(await document(ctx, {}, "first-submission")).toMatchObject({
+      verificationInconclusive: true,
+      candidateId: id,
+    });
+    expect(readCandidateFile(rootPath, id).attempts).toEqual(original);
+    expect(await document(ctx, {}, "second-submission")).toMatchObject({
+      verificationInconclusive: true,
+      candidateId: id,
+    });
+    const attempts = readCandidateFile(rootPath, id).attempts;
+    expect(attempts).toHaveLength(2);
+    expect(attempts[0]?.writeId).toEqual(expect.any(String));
+    expect(attempts[1]?.writeId).not.toBe(attempts[0]?.writeId);
+  });
+
+  it("appends verification history when a repeat submission derives the same candidate ID", async () => {
+    const ctx = makeToolContext(rootPath);
+    mockedJudgeFinding
+      .mockResolvedValueOnce(inconclusive("control-absent"))
+      .mockResolvedValueOnce(inconclusive("authentication-lost"));
+
+    const first = await document(ctx);
+    const second = await document(ctx);
+
+    expect(second.candidateId).toBe(first.candidateId);
+    expect(
+      readCandidateFile(rootPath, first.candidateId ?? "").attempts,
+    ).toMatchObject([
+      { decision: "inconclusive", unavailableReason: "control-absent" },
+      { decision: "inconclusive", unavailableReason: "authentication-lost" },
+    ]);
+  });
+
+  it("starts a new candidate instead of changing one owned by another target", async () => {
+    const ctx = makeToolContext(rootPath);
+    mockedJudgeFinding.mockResolvedValue(inconclusive("control-absent"));
+    const first = await document(ctx, { targetId: "target-a" });
+    const firstId = first.candidateId ?? "";
+    const saved = readCandidateFile(rootPath, firstId);
+    const savedPocPath = join(rootPath, saved.pocPath ?? "");
+    const savedPoc = readFileSync(savedPocPath, "utf8");
+
+    const retry = await document(ctx, {
+      targetId: "target-b",
+      candidateId: firstId,
+    });
+    const retryId = retry.candidateId ?? "";
+
+    expect(retryId).not.toBe(firstId);
+    expect(readCandidateFile(rootPath, retryId)).toMatchObject({
+      target: "target-b",
+      status: "inconclusive",
+      attempts: [
+        { decision: "inconclusive", unavailableReason: "control-absent" },
+      ],
+    });
+    expect(readCandidateFile(rootPath, firstId)).toEqual(saved);
+    expect(readFileSync(savedPocPath, "utf8")).toBe(savedPoc);
+  });
+
+  it.each([
+    "early",
+    "late",
+  ] as const)("settles a saved candidate on a %s registry duplicate", async (when) => {
+    const ctx = makeToolContext(rootPath);
+    mockedJudgeFinding.mockResolvedValueOnce(inconclusive("control-absent"));
+    const first = await document(ctx);
+    const candidateId = first.candidateId ?? "";
+    const saved = readCandidateFile(rootPath, candidateId);
+    const match = {
+      duplicate: true,
+      matchType: "exact",
+      matchedFinding: { title: "Existing finding", targetId: ctx.target },
+    };
+    const register = vi.fn(async () => match);
+    ctx.findingsRegistry = {
+      isDuplicate: () => (when === "early" ? match : { duplicate: false }),
+      register,
+    } as unknown as typeof ctx.findingsRegistry;
+    mockedJudgeFinding.mockResolvedValueOnce(makeAcceptedJudgeResult());
+
+    const retry = await document(ctx, { candidateId });
+
+    const duplicateResult = {
+      success: false,
+      duplicate: true,
+      candidateId,
+      decision: "confirmed",
+      matchedFinding: "Existing finding",
+    };
+    expect(retry).toMatchObject(duplicateResult);
+    expect(readCandidateFile(rootPath, candidateId)).toEqual({
+      ...saved,
+      status: "confirmed",
+      duplicateOf: "Existing finding",
+    });
+    expect(await document(ctx, { candidateId })).toMatchObject(duplicateResult);
+    expect(register).toHaveBeenCalledTimes(when === "early" ? 0 : 1);
+    expect(mockedJudgeFinding).toHaveBeenCalledTimes(when === "early" ? 1 : 2);
+    expect(findingFiles(rootPath)).toEqual([]);
+  });
+
+  it("settles a single-target candidate against a finding registered without a target ID", async () => {
+    const ctx = makeToolContext(rootPath);
+    const registry = new FindingsRegistry();
+    ctx.findingsRegistry = registry;
+    mockedJudgeFinding
+      .mockResolvedValueOnce(inconclusive("control-absent"))
+      .mockResolvedValueOnce(makeAcceptedJudgeResult());
+
+    const claim = { title: "Missing Auth for Admin Data" };
+    const first = await document(ctx, claim);
+    expect(first).toMatchObject({ verificationInconclusive: true });
+    const title = "Missing Auth for Admin Endpoint";
+    expect(await document(ctx, { title })).toMatchObject({ success: true });
+    expect(registry.getFindings()).toHaveLength(1);
+    expect(registry.getFindings()[0]?.targetId).toBeUndefined();
+
+    const candidateId = first.candidateId ?? "";
+    expect(await document(ctx, { ...claim, candidateId })).toMatchObject({
+      duplicate: true,
+      decision: "confirmed",
+      candidateId,
+      matchedFinding: title,
+    });
+    expect(readCandidateFile(rootPath, candidateId)).toMatchObject({
+      status: "confirmed",
+      duplicateOf: title,
+    });
+    expect(mockedJudgeFinding).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["early", "target-b"],
+    ["late", "target-b"],
+    ["early", undefined],
+  ] as const)("leaves a candidate unchanged on a %s duplicate owned by %s", async (when, targetId) => {
+    const ctx = makeToolContext(rootPath);
+    mockedJudgeFinding.mockResolvedValueOnce(inconclusive("control-absent"));
+    const first = await document(ctx, { targetId: "target-a" });
+    const candidateId = first.candidateId ?? "";
+    const saved = readCandidateFile(rootPath, candidateId);
+    const proofFiles = readdirSync(ctx.session.pocsPath).sort();
+    const match = {
+      duplicate: true,
+      matchType: "exact",
+      matchedFinding: { title: "Existing finding", targetId },
+    };
+    ctx.findingsRegistry = {
+      isDuplicate: () => (when === "early" ? match : { duplicate: false }),
+      register: async () => match,
+    } as unknown as typeof ctx.findingsRegistry;
+    mockedJudgeFinding.mockResolvedValueOnce(makeAcceptedJudgeResult());
+
+    const retry = await document(ctx, { candidateId, targetId: "target-a" });
+
+    expect(retry).toMatchObject({ success: false, duplicate: true });
+    expect(retry.decision).toBeUndefined();
+    expect(readCandidateFile(rootPath, candidateId)).toEqual(saved);
+    expect(readdirSync(ctx.session.pocsPath).sort()).toEqual(proofFiles);
+  });
+
+  it("keeps a confirmed finding when verifying the same claim on another target fails", async () => {
+    const ctx = makeToolContext(rootPath);
+    ctx.session.targets.push("https://example.org");
+    mockedJudgeFinding.mockResolvedValueOnce(makeAcceptedJudgeResult());
+    const confirmed = await document(ctx, { targetId: "https://example.com" });
+    expect(confirmed.success).toBe(true);
+    const [findingFile] = findingFiles(rootPath);
+    const before = readFileSync(
+      join(rootPath, "findings", findingFile),
+      "utf8",
+    );
+
+    mockedJudgeFinding.mockRejectedValueOnce(new Error("judge timed out"));
+    const failed = await document(ctx, {
+      targetId: "https://example.org",
+      endpoint: "https://example.org/admin",
+    });
+
+    expect(failed).toMatchObject({
+      verificationInconclusive: true,
+      unavailableReason: "judge-timeout",
+    });
+    expect(findingFiles(rootPath)).toEqual([findingFile]);
+    expect(readFileSync(join(rootPath, "findings", findingFile), "utf8")).toBe(
+      before,
+    );
   });
 });

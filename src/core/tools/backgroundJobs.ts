@@ -41,6 +41,7 @@ export class BackgroundJobs {
 
   private publish(job: Job) {
     const result = job.result;
+    const decision = result?.decision;
     this.onChange?.({
       jobId: job.jobId,
       command: job.command,
@@ -68,8 +69,12 @@ export class BackgroundJobs {
         typeof result?.exitCode === "number" ? result.exitCode : undefined,
       error: job.result?.error,
       success: result?.success,
+      ...(job.toolName &&
+        (decision === "confirmed" ||
+          decision === "contradicted" ||
+          decision === "inconclusive") && { verificationDecision: decision }),
       verdict:
-        job.toolName && result
+        job.toolName && result && !result.verificationInconclusive
           ? result.judgeRejected
             ? "rejected"
             : result.duplicate

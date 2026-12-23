@@ -10,12 +10,17 @@ import {
   unlink,
 } from "node:fs/promises";
 import path from "node:path";
+import { createLogger } from "../logger/structured";
+import { scopedLogger } from "../util/lazyLogger";
 import { remoteFileOperation } from "./fileWorkspaceRemote";
 import type { ToolContext } from "./types";
 
 const MAX_FILE_BYTES = 1024 * 1024;
+const log = scopedLogger(() => createLogger("file-workspace"));
 const localLocks = new Map<string, Promise<void>>();
 const sandboxLocks = new WeakMap<object, Map<string, Promise<void>>>();
+type FileIdentity = { dev: bigint; ino: bigint };
+const linkedTemporaryNames = new Map<string, Map<string, FileIdentity>>();
 
 function paths(ctx: ToolContext) {
   return ctx.sandbox?.type === "windows"
@@ -345,6 +350,8 @@ export async function writeWorkspaceFile(
       path.dirname(target),
       `.${path.basename(target)}.${randomUUID()}.tmp`,
     );
+    let committed = false;
+    let identity: FileIdentity | undefined;
     try {
       const handle = await open(
         temporary,
@@ -356,6 +363,8 @@ export async function writeWorkspaceFile(
         if (options.permissions !== undefined)
           await handle.chmod(options.permissions);
         else if (info) await handle.chmod(info.mode & 0o777);
+        if (options.expected === null)
+          identity = await handle.stat({ bigint: true });
       } finally {
         await handle.close();
       }
@@ -363,18 +372,45 @@ export async function writeWorkspaceFile(
       ctx.abortSignal?.throwIfAborted();
       if (options.expected === null) await link(temporary, target);
       else await rename(temporary, target);
+      committed = true;
     } finally {
       await unlink(temporary).catch((error: unknown) => {
-        if (!isMissing(error)) throw error;
+        if (isMissing(error)) return;
+        if (!committed) throw error;
+        if (identity) {
+          const names =
+            linkedTemporaryNames.get(target) ?? new Map<string, FileIdentity>();
+          names.set(temporary, identity);
+          linkedTemporaryNames.set(target, names);
+        }
+        log.warn("Could not remove temporary name for a committed write", {
+          path: temporary,
+        });
       });
     }
   });
 }
 
+async function deleteLinkedTemporaryNames(target: string): Promise<void> {
+  const names = linkedTemporaryNames.get(target);
+  if (!names) return;
+  for (const [temporary, identity] of names) {
+    try {
+      const entry = await lstat(temporary, { bigint: true });
+      if (entry.dev === identity.dev && entry.ino === identity.ino)
+        await unlink(temporary);
+    } catch (error) {
+      if (!isMissing(error)) throw error;
+    }
+    names.delete(temporary);
+  }
+  linkedTemporaryNames.delete(target);
+}
+
 export async function deleteWorkspaceFile(
   ctx: ToolContext,
   file: string,
-  options: { expected?: string } = {},
+  options: { expected?: string; maxBytes?: number } = {},
 ): Promise<void> {
   await withWorkspaceFileLock(ctx, file, async () => {
     if (ctx.sandbox) {
@@ -389,8 +425,19 @@ export async function deleteWorkspaceFile(
     const target = await scopedLocal(ctx, file, { followFinal: false });
     // Never dereference a final symlink: unlink the named entry, not its target.
     const entry = await lstat(target);
+    if (entry.isSymbolicLink() && options.expected !== undefined)
+      throw new Error(
+        "File changed since it was read; re-read it before deleting",
+      );
     if (!entry.isSymbolicLink()) {
-      const actual = await readLocal(target);
+      if (
+        options.expected !== undefined &&
+        entry.size !== Buffer.byteLength(options.expected)
+      )
+        throw new Error(
+          "File changed since it was read; re-read it before deleting",
+        );
+      const actual = await readLocal(target, options.maxBytes);
       if (options.expected !== undefined && actual !== options.expected) {
         throw new Error(
           "File changed since it was read; re-read it before deleting",
@@ -398,6 +445,7 @@ export async function deleteWorkspaceFile(
       }
     }
     ctx.abortSignal?.throwIfAborted();
+    await deleteLinkedTemporaryNames(target);
     await unlink(target);
   });
 }

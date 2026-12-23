@@ -1,8 +1,8 @@
-import { posix } from "node:path";
+import { posix, win32 } from "node:path";
 import { appendLocalWorkspaceFile } from "../fileWorkspace";
 import type { ToolContext } from "../types";
 import { LocalBackends, runLocalProgram } from "./local";
-import type { RunOpts, ToolBackends, WriteResult } from "./types";
+import type { FsBackend, RunOpts, ToolBackends, WriteResult } from "./types";
 import { windowsProgramInvocation } from "./windowsProgram";
 
 export const SANDBOX_ARTIFACTS_ROOT = "/workspace/repo/.pensar";
@@ -79,21 +79,59 @@ export function resolveArtifactFs(
   return fs;
 }
 
-/** Keep the injected read/write journal unchanged; classic artifacts use native append. */
+export async function confirmArtifactAbsence(
+  fs: FsBackend,
+  directories: ReadonlyArray<readonly [directory: string, entry: string]>,
+  basename: (path: string) => string,
+): Promise<boolean> {
+  for (const [directory, entry] of directories) {
+    const listed = await fs.list(directory).catch(() => undefined);
+    if (!listed?.success) continue;
+    return (
+      !listed.truncated &&
+      !listed.totalFoundLowerBound &&
+      (listed.totalFound ?? listed.count) <= listed.files.length &&
+      !listed.files.some((file) => basename(file) === entry)
+    );
+  }
+  return false;
+}
+
+/** Classic artifacts use native append; injected artifacts use conditional writes. */
 export async function appendArtifactSummary(
   ctx: ToolContext,
   path: string,
   header: string,
   entry: string,
+  /** Text that identifies an entry already recorded, so a durable replay adds it once. */
+  entryKey = entry,
 ): Promise<WriteResult> {
   if (ctx.backends) {
     const fs = resolveArtifactFs(ctx);
     const existing = await fs.readRaw(path);
-    return fs.write(
-      path,
-      (existing.success ? existing.content : header) + entry,
-      { mode: "overwrite" },
-    );
+    if (!existing.success) {
+      if (!existing.notFound) {
+        const paths = ctx.backends.sandboxed ? posix : win32;
+        const directory = paths.dirname(path);
+        const directories: [string, string][] = [
+          [directory, paths.basename(path)],
+        ];
+        if (ctx.backends.sandboxed)
+          directories.push([
+            paths.dirname(directory),
+            paths.basename(directory),
+          ]);
+        if (!(await confirmArtifactAbsence(fs, directories, paths.basename)))
+          return { success: false, error: existing.error, path };
+      }
+      return fs.write(path, header + entry, { mode: "create", expected: null });
+    }
+    if (existing.content.includes(entryKey))
+      return { success: true, error: "", path };
+    return fs.write(path, existing.content + entry, {
+      mode: "overwrite",
+      expected: existing.content,
+    });
   }
   await appendLocalWorkspaceFile(
     {
