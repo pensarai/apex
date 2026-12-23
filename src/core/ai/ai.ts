@@ -1148,8 +1148,10 @@ function wrapStreamWithErrorHandler(
                 }
                 // A provider stream that closes before its stop event reports
                 // "other" with no raw reason: the turn was cut off, not ended.
+                // Once resumes are spent, the turn ends with what it has.
                 if (
                   streamError === undefined &&
+                  budget.idleResume < MAX_IDLE_RESUME_RETRIES &&
                   chunk.type === "finish-step" &&
                   chunk.finishReason === "other" &&
                   chunk.rawFinishReason === undefined &&
