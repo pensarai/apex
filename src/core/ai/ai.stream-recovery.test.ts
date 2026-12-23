@@ -139,6 +139,73 @@ it.each([
   expect(getTurnContinuation).not.toHaveBeenCalled();
 });
 
+it.each([
+  "stalled",
+  "rejected",
+] as const)("bounds Stop while a hosted step write is %s", async (outcome) => {
+  vi.useFakeTimers();
+  const abort = new AbortController();
+  const started = Promise.withResolvers<void>();
+  const write = Promise.withResolvers<void>();
+  const failure = new Error("Hosted step write failed");
+  try {
+    const doStream = vi.fn(async () => ({
+      stream: new ReadableStream<LanguageModelV3StreamPart>({
+        start(controller) {
+          controller.enqueue({ type: "text-start", id: "first" });
+          controller.enqueue({
+            type: "text-delta",
+            id: "first",
+            delta: "First attempt",
+          });
+          controller.enqueue({ type: "text-end", id: "first" });
+          controller.enqueue({
+            type: "finish",
+            finishReason: { unified: "stop", raw: "stop" },
+            usage,
+          });
+          controller.close();
+        },
+      }),
+    }));
+    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+    const getTurnContinuation = vi.fn(async () => undefined);
+    const result = streamResponse({
+      prompt: "synthetic input",
+      model: MODEL,
+      silent: true,
+      abortSignal: abort.signal,
+      getTurnContinuation,
+      onStepFinish: async () => {
+        started.resolve();
+        await write.promise;
+      },
+    });
+    const stream = result.fullStream[Symbol.asyncIterator]();
+    await stream.next();
+    void Promise.resolve(result.text).catch(() => {});
+    await started.promise;
+    abort.abort();
+    const rejected = vi.fn();
+    const stopped = stream.return?.();
+    void stopped?.catch(rejected);
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(rejected).not.toHaveBeenCalled();
+    if (outcome === "rejected") write.reject(failure);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(rejected).toHaveBeenCalledExactlyOnceWith(
+      outcome === "rejected"
+        ? failure
+        : expect.objectContaining({ name: "ModelStreamDrainTimeoutError" }),
+    );
+    expect(doStream).toHaveBeenCalledOnce();
+    expect(getTurnContinuation).not.toHaveBeenCalled();
+  } finally {
+    write.resolve();
+    vi.useRealTimers();
+  }
+});
+
 function probeCall(): LanguageModelV3StreamResult {
   return streamOf([
     { type: "stream-start", warnings: [] },
