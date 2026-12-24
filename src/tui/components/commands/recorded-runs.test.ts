@@ -1,6 +1,12 @@
-import { spawnSync } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
+import { once } from "node:events";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { afterAll, it } from "vitest";
+
+let worker: ChildProcess | undefined;
+afterAll(() => {
+  worker?.kill();
+});
 
 it.each([
   "direct-run-offline",
@@ -25,16 +31,33 @@ it.each([
   "control-stale-watch-keeps-ack",
   "blockers-survive-actions-after-retirement",
   "control-new-attempt-watch-beats-old-ack",
-])("recorded-runs dialog lifecycle: %s", (scenario) => {
+])("recorded-runs dialog lifecycle: %s", async (scenario) => {
   // OpenTUI's native buffer bindings and bun:test mock.module run in Bun.
-  const result = spawnSync(
+  worker ??= spawn(
     "bun",
-    [
-      join(import.meta.dirname, "__tests__/recorded-runs-lifecycle.tsx"),
-      scenario,
-    ],
-    { encoding: "utf8", timeout: 20_000 },
+    [join(import.meta.dirname, "__tests__/recorded-runs-lifecycle.tsx")],
+    { stdio: ["ignore", "inherit", "inherit", "ipc"] },
   );
-  expect(result.error).toBeUndefined();
-  expect(result.status, result.stderr).toBe(0);
+  if (!worker.connected) throw new Error("Recorded Runs worker disconnected");
+
+  const pending = new AbortController();
+  const options = { signal: pending.signal };
+  const timeout = setTimeout(() => pending.abort(), 20_000);
+  try {
+    const result = Promise.race([
+      once(worker, "message", options).then(
+        ([message]) => message as { error?: string },
+      ),
+      once(worker, "exit", options).then(([code, signal]) => {
+        throw new Error(`Recorded Runs worker exited: ${signal ?? code}`);
+      }),
+    ]);
+    worker.send(scenario);
+    const { error } = await result;
+    if (error !== undefined) throw new Error(error);
+  } finally {
+    clearTimeout(timeout);
+    if (pending.signal.aborted) worker.kill();
+    pending.abort();
+  }
 });
