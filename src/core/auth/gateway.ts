@@ -2,7 +2,7 @@
 // module directly.
 import { getPensarGatewayUrl } from "../api/constants";
 import { config } from "../config";
-import { ensureValidToken } from "./token";
+import { ensureValidToken, refreshTokenAfterUnauthorized } from "./token";
 
 export interface GatewayValidateResult {
   workspace: { name: string };
@@ -32,22 +32,36 @@ export async function validateGateway(): Promise<GatewayValidateResult | null> {
     accessToken: cfg.accessToken,
     refreshToken: cfg.refreshToken,
     pensarAPIKey: cfg.pensarAPIKey,
+    workspaceId: cfg.workspaceId,
   });
 
   if (!tokenResult) return null;
 
   const gatewayUrl = cfg.gatewayUrl || getPensarGatewayUrl();
-  const headers: Record<string, string> = {
-    Authorization: `Bearer ${tokenResult.token}`,
+  const send = (token: string) => {
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${token}`,
+    };
+    if (cfg.workspaceId) {
+      headers["X-Workspace-Id"] = cfg.workspaceId;
+    }
+    return fetch(`${gatewayUrl}/gateway/validate`, {
+      method: "GET",
+      headers,
+    });
   };
-  if (cfg.workspaceId) {
-    headers["X-Workspace-Id"] = cfg.workspaceId;
-  }
 
-  const response = await fetch(`${gatewayUrl}/gateway/validate`, {
-    method: "GET",
-    headers,
-  });
+  let response = await send(tokenResult.token);
+
+  if (response.status === 401 && tokenResult.type === "workos") {
+    const refreshed = await refreshTokenAfterUnauthorized(tokenResult.token, {
+      workspaceId: cfg.workspaceId,
+    });
+    if (refreshed) {
+      await response.body?.cancel().catch(() => {});
+      response = await send(refreshed.token);
+    }
+  }
 
   if (!response.ok) {
     throw new Error(`Gateway validation failed (${response.status})`);

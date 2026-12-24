@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -11,6 +12,7 @@ import {
   loadCustomProviders,
   parseCustomProviders,
 } from "./customProviders";
+import { withFileLock } from "./file-lock";
 
 const DEFAULT_CONFIG: Config = {
   responsibleUseAccepted: false,
@@ -88,22 +90,146 @@ export interface Config {
   defaultHeadersUpdatedAt?: string;
 }
 
-export async function init() {
+function configPaths() {
   const folder = path.join(os.homedir(), ".pensar");
-  const file = path.join(folder, "config.json");
+  return {
+    folder,
+    file: path.join(folder, "config.json"),
+    lock: path.join(folder, "config.lock"),
+    refreshLock: path.join(folder, "auth-refresh.lock"),
+  };
+}
+
+async function resolveConfigFileTarget(file: string): Promise<string> {
+  try {
+    return await fs.realpath(file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      try {
+        const linkTarget = await fs.readlink(file);
+        return path.resolve(path.dirname(file), linkTarget);
+      } catch {
+        return file;
+      }
+    }
+    throw error;
+  }
+}
+
+// The config holds credentials: owner-only, and never observed half-written.
+// Follows symlinks so managed config links are updated in place instead of replaced.
+async function writeConfigFile(file: string, config: Partial<Config>) {
+  const target = await resolveConfigFileTarget(file);
+  await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+  const temporary = `${target}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    await fs.writeFile(temporary, JSON.stringify(config), { mode: 0o600 });
+    await fs.rename(temporary, target);
+  } finally {
+    await fs.rm(temporary, { force: true });
+  }
+}
+
+// Held only around local config read-modify-write — never across network calls.
+async function withConfigLock<T>(fn: () => Promise<T>): Promise<T> {
+  const { folder, lock } = configPaths();
+  await fs.mkdir(folder, { recursive: true, mode: 0o700 });
+  return withFileLock(lock, fn);
+}
+
+/** Run `fn` holding the auth-refresh lock shared by every pensar process. */
+export async function withAuthRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
+  const { folder, refreshLock } = configPaths();
+  await fs.mkdir(folder, { recursive: true, mode: 0o700 });
+  return withFileLock(refreshLock, fn);
+}
+
+/**
+ * Persist rotated WorkOS tokens only if the stored refresh token still matches
+ * the one that was exchanged. Prevents an in-flight refresh from undoing a
+ * concurrent logout or clobbering a newer login.
+ */
+export async function commitRefreshedTokens(
+  expectedRefreshToken: string,
+  next: { accessToken: string; refreshToken: string },
+): Promise<{
+  saved: boolean;
+  accessToken: string | null;
+  workspaceId: string | null;
+}> {
+  const { file } = configPaths();
+  return withConfigLock(async () => {
+    const exists = await fs
+      .access(file)
+      .then(() => true)
+      .catch(() => false);
+    const currentConfig: Partial<Config> = exists
+      ? JSON.parse(await fs.readFile(file, "utf8"))
+      : DEFAULT_CONFIG;
+    if (currentConfig.refreshToken !== expectedRefreshToken) {
+      return {
+        saved: false,
+        accessToken: currentConfig.accessToken ?? null,
+        workspaceId: currentConfig.workspaceId ?? null,
+      };
+    }
+    const newConfig = stripRetiredSettings({
+      ...currentConfig,
+      accessToken: next.accessToken,
+      refreshToken: next.refreshToken,
+    });
+    delete newConfig.ollama;
+    delete newConfig.hoonifyModels;
+    delete newConfig.hoonifyCatalogError;
+    delete newConfig.basetenCatalogError;
+    await writeConfigFile(file, newConfig);
+    return {
+      saved: true,
+      accessToken: next.accessToken,
+      workspaceId: newConfig.workspaceId ?? null,
+    };
+  });
+}
+
+/** The stored WorkOS tokens and workspace, read straight from disk without provider discovery. */
+export async function readStoredTokens(): Promise<
+  Pick<Config, "accessToken" | "refreshToken" | "workspaceId">
+> {
+  const stored: Partial<Config> = await fs
+    .readFile(configPaths().file, "utf8")
+    .then((contents) => JSON.parse(contents))
+    .catch((error) => {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+      throw error;
+    });
+  return {
+    accessToken: stored.accessToken,
+    refreshToken: stored.refreshToken,
+    workspaceId: stored.workspaceId,
+  };
+}
+
+export async function init() {
+  const { folder, file } = configPaths();
   const dirExists = await fs
     .access(folder)
     .then(() => true)
     .catch(() => false);
   if (!dirExists) {
-    await fs.mkdir(folder, { recursive: true });
+    await fs.mkdir(folder, { recursive: true, mode: 0o700 });
   }
   const fileExists = await fs
     .access(file)
     .then(() => true)
     .catch(() => false);
   if (!fileExists) {
-    await fs.writeFile(file, JSON.stringify(DEFAULT_CONFIG));
+    await withConfigLock(async () => {
+      const created = await fs
+        .access(file)
+        .then(() => true)
+        .catch(() => false);
+      if (!created) await writeConfigFile(file, DEFAULT_CONFIG);
+    });
   }
 
   const version = getCurrentVersion();
@@ -178,8 +304,7 @@ function stripRetiredSettings(
 }
 
 export async function get(): Promise<Config> {
-  const folder = path.join(os.homedir(), ".pensar");
-  const file = path.join(folder, "config.json");
+  const { file } = configPaths();
   const exists = await fs
     .access(file)
     .then(() => true)
@@ -221,19 +346,20 @@ export async function update(config: Partial<Config>) {
       customProviders: parseCustomProviders(config.customProviders),
     };
   }
-  const folder = path.join(os.homedir(), ".pensar");
-  const file = path.join(folder, "config.json");
-  const exists = await fs
-    .access(file)
-    .then(() => true)
-    .catch(() => false);
-  const currentConfig = exists
-    ? JSON.parse(await fs.readFile(file, "utf8"))
-    : DEFAULT_CONFIG;
-  const newConfig = stripRetiredSettings({ ...currentConfig, ...config });
-  delete newConfig.ollama;
-  delete newConfig.hoonifyModels;
-  delete newConfig.hoonifyCatalogError;
-  delete newConfig.basetenCatalogError;
-  await fs.writeFile(file, JSON.stringify(newConfig));
+  const { file } = configPaths();
+  await withConfigLock(async () => {
+    const exists = await fs
+      .access(file)
+      .then(() => true)
+      .catch(() => false);
+    const currentConfig = exists
+      ? JSON.parse(await fs.readFile(file, "utf8"))
+      : DEFAULT_CONFIG;
+    const newConfig = stripRetiredSettings({ ...currentConfig, ...config });
+    delete newConfig.ollama;
+    delete newConfig.hoonifyModels;
+    delete newConfig.hoonifyCatalogError;
+    delete newConfig.basetenCatalogError;
+    await writeConfigFile(file, newConfig);
+  });
 }

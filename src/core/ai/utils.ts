@@ -25,7 +25,7 @@ import {
 // Importing through the api barrel would cycle: api → offesecAgent → offSecAgent
 // → ai → api. Use the leaf constants module directly.
 import { getPensarGatewayUrl } from "../api/constants";
-import { ensureValidToken } from "../auth";
+import { ensureValidToken, refreshTokenAfterUnauthorized } from "../auth";
 import { config } from "../config";
 import type { CustomProviders } from "../config/customProviders";
 import type { HoonifyModel } from "../hoonify";
@@ -629,8 +629,13 @@ export function getProviderModel(
             accessToken: freshConfig.accessToken,
             refreshToken: freshConfig.refreshToken,
             pensarAPIKey: freshConfig.pensarAPIKey,
+            workspaceId: authConfig?.workspaceId ?? freshConfig.workspaceId,
           });
         };
+        modelConfig.refreshToken = (rejectedToken) =>
+          refreshTokenAfterUnauthorized(rejectedToken, {
+            workspaceId: authConfig?.workspaceId,
+          });
       }
 
       providerModel = createPensarModel(bedrockModelId, modelConfig);

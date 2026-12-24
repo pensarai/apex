@@ -7,6 +7,7 @@ import type {
   LanguageModelV3Usage,
   SharedV3Warning,
 } from "@ai-sdk/provider";
+import { APICallError } from "ai";
 import { createLogger } from "../../logger/structured";
 import { scopedLogger } from "../../util/lazyLogger";
 import { isMantleResponsesModelId } from "../mantle";
@@ -65,6 +66,13 @@ export interface PensarModelConfig {
    * allowing transparent token refresh for WorkOS auth.
    */
   getToken?: () => Promise<{ token: string; type: "workos" | "legacy" } | null>;
+  /**
+   * Optional callback invoked once after a 401 response on a WorkOS token to
+   * force-refresh and retry the gateway request with a fresh signature.
+   */
+  refreshToken?: (
+    rejectedToken: string,
+  ) => Promise<{ token: string; type: "workos" | "legacy" } | null>;
 }
 
 /**
@@ -88,13 +96,37 @@ export function createPensarModel(
     `createPensarModel: model=${bedrockModelId}, baseUrl=${config.baseUrl}`,
   );
 
+  // One-shot refreshed WorkOS token queued for the next doStream retry so the
+  // retry routes through the outer recording boundary (PDR-011) instead of
+  // issuing a second hidden fetch inside doStream.
+  let pendingRefreshedAuth: {
+    token: string;
+    type: "workos" | "legacy";
+  } | null = null;
+  let lastRefreshedToken: string | null = null;
+
   /**
    * Build request headers, resolving the token via getToken() if available.
    */
-  async function buildHeaders(): Promise<Record<string, string>> {
+  async function buildHeaders(override?: {
+    token: string;
+    type: "workos" | "legacy";
+  }): Promise<{
+    headers: Record<string, string>;
+    resolvedAuth?: { token: string; type: "workos" | "legacy" };
+  }> {
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
     };
+
+    if (override) {
+      headers.Authorization = `Bearer ${override.token}`;
+      log(`  auth: ${override.type} token (${override.token.length} chars)`);
+      if (config.workspaceId) {
+        headers["X-Workspace-Id"] = config.workspaceId;
+      }
+      return { headers, resolvedAuth: override };
+    }
 
     if (config.getToken) {
       const result = await config.getToken();
@@ -113,16 +145,17 @@ export function createPensarModel(
 
       // Restore the full token after logging the truncated version
       headers.Authorization = `Bearer ${result.token}`;
-    } else {
-      headers.Authorization = `Bearer ${config.apiKey}`;
-      log(`  auth: apiKey (${config.apiKey.length} chars)`);
-
-      if (config.workspaceId && !config.apiKey.startsWith("sk-")) {
-        headers["X-Workspace-Id"] = config.workspaceId;
-      }
+      return { headers, resolvedAuth: result };
     }
 
-    return headers;
+    headers.Authorization = `Bearer ${config.apiKey}`;
+    log(`  auth: apiKey (${config.apiKey.length} chars)`);
+
+    if (config.workspaceId && !config.apiKey.startsWith("sk-")) {
+      headers["X-Workspace-Id"] = config.workspaceId;
+    }
+
+    return { headers };
   }
 
   const model: LanguageModelV3 = {
@@ -267,37 +300,78 @@ export function createPensarModel(
         modelId: bedrockModelId,
         body,
       });
-      const headers = await buildHeaders();
-
-      if (config.signingKey) {
-        const sig = signGatewayRequest(
-          config.signingKey,
-          bedrockModelId,
-          serializedBody,
-        );
-        headers["X-Pensar-Signature"] = sig.signature;
-        headers["X-Pensar-Timestamp"] = sig.timestamp;
-        headers["X-Pensar-Nonce"] = sig.nonce;
-      }
-
-      log(`  headers: ${Object.keys(headers).join(", ")}`);
-
       const fetchSignal = buildStreamingFetchSignal(options.abortSignal);
 
-      let response: Response;
-      try {
-        response = await fetch(url, {
-          method: "POST",
-          headers,
-          signal: fetchSignal,
-          body: serializedBody,
-        });
-      } catch (err) {
-        logError(`  SSE fetch failed (${Date.now() - startTime}ms):`, err);
-        throw new Error(
-          `Pensar Gateway request failed: ${err instanceof Error ? err.message : String(err)}`,
-          { cause: err },
-        );
+      const sendRequest = async (override?: {
+        token: string;
+        type: "workos" | "legacy";
+      }) => {
+        const { headers, resolvedAuth } = await buildHeaders(override);
+
+        if (config.signingKey) {
+          const sig = signGatewayRequest(
+            config.signingKey,
+            bedrockModelId,
+            serializedBody,
+          );
+          headers["X-Pensar-Signature"] = sig.signature;
+          headers["X-Pensar-Timestamp"] = sig.timestamp;
+          headers["X-Pensar-Nonce"] = sig.nonce;
+        }
+
+        log(`  headers: ${Object.keys(headers).join(", ")}`);
+
+        let response: Response;
+        try {
+          response = await fetch(url, {
+            method: "POST",
+            headers,
+            signal: fetchSignal,
+            body: serializedBody,
+          });
+        } catch (err) {
+          logError(`  SSE fetch failed (${Date.now() - startTime}ms):`, err);
+          throw new Error(
+            `Pensar Gateway request failed: ${err instanceof Error ? err.message : String(err)}`,
+            { cause: err },
+          );
+        }
+        return { response, resolvedAuth };
+      };
+
+      const override = pendingRefreshedAuth ?? undefined;
+      pendingRefreshedAuth = null;
+      const { response, resolvedAuth } = await sendRequest(override);
+
+      if (
+        response.status === 401 &&
+        resolvedAuth?.type === "workos" &&
+        config.refreshToken &&
+        resolvedAuth.token !== lastRefreshedToken
+      ) {
+        const refreshed = await config.refreshToken(resolvedAuth.token);
+        if (refreshed) {
+          await response.body?.cancel().catch(() => {});
+          pendingRefreshedAuth = refreshed;
+          lastRefreshedToken = refreshed.token;
+          const responseHeaders: Record<string, string> = {};
+          response.headers.forEach((value, key) => {
+            responseHeaders[key] = value;
+          });
+          throw new APICallError({
+            message:
+              "Pensar Gateway authentication refreshed after 401; retrying request",
+            url,
+            requestBodyValues: { modelId: bedrockModelId },
+            statusCode: 401,
+            responseHeaders,
+            isRetryable: true,
+          });
+        }
+      }
+
+      if (response.ok) {
+        lastRefreshedToken = null;
       }
 
       const contentType = response.headers.get("content-type") ?? "unknown";

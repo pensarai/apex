@@ -4,7 +4,11 @@ import { z } from "zod";
 // api → offesecAgent → offSecAgent/tools → webSearch → api. Use the leaf
 // constants module directly.
 import { getPensarApiUrl } from "../api/constants";
-import { ensureValidToken, signGatewayRequest } from "../auth";
+import {
+  ensureValidToken,
+  refreshTokenAfterUnauthorized,
+  signGatewayRequest,
+} from "../auth";
 import { config } from "../config";
 import { createLocalResearchFetchToken } from "../http/researchFetchToken";
 import type { ToolContext } from "./types";
@@ -235,26 +239,42 @@ export async function postPensarWebSearch(
     };
   }
 
-  const { signature, timestamp, nonce } = signGatewayRequest(
-    cfg.gatewaySigningKey,
-    "web_search",
-    payload,
-  );
+  const signingKey = cfg.gatewaySigningKey;
+  const workspaceId = cfg.workspaceId;
+  const send = (token: string) => {
+    const { signature, timestamp, nonce } = signGatewayRequest(
+      signingKey,
+      "web_search",
+      payload,
+    );
 
-  // biome-ignore lint/style/noRestrictedGlobals: Pensar Console (not the pentest target); must not pass through targetFetch.
-  const response = await fetch(`${apiUrl}/agents/web_search`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${tokenResult.token}`,
-      "X-Workspace-Id": cfg.workspaceId,
-      "X-Pensar-Timestamp": timestamp,
-      "X-Pensar-Nonce": nonce,
-      "X-Pensar-Signature": signature,
-    },
-    body: payload,
-    signal,
-  });
+    // biome-ignore lint/style/noRestrictedGlobals: Pensar Console (not the pentest target); must not pass through targetFetch.
+    return fetch(`${apiUrl}/agents/web_search`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+        "X-Workspace-Id": workspaceId,
+        "X-Pensar-Timestamp": timestamp,
+        "X-Pensar-Nonce": nonce,
+        "X-Pensar-Signature": signature,
+      },
+      body: payload,
+      signal,
+    });
+  };
+
+  let response = await send(tokenResult.token);
+
+  if (response.status === 401 && tokenResult.type === "workos") {
+    const refreshed = await refreshTokenAfterUnauthorized(tokenResult.token, {
+      workspaceId,
+    });
+    if (refreshed) {
+      await response.body?.cancel().catch(() => {});
+      response = await send(refreshed.token);
+    }
+  }
   return { ok: true, response };
 }
 

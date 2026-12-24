@@ -3495,6 +3495,15 @@ async function generateObjectResponseWithinRecorder<T extends z.ZodType>(
           }
 
           if (
+            APICallError.isInstance(error) &&
+            error.statusCode === 401 &&
+            error.isRetryable &&
+            attempt < MAX_OBJECT_RATE_LIMIT_RETRIES
+          ) {
+            continue;
+          }
+
+          if (
             checkIfRateLimitError(error) &&
             attempt < MAX_OBJECT_RATE_LIMIT_RETRIES
           ) {
