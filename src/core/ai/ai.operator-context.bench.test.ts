@@ -283,7 +283,9 @@ it.each([
     expect(summaryCount).toBe(toolChoice === "auto" ? 1 : 0);
     if (toolChoice === "auto") {
       expect(summaryPrompt.includes("source-0:")).toBe(true);
-      expect(summaryPrompt.includes("source-31:")).toBe(true);
+      // The unread result is replayed verbatim rather than summarized.
+      expect(summaryPrompt.includes("source-31:")).toBe(false);
+      expect(resumedPrompt.includes("source-31:")).toBe(true);
       expect(
         summaryPrompt.includes("Keep all source evidence available."),
       ).toBe(true);
@@ -436,6 +438,7 @@ it("retries proactive compaction after a new tool result", async () => {
   let summaryCalls = 0;
   let providerCalls = 0;
   let retryPrompt = "";
+  let resumedPrompt = "";
   const onSummarized = vi.fn();
   state.model = new MockLanguageModelV3({
     doStream: async (options) => {
@@ -447,6 +450,7 @@ it("retries proactive compaction after a new tool result", async () => {
         );
       }
       const call = providerCalls++;
+      if (call === 1) resumedPrompt = JSON.stringify(options.prompt);
       return {
         stream: simulateReadableStream({
           chunks:
@@ -513,7 +517,9 @@ it("retries proactive compaction after a new tool result", async () => {
     expect(summaryCalls).toBe(3);
     expect(providerCalls).toBe(2);
     expect(retryPrompt).toContain("source-0:");
-    expect(retryPrompt).toContain("new-evidence");
+    // The unread result is replayed verbatim rather than summarized.
+    expect(retryPrompt).not.toContain("new-evidence");
+    expect(resumedPrompt).toContain("new-evidence");
     expect(onSummarized).toHaveBeenCalledWith(
       expect.objectContaining({
         kind: "summary",
@@ -929,7 +935,8 @@ it("fits code-heavy tool history before reported provider usage reaches the cont
     expect(toolCalls).toBe(requestedToolCalls);
     expect(providerCalls).toBe(requestedToolCalls + 1);
     expect(rejectedCalls).toBe(0);
-    expect(summaryCalls).toBe(0);
+    // History fills and is compacted by summary, not trimmed every step.
+    expect(summaryCalls).toBeGreaterThan(0);
     expect(Math.max(...observedInputTokens)).toBeLessThanOrEqual(contextLimit);
     expect(text.at(-1)).toBe("done");
   } finally {
@@ -1007,7 +1014,9 @@ it("does not count system and tool overhead twice when calibrating", async () =>
   try {
     const stream = streamResponse({
       model: MODEL,
-      prompt: "Inspect the fixed source excerpt.",
+      // With the bounded result, history sits between the summary threshold
+      // of a correctly calibrated budget and one that counts overhead twice.
+      prompt: `Inspect the fixed source excerpt. ${"p".repeat(88_000)}`,
       system,
       tools,
       stopWhen: stepCountIs(3),
@@ -1037,7 +1046,7 @@ it("does not count system and tool overhead twice when calibrating", async () =>
     expect(providerCalls).toBe(2);
     expect(summaryCalls).toBe(0);
     expect(preparedInputTokens).toHaveLength(2);
-    expect(preparedInputTokens[1]).toBeGreaterThan(30_000);
+    expect(preparedInputTokens[1]).toBeGreaterThan(28_000);
     expect(Math.max(...reportedInputTokens)).toBeLessThan(80_000);
   } finally {
     state.model = null;
@@ -1212,7 +1221,17 @@ it("uses minimal recovery when a reactive summary is rejected", async () => {
       kind: "reset",
       summary: "",
       pinnedToolCallIds: [],
+      prompt: "Continue the task.",
+      replayedLatestUser: false,
     });
+    // The record holds exactly the user message the restart sent.
+    const resumed = JSON.parse(resumedPrompt) as {
+      role: string;
+      content: { text?: string }[];
+    }[];
+    expect(resumed.find((m) => m.role === "user")?.content).toEqual([
+      { type: "text", text: "Continue the task." },
+    ]);
     expect(resumedPrompt).not.toContain("Old synthetic evidence.");
   } finally {
     state.model = null;
@@ -1379,7 +1398,10 @@ it("measures the fitted history handed to legacy transcript persistence", async 
     const previousEstimate = estimateMessageTokens(previousTranscript);
     const fittedEstimate = estimateMessageTokens(fittedTranscript);
     expect(fittedEstimate).toBeLessThan(previousEstimate / 2);
-    expect(JSON.stringify(fittedTranscript)).toContain("full output saved to");
+    // A full history is compacted by summary rather than trimmed.
+    expect(JSON.stringify(fittedTranscript)).toContain(
+      "has summarized the conversation",
+    );
     expect(responseMessages).toHaveLength(1);
     if (process.env.APEX_CONTEXT_BENCH === "1") {
       console.log(

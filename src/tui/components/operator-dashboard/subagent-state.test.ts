@@ -57,12 +57,29 @@ describe("SubagentStore counts", () => {
     const store = createSubagentStore();
     const helpers = createSubagentSessionHelpers(store.setState);
     helpers.spawnSession("child");
-    helpers.setModelLoading("child", "ollama:twil");
-    expect(store.getSnapshot().get("child")?.modelLoading).toBe("ollama:twil");
+    helpers.setModelLoading("child", { model: "ollama:twil" });
+    expect(store.getSnapshot().get("child")?.modelLoading?.model).toBe(
+      "ollama:twil",
+    );
     if (status === "cancelled") store.setState(markSubagentsInterrupted);
     else helpers.completeSession("child", status);
-    helpers.setModelLoading("child", "ollama:twil");
+    helpers.setModelLoading("child", { model: "ollama:twil" });
     expect(store.getSnapshot().get("child")?.modelLoading).toBeNull();
+  });
+  it("keeps a continued child's transcript when it starts again", () => {
+    const store = createSubagentStore();
+    const helpers = createSubagentSessionHelpers(store.setState);
+    helpers.spawnSession("child", "IDOR");
+    helpers.appendText("child", "first pass");
+    helpers.completeSession("child", "completed");
+    helpers.spawnSession("child", "IDOR");
+    helpers.appendText("child", " and the follow-up");
+    expect(store.getSnapshot().get("child")).toMatchObject({
+      status: "running",
+      messages: [
+        { role: "assistant", content: "first pass and the follow-up" },
+      ],
+    });
   });
   it("keeps stable snapshots and skips notifications for identity no-ops", () => {
     const store = createSubagentStore();
@@ -86,6 +103,7 @@ describe("SubagentStore counts", () => {
       running: 0,
       completed: 0,
       failed: 0,
+      stopped: 0,
       cancelled: 0,
     });
     expect(listener).not.toHaveBeenCalled();
@@ -144,6 +162,7 @@ describe("SubagentStore counts", () => {
         running: sessions.filter((s) => s.status === "running").length,
         completed: sessions.filter((s) => s.status === "completed").length,
         failed: sessions.filter((s) => s.status === "failed").length,
+        stopped: sessions.filter((s) => s.status === "stopped").length,
         cancelled: sessions.filter((s) => s.status === "cancelled").length,
       });
     };
@@ -163,18 +182,64 @@ describe("SubagentStore counts", () => {
     helpers.completeSession("sub-1", "failed");
     const failed = store.getCountsSnapshot();
     helpers.spawnSession("sub-1");
+    helpers.completeSession("sub-1", "stopped");
+    const stopped = store.getCountsSnapshot();
+    helpers.spawnSession("sub-1");
     store.setState(markSubagentsInterrupted);
     const cancelled = store.getCountsSnapshot();
 
-    expect([initial, running, completed, failed, cancelled]).toEqual([
-      { total: 0, running: 0, completed: 0, failed: 0, cancelled: 0 },
-      { total: 1, running: 1, completed: 0, failed: 0, cancelled: 0 },
-      { total: 1, running: 0, completed: 1, failed: 0, cancelled: 0 },
-      { total: 1, running: 0, completed: 0, failed: 1, cancelled: 0 },
-      { total: 1, running: 0, completed: 0, failed: 0, cancelled: 1 },
+    expect([initial, running, completed, failed, stopped, cancelled]).toEqual([
+      {
+        total: 0,
+        running: 0,
+        completed: 0,
+        failed: 0,
+        stopped: 0,
+        cancelled: 0,
+      },
+      {
+        total: 1,
+        running: 1,
+        completed: 0,
+        failed: 0,
+        stopped: 0,
+        cancelled: 0,
+      },
+      {
+        total: 1,
+        running: 0,
+        completed: 1,
+        failed: 0,
+        stopped: 0,
+        cancelled: 0,
+      },
+      {
+        total: 1,
+        running: 0,
+        completed: 0,
+        failed: 1,
+        stopped: 0,
+        cancelled: 0,
+      },
+      {
+        total: 1,
+        running: 0,
+        completed: 0,
+        failed: 0,
+        stopped: 1,
+        cancelled: 0,
+      },
+      {
+        total: 1,
+        running: 0,
+        completed: 0,
+        failed: 0,
+        stopped: 0,
+        cancelled: 1,
+      },
     ]);
-    expect(fullListener).toHaveBeenCalledTimes(7);
-    expect(countListener).toHaveBeenCalledTimes(5);
+    expect(fullListener).toHaveBeenCalledTimes(9);
+    expect(countListener).toHaveBeenCalledTimes(7);
   });
 
   it("counts bulk restore, removal, clear and discovery after clear", () => {
@@ -194,6 +259,7 @@ describe("SubagentStore counts", () => {
       running: 0,
       completed: 1,
       failed: 1,
+      stopped: 0,
       cancelled: 1,
     });
     store.setState((previous) => {
@@ -206,6 +272,7 @@ describe("SubagentStore counts", () => {
       running: 0,
       completed: 1,
       failed: 0,
+      stopped: 0,
       cancelled: 1,
     });
     expect(restored.size).toBe(3);
@@ -216,6 +283,7 @@ describe("SubagentStore counts", () => {
       running: 0,
       completed: 0,
       failed: 0,
+      stopped: 0,
       cancelled: 0,
     });
     store.setState(new Map());
@@ -285,6 +353,24 @@ describe("SubagentStore counts", () => {
     expect(countListener).not.toHaveBeenCalled();
   });
 
+  it("runs a finished child again when it reads a new message, keeping its transcript", () => {
+    const store = createSubagentStore();
+    const helpers = createSubagentSessionHelpers(store.setState);
+    helpers.spawnSession("child", "IDOR");
+    helpers.appendText("child", "first pass");
+    helpers.completeSession("child", "completed");
+    const finished = store.getSnapshot();
+    helpers.resumeSession("child");
+    expect(store.getSnapshot().get("child")).toMatchObject({
+      status: "running",
+      completedAt: undefined,
+      messages: [{ role: "assistant", content: "first pass" }],
+    });
+    expect(finished.get("child")?.status).toBe("completed");
+    const running = store.getSnapshot();
+    helpers.resumeSession("child");
+    expect(store.getSnapshot()).toBe(running);
+  });
   it("isolates store instances and independently unsubscribes both channels", () => {
     const store = createSubagentStore();
     const other = createSubagentStore();
@@ -442,5 +528,63 @@ describe("markSubagentsInterrupted", () => {
     expect(session.status).toBe("running");
     expect(pendingTool.status).toBe("pending");
     expect(pendingTool.result).toBeUndefined();
+  });
+});
+
+// The same-session reused call id from src/core/atif/convert.test.ts.
+describe("a subagent's reused tool call id", () => {
+  it("shows each call's own arguments, live and in history", () => {
+    const store = createSubagentStore();
+    const helpers = createSubagentSessionHelpers(store.setState);
+    helpers.spawnSession("child");
+    const shown = () =>
+      store
+        .getSnapshot()
+        .get("child")
+        ?.messages.map((m) => [m.status, m.args]);
+
+    helpers.addStreamingToolCall("child", "call_reused", "lookup");
+    helpers.appendToolCallDelta("child", "call_reused", '{"destination":');
+    helpers.addToolCall("child", "call_reused", "lookup", {
+      destination: "/staging/out",
+    });
+    helpers.updateToolResult("child", "call_reused", "first result");
+    helpers.addStreamingToolCall("child", "call_reused", "lookup");
+    helpers.appendToolCallDelta(
+      "child",
+      "call_reused",
+      '{"destination":"/production/out"}',
+    );
+    expect(shown()).toEqual([
+      ["completed", { destination: "/staging/out" }],
+      ["streaming", { destination: "/production/out" }],
+    ]);
+    helpers.addToolCall("child", "call_reused", "lookup", {
+      destination: "/production/out",
+    });
+    helpers.updateToolResult("child", "call_reused", "second result");
+    expect(shown()).toEqual([
+      ["completed", { destination: "/staging/out" }],
+      ["completed", { destination: "/production/out" }],
+    ]);
+  });
+});
+
+describe("two subagents streaming the same tool call id", () => {
+  it("shows each child its own arguments", () => {
+    const store = createSubagentStore();
+    const helpers = createSubagentSessionHelpers(store.setState);
+    helpers.spawnSession("a");
+    helpers.spawnSession("b");
+    const args = (id: string) => store.getSnapshot().get(id)?.messages[0]?.args;
+
+    helpers.addStreamingToolCall("a", "call_0", "lookup");
+    helpers.addStreamingToolCall("b", "call_0", "lookup");
+    helpers.appendToolCallDelta("a", "call_0", '{"destination":"/staging');
+    helpers.appendToolCallDelta("b", "call_0", '{"destination":"/production');
+    helpers.appendToolCallDelta("a", "call_0", '/out"}');
+
+    expect(args("a")).toEqual({ destination: "/staging/out" });
+    expect(args("b")).toEqual({ destination: "/production" });
   });
 });

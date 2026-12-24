@@ -1,6 +1,9 @@
 // Recorded-context integration pins for the contextRecorder seam. These run
 // the REAL AI SDK streamText loop against MockLanguageModelV3 — no mocked SDK
 // callbacks — so ordering assertions prove provider-dispatch gates.
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { type ModelMessage, simulateReadableStream, stepCountIs } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -224,6 +227,9 @@ describe("step commits (real SDK)", () => {
           },
         },
         stopWhen: stepCountIs(20),
+        // Without summaries, fitting clears old results in sticky batches.
+        primaryModelOnly: true,
+        sessionPath: mkdtempSync(join(tmpdir(), "apex-recorded-fit-")),
         contextRecorder: recorder,
         onContextPrepared: ({ responseMessageOffset }) => {
           preparedOffsets.push(responseMessageOffset);

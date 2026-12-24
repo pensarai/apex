@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import { join } from "node:path";
 import type {
   LanguageModelV3CallOptions,
   LanguageModelV3StreamPart,
@@ -12,6 +15,9 @@ import { MockLanguageModelV3 } from "ai/test";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { AgentEventBus } from "../eventBus";
+import { newSessionId } from "../id/id";
+import type { ConsoleSessionTree } from "../session/persistence";
+import type { ContextCompaction } from "./ai";
 import {
   compactedHistoryNotice,
   GENERAL_HARNESS_SUMMARY_INSTRUCTION,
@@ -29,6 +35,7 @@ const {
   LatestUserMessageExceedsContextError,
   PendingApprovalExceedsContextError,
 } = await import("./ai");
+const { rehydrateFromConsoleTree } = await import("../session/persistence");
 
 const MODEL = "custom:fx:m";
 const CACHED_MODEL = "claude-sonnet-4-5";
@@ -621,14 +628,15 @@ describe.each(HARNESSES)("summary request ($label)", ({
   it.each([
     "tool-call",
     "empty",
-  ] as const)("asks again with tool choice none only after the model returned %s", async (behavior) => {
+  ] as const)("retries without tools only after the model returned %s", async (behavior) => {
     const { t, main } = await overflow(behavior);
     expect(t.summaryRequests).toHaveLength(2);
     const [first, retry] = t.summaryRequests;
     expect(first.toolChoice).toEqual(main.toolChoice);
-    expect(retry.toolChoice).toEqual({ type: "none" });
-    expect(retry.tools).toEqual(main.tools);
-    expect(retry.prompt).toEqual(first.prompt);
+    expect(retry.tools).toBeUndefined();
+    expect(retry.prompt[0]).toEqual(first.prompt[0]);
+    expect(retry.prompt.map(({ role }) => role)).toEqual(["system", "user"]);
+    expect(promptText(lastOf(retry))).toContain("Result read (r1, text): ok");
   });
 
   it("summarizes only the head and still replays pending approvals", async () => {
@@ -898,5 +906,177 @@ describe("summary request keeps the latest user message out (general harness)", 
       { role: "user", content: compactedHistoryNotice("sum") },
       latest,
     ]);
+  });
+});
+
+function consoleTree(
+  id: ReturnType<typeof newSessionId>,
+  rows: {
+    role: "user" | "assistant";
+    parts: { type: string; data: unknown; toolCallId?: string }[];
+  }[],
+): ConsoleSessionTree {
+  return {
+    session: {
+      id,
+      agentType: "pentest",
+      parentSessionId: null,
+      status: "completed",
+    },
+    messages: rows.map(({ role }, sequence) => ({
+      id: `msg_${sequence}`,
+      sessionId: id,
+      role,
+      sequence,
+      stepSeq: role === "user" ? null : sequence,
+      data: null,
+      createdAt: "2026-12-16T00:00:00Z",
+    })),
+    parts: rows.flatMap(({ parts }, sequence) =>
+      parts.map((part, index) => ({
+        id: `prt_${sequence}_${index}`,
+        messageId: `msg_${sequence}`,
+        sessionId: id,
+        index,
+        type: part.type,
+        toolCallId: part.toolCallId ?? null,
+        s3Key: null,
+        data: part.data,
+        createdAt: "2026-12-16T00:00:00Z",
+      })),
+    ),
+    descendants: [],
+  } as unknown as ConsoleSessionTree;
+}
+
+describe("a general-harness summary whose pending approvals carry the latest user message", () => {
+  it("rehydrates with the same user turns the live restart sent, the one inside the pending tail included", async () => {
+    const home = mkdtempSync(join(os.tmpdir(), "pinned-round-trip-"));
+    vi.spyOn(os, "homedir").mockReturnValue(home);
+    try {
+      const t = setup();
+      const recorded: ContextCompaction[] = [];
+      const held = await t.hold(padded);
+      const note: ModelMessage = { role: "user", content: "Approve c2 only." };
+      await t.drive(
+        t.model({ main: ["ok"] }),
+        [...padded, ...held, note, t.responses({ c2: true, c3: false })],
+        {
+          contextLength: SMALL,
+          extra: {
+            harness: "general",
+            onSummarized: (c: ContextCompaction) => recorded.push(c),
+          },
+        },
+      );
+      const [compaction] = recorded;
+      const userTurns = (messages: ModelMessage[]) =>
+        messages.filter((m) => m.role === "user").map((m) => m.content);
+      const live = userTurns(t.prepared[0] ?? []);
+      expect(live).toContain(note.content);
+
+      const call = (toolCallId: string) => ({
+        type: "tool",
+        toolCallId,
+        data: {
+          toolCallId,
+          tool: "del",
+          state: { status: "completed", input: {}, output: "ok" },
+        },
+      });
+      const text = (value: string) => ({ type: "text", data: { text: value } });
+      const id = newSessionId();
+      const { messages } = rehydrateFromConsoleTree(
+        id,
+        consoleTree(id, [
+          { role: "user", parts: [text("go")] },
+          { role: "assistant", parts: [text(PADDING)] },
+          { role: "user", parts: [text("continue")] },
+          { role: "assistant", parts: [call("c2"), call("c3")] },
+          { role: "user", parts: [text(String(note.content))] },
+          {
+            role: "assistant",
+            parts: [{ type: "compaction", data: compaction }],
+          },
+        ]),
+      );
+      expect(userTurns(messages)).toEqual(live);
+    } finally {
+      vi.restoreAllMocks();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("a stock summary round trip", () => {
+  it("rehydrates to exactly the turn the live restart sent, with no second copy of the task", async () => {
+    const home = mkdtempSync(join(os.tmpdir(), "stock-round-trip-"));
+    vi.spyOn(os, "homedir").mockReturnValue(home);
+    try {
+      const t = setup();
+      const recorded: ContextCompaction[] = [];
+      const task = "Review the deployment logs.";
+      await t.drive(
+        t.model({ main: [readStep("r1"), "context-error", "ok"] }),
+        [{ role: "user", content: task }],
+        {
+          extra: {
+            prompt: task,
+            onSummarized: (c: ContextCompaction) => recorded.push(c),
+          },
+        },
+      );
+      const [compaction] = recorded;
+      expect(compaction?.replayedLatestUser).toBe(false);
+      const restart = t.prepared.find(
+        (messages) => messages[0]?.content === compaction?.prompt,
+      );
+
+      const id = newSessionId();
+      const row = (
+        messageId: string,
+        role: "user" | "assistant",
+        sequence: number,
+      ) => ({
+        id: messageId,
+        sessionId: id,
+        role,
+        sequence,
+        stepSeq: role === "user" ? null : sequence,
+        data: null,
+        createdAt: "2026-12-16T00:00:00Z",
+      });
+      const part = (messageId: string, type: string, data: unknown) => ({
+        id: `prt_${messageId}`,
+        messageId,
+        sessionId: id,
+        index: 0,
+        type,
+        toolCallId: null,
+        s3Key: null,
+        data,
+        createdAt: "2026-12-16T00:00:00Z",
+      });
+      const { messages } = rehydrateFromConsoleTree(id, {
+        session: {
+          id,
+          agentType: "pentest",
+          parentSessionId: null,
+          status: "completed",
+        },
+        messages: [row("msg_u0", "user", 0), row("msg_a1", "assistant", 1)],
+        parts: [
+          part("msg_u0", "text", { text: task }),
+          part("msg_a1", "compaction", compaction),
+        ],
+        descendants: [],
+      } as unknown as ConsoleSessionTree);
+
+      expect(restart).toBeDefined();
+      expect(JSON.stringify(messages)).toBe(JSON.stringify(restart));
+    } finally {
+      vi.restoreAllMocks();
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });

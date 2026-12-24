@@ -1,7 +1,4 @@
-import {
-  PerCommandShell,
-  readSandboxAgentEnv,
-} from "../../agents/offSecAgent/tools/perCommandShell";
+import { PerCommandShell, readSandboxAgentEnv } from "../perCommandShell";
 /**
  * `LocalBackends` — the apex (CLI/TUI) implementation of {@link ToolBackends}.
  *
@@ -14,24 +11,6 @@ import {
  */
 
 import { join } from "node:path";
-import { applyPatchImpl } from "../../agents/offSecAgent/tools/applyPatchImpl";
-import { resolveBrowserHeaderPolicy } from "../../agents/offSecAgent/tools/browserHeaderRouting";
-import {
-  deleteWorkspaceFile,
-  readWorkspaceFile,
-  resolveFilePath,
-  writeWorkspaceFile,
-} from "../../agents/offSecAgent/tools/fileWorkspace";
-import { globImpl } from "../../agents/offSecAgent/tools/globImpl";
-import { grepImpl } from "../../agents/offSecAgent/tools/grepImpl";
-import { listFilesImpl } from "../../agents/offSecAgent/tools/listFilesImpl";
-import { createPlaywrightBrowserBackend } from "../../agents/offSecAgent/tools/playwrightMcp";
-import { readFileImpl } from "../../agents/offSecAgent/tools/readFileImpl";
-import { SandboxBrowserBackend } from "../../agents/offSecAgent/tools/sandboxPlaywright";
-import { resolverSessionFromCtx } from "../../agents/offSecAgent/tools/scopeGuard";
-import { HttpSmsInbox } from "../../agents/offSecAgent/tools/smsInbox";
-import type { ToolContext } from "../../agents/offSecAgent/tools/types";
-import { postPensarWebSearch } from "../../agents/offSecAgent/tools/webSearch";
 import {
   redirectRequest,
   sanitizeRedirectHeaders,
@@ -40,7 +19,36 @@ import {
 import { verifyLocalResearchFetchToken } from "../../http/researchFetchToken";
 import { resolveEffectiveHeaders, targetFetch } from "../../http/targetHeaders";
 import type { HeaderRecord } from "../../http/types";
+import { applyPatchImpl } from "../applyPatchImpl";
+import { resolveBrowserHeaderPolicy } from "../browserHeaderRouting";
+import { canObserveRequests } from "../browserObservedHosts";
+import {
+  deleteWorkspaceFile,
+  readWorkspaceFile,
+  resolveFilePath,
+  writeWorkspaceFile,
+} from "../fileWorkspace";
+import { globImpl } from "../globImpl";
+import { grepImpl } from "../grepImpl";
+import { listFilesImpl } from "../listFilesImpl";
+import {
+  isObservedUrlReachable,
+  recordObservedRedirect,
+} from "../observedHosts";
+import { createPlaywrightBrowserBackend } from "../playwrightMcp";
+import { readFileImpl } from "../readFileImpl";
+import { SandboxBrowserBackend } from "../sandboxPlaywright";
+import { resolverSessionFromCtx } from "../scopeGuard";
+import { createLocalSessionBackend } from "../sessions/local";
+import { HttpSmsInbox } from "../smsInbox";
+import type { ToolContext } from "../types";
+import { postPensarWebSearch } from "../webSearch";
 import { collectCommand } from "./collectCommand";
+import {
+  allowsLocalDesktop,
+  createLocalDesktop,
+  nativeDesktopBrowserHeadless,
+} from "./desktop";
 import {
   CAPS,
   normalizeExecuteCommandTimeout,
@@ -55,6 +63,7 @@ import {
 } from "./policy";
 import type {
   ApplyPatchResult,
+  BrowserBackend,
   CommandEvent,
   DeleteOpts,
   GitArgs,
@@ -69,6 +78,7 @@ import type {
   HttpResponse,
   ListFilesResult,
   ListOpts,
+  ObservingBrowserBackend,
   RawReadResult,
   ReadFileResult,
   ReadOpts,
@@ -175,6 +185,9 @@ export function LocalBackends(
           error: errMessage(err),
           content: "",
           path: resolved,
+          ...((err as NodeJS.ErrnoException)?.code === "ENOENT"
+            ? { notFound: true }
+            : {}),
         };
       }
     },
@@ -228,15 +241,18 @@ export function LocalBackends(
 
     async delete(path: string, o?: DeleteOpts): Promise<void> {
       await checkPolicy("fs", "delete", { path });
-      const resolved = await resolveFilePath(ctx, path, {
+      const deletionContext =
+        o?.cleanupAfterAbort && o.expected !== undefined
+          ? { ...ctx, abortSignal: undefined }
+          : ctx;
+      const resolved = await resolveFilePath(deletionContext, path, {
         confineToCwd: o?.confineToCwd ?? true,
         followFinal: false,
       });
-      await deleteWorkspaceFile(
-        ctx,
-        resolved,
-        o?.expected !== undefined ? { expected: o.expected } : undefined,
-      );
+      await deleteWorkspaceFile(deletionContext, resolved, {
+        expected: o?.expected,
+        maxBytes: fileOptions.maxTextFileBytes,
+      });
     },
 
     async applyPatch(diff: string): Promise<ApplyPatchResult> {
@@ -312,9 +328,7 @@ export function LocalBackends(
     },
   };
 
-  let localBrowser:
-    | ReturnType<typeof createPlaywrightBrowserBackend>
-    | undefined;
+  let localBrowser: BrowserBackend | undefined;
   function browserTransport() {
     localBrowser ??= ctx.sandbox
       ? SandboxBrowserBackend(ctx, policy)
@@ -322,7 +336,7 @@ export function LocalBackends(
           join(ctx.session.rootPath, "evidence"),
           undefined,
           ctx.abortSignal,
-          undefined,
+          nativeDesktopBrowserHeadless(ctx),
           undefined,
           undefined,
           ctx.browserSession,
@@ -338,7 +352,7 @@ export function LocalBackends(
     if (!ctx.sandbox) await checkPolicy("browser", op, input);
     return execute();
   }
-  const browser: ToolBackends["browser"] = {
+  const browser: ObservingBrowserBackend = {
     navigate: (url) =>
       browserExec("navigate", { url }, () => browserTransport().navigate(url)),
     snapshot: () =>
@@ -355,6 +369,12 @@ export function LocalBackends(
       browserExec("getCookies", o ?? {}, () =>
         browserTransport().getCookies(o),
       ),
+    drainObservedRequests: async () => {
+      const transport = browserTransport();
+      return canObserveRequests(transport)
+        ? transport.drainObservedRequests()
+        : [];
+    },
   };
 
   const inbox: ToolBackends["inbox"] = {
@@ -399,6 +419,9 @@ export function LocalBackends(
     },
   };
 
+  const desktop = allowsLocalDesktop(ctx)
+    ? createLocalDesktop(ctx.display)
+    : undefined;
   return {
     fs,
     command,
@@ -406,6 +429,20 @@ export function LocalBackends(
     http,
     browser,
     inbox,
+    sessions: createLocalSessionBackend(ctx),
+    ...(desktop && {
+      desktop: {
+        async perform(action, signal) {
+          if (!allowsLocalDesktop(ctx)) {
+            throw new Error(
+              "Scoped computer use requires a dedicated desktop with restricted egress.",
+            );
+          }
+          await checkPolicy("desktop", action.action, action);
+          return desktop.perform(action, signal);
+        },
+      },
+    }),
     ...(ctx.callbacks ? { callbacks: ctx.callbacks } : {}),
     ...(ctx.sandbox ? { sandboxed: true } : {}),
   };
@@ -644,8 +681,9 @@ async function fetchTargetWithRedirects(
   const redirectChain = [initialRequest.url];
 
   for (let redirectCount = 0; ; redirectCount++) {
+    const scope = resolverSessionFromCtx(ctx);
     const { response } = await targetFetch(
-      resolverSessionFromCtx(ctx),
+      scope,
       request.url,
       {
         method: request.method ?? "GET",
@@ -654,6 +692,7 @@ async function fetchTargetWithRedirects(
         redirect: "manual",
         signal,
       },
+      (hopUrl) => isObservedUrlReachable(hopUrl, ctx, scope, "request"),
     );
     if (!request.followRedirects || !REDIRECT_STATUSES.has(response.status)) {
       return { response, url: request.url, redirected, redirectChain };
@@ -673,6 +712,7 @@ async function fetchTargetWithRedirects(
       response.status,
       new URL(location, request.url).toString(),
     );
+    recordObservedRedirect(request.url, next.url, ctx, scope);
     await authorize(next);
     request = next;
     redirected = true;
@@ -727,6 +767,12 @@ async function fetchSandboxWithRedirects(
       request,
       response.status,
       new URL(location, request.url).toString(),
+    );
+    recordObservedRedirect(
+      request.url,
+      next.url,
+      ctx,
+      resolverSessionFromCtx(ctx),
     );
     await authorize(next);
     request = next;

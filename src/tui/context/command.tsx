@@ -59,7 +59,6 @@ interface CommandProviderProps {
   children: ReactNode;
   onOpenSessionsDialog?: () => void;
   onOpenThemeDialog?: () => void;
-  onOpenAdvancedDialog?: () => void;
   onOpenModelDialog?: () => void;
   onOpenProvidersDialog?: () => void;
   onOpenCreditsDialog?: () => void;
@@ -74,7 +73,6 @@ export function CommandProvider({
   children,
   onOpenSessionsDialog,
   onOpenThemeDialog,
-  onOpenAdvancedDialog,
   onOpenModelDialog,
   onOpenProvidersDialog,
   onOpenCreditsDialog,
@@ -107,7 +105,6 @@ export function CommandProvider({
         );
       },
       openThemeDialog: onOpenThemeDialog,
-      openAdvancedDialog: onOpenAdvancedDialog,
       openModelDialog: onOpenModelDialog,
       openProvidersDialog: onOpenProvidersDialog,
       openCreditsDialog: onOpenCreditsDialog,
@@ -134,7 +131,6 @@ export function CommandProvider({
     dialog,
     onOpenSessionsDialog,
     onOpenThemeDialog,
-    onOpenAdvancedDialog,
     onOpenModelDialog,
     onOpenProvidersDialog,
     onOpenCreditsDialog,

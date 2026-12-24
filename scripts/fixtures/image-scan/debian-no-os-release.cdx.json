@@ -1,0 +1,710 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.7",
+  "components": [
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    },
+    {
+      "properties": [
+        {
+          "name": "syft:package:type",
+          "value": "deb"
+        }
+      ]
+    }
+  ]
+}

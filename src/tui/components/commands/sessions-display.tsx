@@ -240,6 +240,7 @@ export default function SessionsDisplay({ onClose }: SessionsDisplayProps) {
           border={["left"]}
           borderColor={colors.primary}
           backgroundColor="transparent"
+          flexShrink={0}
         >
           <input
             paddingLeft={1}

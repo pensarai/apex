@@ -5,7 +5,11 @@
  */
 
 // Action labels
-export { deriveActionLabel, deriveApprovedActionLabel } from "./action-label";
+export {
+  deriveActionLabel,
+  deriveApprovedActionLabel,
+  getApprovalSummary,
+} from "./action-label";
 export { AsciiSpinner } from "./ascii-spinner";
 export { CompactingIcon } from "./compacting-icon";
 // Components
@@ -16,7 +20,7 @@ export {
 // Markdown utilities
 export { markdownToStyledText } from "./markdown";
 export {
-  useMarkdownRenderNode,
+  useMarkdownRenderBlock,
   useMarkdownSyntaxStyle,
 } from "./markdown-viewer";
 export { MessageRenderer } from "./message-renderer";

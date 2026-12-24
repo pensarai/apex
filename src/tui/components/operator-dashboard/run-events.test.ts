@@ -49,6 +49,18 @@ const EVENT_CASES: readonly EventCase[] = [
     { toolCallId: "tc-1", toolName: "execute_command", result: "done" },
   ],
   ["command-output", "onCommandOutput", { data: "line\n" }],
+  [
+    "message-delivered",
+    "onMessageDelivered",
+    {
+      message: {
+        id: "m1",
+        origin: "system",
+        text: "note",
+        createdAt: "2026-12-13T00:00:00Z",
+      },
+    },
+  ],
   ["error", "onError", { error: new Error("boom") }],
   [
     "subagent-spawn",
@@ -671,6 +683,7 @@ describe("createRunEventProjections", () => {
       addToolCall: vi.fn(),
       updateToolResult: vi.fn(),
       spawnSession: vi.fn(),
+      resumeSession: vi.fn(),
       completeSession: vi.fn(),
     };
     const workflowUpdaters: Array<(wd: WorkflowData) => WorkflowData> = [];
@@ -725,16 +738,16 @@ describe("createRunEventProjections", () => {
       elapsedMs: 0,
     };
     s.bus.emit("model-loading", event);
-    expect(s.onModelLoading).toHaveBeenLastCalledWith("ollama:twil");
+    expect(s.onModelLoading).toHaveBeenLastCalledWith(event);
     child.emit("model-loading", event);
     expect(s.subagents.setModelLoading).toHaveBeenLastCalledWith(
       "child-1",
-      "ollama:twil",
+      expect.objectContaining(event),
     );
     expect(s.onModelLoading).toHaveBeenCalledTimes(1);
     s.bus.emit("model-loading", { ...event, status });
     child.emit("model-loading", { ...event, status });
-    expect(s.onModelLoading).toHaveBeenLastCalledWith(null);
+    expect(s.onModelLoading).toHaveBeenLastCalledWith({ ...event, status });
     expect(s.subagents.setModelLoading).toHaveBeenLastCalledWith(
       "child-1",
       null,
@@ -940,6 +953,15 @@ describe("createRunEventProjections", () => {
       "pentest-agent-1",
       "completed",
     );
+    s.bus.emit("subagent-complete", {
+      subagentId: "discovery-agent",
+      status: "failed",
+      stopped: true,
+    });
+    expect(s.subagents.completeSession).toHaveBeenLastCalledWith(
+      "discovery-agent",
+      "stopped",
+    );
     const completed = s.workflowUpdaters.at(-1)?.(spawned as WorkflowData);
     expect(completed?.pentesting.subagents["pentest-agent-1"].status).toBe(
       "completed",
@@ -952,6 +974,48 @@ describe("createRunEventProjections", () => {
     const reported = s.workflowUpdaters.at(-1)?.(completed as WorkflowData);
     expect(reported?.currentPhase).toBe("complete");
     expect(reported?.reporting.findingsCount).toBe(2);
+    s.unbind();
+  });
+
+  it("starts a new assistant message after the root agent is handed a message, not after a child is", () => {
+    const s = setup();
+    const delivered = (subagentId?: string) =>
+      s.bus.emit("message-delivered", {
+        message: {
+          id: `m-${subagentId ?? "root"}`,
+          origin: "user",
+          from: { userId: "operator", name: "the operator" },
+          text: "stop and answer",
+          createdAt: "2026-12-13T00:00:00Z",
+        },
+        ...(subagentId && { subagentId }),
+      });
+    s.bus.emit("text-delta", { text: "an essay cut mid-" });
+    delivered("child-1");
+    s.bus.emit("text-delta", { text: "word" });
+    delivered();
+    s.bus.emit("text-delta", { text: "ANSWER" });
+    s.bus.emit("text-delta", { text: " done" });
+    expect(s.getMessages().map((m) => [m.role, m.content])).toEqual([
+      ["assistant", "an essay cut mid-word"],
+      ["assistant", "ANSWER done"],
+    ]);
+    s.unbind();
+  });
+
+  it("marks a child running again when it is handed a message", () => {
+    const s = setup();
+    s.bus.emit("message-delivered", {
+      message: {
+        id: "m-follow-up",
+        origin: "agent",
+        from: { sessionId: "parent", relation: "parent" },
+        text: "follow up",
+        createdAt: "2026-12-13T00:00:00Z",
+      },
+      subagentId: "child-1",
+    });
+    expect(s.subagents.resumeSession).toHaveBeenCalledWith("child-1");
     s.unbind();
   });
 

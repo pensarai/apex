@@ -1,9 +1,24 @@
+import {
+  hasMcpFlags,
+  type McpFlags,
+  parseMcpFlags,
+  withoutMcpFlags,
+} from "./mcpFlags";
+
 export interface TuiOptions {
   sessionId?: string;
   modelId?: string;
+  /** Set only when an MCP flag was given. */
+  mcp?: McpFlags;
 }
 
-export function parseTuiArgs(args: readonly string[]): TuiOptions {
+export function parseTuiArgs(argv: readonly string[]): TuiOptions {
+  if (!hasMcpFlags(argv)) return parseSessionArgs(argv);
+  const mcp = parseMcpFlags(argv);
+  return { ...parseSessionArgs(withoutMcpFlags(argv)), mcp };
+}
+
+function parseSessionArgs(args: readonly string[]): TuiOptions {
   if (args.length === 0) return {};
   if (args[0] !== "--resume") {
     throw new Error("Use pensar --resume <session-id> [--model <model>].");

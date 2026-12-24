@@ -438,6 +438,16 @@ function getResultSummaryRaw(
                 : undefined,
             };
           }
+          if (obj.verificationInconclusive) {
+            return {
+              text: `Unverified candidate kept (${String(obj.unavailableReason)})`,
+              isError: true,
+              fullText:
+                typeof obj.judgeReasoning === "string"
+                  ? obj.judgeReasoning
+                  : undefined,
+            };
+          }
           if (obj.success === false) {
             const msg = String(obj.message || obj.error || "Failed").slice(
               0,
@@ -453,7 +463,11 @@ function getResultSummaryRaw(
             finding?.title || args?.title || "Finding documented",
           );
           const severity = finding?.severity ? `[${finding.severity}] ` : "";
-          return { text: `${severity}${title}`, isError: false };
+          const warning =
+            typeof obj.candidateUpdateWarning === "string"
+              ? ` — ${obj.candidateUpdateWarning}`
+              : "";
+          return { text: `${severity}${title}${warning}`, isError: false };
         }
         return { text: "Finding documented", isError: false };
       }
@@ -743,6 +757,17 @@ function getResultSummaryRaw(
       };
     }
 
+    // A started or stopped background agent or job, e.g. { status: "running" }
+    if (typeof obj.status === "string" && Number.isNaN(Number(obj.status))) {
+      return {
+        text:
+          typeof obj.message === "string"
+            ? (obj.message.split(/(?<=\.)\s/)[0] ?? "").slice(0, 80)
+            : `Status: ${obj.status}`,
+        isError: false,
+      };
+    }
+
     // HTTP responses
     if (obj.status || obj.statusCode) {
       const status = Number(obj.status || obj.statusCode);
@@ -878,23 +903,4 @@ function buildWebSearchStyledText(
     chunks.push(chunk(`\n… (${totalCount} total)`, colors?.textMuted));
   }
   return new StyledText(chunks);
-}
-
-/**
- * Format a result value for detailed display (with truncation).
- */
-function formatResultDetail(result: unknown, maxLength: number = 2000): string {
-  let str: string;
-  try {
-    str = JSON.stringify(result, null, 2);
-  } catch {
-    str = String(result);
-  }
-  const truncated =
-    str.length > maxLength
-      ? `${str.substring(0, maxLength)}\n... (truncated)`
-      : str;
-  // No obfuscation here — callers render this through `<text>` string
-  // children, which the central TextNodeRenderable patch redacts.
-  return truncated;
 }

@@ -121,6 +121,10 @@ const SubagentHubCard = memo(function SubagentHubCard({
       statusIcon = <text fg={colors.error} content={"\u2717 "} />;
       timeLabel = `failed after ${formatElapsed(elapsed)}`;
       break;
+    case "stopped":
+      statusIcon = <text fg={colors.textMuted} content={"\u25a0 "} />;
+      timeLabel = `stopped after ${formatElapsed(elapsed)}`;
+      break;
     case "cancelled":
       statusIcon = <text fg={colors.textMuted} content={"\u25cb "} />;
       timeLabel = `cancelled after ${formatElapsed(elapsed)}`;
@@ -151,7 +155,8 @@ const SubagentHubCard = memo(function SubagentHubCard({
 
       {/* Line 3: last activity (always rendered to keep card height stable) */}
       <box flexDirection="row" paddingLeft={4} height={1} overflow="hidden">
-        <text fg={colors.textMuted} content={lastActivity || " "} />
+        {/* Children, not `content`, so the obfuscation hooks see the text. */}
+        <text fg={colors.textMuted}>{lastActivity || " "}</text>
       </box>
     </box>
   );

@@ -12,38 +12,39 @@
     "@ai-sdk/provider": "3.0.10",
     "@aws-sdk/client-s3": "3.1146.0",
     "@aws-sdk/lib-storage": "3.1146.0",
-    "@daytona/sdk": "0.222.0",
+    "@daytona/sdk": "0.238.0",
     "@googleapis/gmail": "16.1.2",
     "@jitl/quickjs-singlefile-cjs-release-sync": "0.32.0",
     "@microsoft/microsoft-graph-client": "3.0.7",
-    "@modelcontextprotocol/sdk": "1.29.0",
+    "@modelcontextprotocol/sdk": "1.32.0",
     "@openrouter/ai-sdk-provider": "2.9.1",
     "@opentelemetry/api": "1.9.1",
     "@opentelemetry/exporter-trace-otlp-http": "0.221.0",
     "@opentelemetry/otlp-exporter-base": "0.221.0",
     "@opentelemetry/otlp-transformer": "0.221.0",
     "@opentelemetry/resources": "2.10.0",
-    "@opentui/core": "0.1.107",
-    "@opentui/react": "0.1.107",
+    "@opentui/core": "0.9.8",
+    "@opentui/react": "0.9.8",
     "@pensar/surface": "0.3.1",
     "@playwright/mcp": "0.0.54",
     "ai": "6.0.208",
-    "camoufox-js": "0.11.1",
-    "glob": "13.0.6",
+    "camoufox-js": "0.13.0",
     "highlight.js": "11.11.1",
-    "imapflow": "1.4.2",
-    "mailparser": "3.9.11",
+    "imapflow": "2.12.1",
+    "mailparser": "3.14.5",
     "marked": "16.4.2",
     "mime-types": "3.0.2",
-    "nodemailer": "8.0.11",
+    "nodemailer": "10.6.0",
     "p-limit": "7.3.0",
+    "playwright-core": "1.53.1",
     "quickjs-emscripten": "0.32.0",
     "react": "19.2.7",
     "sharp": "0.35.5",
     "tldts": "7.4.3",
-    "undici": "6.29.0",
+    "unbash": "4.0.1",
+    "undici": "6.29.1",
     "yaml": "2.9.0",
-    "zod": "4.4.3"
+    "zod": "4.6.6"
   },
   "description": "AI-powered penetration testing CLI tool with terminal UI",
   "devDependencies": {
@@ -51,9 +52,7 @@
     "@opentelemetry/context-async-hooks": "2.10.0",
     "@opentelemetry/sdk-trace-base": "2.10.0",
     "@types/bun": "1.3.14",
-    "@types/mailparser": "3.4.6",
     "@types/mime-types": "3.0.1",
-    "@types/nodemailer": "8.0.1",
     "@types/react": "19.2.17",
     "dotenv": "17.4.2",
     "knip": "6.17.1",
@@ -61,8 +60,8 @@
     "vitest": "4.1.12"
   },
   "engines": {
-    "bun": ">=1.0.0",
-    "node": ">=20.9.0"
+    "bun": ">=1.3.14",
+    "node": ">=22.0.0"
   },
   "exports": {
     ".": {
@@ -70,125 +69,225 @@
       "import": "./build/lib/index.js",
       "types": "./build/lib/index.d.ts"
     },
+    "./agentRunner": {
+      "default": "./build/lib/core/harness/agentRunner.js",
+      "import": "./build/lib/core/harness/agentRunner.js",
+      "types": "./build/lib/core/harness/agentRunner.d.ts"
+    },
+    "./agents/authentication-agent": {
+      "default": "./build/lib/core/agents/authentication-agent/task.js",
+      "import": "./build/lib/core/agents/authentication-agent/task.js",
+      "types": "./build/lib/core/agents/authentication-agent/task.d.ts"
+    },
+    "./agents/blackbox-attack-surface": {
+      "default": "./build/lib/core/agents/blackbox-attack-surface/config.js",
+      "import": "./build/lib/core/agents/blackbox-attack-surface/config.js",
+      "types": "./build/lib/core/agents/blackbox-attack-surface/config.d.ts"
+    },
+    "./agents/code-agent": {
+      "default": "./build/lib/core/agents/code-agent/config.js",
+      "import": "./build/lib/core/agents/code-agent/config.js",
+      "types": "./build/lib/core/agents/code-agent/config.d.ts"
+    },
+    "./agents/code-agent/schemas": {
+      "default": "./build/lib/core/agents/code-agent/schemas.js",
+      "import": "./build/lib/core/agents/code-agent/schemas.js",
+      "types": "./build/lib/core/agents/code-agent/schemas.d.ts"
+    },
+    "./agents/finding-judge": {
+      "default": "./build/lib/core/agents/finding-judge/config.js",
+      "import": "./build/lib/core/agents/finding-judge/config.js",
+      "types": "./build/lib/core/agents/finding-judge/config.d.ts"
+    },
+    "./agents/finding-judge/types": {
+      "default": "./build/lib/core/agents/finding-judge/types.js",
+      "import": "./build/lib/core/agents/finding-judge/types.js",
+      "types": "./build/lib/core/agents/finding-judge/types.d.ts"
+    },
+    "./agents/generalized-attack-surface": {
+      "default": "./build/lib/core/agents/generalized-attack-surface/task.js",
+      "import": "./build/lib/core/agents/generalized-attack-surface/task.js",
+      "types": "./build/lib/core/agents/generalized-attack-surface/task.d.ts"
+    },
     "./agents/offSecAgent": {
-      "default": "./build/lib/core/agents/offSecAgent/index.js",
-      "import": "./build/lib/core/agents/offSecAgent/index.js",
-      "types": "./build/lib/core/agents/offSecAgent/index.d.ts"
+      "default": "./build/lib/core/harness/index.js",
+      "import": "./build/lib/core/harness/index.js",
+      "types": "./build/lib/core/harness/index.d.ts"
     },
     "./agents/offSecAgent/tools": {
-      "default": "./build/lib/core/agents/offSecAgent/tools/index.js",
-      "import": "./build/lib/core/agents/offSecAgent/tools/index.js",
-      "types": "./build/lib/core/agents/offSecAgent/tools/index.d.ts"
+      "default": "./build/lib/core/tools/index.js",
+      "import": "./build/lib/core/tools/index.js",
+      "types": "./build/lib/core/tools/index.d.ts"
     },
     "./agents/offSecAgent/tools/email/adapters": {
-      "default": "./build/lib/core/agents/offSecAgent/tools/email/adapters.js",
-      "import": "./build/lib/core/agents/offSecAgent/tools/email/adapters.js",
-      "types": "./build/lib/core/agents/offSecAgent/tools/email/adapters.d.ts"
+      "default": "./build/lib/core/tools/email/adapters.js",
+      "import": "./build/lib/core/tools/email/adapters.js",
+      "types": "./build/lib/core/tools/email/adapters.d.ts"
     },
     "./agents/offSecAgent/tools/email/types": {
-      "default": "./build/lib/core/agents/offSecAgent/tools/email/types.js",
-      "import": "./build/lib/core/agents/offSecAgent/tools/email/types.js",
-      "types": "./build/lib/core/agents/offSecAgent/tools/email/types.d.ts"
+      "default": "./build/lib/core/tools/email/types.js",
+      "import": "./build/lib/core/tools/email/types.js",
+      "types": "./build/lib/core/tools/email/types.d.ts"
     },
     "./agents/offSecAgent/tools/smsInbox": {
-      "default": "./build/lib/core/agents/offSecAgent/tools/smsInbox.js",
-      "import": "./build/lib/core/agents/offSecAgent/tools/smsInbox.js",
-      "types": "./build/lib/core/agents/offSecAgent/tools/smsInbox.d.ts"
+      "default": "./build/lib/core/tools/smsInbox.js",
+      "import": "./build/lib/core/tools/smsInbox.js",
+      "types": "./build/lib/core/tools/smsInbox.d.ts"
     },
     "./agents/offSecAgent/tools/topologyMermaid": {
-      "default": "./build/lib/core/agents/offSecAgent/tools/topologyMermaid.js",
-      "import": "./build/lib/core/agents/offSecAgent/tools/topologyMermaid.js",
-      "types": "./build/lib/core/agents/offSecAgent/tools/topologyMermaid.d.ts"
+      "default": "./build/lib/core/tools/topologyMermaid.js",
+      "import": "./build/lib/core/tools/topologyMermaid.js",
+      "types": "./build/lib/core/tools/topologyMermaid.d.ts"
     },
     "./agents/offSecAgent/tools/topologyRecords": {
-      "default": "./build/lib/core/agents/offSecAgent/tools/topologyRecords.js",
-      "import": "./build/lib/core/agents/offSecAgent/tools/topologyRecords.js",
-      "types": "./build/lib/core/agents/offSecAgent/tools/topologyRecords.d.ts"
+      "default": "./build/lib/core/tools/topologyRecords.js",
+      "import": "./build/lib/core/tools/topologyRecords.js",
+      "types": "./build/lib/core/tools/topologyRecords.d.ts"
     },
     "./agents/offSecAgent/types": {
-      "default": "./build/lib/core/agents/offSecAgent/types.js",
-      "import": "./build/lib/core/agents/offSecAgent/types.js",
-      "types": "./build/lib/core/agents/offSecAgent/types.d.ts"
+      "default": "./build/lib/core/harness/types.js",
+      "import": "./build/lib/core/harness/types.js",
+      "types": "./build/lib/core/harness/types.d.ts"
+    },
+    "./agents/patching-agent": {
+      "default": "./build/lib/core/agents/patching-agent/config.js",
+      "import": "./build/lib/core/agents/patching-agent/config.js",
+      "types": "./build/lib/core/agents/patching-agent/config.d.ts"
+    },
+    "./agents/patching-agent/types": {
+      "default": "./build/lib/core/agents/patching-agent/types.js",
+      "import": "./build/lib/core/agents/patching-agent/types.js",
+      "types": "./build/lib/core/agents/patching-agent/types.d.ts"
+    },
+    "./agents/pentest": {
+      "default": "./build/lib/core/agents/pentest/core.js",
+      "import": "./build/lib/core/agents/pentest/core.js",
+      "types": "./build/lib/core/agents/pentest/core.d.ts"
+    },
+    "./agents/pentest/assessmentScope": {
+      "default": "./build/lib/core/agents/pentest/assessmentScope.js",
+      "import": "./build/lib/core/agents/pentest/assessmentScope.js",
+      "types": "./build/lib/core/agents/pentest/assessmentScope.d.ts"
+    },
+    "./agents/pentest/tools": {
+      "default": "./build/lib/core/agents/pentest/tools.js",
+      "import": "./build/lib/core/agents/pentest/tools.js",
+      "types": "./build/lib/core/agents/pentest/tools.d.ts"
+    },
+    "./agents/recon-worker": {
+      "default": "./build/lib/core/agents/recon-worker/config.js",
+      "import": "./build/lib/core/agents/recon-worker/config.js",
+      "types": "./build/lib/core/agents/recon-worker/config.d.ts"
+    },
+    "./agents/siem-triage/aws": {
+      "default": "./build/lib/core/agents/siem-triage/aws.js",
+      "import": "./build/lib/core/agents/siem-triage/aws.js",
+      "types": "./build/lib/core/agents/siem-triage/aws.d.ts"
     },
     "./agents/siemTriage/aws": {
-      "default": "./build/lib/core/agents/specialized/siemTriage/aws.js",
-      "import": "./build/lib/core/agents/specialized/siemTriage/aws.js",
-      "types": "./build/lib/core/agents/specialized/siemTriage/aws.d.ts"
+      "default": "./build/lib/core/agents/siem-triage/aws.js",
+      "import": "./build/lib/core/agents/siem-triage/aws.js",
+      "types": "./build/lib/core/agents/siem-triage/aws.d.ts"
     },
     "./agents/specialized/attackSurface/blackboxAgent": {
-      "default": "./build/lib/core/agents/specialized/attackSurface/blackboxAgent.js",
-      "import": "./build/lib/core/agents/specialized/attackSurface/blackboxAgent.js",
-      "types": "./build/lib/core/agents/specialized/attackSurface/blackboxAgent.d.ts"
+      "default": "./build/lib/core/agents/blackbox-attack-surface/index.js",
+      "import": "./build/lib/core/agents/blackbox-attack-surface/index.js",
+      "types": "./build/lib/core/agents/blackbox-attack-surface/index.d.ts"
     },
     "./agents/specialized/attackSurface/generalizedAgent": {
-      "default": "./build/lib/core/agents/specialized/attackSurface/generalizedAgent.js",
-      "import": "./build/lib/core/agents/specialized/attackSurface/generalizedAgent.js",
-      "types": "./build/lib/core/agents/specialized/attackSurface/generalizedAgent.d.ts"
+      "default": "./build/lib/core/agents/generalized-attack-surface/task.js",
+      "import": "./build/lib/core/agents/generalized-attack-surface/task.js",
+      "types": "./build/lib/core/agents/generalized-attack-surface/task.d.ts"
     },
     "./agents/specialized/attackSurface/reconUpdate": {
-      "default": "./build/lib/core/agents/specialized/attackSurface/reconUpdate.js",
-      "import": "./build/lib/core/agents/specialized/attackSurface/reconUpdate.js",
-      "types": "./build/lib/core/agents/specialized/attackSurface/reconUpdate.d.ts"
+      "default": "./build/lib/core/attack-surface/reconUpdate.js",
+      "import": "./build/lib/core/attack-surface/reconUpdate.js",
+      "types": "./build/lib/core/attack-surface/reconUpdate.d.ts"
     },
     "./agents/specialized/attackSurface/schemas": {
-      "default": "./build/lib/core/agents/specialized/attackSurface/schemas.js",
-      "import": "./build/lib/core/agents/specialized/attackSurface/schemas.js",
-      "types": "./build/lib/core/agents/specialized/attackSurface/schemas.d.ts"
+      "default": "./build/lib/core/attack-surface/schemas.js",
+      "import": "./build/lib/core/attack-surface/schemas.js",
+      "types": "./build/lib/core/attack-surface/schemas.d.ts"
     },
     "./agents/specialized/authenticationAgent": {
-      "default": "./build/lib/core/agents/specialized/authenticationAgent/index.js",
-      "import": "./build/lib/core/agents/specialized/authenticationAgent/index.js",
-      "types": "./build/lib/core/agents/specialized/authenticationAgent/index.d.ts"
+      "default": "./build/lib/core/agents/authentication-agent/index.js",
+      "import": "./build/lib/core/agents/authentication-agent/index.js",
+      "types": "./build/lib/core/agents/authentication-agent/index.d.ts"
     },
     "./agents/specialized/codeAgent/agent": {
-      "default": "./build/lib/core/agents/specialized/codeAgent/agent.js",
-      "import": "./build/lib/core/agents/specialized/codeAgent/agent.js",
-      "types": "./build/lib/core/agents/specialized/codeAgent/agent.d.ts"
+      "default": "./build/lib/core/agents/code-agent/config.js",
+      "import": "./build/lib/core/agents/code-agent/config.js",
+      "types": "./build/lib/core/agents/code-agent/config.d.ts"
     },
     "./agents/specialized/codeAgent/schemas": {
-      "default": "./build/lib/core/agents/specialized/codeAgent/schemas.js",
-      "import": "./build/lib/core/agents/specialized/codeAgent/schemas.js",
-      "types": "./build/lib/core/agents/specialized/codeAgent/schemas.d.ts"
+      "default": "./build/lib/core/agents/code-agent/schemas.js",
+      "import": "./build/lib/core/agents/code-agent/schemas.js",
+      "types": "./build/lib/core/agents/code-agent/schemas.d.ts"
     },
     "./agents/specialized/findingJudge": {
-      "default": "./build/lib/core/agents/specialized/findingJudge/index.js",
-      "import": "./build/lib/core/agents/specialized/findingJudge/index.js",
-      "types": "./build/lib/core/agents/specialized/findingJudge/index.d.ts"
+      "default": "./build/lib/core/findings/judge.js",
+      "import": "./build/lib/core/findings/judge.js",
+      "types": "./build/lib/core/findings/judge.d.ts"
     },
     "./agents/specialized/findingJudge/agent": {
-      "default": "./build/lib/core/agents/specialized/findingJudge/agent.js",
-      "import": "./build/lib/core/agents/specialized/findingJudge/agent.js",
-      "types": "./build/lib/core/agents/specialized/findingJudge/agent.d.ts"
+      "default": "./build/lib/core/agents/finding-judge/config.js",
+      "import": "./build/lib/core/agents/finding-judge/config.js",
+      "types": "./build/lib/core/agents/finding-judge/config.d.ts"
     },
     "./agents/specialized/patching": {
-      "default": "./build/lib/core/agents/specialized/patching/index.js",
-      "import": "./build/lib/core/agents/specialized/patching/index.js",
-      "types": "./build/lib/core/agents/specialized/patching/index.d.ts"
+      "default": "./build/lib/core/agents/patching-agent/index.js",
+      "import": "./build/lib/core/agents/patching-agent/index.js",
+      "types": "./build/lib/core/agents/patching-agent/index.d.ts"
     },
     "./agents/specialized/pentest/agent": {
-      "default": "./build/lib/core/agents/specialized/pentest/agent.js",
-      "import": "./build/lib/core/agents/specialized/pentest/agent.js",
-      "types": "./build/lib/core/agents/specialized/pentest/agent.d.ts"
+      "default": "./build/lib/core/agents/pentest/core.js",
+      "import": "./build/lib/core/agents/pentest/core.js",
+      "types": "./build/lib/core/agents/pentest/core.d.ts"
     },
     "./agents/specialized/reconWorker/agent": {
-      "default": "./build/lib/core/agents/specialized/reconWorker/agent.js",
-      "import": "./build/lib/core/agents/specialized/reconWorker/agent.js",
-      "types": "./build/lib/core/agents/specialized/reconWorker/agent.d.ts"
+      "default": "./build/lib/core/agents/recon-worker/config.js",
+      "import": "./build/lib/core/agents/recon-worker/config.js",
+      "types": "./build/lib/core/agents/recon-worker/config.d.ts"
     },
     "./agents/specialized/whiteboxAttackSurface": {
-      "default": "./build/lib/core/agents/specialized/whiteboxAttackSurface/index.js",
-      "import": "./build/lib/core/agents/specialized/whiteboxAttackSurface/index.js",
-      "types": "./build/lib/core/agents/specialized/whiteboxAttackSurface/index.d.ts"
+      "default": "./build/lib/core/agents/whitebox-attack-surface/index.js",
+      "import": "./build/lib/core/agents/whitebox-attack-surface/index.js",
+      "types": "./build/lib/core/agents/whitebox-attack-surface/index.d.ts"
     },
     "./agents/specialized/whiteboxAttackSurface/types": {
-      "default": "./build/lib/core/agents/specialized/whiteboxAttackSurface/types.js",
-      "import": "./build/lib/core/agents/specialized/whiteboxAttackSurface/types.js",
-      "types": "./build/lib/core/agents/specialized/whiteboxAttackSurface/types.d.ts"
+      "default": "./build/lib/core/agents/whitebox-attack-surface/types.js",
+      "import": "./build/lib/core/agents/whitebox-attack-surface/types.js",
+      "types": "./build/lib/core/agents/whitebox-attack-surface/types.d.ts"
+    },
+    "./agents/whitebox-attack-surface/types": {
+      "default": "./build/lib/core/agents/whitebox-attack-surface/types.js",
+      "import": "./build/lib/core/agents/whitebox-attack-surface/types.js",
+      "types": "./build/lib/core/agents/whitebox-attack-surface/types.d.ts"
+    },
+    "./api/pentestLead": {
+      "default": "./build/lib/core/api/pentestLead.js",
+      "import": "./build/lib/core/api/pentestLead.js",
+      "types": "./build/lib/core/api/pentestLead.d.ts"
     },
     "./api/targetedPentest": {
       "default": "./build/lib/core/api/targetedPentest.js",
       "import": "./build/lib/core/api/targetedPentest.js",
       "types": "./build/lib/core/api/targetedPentest.d.ts"
+    },
+    "./attack-surface/reconUpdate": {
+      "default": "./build/lib/core/attack-surface/reconUpdate.js",
+      "import": "./build/lib/core/attack-surface/reconUpdate.js",
+      "types": "./build/lib/core/attack-surface/reconUpdate.d.ts"
+    },
+    "./attack-surface/schemas": {
+      "default": "./build/lib/core/attack-surface/schemas.js",
+      "import": "./build/lib/core/attack-surface/schemas.js",
+      "types": "./build/lib/core/attack-surface/schemas.d.ts"
+    },
+    "./connectors": {
+      "default": "./build/lib/core/connectors/index.js",
+      "import": "./build/lib/core/connectors/index.js",
+      "types": "./build/lib/core/connectors/index.d.ts"
     },
     "./core/ai": {
       "default": "./build/lib/core/ai/index.js",
@@ -210,6 +309,11 @@
       "import": "./build/lib/core/api/index.js",
       "types": "./build/lib/core/api/index.d.ts"
     },
+    "./core/api/apiClient": {
+      "default": "./build/lib/core/api/apiClient.js",
+      "import": "./build/lib/core/api/apiClient.js",
+      "types": "./build/lib/core/api/apiClient.d.ts"
+    },
     "./core/config": {
       "default": "./build/lib/core/config/index.js",
       "import": "./build/lib/core/config/index.js",
@@ -220,10 +324,25 @@
       "import": "./build/lib/core/eventBus.js",
       "types": "./build/lib/core/eventBus.d.ts"
     },
+    "./core/goals": {
+      "default": "./build/lib/core/goals/index.js",
+      "import": "./build/lib/core/goals/index.js",
+      "types": "./build/lib/core/goals/index.d.ts"
+    },
+    "./core/goals/types": {
+      "default": "./build/lib/core/goals/types.js",
+      "import": "./build/lib/core/goals/types.js",
+      "types": "./build/lib/core/goals/types.d.ts"
+    },
     "./core/id": {
       "default": "./build/lib/core/id/id.js",
       "import": "./build/lib/core/id/id.js",
       "types": "./build/lib/core/id/id.d.ts"
+    },
+    "./core/logger/structured": {
+      "default": "./build/lib/core/logger/structured.js",
+      "import": "./build/lib/core/logger/structured.js",
+      "types": "./build/lib/core/logger/structured.d.ts"
     },
     "./core/memory": {
       "default": "./build/lib/core/memory/index.js",
@@ -250,15 +369,75 @@
       "import": "./build/lib/core/session/persistence.js",
       "types": "./build/lib/core/session/persistence.d.ts"
     },
+    "./core/tools/toolOutput": {
+      "default": "./build/lib/core/tools/toolOutput.js",
+      "import": "./build/lib/core/tools/toolOutput.js",
+      "types": "./build/lib/core/tools/toolOutput.d.ts"
+    },
+    "./credentials": {
+      "default": "./build/lib/core/credentials/index.js",
+      "import": "./build/lib/core/credentials/index.js",
+      "types": "./build/lib/core/credentials/index.d.ts"
+    },
+    "./eval-runtime": {
+      "default": "./build/lib/core/evalRuntime.js",
+      "import": "./build/lib/core/evalRuntime.js",
+      "types": "./build/lib/core/evalRuntime.d.ts"
+    },
     "./findings/attackSurfaceRegistry": {
       "default": "./build/lib/core/findings/attackSurfaceRegistry.js",
       "import": "./build/lib/core/findings/attackSurfaceRegistry.js",
       "types": "./build/lib/core/findings/attackSurfaceRegistry.d.ts"
     },
+    "./findings/judge": {
+      "default": "./build/lib/core/findings/judge.js",
+      "import": "./build/lib/core/findings/judge.js",
+      "types": "./build/lib/core/findings/judge.d.ts"
+    },
     "./findings/registry": {
       "default": "./build/lib/core/findings/registry.js",
       "import": "./build/lib/core/findings/registry.js",
       "types": "./build/lib/core/findings/registry.d.ts"
+    },
+    "./harness": {
+      "default": "./build/lib/core/harness/index.js",
+      "import": "./build/lib/core/harness/index.js",
+      "types": "./build/lib/core/harness/index.d.ts"
+    },
+    "./harness/agentRunner": {
+      "default": "./build/lib/core/harness/agentRunner.js",
+      "import": "./build/lib/core/harness/agentRunner.js",
+      "types": "./build/lib/core/harness/agentRunner.d.ts"
+    },
+    "./harness/agentRuntime": {
+      "default": "./build/lib/core/harness/agentRuntime.js",
+      "import": "./build/lib/core/harness/agentRuntime.js",
+      "types": "./build/lib/core/harness/agentRuntime.d.ts"
+    },
+    "./harness/defineAgent": {
+      "default": "./build/lib/core/harness/defineAgent.js",
+      "import": "./build/lib/core/harness/defineAgent.js",
+      "types": "./build/lib/core/harness/defineAgent.d.ts"
+    },
+    "./harness/subagentSpawner": {
+      "default": "./build/lib/core/harness/subagentSpawner.js",
+      "import": "./build/lib/core/harness/subagentSpawner.js",
+      "types": "./build/lib/core/harness/subagentSpawner.d.ts"
+    },
+    "./harness/suppliedContext": {
+      "default": "./build/lib/core/harness/suppliedContext.js",
+      "import": "./build/lib/core/harness/suppliedContext.js",
+      "types": "./build/lib/core/harness/suppliedContext.d.ts"
+    },
+    "./harness/toolExecutionContext": {
+      "default": "./build/lib/core/harness/toolExecutionContext.js",
+      "import": "./build/lib/core/harness/toolExecutionContext.js",
+      "types": "./build/lib/core/harness/toolExecutionContext.d.ts"
+    },
+    "./harness/types": {
+      "default": "./build/lib/core/harness/types.js",
+      "import": "./build/lib/core/harness/types.js",
+      "types": "./build/lib/core/harness/types.d.ts"
     },
     "./lib/cvss": {
       "default": "./build/lib/lib/cvss/index.js",
@@ -271,13 +450,23 @@
       "types": "./build/lib/lib/cvss/types.d.ts"
     },
     "./package.json": "./package.json",
+    "./registry": {
+      "default": "./build/lib/core/registry/index.js",
+      "import": "./build/lib/core/registry/index.js",
+      "types": "./build/lib/core/registry/index.d.ts"
+    },
+    "./skills": {
+      "default": "./build/lib/core/skills/index.js",
+      "import": "./build/lib/core/skills/index.js",
+      "types": "./build/lib/core/skills/index.d.ts"
+    },
     "./src/*": "./src/*.ts",
-    "./src/core/agents/offSecAgent": "./src/core/agents/offSecAgent/index.ts",
-    "./src/core/agents/offSecAgent/tools": "./src/core/agents/offSecAgent/tools/index.ts",
-    "./src/core/agents/specialized/authenticationAgent": "./src/core/agents/specialized/authenticationAgent/index.ts",
-    "./src/core/agents/specialized/findingJudge": "./src/core/agents/specialized/findingJudge/index.ts",
-    "./src/core/agents/specialized/patching": "./src/core/agents/specialized/patching/index.ts",
-    "./src/core/agents/specialized/whiteboxAttackSurface": "./src/core/agents/specialized/whiteboxAttackSurface/index.ts",
+    "./src/core/agents/offSecAgent": "./src/core/harness/index.ts",
+    "./src/core/agents/offSecAgent/tools": "./src/core/tools/index.ts",
+    "./src/core/agents/specialized/authenticationAgent": "./src/core/agents/authentication-agent/index.ts",
+    "./src/core/agents/specialized/findingJudge": "./src/core/findings/judge.ts",
+    "./src/core/agents/specialized/patching": "./src/core/agents/patching-agent/index.ts",
+    "./src/core/agents/specialized/whiteboxAttackSurface": "./src/core/agents/whitebox-attack-surface/index.ts",
     "./src/core/ai": "./src/core/ai/index.ts",
     "./src/core/api": "./src/core/api/index.ts",
     "./src/core/memory": "./src/core/memory/index.ts",
@@ -286,14 +475,44 @@
     "./src/core/session": "./src/core/session/index.ts",
     "./src/lib/cvss": "./src/lib/cvss/index.ts",
     "./subagentSpawner": {
-      "default": "./build/lib/core/agents/offSecAgent/subagentSpawner.js",
-      "import": "./build/lib/core/agents/offSecAgent/subagentSpawner.js",
-      "types": "./build/lib/core/agents/offSecAgent/subagentSpawner.d.ts"
+      "default": "./build/lib/core/harness/subagentSpawner.js",
+      "import": "./build/lib/core/harness/subagentSpawner.js",
+      "types": "./build/lib/core/harness/subagentSpawner.d.ts"
+    },
+    "./tools": {
+      "default": "./build/lib/core/tools/index.js",
+      "import": "./build/lib/core/tools/index.js",
+      "types": "./build/lib/core/tools/index.d.ts"
     },
     "./tools/backends": {
       "default": "./build/lib/core/tools/backends/index.js",
       "import": "./build/lib/core/tools/backends/index.js",
       "types": "./build/lib/core/tools/backends/index.d.ts"
+    },
+    "./tools/email/adapters": {
+      "default": "./build/lib/core/tools/email/adapters.js",
+      "import": "./build/lib/core/tools/email/adapters.js",
+      "types": "./build/lib/core/tools/email/adapters.d.ts"
+    },
+    "./tools/email/types": {
+      "default": "./build/lib/core/tools/email/types.js",
+      "import": "./build/lib/core/tools/email/types.js",
+      "types": "./build/lib/core/tools/email/types.d.ts"
+    },
+    "./tools/smsInbox": {
+      "default": "./build/lib/core/tools/smsInbox.js",
+      "import": "./build/lib/core/tools/smsInbox.js",
+      "types": "./build/lib/core/tools/smsInbox.d.ts"
+    },
+    "./tools/topologyMermaid": {
+      "default": "./build/lib/core/tools/topologyMermaid.js",
+      "import": "./build/lib/core/tools/topologyMermaid.js",
+      "types": "./build/lib/core/tools/topologyMermaid.d.ts"
+    },
+    "./tools/topologyRecords": {
+      "default": "./build/lib/core/tools/topologyRecords.js",
+      "import": "./build/lib/core/tools/topologyRecords.js",
+      "types": "./build/lib/core/tools/topologyRecords.d.ts"
     },
     "./workflows/pentest": {
       "default": "./build/lib/core/workflows/pentest.js",
@@ -333,7 +552,19 @@
   "module": "src/tui/index.tsx",
   "name": "@pensar/apex",
   "optionalDependencies": {
-    "weave": "0.12.1"
+    "weave": "0.16.11"
+  },
+  "overrides": {
+    "body-parser": "2.4.0",
+    "browserslist": "4.28.7",
+    "cross-spawn": "7.1.2",
+    "domutils": "4.1.2",
+    "follow-redirects": "1.16.3",
+    "form-data": "4.0.6",
+    "htmlparser2": "11.0.0",
+    "tar": "8.0.2",
+    "vite": "8.3.7",
+    "ws": "8.23.0"
   },
   "packageManager": "yarn@1.22.22+sha512.a6b2f7906b721bba3d67d4aff083df04dad64c399707841b7acf00f6b133b7ac24255f2652fa22ae3534329dc6180534e98d17432037ff6fd140556e2bb3137e",
   "peerDependencies": {
@@ -344,32 +575,37 @@
     "url": "https://github.com/pensarai/apex.git"
   },
   "scripts": {
-    "build": "rm -rf build && bun build src/cli.ts --outdir build --target node --format esm --splitting --external @opentui/core --external @opentui/react --external @opentui/react/* --external react --external react/jsx-runtime --external react/jsx-dev-runtime --external react-reconciler --external weave --external electron --external chromium-bidi --external camoufox-js",
-    "build:binaries": "bun run generate:ascii && mkdir -p dist && bun run build:binary:macos-arm64 && bun run build:binary:macos-x64 && bun run build:binary:linux-x64 && bun run build:binary:linux-arm64",
-    "build:binary": "bun run generate:ascii && bun build src/cli.ts --compile --external electron --external chromium-bidi --external camoufox-js --outfile pensar",
-    "build:binary:linux-arm64": "bun build src/cli.ts --compile --external electron --external chromium-bidi --external camoufox-js --target=bun-linux-arm64 --outfile dist/pensar-linux-arm64",
-    "build:binary:linux-x64": "bun build src/cli.ts --compile --external electron --external chromium-bidi --external camoufox-js --target=bun-linux-x64 --outfile dist/pensar-linux-x64",
+    "build": "bun run embed:markdown:check && rm -rf build && bun build src/cli.ts --outdir build --target node --format esm --splitting --external @opentui/core --external @opentui/react --external @opentui/react/* --external react --external react/jsx-runtime --external react/jsx-dev-runtime --external react-reconciler --external weave --external electron --external chromium-bidi --external camoufox-js",
+    "build:binaries": "bun run embed:markdown:check && bun run generate:ascii && mkdir -p dist && bun run build:binary:macos-arm64 && bun run build:binary:macos-x64 && bun run build:binary:linux-x64 && bun run build:binary:linux-arm64",
+    "build:binary": "bun run embed:markdown:check && bun run generate:ascii && bun build src/cli.ts --compile --external electron --external chromium-bidi --external camoufox-js --external @opentui/core-linux-x64-musl --external @opentui/core-linux-arm64-musl --outfile pensar",
+    "build:binary:linux-arm64": "bun build src/cli.ts --compile --external electron --external chromium-bidi --external camoufox-js --external @opentui/core-linux-x64-musl --external @opentui/core-linux-arm64-musl --target=bun-linux-arm64 --outfile dist/pensar-linux-arm64",
+    "build:binary:linux-x64": "bun build src/cli.ts --compile --external electron --external chromium-bidi --external camoufox-js --external @opentui/core-linux-x64-musl --external @opentui/core-linux-arm64-musl --target=bun-linux-x64 --outfile dist/pensar-linux-x64",
     "build:binary:macos-arm64": "bun build src/cli.ts --compile --external electron --external chromium-bidi --external camoufox-js --target=bun-darwin-arm64 --outfile dist/pensar-darwin-arm64",
     "build:binary:macos-x64": "bun build src/cli.ts --compile --external electron --external chromium-bidi --external camoufox-js --target=bun-darwin-x64 --outfile dist/pensar-darwin-x64",
     "build:lib": "bun run scripts/build-lib.ts",
     "check": "biome check --write",
     "check:ci": "biome check",
     "check:dependency-pins": "bun scripts/check-dependency-pins.ts",
+    "check:dockerfile-pins": "bun scripts/check-dockerfile-pins.ts",
+    "check:grype-config": "bun scripts/check-grype-config.ts",
+    "check:osv-config": "bun --bun scripts/osv-gate.ts --check-config",
     "check:osv-gate": "bun scripts/osv-gate.ts",
-    "daytona-benchmark": "bun run scripts/daytona-benchmark.ts",
+    "check:src-imports": "bun scripts/check-src-imports.ts",
     "dev": "bun run scripts/watch.ts",
     "dev:debug": "SHOW_CONSOLE=true bun run scripts/watch.ts",
+    "embed:markdown": "bun scripts/embed-markdown.ts",
+    "embed:markdown:check": "bun scripts/embed-markdown.ts --check",
     "format": "biome check --write && prettier --write \"**/*.{md,yml,yaml}\"",
     "format:check": "biome check && prettier --check \"**/*.{md,yml,yaml}\"",
     "generate:ascii": "bun run scripts/generate-ascii-art.ts",
     "generate:models": "bun run scripts/generate-models.ts",
     "generate:reasoning": "bun run scripts/sync-reasoning-capabilities.ts",
     "knip": "knip",
-    "lint": "biome lint src/",
+    "lint": "biome lint src/ && bun run check:osv-config && bun run check:src-imports",
     "lint:fix": "biome lint --write src/",
-    "local-benchmark": "bun run scripts/local-benchmark.ts",
     "pensar": "node bin/pensar.js",
     "perf:tui": "bun --no-env-file scripts/tui-performance.ts",
+    "prepare": "if [ -f scripts/install-git-hooks.sh ]; then bash scripts/install-git-hooks.sh || true; fi",
     "prepublishOnly": "npm run build && npm run build:lib",
     "start": "bun run src/tui/index.tsx",
     "test": "vitest run",
@@ -379,5 +615,5 @@
     "tsc": "tsc --noEmit"
   },
   "type": "module",
-  "version": "2.7.0"
+  "version": "2.8.0"
 }

@@ -22,21 +22,9 @@ const LENGTH = 26;
 let lastTimestamp = 0;
 let counter = 0;
 
-function ascending(prefix: IdentifierPrefix, given?: string) {
-  return generateID(prefix, false, given);
-}
-
 export function descending(prefix: IdentifierPrefix, given?: string) {
-  return generateID(prefix, true, given);
-}
-
-function generateID(
-  prefix: IdentifierPrefix,
-  descending: boolean,
-  given?: string,
-): string {
   if (!given) {
-    return create(prefix, descending);
+    return create(prefix);
   }
 
   if (!given.startsWith(prefixes[prefix])) {
@@ -107,12 +95,8 @@ export const isAttemptId = (s: string): s is AttemptID =>
 export const isIdempotencyKey = (s: string): s is IdempotencyKey =>
   s.startsWith(`${prefixes.idempotency}_`);
 
-function create(
-  prefix: IdentifierPrefix,
-  descending: boolean,
-  timestamp?: number,
-): string {
-  const currentTimestamp = timestamp ?? Date.now();
+function create(prefix: IdentifierPrefix): string {
+  const currentTimestamp = Date.now();
 
   if (currentTimestamp !== lastTimestamp) {
     lastTimestamp = currentTimestamp;
@@ -120,9 +104,7 @@ function create(
   }
   counter++;
 
-  let now = BigInt(currentTimestamp) * BigInt(0x1000) + BigInt(counter);
-
-  now = descending ? ~now : now;
+  const now = ~(BigInt(currentTimestamp) * BigInt(0x1000) + BigInt(counter));
 
   const timeBytes = Buffer.alloc(6);
   for (let i = 0; i < 6; i++) {

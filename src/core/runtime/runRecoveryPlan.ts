@@ -27,6 +27,8 @@ export interface RecoveryPlanInput {
   approvals: RecordedApproval[];
   retries: RecordedRetry[];
   recoveries: RecoveryRecord[];
+  /** A message resumes a finished run: it reads its saved history and that message, nothing more. */
+  continuation?: boolean;
 }
 
 export type RecoveryPlan =
@@ -465,8 +467,9 @@ export function planRunRecovery(input: RecoveryPlanInput): RecoveryPlan {
         }
       }
     }
-    messages.push({ role: "user", content: RECOVERY_NOTE });
-  } else if (restartedModelAttempts.length > 0) {
+    if (!input.continuation)
+      messages.push({ role: "user", content: RECOVERY_NOTE });
+  } else if (restartedModelAttempts.length > 0 && !input.continuation) {
     // A restart-only recovery still discarded uncommitted output; the note
     // must never be limited to reconstructed exchanges.
     messages.push({ role: "user", content: RECOVERY_NOTE });

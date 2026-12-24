@@ -12,6 +12,63 @@ vi.mock("./syntax-highlight", () => ({
 
 import { getResultSummary } from "./result-registry";
 
+describe("document_vulnerability result summary", () => {
+  it("shows the candidate warning without treating the saved report as failed", () => {
+    expect(
+      getResultSummary(
+        {
+          success: true,
+          finding: { title: "Example finding", severity: "HIGH" },
+          candidateUpdateWarning:
+            "The report was saved, but the candidate record could not be updated.",
+        },
+        "document_vulnerability",
+      ),
+    ).toEqual({
+      text: "[HIGH] Example finding — The report was saved, but the candidate record could not be updated.",
+      isError: false,
+    });
+  });
+});
+
+describe("background start result summary", () => {
+  it("shows the first sentence of a started background agent's message, not an HTTP status", () => {
+    expect(
+      getResultSummary(
+        {
+          success: true,
+          status: "running",
+          totalTasks: 2,
+          failedTasks: 0,
+          results: [],
+          message:
+            "2/2 recon workers running in the background. Each completion will be delivered to you as a message.",
+        },
+        "spawn_recon_agent",
+      ),
+    ).toEqual({
+      text: "2/2 recon workers running in the background.",
+      isError: false,
+    });
+  });
+
+  it("shows a word status without a message as it is", () => {
+    expect(
+      getResultSummary(
+        { success: true, status: "stopped", sessionId: "ses_child" },
+        "stop_agent",
+      ),
+    ).toEqual({ text: "Status: stopped", isError: false });
+  });
+
+  it("still reads a numeric status as an HTTP response", () => {
+    expect(getResultSummary({ status: 404 }, "http_request")).toMatchObject({
+      text: "Status: 404",
+      isError: true,
+    });
+  });
+});
+
 describe("list_files result summary", () => {
   it("shows an exact count for untruncated listings", () => {
     const summary = getResultSummary(

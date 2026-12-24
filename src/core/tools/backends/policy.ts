@@ -11,16 +11,22 @@ import {
   assertCommandActionAllowed,
   assertHttpActionAllowed,
   DestructiveActionError,
-} from "../../agents/offSecAgent/tools/destructiveGuard";
+} from "../destructiveGuard";
 import {
+  assertBrowserNavigateInScope,
   assertCommandInScope,
   assertRequestInScope,
-  assertUrlInScope,
   ScopeViolationError,
-} from "../../agents/offSecAgent/tools/scopeGuard";
-import type { ToolContext } from "../../agents/offSecAgent/tools/types";
+} from "../scopeGuard";
+import type { ToolContext } from "../types";
 
-export type BackendName = "fs" | "command" | "http" | "browser" | "inbox";
+export type BackendName =
+  | "fs"
+  | "command"
+  | "http"
+  | "browser"
+  | "inbox"
+  | "desktop";
 
 export type PolicyDecision = { allow: true } | { allow: false; reason: string };
 
@@ -58,10 +64,6 @@ interface HttpPolicyArgs {
   headers?: Record<string, string>;
   extract?: "readability";
   fetchToken?: string;
-}
-
-interface BrowserNavigatePolicyArgs {
-  url: string;
 }
 
 interface BrowserNavigatePolicyArgs {
@@ -120,7 +122,7 @@ export const defaultPolicy: ToolPolicy = {
     if (call.backend === "browser" && call.op === "navigate") {
       const { url } = call.args as BrowserNavigatePolicyArgs;
       try {
-        assertUrlInScope(url, ctx);
+        assertBrowserNavigateInScope(url, ctx);
       } catch (e) {
         if (e instanceof ScopeViolationError) {
           return { allow: false, reason: e.message };

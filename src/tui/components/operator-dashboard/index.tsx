@@ -1,8 +1,6 @@
-import {
-  DEFAULT_LANCE_BUDGET,
-  type LanceBudget,
-} from "../../../core/agents/lanceBudget";
 import { getSavedReasoning } from "../../../core/cli/reasoning";
+import type { PendingModelLoad } from "../../../core/eventBus";
+import { useToast } from "../../context/toast";
 /**
  * Operator Dashboard
  *
@@ -24,30 +22,55 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type {
-  AskUserQuestion,
-  AskUserQuestionAnswer,
-  AskUserQuestionsResult,
-} from "../../../core/agents/offSecAgent";
-import {
-  AgentEventBus,
-  type AgentMode,
-  ALL_TOOL_NAMES,
-  ASK_USER_QUESTIONS_TOOL_NAME,
-  type FindingPolicy,
-  PLAN_MODE_TOOL_NAMES,
-  SKILL_TOOL_NAMES,
-} from "../../../core/agents/offSecAgent";
 import { buildAuthConfig, normalizeStepUsage } from "../../../core/ai";
 import {
   createOffensiveSecurityAgentClient,
   type RunAgentResult,
 } from "../../../core/api";
+import type { ConnectorToolProvider } from "../../../core/connectors";
+import {
+  continuationMessage,
+  createFileGoalHost,
+  createGoal,
+  createUpdateGoalTool,
+  endGoal,
+  GOAL_LIMITS,
+  type Goal,
+  type GoalNext,
+  goalPromptSection,
+  goalStopCondition,
+  isGoalControlMessage,
+  kickoffMessage,
+  newGoalSchema,
+  readGoalFile,
+  scheduleGoalNext,
+  settleGoalTurn,
+  turnFactsFromMessages,
+  UPDATE_GOAL_TOOL_NAME,
+  writeGoalFile,
+} from "../../../core/goals";
+import type {
+  AgentInbox,
+  AskUserQuestion,
+  AskUserQuestionAnswer,
+  AskUserQuestionsResult,
+} from "../../../core/harness";
+import {
+  AgentEventBus,
+  type AgentMode,
+  ALL_TOOL_NAMES,
+  ASK_USER_QUESTIONS_TOOL_NAME,
+  inboxFor,
+  inProcessSubagentSpawner,
+  PLAN_MODE_TOOL_NAMES,
+  SKILL_TOOL_NAMES,
+} from "../../../core/harness";
 import { formatParseError, parseHeaderLine } from "../../../core/http/parse";
 import {
   isSensitiveHeaderName,
   renderHeaderValue,
 } from "../../../core/http/types";
+import type { LocalMcpProvider } from "../../../core/mcpConnectors";
 import type { OperatorMode, PendingApproval } from "../../../core/operator";
 import {
   ApprovalGate,
@@ -81,11 +104,13 @@ import {
 import { useAgent } from "../../context/agent";
 import { useCommand } from "../../context/command";
 import { useConfig } from "../../context/config";
+import { useSessionMcpServers } from "../../context/connectors";
 import { useDialog } from "../../context/dialog";
 import { useFocus } from "../../context/focus";
 import { useHerdr } from "../../context/herdr";
 import { useObfuscation } from "../../context/obfuscation";
 import { useRoute } from "../../context/route";
+import { MANUAL_FOR_MCP_NOTICE, resumedOperatorMode } from "../../session-mcp";
 import { useTheme } from "../../theme";
 import { openFileInDefaultApp } from "../../utils/open-file.js";
 import type { DisplayMessage, WorkflowData } from "../agent-display";
@@ -107,16 +132,18 @@ import {
   buildOperatorSystemPrompt,
   type DashboardStatus,
   filterOperatorAutocomplete,
+  getOperatorResumeAction,
+  goalStatusLine,
   resolveAbortAction,
-  resolveActiveFindingPolicy,
   resolveInputFocused,
   resolveKeyboardShortcut,
   resolveOperatorAgentMode,
-  resolveOperatorFindingPolicy,
-  resolveOperatorStrikeMode,
   resolveSubmit,
   routeCommand,
+  sendNow,
   shouldHandleQueuedMessageKey,
+  stopSubagent,
+  unreadSendNow,
 } from "./logic";
 import {
   createQueuedMessage,
@@ -161,10 +188,6 @@ export default function OperatorDashboard({
     requireApproval?: boolean;
     target?: string;
     operatorMode?: OperatorMode;
-    strikeMode?: boolean;
-    lanceMode?: boolean;
-    lanceBudget?: LanceBudget;
-    findingPolicy?: FindingPolicy;
     sandbox?: boolean;
     taskDriven?: boolean;
     headers?: Record<string, string>;
@@ -172,13 +195,20 @@ export default function OperatorDashboard({
   };
 }) {
   const { colors } = useTheme();
-  const [modelLoading, setModelLoading] = useState<string | null>(null);
+  const { toast } = useToast();
+  const [modelLoading, setModelLoading] = useState<PendingModelLoad | null>(
+    null,
+  );
   const route = useRoute();
   const config = useConfig();
+  const mcpServers = useSessionMcpServers();
+  const mcpLaunchArgs = mcpServers.launchArgs;
+  // This session's own MCP provider, opened when the session loads.
+  const connectorToolsRef = useRef<ConnectorToolProvider | undefined>(
+    undefined,
+  );
   const {
     model,
-    setModel,
-    isModelUserSelected,
     setThinking,
     setIsExecuting,
     usageStore,
@@ -205,63 +235,17 @@ export default function OperatorDashboard({
   const { refocusPromptIfNoActiveEditor } = useFocus();
   const herdr = useHerdr();
   const { enabled: obfuscateEnabled } = useObfuscation();
-  const [lanceBudget, setLanceBudget] = useState(
-    initialConfig?.lanceBudget ??
-      config.data.lanceBudget ??
-      DEFAULT_LANCE_BUDGET,
-  );
-  const [lanceMode, setLanceMode] = useState(
-    sessionId
-      ? false
-      : (initialConfig?.lanceMode ?? config.data.lanceMode ?? false),
-  );
-  const initialStrikeModeRef = useRef(
-    resolveOperatorStrikeMode({
-      resuming: !!sessionId,
-      routeOverride: initialConfig?.strikeMode,
-      persistedDefault: config.data.strikeMode,
-    }),
-  );
-  const [strikeMode, setStrikeMode] = useState(initialStrikeModeRef.current);
-  const initialFindingPolicyRef = useRef(
-    resolveOperatorFindingPolicy({
-      resuming: !!sessionId,
-      strikeMode: initialStrikeModeRef.current,
-      lanceMode,
-      routeOverride: initialConfig?.findingPolicy,
-      persistedDefault: config.data.findingPolicy,
-    }),
-  );
-  const [findingPolicy, setFindingPolicy] = useState(
-    initialFindingPolicyRef.current,
-  );
-
   // biome-ignore lint/correctness/useExhaustiveDependencies: `skillsVersion` is an intentional cache-buster — forces recomputation when skills are refreshed even though `skillsRegistry` (stable ref) hasn't changed.
   const autocompleteOptions = useMemo(() => {
-    const commandOptions = filterOperatorAutocomplete(
-      allAutocompleteOptions,
-    ).filter(
-      (option) =>
-        (!strikeMode || option.value !== "/pentest") &&
-        (!lanceMode ||
-          !["/pentest", "/plan", "/skills"].includes(option.value)),
-    );
-    const skillOptions = skillsRegistry
-      .list()
-      .filter(
-        (skill) =>
-          !lanceMode &&
-          (!strikeMode ||
-            (skill.slug !== "pentest" && skill.slug !== "threat-model")),
-      )
-      .map((skill) => {
-        const slug = `/${skill.slug}`;
-        return {
-          value: slug,
-          label: slug,
-          description: skill.manifest.description || "Skill",
-        };
-      });
+    const commandOptions = filterOperatorAutocomplete(allAutocompleteOptions);
+    const skillOptions = skillsRegistry.list().map((skill) => {
+      const slug = `/${skill.slug}`;
+      return {
+        value: slug,
+        label: slug,
+        description: skill.manifest.description || "Skill",
+      };
+    });
     const operatorOnlyOptions = [
       {
         value: "/open-session",
@@ -270,13 +254,7 @@ export default function OperatorDashboard({
       },
     ];
     return [...commandOptions, ...operatorOnlyOptions, ...skillOptions];
-  }, [
-    allAutocompleteOptions,
-    skillsRegistry,
-    skillsVersion,
-    strikeMode,
-    lanceMode,
-  ]);
+  }, [allAutocompleteOptions, skillsRegistry, skillsVersion]);
 
   // Session state
   const [session, setSession] = useState<SessionInfo | null>(null);
@@ -296,6 +274,12 @@ export default function OperatorDashboard({
     typeof createOffensiveSecurityAgentClient
   > | null>(null);
   const generationRef = useRef(0);
+  // goal.json is the durable copy; this holds a goal set before the session exists.
+  const goalRef = useRef<Goal | null>(null);
+  const goalsEnabled = config.data?.goalsEnabled !== false;
+  const goalNextRef = useRef<GoalNext | null>(null);
+  const resumeGoalRef = useRef(false);
+  const retiredSessionRef = useRef<string | null>(null);
 
   // Two-stage abort: first Ctrl+C cancels the running command, second kills the agent.
   // The agent populates cancelHandle.cancel with the shell's cancel function.
@@ -330,7 +314,9 @@ export default function OperatorDashboard({
   }, [subagentCounts, hasRunningSubagent]);
 
   const openSubagentDialog = useCallback(() => {
-    replaceDialog(<SubagentDialog store={subagentStore} />, {
+    const stopChild = (childId: string) =>
+      stopSubagent(inProcessSubagentSpawner, childId);
+    replaceDialog(<SubagentDialog store={subagentStore} onStop={stopChild} />, {
       selfHandlesEscape: true,
       size: "large",
     });
@@ -362,6 +348,9 @@ export default function OperatorDashboard({
   const [queuedMessages, setQueuedMessages] = useState<QueuedMessage[]>([]);
   const [selectedQueueIndex, setSelectedQueueIndex] = useState(-1);
   const queuedMessagesRef = useRef<QueuedMessage[]>([]);
+  const sentNowRef = useRef<
+    { id: string; inbox: AgentInbox; text: string; shown: DisplayMessage }[]
+  >([]);
 
   // Keep queue ref in sync and clamp selection
   useEffect(() => {
@@ -398,15 +387,7 @@ export default function OperatorDashboard({
   const [operatorMode, setOperatorMode] = useState<OperatorMode>(
     initialConfig?.operatorMode ?? "manual",
   );
-  const agentMode: AgentMode = resolveOperatorAgentMode(
-    operatorMode,
-    strikeMode,
-    lanceMode,
-  );
-  const activeFindingPolicy = resolveActiveFindingPolicy(
-    agentMode,
-    findingPolicy,
-  );
+  const agentMode: AgentMode = resolveOperatorAgentMode(operatorMode);
   const requireApproval = operatorMode === "manual";
   // Plan mode review state
   const [approvedPlanContent, setApprovedPlanContent] = useState<string | null>(
@@ -493,39 +474,42 @@ export default function OperatorDashboard({
   // Load existing session or initialise operator state for a new one.
   // New sessions are created lazily by the agent on the first runAgent call.
   useEffect(() => {
+    let cancelled = false;
+    let mcpProvider: LocalMcpProvider | undefined;
+    const adoptMcpProvider = (provider: LocalMcpProvider | undefined) => {
+      if (cancelled) {
+        void provider?.close();
+        return;
+      }
+      mcpProvider = provider;
+      connectorToolsRef.current = provider;
+    };
     async function loadSession() {
       try {
+        // A resume loads MCP from this launch's flags, like a new session.
+        adoptMcpProvider(mcpServers.openForSession());
         if (sessionId) {
           const s = await sessions.get(sessionId);
+          let manualForMcp = false;
+          const resumedMode = (saved: OperatorMode) => {
+            const mode = resumedOperatorMode(saved, mcpServers);
+            manualForMcp = mode !== saved;
+            return mode;
+          };
           setSession(s);
-          setLanceBudget(
-            s.config?.operatorSettings?.lanceBudget ?? DEFAULT_LANCE_BUDGET,
-          );
-          setLanceMode(
-            existsSync(join(s.rootPath, "lance-result.json")) ||
-              (s.config?.operatorSettings?.lanceMode ?? false),
-          );
+          goalRef.current = readGoalFile(s.rootPath);
+          const resumeAction = getOperatorResumeAction(goalRef.current, s);
+          resumeGoalRef.current = resumeAction === "continue-goal";
+          retiredSessionRef.current =
+            resumeAction === "retired-workflow" ? s.id : null;
           setSessionCwd(s.rootPath);
-          const resumedStrikeMode = resolveOperatorStrikeMode({
-            resuming: true,
-            savedSessionValue: s.config?.operatorSettings?.strikeMode,
-          });
-          setStrikeMode(resumedStrikeMode);
-          setFindingPolicy(
-            resolveOperatorFindingPolicy({
-              resuming: true,
-              strikeMode: resumedStrikeMode,
-              lanceMode: s.config?.operatorSettings?.lanceMode,
-              savedSessionValue: s.config?.operatorSettings?.findingPolicy,
-            }),
-          );
-
           const hasState = sessions.hasOperatorState(s);
           if (hasState) {
             const savedState = await sessions.loadOperatorState(sessionId);
             if (savedState) {
-              const restoredMode =
-                (savedState.mode as OperatorMode) || "manual";
+              const restoredMode = resumedMode(
+                (savedState.mode as OperatorMode) || "manual",
+              );
               setOperatorMode(restoredMode);
               setOperatorState((prev) => ({
                 ...prev,
@@ -551,7 +535,14 @@ export default function OperatorDashboard({
                   sessions.getResumeMessages(modelMsgs),
                 );
 
-                const uiMsgs = convertModelMessagesToUI(modelMsgs);
+                const uiMsgs = convertModelMessagesToUI(modelMsgs).filter(
+                  (m: UIMessage) =>
+                    !(
+                      m.role === "user" &&
+                      typeof m.content === "string" &&
+                      isGoalControlMessage(m.content)
+                    ),
+                );
                 setMessages(
                   uiMsgs.map((m: UIMessage) => ({
                     role: m.role,
@@ -587,8 +578,9 @@ export default function OperatorDashboard({
             }
           } else if (s.config?.operatorSettings) {
             const settings = s.config.operatorSettings;
-            const settingsMode =
-              (settings.initialMode as OperatorMode) || "manual";
+            const settingsMode = resumedMode(
+              (settings.initialMode as OperatorMode) || "manual",
+            );
             setOperatorMode(settingsMode);
             const requireApproval = settingsMode === "manual";
             const initialState = createInitialOperatorState(
@@ -598,11 +590,30 @@ export default function OperatorDashboard({
             setOperatorState(initialState);
             approvalGateRef.current.updateConfig({ requireApproval });
           }
+          if (manualForMcp) {
+            setMessages((prev) => [
+              ...prev,
+              {
+                role: "system",
+                content: MANUAL_FOR_MCP_NOTICE,
+                createdAt: new Date(),
+              },
+            ]);
+          }
+          if (resumeAction === "retired-workflow") {
+            setMessages((prev) => [
+              ...prev,
+              {
+                role: "system",
+                content:
+                  "This session used a retired workflow. Check the operator mode before sending a message to continue.",
+                createdAt: new Date(),
+              },
+            ]);
+          }
         } else {
           // New session — just set up operator config; the agent creates the
           // session on the first runAgent call.
-          setStrikeMode(initialStrikeModeRef.current);
-          setFindingPolicy(initialFindingPolicyRef.current);
           const newMode = initialConfig?.operatorMode ?? "manual";
           setOperatorMode(newMode);
           const requireApproval = newMode === "manual";
@@ -617,7 +628,15 @@ export default function OperatorDashboard({
       }
     }
     loadSession();
+    return () => {
+      cancelled = true;
+      if (connectorToolsRef.current === mcpProvider) {
+        connectorToolsRef.current = undefined;
+      }
+      void mcpProvider?.close();
+    };
   }, [
+    mcpServers,
     sessionId,
     subagentStore.setState,
     initialConfig?.operatorMode,
@@ -677,6 +696,7 @@ export default function OperatorDashboard({
         sessionId: herdrSessionId,
         modelId: model.id,
         obfuscateEnabled,
+        launchArgs: mcpLaunchArgs,
       }),
     );
   }, [
@@ -689,15 +709,16 @@ export default function OperatorDashboard({
     herdrSessionId,
     model.id,
     obfuscateEnabled,
+    mcpLaunchArgs,
   ]);
 
   // Leaving the dashboard returns the user to home: reset the resume argv
   // instead of releasing — the process still owns the pane.
   useEffect(() => {
     return () => {
-      herdr.report(buildHomeHerdrReport(obfuscateRef.current));
+      herdr.report(buildHomeHerdrReport(obfuscateRef.current, mcpLaunchArgs));
     };
-  }, [herdr]);
+  }, [herdr, mcpLaunchArgs]);
 
   // ---------------------------------------------------------------------------
   // Display event adapter — root display projections (partial text, tool-arg
@@ -746,7 +767,17 @@ export default function OperatorDashboard({
   const runEventProjections = useMemo(
     () =>
       createRunEventProjections({
-        onModelLoading: setModelLoading,
+        onModelLoading: (event) => {
+          setModelLoading(event.status === "loading" ? event : null);
+          if (
+            event.status === "ready" &&
+            event.firstTokenStartedAt != null &&
+            event.elapsedMs >= 5000
+          )
+            toast(
+              `Baseten returned its first token in ${Math.round(event.elapsedMs / 1000)}s`,
+            );
+        },
         display: displayEvents,
         subagents: subagentHelpers,
         updateWorkflowData,
@@ -769,7 +800,7 @@ export default function OperatorDashboard({
           planGateBypassedOnResumeRef.current = false;
         },
       }),
-    [displayEvents, subagentHelpers, updateWorkflowData, subagentStore],
+    [toast, displayEvents, subagentHelpers, updateWorkflowData, subagentStore],
   );
 
   // ---------------------------------------------------------------------------
@@ -804,9 +835,51 @@ export default function OperatorDashboard({
   // Run agent
   // ---------------------------------------------------------------------------
 
+  const goalHost = useCallback(
+    (s: SessionInfo) =>
+      createFileGoalHost({
+        sessionRoot: s.rootPath,
+        scheduleTurn: (next) => {
+          void runAgentRef.current(next.message, { hidden: true });
+          return "scheduled";
+        },
+        report: (goal) => {
+          goalRef.current = goal;
+          setMessages((prev) => [
+            ...prev,
+            {
+              role: "system",
+              content: goalStatusLine(goal),
+              createdAt: new Date(),
+            },
+          ]);
+        },
+      }),
+    [setMessages],
+  );
+
   const runAgent = useCallback(
-    async (prompt: string | null) => {
+    async (prompt: string | null, opts: { hidden?: boolean } = {}) => {
+      const retiredSession = retiredSessionRef.current;
+      if (retiredSession && opts.hidden) return;
       const gen = ++generationRef.current;
+      const sentNow: typeof sentNowRef.current = [];
+      sentNowRef.current = sentNow;
+      if (retiredSession) {
+        try {
+          const adopted = await sessions.adoptOperatorWorkflow(retiredSession);
+          if (gen !== generationRef.current) return;
+          retiredSessionRef.current = null;
+          setSession(adopted);
+        } catch (error) {
+          setError(
+            error instanceof Error
+              ? error.message
+              : "Could not update the session workflow",
+          );
+          return;
+        }
+      }
       displayEvents.finish();
       // Abort any previous run before starting a new one
       if (agentClientRef.current) {
@@ -830,10 +903,11 @@ export default function OperatorDashboard({
 
       let nextMessages: ModelMessage[];
       if (prompt !== null) {
-        setMessages((prev) => [
-          ...prev,
-          { role: "user", content: prompt, createdAt: new Date() },
-        ]);
+        if (!opts.hidden)
+          setMessages((prev) => [
+            ...prev,
+            { role: "user", content: prompt, createdAt: new Date() },
+          ]);
 
         nextMessages = normalizeMessages([
           ...conversationRef.current,
@@ -942,9 +1016,14 @@ export default function OperatorDashboard({
         handlers: runEventProjections.handlers,
       });
 
-      const skillsCatalog = lanceMode
-        ? undefined
-        : skillsRegistry.buildCatalog() || undefined;
+      const goalSession = sessionRef.current ?? session;
+      if (goalSession) goalRef.current = readGoalFile(goalSession.rootPath);
+      const activeGoal =
+        goalsEnabled && goalRef.current?.status === "active"
+          ? goalRef.current
+          : null;
+
+      const skillsCatalog = skillsRegistry.buildCatalog() || undefined;
 
       const commonInput = {
         prompt: prompt ?? "",
@@ -953,19 +1032,23 @@ export default function OperatorDashboard({
         stopWhen: [
           stepCountIs(10000),
           hasToolCall(ASK_USER_QUESTIONS_TOOL_NAME),
+          ...(activeGoal ? [goalStopCondition] : []),
         ],
+        ...(activeGoal
+          ? { extraTools: { [UPDATE_GOAL_TOOL_NAME]: createUpdateGoalTool() } }
+          : {}),
         target: initialConfig?.target,
         activeTools: [
           ...(agentMode === "plan" ? PLAN_MODE_TOOL_NAMES : ALL_TOOL_NAMES),
           ...SKILL_TOOL_NAMES,
+          ...(activeGoal ? [UPDATE_GOAL_TOOL_NAME] : []),
         ] as string[],
         mode: agentMode,
-        lance: lanceMode
-          ? { interactive: true, budget: lanceBudget }
-          : undefined,
-        findingPolicy: activeFindingPolicy,
         authConfig: buildAuthConfig(config.data),
         approvalGate: approvalGateRef.current,
+        ...(connectorToolsRef.current
+          ? { connectorTools: connectorToolsRef.current }
+          : {}),
         commandCancelHandle: cancelHandleRef.current,
         skillsRegistry,
         reasoning,
@@ -978,6 +1061,10 @@ export default function OperatorDashboard({
         onStepFinish,
         eventBus,
         onSessionReady: (s: SessionInfo) => {
+          if (goalRef.current && goalRef.current.sessionId !== s.id) {
+            goalRef.current = { ...goalRef.current, sessionId: s.id };
+            writeGoalFile(s.rootPath, goalRef.current);
+          }
           setSessionCwd(s.rootPath);
           sessionRef.current = s;
           setSession((prev) => prev ?? s);
@@ -995,37 +1082,37 @@ export default function OperatorDashboard({
       try {
         let agentResult: RunAgentResult;
 
-        const systemPrompt = lanceMode
-          ? undefined
-          : buildOperatorSystemPrompt(
-              initialConfig?.target,
-              operatorState,
-              agentMode,
-              {
-                requireApproval,
-                sandboxMode: !!initialConfig?.sandbox,
-                skillsCatalog,
-                planFilePath: sessionRef.current
-                  ? getPlanFilePath(sessionRef.current.rootPath)
-                  : undefined,
-                existingPlanContent:
-                  agentMode === "plan" &&
-                  planRejectedRef.current &&
-                  sessionRef.current
-                    ? readPlan(sessionRef.current.rootPath)
-                    : null,
-                approvedPlanContent:
-                  agentMode !== "plan" ? approvedPlanRef.current : null,
-                taskDriven:
-                  session?.config?.taskDriven ?? initialConfig?.taskDriven,
-                findingPolicy: activeFindingPolicy,
-              },
-            );
+        const operatorPrompt = buildOperatorSystemPrompt(
+          initialConfig?.target,
+          operatorState,
+          agentMode,
+          {
+            requireApproval,
+            sandboxMode: !!initialConfig?.sandbox,
+            skillsCatalog,
+            planFilePath: sessionRef.current
+              ? getPlanFilePath(sessionRef.current.rootPath)
+              : undefined,
+            existingPlanContent:
+              agentMode === "plan" &&
+              planRejectedRef.current &&
+              sessionRef.current
+                ? readPlan(sessionRef.current.rootPath)
+                : null,
+            approvedPlanContent:
+              agentMode !== "plan" ? approvedPlanRef.current : null,
+            taskDriven:
+              session?.config?.taskDriven ?? initialConfig?.taskDriven,
+          },
+        );
+        const systemPrompt = activeGoal
+          ? `${operatorPrompt}\n\n${goalPromptSection(activeGoal)}`
+          : operatorPrompt;
 
         if (session) {
           agentResult = await agentClient.run({
             ...commonInput,
-            ...(lanceMode ? {} : { system: systemPrompt }),
+            system: systemPrompt,
             session,
           });
         } else {
@@ -1037,10 +1124,6 @@ export default function OperatorDashboard({
               initialMode: operatorMode,
               requireApproval,
               enableSuggestions: true,
-              strikeMode,
-              lanceMode,
-              lanceBudget,
-              findingPolicy,
             },
             agentCwd: initialConfig?.sandbox ? undefined : process.cwd(),
             codebasePath: initialConfig?.sandbox ? undefined : process.cwd(),
@@ -1056,7 +1139,7 @@ export default function OperatorDashboard({
           };
           agentResult = await agentClient.run({
             ...commonInput,
-            ...(lanceMode ? {} : { system: systemPrompt }),
+            system: systemPrompt,
             sessionConfig,
             onNameGenerated: (name: string) => {
               pendingNameRef.current = name;
@@ -1071,18 +1154,6 @@ export default function OperatorDashboard({
           }
           setSession(created);
           setSessionCwd(created.rootPath);
-        }
-
-        const lanceResult = agentResult.lance;
-        if (lanceResult && lanceResult.outcome !== "awaiting_input") {
-          setMessages((prev) => [
-            ...prev,
-            {
-              role: "system",
-              content: `Lance: ${lanceResult.outcome}. ${lanceResult.reason}`,
-              createdAt: new Date(),
-            },
-          ]);
         }
 
         // Sync conversationRef from the agent's persisted state.
@@ -1116,6 +1187,22 @@ export default function OperatorDashboard({
             }
           }
         }
+
+        if (gen === generationRef.current && activeGoal) {
+          const response = await agentResult.streamResult.response;
+          goalNextRef.current = await settleGoalTurn(
+            goalHost(agentResult.session),
+            agentResult.session.id,
+            turnFactsFromMessages(response.messages, {
+              outcome: "completed",
+              automatic: !!opts.hidden,
+              heldCallCount:
+                pendingToolCallIdRef.current || planSubmittedRef.current
+                  ? 1
+                  : 0,
+            }),
+          );
+        }
       } catch (e) {
         if (gen !== generationRef.current) return;
         displayEvents.finish();
@@ -1141,6 +1228,20 @@ export default function OperatorDashboard({
 
           const errorMsg = e instanceof Error ? e.message : "Agent failed";
           setError(errorMsg);
+          if (activeGoal && sessionRef.current) {
+            await settleGoalTurn(
+              goalHost(sessionRef.current),
+              sessionRef.current.id,
+              {
+                outcome: "error",
+                automatic: !!opts.hidden,
+                toolCallCount: 0,
+                heldCallCount: 0,
+                updateCall: null,
+                error: errorMsg,
+              },
+            );
+          }
           setMessages((prev) => [
             ...markInFlightToolsErrored(prev, errorMsg),
             {
@@ -1158,6 +1259,19 @@ export default function OperatorDashboard({
         // Detach trace listeners and flush the uploader on all paths
         // (abort, error, success).
         await runTrace.cleanupRun();
+        const unread = await unreadSendNow(sentNow);
+        if (gen === generationRef.current && unread.length) {
+          // The turn ended before reading them, so they go back to the front of the queue.
+          setMessages((prev) =>
+            prev.filter((m) => !unread.some((u) => u.shown === m)),
+          );
+          const restored = [
+            ...unread.map((u) => createQueuedMessage(u.text)),
+            ...queuedMessagesRef.current,
+          ];
+          queuedMessagesRef.current = restored;
+          setQueuedMessages(restored);
+        }
         if (gen === generationRef.current) {
           setModelLoading(null);
           setStatus(pendingToolCallIdRef.current ? "waiting" : "idle");
@@ -1169,6 +1283,22 @@ export default function OperatorDashboard({
           if (planSubmittedRef.current) {
             planSubmittedRef.current = false;
             setShowPlanReview(true);
+          }
+
+          // Last, so the next run's status writes win. Queued operator messages take the turn instead.
+          const goalNext = goalNextRef.current;
+          goalNextRef.current = null;
+          const goalNextSession = sessionRef.current;
+          if (
+            goalNext &&
+            goalNextSession &&
+            queuedMessagesRef.current.length === 0
+          ) {
+            void scheduleGoalNext(
+              goalHost(goalNextSession),
+              goalNextSession.id,
+              goalNext,
+            );
           }
         }
       }
@@ -1190,11 +1320,6 @@ export default function OperatorDashboard({
       initialConfig?.target,
       initialConfig?.headers,
       initialConfig?.promptInjectionLibrarySource,
-      strikeMode,
-      lanceMode,
-      lanceBudget,
-      findingPolicy,
-      activeFindingPolicy,
       route.data,
       setSessionCwd,
       skillsRegistry.buildCatalog,
@@ -1203,6 +1328,8 @@ export default function OperatorDashboard({
       reasoning,
       usageStore,
       markExecuted,
+      goalHost,
+      goalsEnabled,
     ],
   );
 
@@ -1347,6 +1474,14 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
     })();
   }, [loading, route.data, skillsRegistry]);
 
+  // Re-arm a goal that was still active when the session was last closed.
+  useEffect(() => {
+    if (loading || !resumeGoalRef.current) return;
+    resumeGoalRef.current = false;
+    if (!goalsEnabled) return;
+    runAgentRef.current(continuationMessage(), { hidden: true });
+  }, [loading, goalsEnabled]);
+
   // Auto-send queued messages when agent becomes idle
   useEffect(() => {
     if (status !== "idle") return;
@@ -1477,29 +1612,74 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
     async (command: string) => {
       const action = routeCommand(command, resolveSkillContent);
 
-      if (
-        lanceMode &&
-        ["run-skill", "show-plan", "execute-command"].includes(action.type)
-      ) {
-        addSystemMessage(
-          "Lance accepts direct objectives only. Start a new session to use production workflows.",
-        );
-        return;
-      }
       switch (action.type) {
         case "show-models":
           showModelPicker();
           return;
-        case "run-skill": {
-          if (
-            strikeMode &&
-            (action.slug === "pentest" || action.slug === "threat-model")
-          ) {
+        case "goal": {
+          const { op } = action;
+          if (!goalsEnabled) {
             addSystemMessage(
-              `/${action.slug} requires standard operator mode. Disable Strike Mode in /advanced, then start a new session.`,
+              "Goals are turned off. Set goalsEnabled to true in ~/.pensar/config.json to use /goal.",
             );
             return;
           }
+          const goalSession = sessionRef.current ?? session;
+          const current = goalSession
+            ? readGoalFile(goalSession.rootPath)
+            : goalRef.current;
+          if (op.kind === "invalid") {
+            addSystemMessage(`/goal: ${op.reason}`);
+            return;
+          }
+          if (op.kind === "status") {
+            addSystemMessage(
+              current
+                ? goalStatusLine(current)
+                : "No goal set. Use /goal <objective> [--rounds N].",
+            );
+            return;
+          }
+          if (op.kind === "clear") {
+            if (current?.status !== "active") {
+              addSystemMessage("No active goal.");
+              return;
+            }
+            const ended = endGoal(
+              current,
+              "cancelled",
+              "ended_by_operator",
+              null,
+            );
+            if (goalSession) writeGoalFile(goalSession.rootPath, ended);
+            goalRef.current = ended;
+            addSystemMessage(goalStatusLine(ended));
+            return;
+          }
+          if (status === "running") {
+            addSystemMessage(
+              "Stop or wait for the current turn before setting a goal.",
+            );
+            return;
+          }
+          const parsed = newGoalSchema.safeParse(op);
+          if (!parsed.success) {
+            addSystemMessage(
+              `/goal: --rounds must be a whole number from 1 to ${GOAL_LIMITS.maxRoundsCeiling}`,
+            );
+            return;
+          }
+          const goal = createGoal({
+            ...parsed.data,
+            sessionId: goalSession?.id ?? "pending",
+          });
+          if (goalSession) writeGoalFile(goalSession.rootPath, goal);
+          goalRef.current = goal;
+          addSystemMessage(goalStatusLine(goal));
+          runAgentRef.current(kickoffMessage(goal));
+          return;
+        }
+        case "run-skill": {
           if (action.autopilot) {
             setOperatorMode("auto");
             approvalGateRef.current.updateConfig({ requireApproval: false });
@@ -1569,8 +1749,9 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
       showModelPicker,
       addSystemMessage,
       handleHeadersSlash,
-      strikeMode,
-      lanceMode,
+      status,
+      session,
+      goalsEnabled,
     ],
   );
 
@@ -1799,6 +1980,25 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
           const removeIdx = selectedQueueIndex;
           setQueuedMessages((prev) => prev.filter((_, i) => i !== removeIdx));
           setSelectedQueueIndex(-1);
+
+          const client = agentClientRef.current;
+          const runSessionId = runSessionIdRef.current;
+          const inbox = runSessionId ? inboxFor(runSessionId) : undefined;
+          const id =
+            client && inbox
+              ? sendNow({ inbox, interrupt: client.interrupt }, msg)
+              : undefined;
+          if (id && inbox) {
+            const shown: DisplayMessage = {
+              role: "user",
+              content: msg,
+              createdAt: new Date(),
+            };
+            sentNowRef.current.push({ id, inbox, text: msg, shown });
+            displayEvents.breakText();
+            setMessages((prev) => [...prev, shown]);
+            return;
+          }
 
           displayEvents.finish();
           setMessages((prev) =>
@@ -2050,14 +2250,6 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
       >
         <box flexDirection="row" gap={2}>
           <text fg={colors.text}>{session?.name ?? "New Session"}</text>
-          {lanceMode ? (
-            <text fg={colors.warning}>LANCE</text>
-          ) : (
-            strikeMode && <text fg={colors.warning}>STRIKE</text>
-          )}
-          {activeFindingPolicy === "external" && (
-            <text fg={colors.textMuted}>JUDGE OFF</text>
-          )}
           {(session?.targets[0] || initialConfig?.target) && (
             <>
               <text fg={colors.textMuted}>•</text>

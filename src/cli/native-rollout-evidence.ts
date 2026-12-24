@@ -22,14 +22,14 @@ interface CaptureFile {
   sizeBytes: number;
 }
 
-interface CliNativeRolloutEvidenceResult<T> {
+export interface CliNativeRolloutEvidenceResult<T> {
   value: T;
   outputDirectory?: string;
   manifestPath?: string;
   report?: NativeRolloutCaptureReportV1;
 }
 
-interface RunWithCliNativeRolloutEvidenceInput<T> {
+export interface RunWithCliNativeRolloutEvidenceInput<T> {
   session: Pick<SessionInfo, "id">;
   outputDirectory?: string;
   run: () => T | Promise<T>;

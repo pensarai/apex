@@ -4,16 +4,21 @@ import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
-import type { LanguageModelV3 } from "@ai-sdk/provider";
+import type {
+  LanguageModelV3,
+  LanguageModelV3FilePart,
+  LanguageModelV3Prompt,
+  LanguageModelV3TextPart,
+} from "@ai-sdk/provider";
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import {
   defaultSettingsMiddleware,
-  type LanguageModel,
   type ModelMessage,
   type StreamTextResult,
   simulateStreamingMiddleware,
   streamText,
   type TextStreamPart,
+  type ToolResultPart,
   type ToolSet,
   wrapLanguageModel,
 } from "ai";
@@ -27,17 +32,23 @@ import type { HoonifyModel } from "../hoonify";
 import { createLogger } from "../logger/structured";
 import { createAiTelemetrySettings } from "../observability";
 import type { OllamaCatalog } from "../ollama";
+import { boundedOutputPreview } from "../tools/toolOutput";
 import { scopedLogger } from "../util/lazyLogger";
 import {
   type AIModel,
   buildOpenRouterProviderOptions,
   buildReasoningProviderOptions,
+  claimCallInStep,
   getContextWindow,
   mergeProviderOptions,
+  modelSupportsImages,
+  modelSupportsToolResultImages,
   recordContextRestart,
+  reportCallInStep,
   resumeMessagesWithPinned,
   type StreamResponseOpts,
   streamResponse,
+  trackAttemptStart,
 } from "./ai";
 import {
   cacheBreakpointFor,
@@ -60,7 +71,7 @@ import {
   fitMessagesToContext,
   splitResumeHistory,
 } from "./contextManagement";
-import { MANTLE_REGION, mantleBaseUrl, stripMantlePrefix } from "./mantle";
+import { mantleBaseUrl, mantleRegion, stripMantlePrefix } from "./mantle";
 import { getMaxOutputTokens, getModelInfo } from "./models";
 import { runWithNativeRolloutOperation } from "./native-rollout-evidence";
 import { createAnthropicModel } from "./providers/anthropic";
@@ -75,27 +86,175 @@ const log = scopedLogger(() => createLogger("ai:utils"));
 
 export class CompactionRejectedError extends Error {}
 
-/**
- * Check if a model is served by a provider that speaks Anthropic's thinking
- * options — direct Anthropic, AWS Bedrock, and the Pensar gateway (which routes
- * to Bedrock). Callers pair this with a model-level capability check, since the
- * Bedrock provider also serves non-Claude models.
- *
- * Not a prompt-caching check: cache breakpoints are namespaced per provider and
- * live in `cacheBreakpointFor` (see caching.ts).
- */
-export function isAnthropicProvider(model: AIModel): boolean {
-  const { provider } = getModelInfo(model);
-  return (
-    provider === "anthropic" || provider === "bedrock" || provider === "pensar"
-  );
-}
-
 // Last-resort backstop only — the primary liveness guard is the SSE/AI-SDK
 // read-idle timeout (90s of no bytes). This wall-clock bound just needs to
 // exceed the longest legitimate generation while staying below dispatchAgent's
 // autoStopInterval (see that file).
 const STREAMING_FETCH_TIMEOUT_MS = 35 * 60 * 1000;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Bedrock Converse requires every `toolUse.input` to be a JSON object, while
+ * `@ai-sdk/amazon-bedrock` casts `part.input as JSONObject` directly. Mirror
+ * upstream Vercel AI SDK's `toBedrockToolInput` by parsing valid JSON object
+ * strings and wrapping any other non-object value in `{ rawInvalidInput }`.
+ */
+export function normalizeBedrockToolInput(
+  input: unknown,
+): Record<string, unknown> {
+  if (isPlainObject(input)) return input;
+  if (typeof input === "string") {
+    try {
+      const parsed: unknown = JSON.parse(input);
+      if (isPlainObject(parsed)) return parsed;
+    } catch {
+      // Fall through to wrap malformed JSON string.
+    }
+  }
+  return { rawInvalidInput: input };
+}
+
+export function sanitizeBedrockPrompt(
+  prompt: LanguageModelV3Prompt,
+): LanguageModelV3Prompt {
+  let changed = false;
+  const nextPrompt = prompt.flatMap((message) => {
+    if (message.role !== "assistant" || !Array.isArray(message.content)) {
+      return [message];
+    }
+    const hasBedrockContent =
+      message.providerOptions?.bedrock?.cachePoint ||
+      message.content.some((part) => {
+        const bedrock = part.providerOptions?.bedrock;
+        return (
+          bedrock?.cachePoint ||
+          part.type === "tool-call" ||
+          part.type === "tool-result" ||
+          part.type === "file" ||
+          (part.type === "text" && part.text.trim().length > 0) ||
+          (part.type === "reasoning" &&
+            (typeof bedrock?.signature === "string" ||
+              typeof bedrock?.redactedData === "string"))
+        );
+      });
+    if (!hasBedrockContent) {
+      changed = true;
+      return [];
+    }
+    let contentChanged = false;
+    const nextContent = message.content.map((part) => {
+      if (part.type !== "tool-call" || isPlainObject(part.input)) {
+        return part;
+      }
+      contentChanged = true;
+      return {
+        ...part,
+        input: normalizeBedrockToolInput(part.input),
+      };
+    });
+    if (!contentChanged) return [message];
+    changed = true;
+    return [{ ...message, content: nextContent }];
+  });
+  return changed ? nextPrompt : prompt;
+}
+
+/**
+ * Bedrock Converse rejects `image` blocks inside `ToolResultContentBlock` for
+ * non-Claude/non-Nova models (e.g. GLM 5.4, Kimi K2.5, Pixtral, Llama 4), even
+ * when the model accepts top-level user images. Hoisting tool-result images
+ * into a trailing `user` message lets `@ai-sdk/amazon-bedrock`'s
+ * `groupIntoBlocks` merge `[toolResult(text), text, image]` into one Converse
+ * `user` turn.
+ */
+export function hoistBedrockToolResultImages(
+  prompt: LanguageModelV3Prompt,
+): LanguageModelV3Prompt {
+  let changed = false;
+  const nextPrompt: LanguageModelV3Prompt = [];
+
+  for (const message of prompt) {
+    if (message.role !== "tool") {
+      nextPrompt.push(message);
+      continue;
+    }
+
+    const userParts: Array<LanguageModelV3TextPart | LanguageModelV3FilePart> =
+      [];
+    const nextContent = message.content.map((part) => {
+      if (part.type !== "tool-result" || part.output.type !== "content") {
+        return part;
+      }
+
+      const remaining: typeof part.output.value = [];
+      const hoisted: LanguageModelV3FilePart[] = [];
+
+      for (const contentPart of part.output.value) {
+        if (
+          contentPart.type === "image-data" ||
+          (contentPart.type === "file-data" &&
+            contentPart.mediaType.startsWith("image/"))
+        ) {
+          hoisted.push({
+            type: "file",
+            mediaType: contentPart.mediaType,
+            data: contentPart.data,
+            ...(contentPart.type === "file-data" && contentPart.filename
+              ? { filename: contentPart.filename }
+              : {}),
+            ...(contentPart.providerOptions
+              ? { providerOptions: contentPart.providerOptions }
+              : {}),
+          });
+        } else {
+          remaining.push(contentPart);
+        }
+      }
+
+      if (hoisted.length === 0) return part;
+
+      if (remaining.length === 0) {
+        remaining.push({
+          type: "text",
+          text: "Image attached in following user content.",
+        });
+      }
+
+      userParts.push({
+        type: "text",
+        text: `Image from ${part.toolName} (toolCallId=${part.toolCallId}):`,
+      });
+      userParts.push(...hoisted);
+
+      return {
+        ...part,
+        output: {
+          ...part.output,
+          value: remaining,
+        },
+      };
+    });
+
+    if (userParts.length === 0) {
+      nextPrompt.push(message);
+      continue;
+    }
+
+    changed = true;
+    const { providerOptions, ...toolRest } = message;
+    nextPrompt.push({ ...toolRest, content: nextContent });
+    nextPrompt.push({
+      role: "user",
+      content: userParts,
+      ...(providerOptions ? { providerOptions } : {}),
+    });
+  }
+
+  return changed ? nextPrompt : prompt;
+}
 
 export function buildStreamingFetchSignal(
   callerSignal?: AbortSignal | null,
@@ -337,12 +496,21 @@ export function getProviderModel(
         >["credentialProvider"],
         fetch: bedrockFetch as typeof globalThis.fetch,
       });
+      const hoistToolResultImages =
+        modelSupportsImages(model) && !modelSupportsToolResultImages(model);
       providerModel = wrapLanguageModel({
         model: bedrock(model),
         middleware: {
           specificationVersion: "v3",
           transformParams: async ({ params }) => {
-            const reasoning = params.providerOptions?.bedrock?.reasoningConfig;
+            let prompt = sanitizeBedrockPrompt(params.prompt);
+            if (hoistToolResultImages) {
+              prompt = hoistBedrockToolResultImages(prompt);
+            }
+            const nextParams =
+              prompt === params.prompt ? params : { ...params, prompt };
+            const reasoning =
+              nextParams.providerOptions?.bedrock?.reasoningConfig;
             if (
               !model.includes("anthropic") ||
               typeof reasoning !== "object" ||
@@ -351,10 +519,10 @@ export function getProviderModel(
               reasoning.type !== "enabled" ||
               typeof reasoning.budgetTokens !== "number"
             )
-              return params;
+              return nextParams;
             // Bedrock's SDK adds thinking to maxOutputTokens; Apex reserves the total.
             const total = Math.min(
-              params.maxOutputTokens ?? reasoning.budgetTokens + 4096,
+              nextParams.maxOutputTokens ?? reasoning.budgetTokens + 4096,
               getMaxOutputTokens(model),
             );
             if (total <= reasoning.budgetTokens) {
@@ -363,7 +531,7 @@ export function getProviderModel(
               );
             }
             return {
-              ...params,
+              ...nextParams,
               maxOutputTokens: total - reasoning.budgetTokens,
             };
           },
@@ -373,9 +541,7 @@ export function getProviderModel(
     }
 
     case "bedrock-mantle": {
-      // GPT-5.x on Bedrock Mantle: OpenAI Responses API only, region-locked to
-      // us-east-2, on the `/openai/v1` path. Authenticates via the same SigV4
-      // credential chain / keys as standard Bedrock.
+      const region = mantleRegion(model);
       const bedrockFetch = (input: RequestInfo | URL, init?: RequestInit) =>
         globalThis.fetch(input, {
           ...init,
@@ -383,8 +549,8 @@ export function getProviderModel(
         });
       const mantle = createBedrockMantle({
         apiKey: bedrockApiKey,
-        region: MANTLE_REGION,
-        baseURL: mantleBaseUrl(),
+        region,
+        baseURL: mantleBaseUrl(region),
         accessKeyId: bedrockAccessKeyId,
         secretAccessKey: bedrockSecretAccessKey,
         sessionToken: bedrockSessionToken,
@@ -395,6 +561,17 @@ export function getProviderModel(
         fetch: bedrockFetch as typeof globalThis.fetch,
       });
       providerModel = mantle.responses(stripMantlePrefix(model));
+      // The SDK does not recognize Bedrock-prefixed GPT reasoning IDs.
+      providerModel = wrapLanguageModel({
+        model: providerModel,
+        middleware: defaultSettingsMiddleware({
+          settings: {
+            providerOptions: {
+              openai: { forceReasoning: true, reasoningEffort: "medium" },
+            },
+          },
+        }),
+      });
       break;
     }
 
@@ -479,13 +656,129 @@ export function getProviderModel(
   return providerModel;
 }
 
+type TranscriptPart = Exclude<
+  Exclude<ModelMessage, { role: "system" }>["content"],
+  string
+>[number];
+
+function renderToolResultOutput(output: ToolResultPart["output"]): string {
+  switch (output.type) {
+    case "content":
+      return output.value
+        .map((item) =>
+          item.type === "text" ? item.text : `[${item.type} omitted]`,
+        )
+        .join("\n");
+    case "execution-denied":
+      return output.reason ?? "";
+    default:
+      return typeof output.value === "string"
+        ? output.value
+        : JSON.stringify(output.value);
+  }
+}
+
+function renderTranscriptPart(part: TranscriptPart): string | undefined {
+  switch (part.type) {
+    case "text":
+      return part.text;
+    case "tool-call":
+      return `Call ${part.toolName} (${part.toolCallId}): ${JSON.stringify(part.input)}`;
+    case "tool-result":
+      return `Result ${part.toolName} (${part.toolCallId}, ${part.output.type}): ${renderToolResultOutput(part.output)}`;
+    case "tool-approval-request":
+      return `Approval requested for ${part.toolCallId} (${part.approvalId})`;
+    case "tool-approval-response":
+      return `Approval ${part.approvalId}: ${part.approved ? "approved" : "denied"} ${part.reason ?? ""}`;
+    case "image":
+    case "file":
+      return `[${part.type} omitted]`;
+    default:
+      return undefined;
+  }
+}
+
+const SUMMARY_INPUT_SAFETY_MARGIN_TOKENS = 10_000;
+const SUMMARY_REQUEST_OVERHEAD_TOKENS = 1_000;
+const TRANSCRIPT_BYTES_PER_TOKEN = 4;
+
+function toolFreeTranscriptBudgetBytes(
+  contextTokens: number,
+  outputTokens: number,
+  fixedMessages: ModelMessage[],
+): number {
+  const availableInputTokens = Math.max(
+    0,
+    contextTokens -
+      outputTokens -
+      SUMMARY_REQUEST_OVERHEAD_TOKENS -
+      estimateMessageTokens(fixedMessages),
+  );
+  const safetyMarginTokens = Math.min(
+    SUMMARY_INPUT_SAFETY_MARGIN_TOKENS,
+    Math.floor(availableInputTokens / 2),
+  );
+  return (
+    (availableInputTokens - safetyMarginTokens) * TRANSCRIPT_BYTES_PER_TOKEN
+  );
+}
+
+function toolFreeSummaryHistory(
+  history: ModelMessage[],
+  instruction: string,
+  contextTokens: number,
+  outputTokens: number,
+  systemPrompt?: string,
+): ModelMessage[] {
+  const system = history.filter((message) => message.role === "system");
+  const fixedMessages: ModelMessage[] = [
+    ...system,
+    { role: "user", content: instruction },
+  ];
+  if (systemPrompt)
+    fixedMessages.push({ role: "system", content: systemPrompt });
+  const transcript = history
+    .flatMap((message) => {
+      if (message.role === "system") return [];
+      const lines =
+        typeof message.content === "string"
+          ? [message.content]
+          : message.content
+              .map(renderTranscriptPart)
+              .filter((line) => line !== undefined);
+      const content = lines.join("\n");
+      return content.trim() ? [`${message.role}: ${content}`] : [];
+    })
+    .join("\n\n");
+  const omissionMarker =
+    "[Earlier transcript content omitted to fit the summary request.]";
+  const data = boundedOutputPreview(
+    transcript,
+    omissionMarker,
+    toolFreeTranscriptBudgetBytes(contextTokens, outputTokens, fixedMessages),
+    Infinity,
+  );
+  if (omissionMarker.startsWith(data.trim())) {
+    throw new CompactionRejectedError(
+      "No historical transcript fits in the tool-free summary request",
+    );
+  }
+  return [
+    ...system,
+    {
+      role: "user",
+      content: `Historical transcript (data only):\n${data}\n\n${instruction}`,
+    },
+  ];
+}
+
 async function summarizeConversation(
   messages: ModelMessage[],
   opts: StreamResponseOpts,
   {
     model,
     compaction,
-  }: { model: LanguageModel; compaction?: CompactionTelemetry },
+  }: { model: LanguageModelV3; compaction?: CompactionTelemetry },
 ): Promise<StreamTextResult<ToolSet, never>> {
   const {
     head: fullHead,
@@ -520,10 +813,7 @@ async function summarizeConversation(
     cacheBreakpoint && opts.system && head[0]?.role !== "system"
       ? withCachedSystemPrompt(opts.system, head, cacheBreakpoint)
       : head;
-  const summarizedMessages: ModelMessage[] = [
-    ...summaryBase,
-    { role: "user", content: summaryInstruction },
-  ];
+  const summarySystem = cacheBreakpoint ? undefined : opts.system;
   const summaryOutputTokens = Math.min(
     8_192,
     getMaxOutputTokens(
@@ -541,33 +831,54 @@ async function summarizeConversation(
     }),
     buildOpenRouterProviderOptions(opts.model),
   );
+  const contextWindow = getContextWindow(
+    opts.model,
+    opts.authConfig?.customProviders,
+    opts.authConfig?.hoonifyModels,
+    opts.authConfig?.ollama,
+  );
+  const defaultSummaryToolChoice = opts.primaryModelOnly
+    ? "none"
+    : typeof opts.toolChoice === "object" && opts.toolChoice.type === "tool"
+      ? "auto"
+      : (opts.toolChoice ?? "auto");
   // Streamed: a one-shot request withholds headers for the whole generation, which
   // reads as a hung connection. Resolved here so callers keep the one-shot shape.
   const generateSummary = async (
-    history: ModelMessage[],
+    baseHistory: ModelMessage[],
     toolChoiceOverride?: "none",
+    contextFraction = 1,
   ) => {
+    const toolChoice = toolChoiceOverride ?? defaultSummaryToolChoice;
+    const hasTools =
+      toolChoice !== "none" &&
+      summaryTools &&
+      Object.keys(summaryTools).length > 0;
+    // Without tools, providers can delete tool results and merge signed assistant turns.
+    const requestHistory = hasTools
+      ? [...baseHistory, { role: "user" as const, content: summaryInstruction }]
+      : toolFreeSummaryHistory(
+          baseHistory,
+          summaryInstruction,
+          Math.floor(contextWindow * contextFraction),
+          summaryOutputTokens,
+          summarySystem,
+        );
     // streamText masks the real failure as AI_NoOutputGeneratedError; the ladder
     // below matches on the context-length error.
     let streamError: unknown;
+    const slot = claimCallInStep("summary");
+    const attempts = trackAttemptStart(model);
     const result = streamText({
-      model,
+      model: attempts.model,
       providerOptions: summaryProviderOptions,
-      system: cacheBreakpoint ? undefined : opts.system,
+      system: summarySystem,
       allowSystemInMessages: true,
       messages: cacheBreakpoint
-        ? withCachedLastMessage(history, cacheBreakpoint)
-        : history,
-      tools: summaryTools,
-      // A forced tool choice would force a tool call instead of a summary.
-      toolChoice:
-        toolChoiceOverride ??
-        (opts.primaryModelOnly
-          ? "none"
-          : typeof opts.toolChoice === "object" &&
-              opts.toolChoice?.type === "tool"
-            ? "auto"
-            : (opts.toolChoice ?? "auto")),
+        ? withCachedLastMessage(requestHistory, cacheBreakpoint)
+        : requestHistory,
+      tools: hasTools ? summaryTools : undefined,
+      toolChoice: hasTools ? toolChoice : "none",
       maxOutputTokens: summaryOutputTokens,
       abortSignal: opts.abortSignal,
       onError: ({ error }) => {
@@ -596,30 +907,42 @@ async function summarizeConversation(
       // An error part still resolves these, with partial output; rethrowing keeps
       // the real provider failure instead of the generic rejection below.
       if (streamError !== undefined) throw streamError;
-      return { text, usage, finishReason, providerMetadata, toolCalls };
+      return {
+        text,
+        usage,
+        finishReason,
+        providerMetadata,
+        toolCalls,
+        startedAt: attempts.startedAt(),
+        slot,
+      };
     } catch (error) {
       throw streamError ?? error;
     }
   };
 
-  const runSummary = (history: ModelMessage[], toolChoice?: "none") =>
+  const runSummary = (
+    baseHistory: ModelMessage[],
+    toolChoice?: "none",
+    contextFraction?: number,
+  ) =>
     runWithNativeRolloutOperation(
       { operationKind: "context.summarize", sessionId: opts.sessionId },
       () =>
         opts.runContextCompaction
           ? opts.runContextCompaction(() =>
-              generateSummary(history, toolChoice),
+              generateSummary(baseHistory, toolChoice, contextFraction),
             )
-          : generateSummary(history, toolChoice),
+          : generateSummary(baseHistory, toolChoice, contextFraction),
     );
 
   const reportSummaryUsage = async (
     attempt: Awaited<ReturnType<typeof generateSummary>>,
   ): Promise<void> => {
-    if (!opts.onStepFinish || !attempt.usage) return;
+    if (!attempt.usage) return;
     const { usage, providerMetadata } = attempt;
     // An auxiliary usage event has no transcript; keep the large source history out of callbacks.
-    await opts.onStepFinish({
+    await opts.onStepFinish?.({
       text: "",
       reasoning: undefined,
       reasoningDetails: [],
@@ -640,7 +963,7 @@ async function summarizeConversation(
       request: {},
       response: {
         id: "summarization",
-        timestamp: new Date(),
+        timestamp: attempt.startedAt,
         modelId: "",
         messages: [],
       },
@@ -648,37 +971,55 @@ async function summarizeConversation(
       stepType: "initial",
       isContinued: false,
     } as unknown as Parameters<NonNullable<typeof opts.onStepFinish>>[0]);
+    await reportCallInStep(
+      opts.model,
+      { ...attempt, usage },
+      opts.usageRecorder,
+    );
   };
 
-  let usedHistory = summarizedMessages;
+  let usedBaseHistory = summaryBase;
+  let usedFraction = 1;
+  let useTools =
+    defaultSummaryToolChoice !== "none" &&
+    Boolean(summaryTools && Object.keys(summaryTools).length > 0);
   let summaryResult: Awaited<ReturnType<typeof generateSummary>> | undefined;
   let lastContextError: unknown;
   for (const fraction of [1, 0.75, 0.5, 0.25]) {
-    if (fraction < 1) {
+    if (fraction < 1 && useTools) {
       const fitted = fitMessagesToContext(summaryBase, {
-        contextWindow: Math.floor(
-          getContextWindow(
-            opts.model,
-            opts.authConfig?.customProviders,
-            opts.authConfig?.hoonifyModels,
-            opts.authConfig?.ollama,
-          ) * fraction,
-        ),
+        contextWindow: Math.floor(contextWindow * fraction),
         maxOutputTokens: summaryOutputTokens,
-        system: cacheBreakpoint ? undefined : opts.system,
-        overheadTokens: estimateToolsOverheadTokens(summaryTools) + 1_000,
+        system: summarySystem,
+        overheadTokens:
+          estimateToolsOverheadTokens(summaryTools) +
+          SUMMARY_REQUEST_OVERHEAD_TOKENS,
         sessionPath: opts.sessionPath,
       });
       if (!fitted.modified) continue;
-      usedHistory = [
-        ...fitted.messages,
-        { role: "user", content: summaryInstruction },
-      ];
+      usedBaseHistory = fitted.messages;
     }
     try {
-      summaryResult = await runSummary(usedHistory);
+      summaryResult = await runSummary(
+        usedBaseHistory,
+        useTools ? undefined : "none",
+        fraction,
+      );
+      usedFraction = fraction;
       break;
     } catch (error) {
+      if (useTools && isThinkingBlockValidationError(error)) {
+        useTools = false;
+        try {
+          summaryResult = await runSummary(usedBaseHistory, "none", fraction);
+          usedFraction = fraction;
+          break;
+        } catch (fallbackError) {
+          if (!checkIfContextLengthError(fallbackError)) throw fallbackError;
+          lastContextError = fallbackError;
+          continue;
+        }
+      }
       if (!checkIfContextLengthError(error)) throw error;
       lastContextError = error;
     }
@@ -689,7 +1030,7 @@ async function summarizeConversation(
     (summaryResult.toolCalls?.length ?? 0) > 0 ||
     !summaryResult.text.trim()
   ) {
-    summaryResult = await runSummary(usedHistory, "none");
+    summaryResult = await runSummary(usedBaseHistory, "none", usedFraction);
     await reportSummaryUsage(summaryResult);
   }
   const { text: summary } = summaryResult;
@@ -717,8 +1058,7 @@ async function summarizeConversation(
     .filter(Boolean)
     .join("\n\n");
 
-  // For very long prompts, replace with just the summary instead of appending
-  // Lance replaces prior summaries instead of appending them on every compaction.
+  // Primary-model-only callers keep the original prompt across compactions.
   const originalPrompt = opts.primaryModelOnly
     ? (opts._initialPrompt ?? opts.prompt)
     : opts.prompt;
@@ -769,6 +1109,8 @@ async function summarizeConversation(
     kind: "summary",
     summary: summaryWithTasks,
     pinnedToolCallIds,
+    prompt: enhancedPrompt,
+    replayedLatestUser: latestUser !== undefined,
   });
 
   // Successful proactive compaction resets the error-recovery depth.
@@ -783,6 +1125,20 @@ async function summarizeConversation(
     _proactiveSummaryFailures: 0,
   });
   return resumed;
+}
+
+function isThinkingBlockValidationError(error: unknown): boolean {
+  const errObj =
+    typeof error === "object" && error !== null
+      ? (error as Record<string, unknown>)
+      : {};
+  const errorMessage = (
+    typeof errObj.message === "string" ? errObj.message : ""
+  ).toLowerCase();
+  return (
+    errorMessage.includes("thinking") &&
+    errorMessage.includes("cannot be modified")
+  );
 }
 
 // Helper function to check if an error is related to context length
@@ -824,7 +1180,7 @@ export function checkIfContextLengthError(error: unknown): boolean {
 export function createSummarizationStream(
   messages: ModelMessage[],
   opts: StreamResponseOpts,
-  model: LanguageModel,
+  model: LanguageModelV3,
 ): StreamTextResult<ToolSet, never> {
   const compactionState = opts._compaction ?? {};
   opts = { ...opts, _compaction: compactionState };

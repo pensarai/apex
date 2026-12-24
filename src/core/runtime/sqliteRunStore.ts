@@ -7,7 +7,7 @@ import { z } from "zod";
 import { newSessionId } from "../id/id";
 import { getCurrentVersion } from "../installation";
 import { acquireLocalRunLock } from "./localRunLock";
-import type { RunControlStore } from "./runControlStore";
+import type { RunControlStore, RunMessageStore } from "./runControlStore";
 import type { RunModelStore } from "./runModelStore";
 import type { RunObservationStore } from "./runObservation";
 import type { ExecutionLock, RunRecoveryStore } from "./runRecoveryStore";
@@ -173,6 +173,7 @@ export async function openSqliteRunStore(
   RunModelStore &
     RunToolStore &
     RunControlStore &
+    RunMessageStore &
     RunRecoveryStore &
     RunObservationStore & { close(): void }
 > {
@@ -383,6 +384,7 @@ export async function openSqliteRunStore(
         return head ? { epoch: head.epoch, revision: head.revision } : null;
       },
       readControl: controlStore.readControl,
+      hasWaitingMessage: controlStore.hasWaitingMessage,
       databasePath: canonicalPath,
       runtimeVersion: getCurrentVersion(),
       isFreshAdmission: (id) => freshAdmissions.has(id),
@@ -417,6 +419,7 @@ export async function openSqliteRunStore(
         return lock;
       },
       ...controlStore.methods,
+      ...controlStore.messageMethods,
       ...createSqliteToolStore({
         db,
         assertToolApproved: controlStore.assertToolApproved,
@@ -444,6 +447,7 @@ export async function openSqliteRunStore(
         expectedRevision,
         change,
         evidence,
+        deliveredMessageIds,
       ) {
         // Validate the JSON representation, not an in-memory value that JSON would lose.
         const serialized = JSON.stringify(change);
@@ -477,6 +481,8 @@ export async function openSqliteRunStore(
           if (nextEvidence) {
             commitEvidence(runId, nextEvidence);
           }
+          if (deliveredMessageIds?.length)
+            controlStore.markDelivered(runId, attemptId, deliveredMessageIds);
           return reference;
         });
       },

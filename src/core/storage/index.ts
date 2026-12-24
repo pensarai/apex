@@ -25,12 +25,6 @@ export async function remove(key: string[]) {
   });
 }
 
-export async function locate(key: string[], ext?: string) {
-  const dir = getBaseDir();
-  const target = path.join(dir, ...key) + (ext ? ext : ".json");
-  return target;
-}
-
 export async function write<T>(key: string[], content: T, ext?: string) {
   const dir = getBaseDir();
   const target = path.join(dir, ...key) + (ext ? ext : ".json");
@@ -61,20 +55,6 @@ export async function writeRaw(key: string[], content: string) {
     const parentDir = path.dirname(target);
     await fs.mkdir(parentDir, { recursive: true });
     await fs.writeFile(target, content, "utf-8");
-  });
-}
-
-/**
- * Append raw content to a file within the .pensar directory
- */
-async function appendRaw(key: string[], content: string) {
-  const dir = getBaseDir();
-  const target = path.join(dir, ...key);
-  return withErrorHandling(async () => {
-    using _ = await Lock.write(target);
-    const parentDir = path.dirname(target);
-    await fs.mkdir(parentDir, { recursive: true });
-    await fs.appendFile(target, content);
   });
 }
 

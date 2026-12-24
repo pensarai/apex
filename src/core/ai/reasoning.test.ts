@@ -24,6 +24,38 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("model reasoning capabilities", () => {
   it.each([
+    "anthropic.claude-opus-5-5",
+    "us.anthropic.claude-opus-5-5",
+    "global.anthropic.claude-opus-5-5",
+  ])("uses always-on adaptive thinking for %s", (id) => {
+    const capabilities = getReasoningCapabilities(id);
+    expect(capabilities).toMatchObject({
+      transport: "bedrock",
+      thinking: "adaptive",
+      alwaysOn: true,
+      defaultEffort: "medium",
+    });
+    expect(getReasoningChoices(capabilities)).toEqual([
+      "default",
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+    ]);
+    expect(() => validateReasoningSetting(id, "disabled")).toThrow(
+      "not supported",
+    );
+    expect(buildModelReasoningOptions(id, "default")?.bedrock).toEqual({
+      reasoningConfig: {
+        type: "adaptive",
+        display: "summarized",
+        maxReasoningEffort: "medium",
+      },
+    });
+  });
+
+  it.each([
     ["gpt-6.1-sol", "effort", false],
     ["gpt-6.1-terra", "effort", false],
     ["concentrate:gpt-6.1-terra", "effort", false],
@@ -72,13 +104,19 @@ describe("model reasoning capabilities", () => {
     expect(buildModelReasoningOptions("unknown", "default")).toBeUndefined();
   });
 
-  it("uses the route's published levels instead of guessing from a model family", () => {
-    expect(
-      getReasoningChoices(getReasoningCapabilities("z-ai/glm-5.3")),
-    ).toEqual(["default", "low", "high", "max"]);
-    expect(buildModelReasoningOptions("z-ai/glm-5.3", "default")).toMatchObject(
-      { openrouter: { reasoning: { effort: "max", enabled: true } } },
-    );
+  it.each([
+    "z-ai/glm-5.3",
+    "z-ai/glm-5.4",
+  ])("uses the published reasoning levels for %s", (id) => {
+    expect(getReasoningChoices(getReasoningCapabilities(id))).toEqual([
+      "default",
+      "low",
+      "high",
+      "max",
+    ]);
+    expect(buildModelReasoningOptions(id, "default")).toMatchObject({
+      openrouter: { reasoning: { effort: "max", enabled: true } },
+    });
   });
 
   it("requires declared capabilities for custom endpoints", () => {
@@ -169,6 +207,20 @@ describe("model reasoning capabilities", () => {
     });
   });
 
+  it("serializes Opus 5.5 adaptive thinking for Pensar's gateway", () => {
+    const id = "anthropic.claude-opus-5-5";
+    expect(
+      convertToBedrockFormat(id, {
+        prompt: [],
+        providerOptions: buildModelReasoningOptions(`pensar:${id}`, "xhigh"),
+      }),
+    ).toMatchObject({
+      thinking: { type: "adaptive", display: "summarized" },
+      output_config: { effort: "xhigh" },
+      max_tokens: 128_000,
+    });
+  });
+
   it("preserves effort in Pensar's Responses gateway request", () => {
     expect(
       convertToBedrockFormat("openai.gpt-5.5", {
@@ -242,6 +294,11 @@ describe("reasoning request serialization", () => {
       { thinking: { type: "enabled", budget_tokens: 10000 } },
     ],
     ["z-ai/glm-5.3", "high", { reasoning: { effort: "high" } }],
+    [
+      "z-ai/glm-5.4",
+      "high",
+      { model: "z-ai/glm-5.4", reasoning: { effort: "high", enabled: true } },
+    ],
     [
       "gemini-3.1-pro-preview",
       "low",

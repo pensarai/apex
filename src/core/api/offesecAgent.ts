@@ -3,7 +3,7 @@ import {
   type CreateAgentInput,
   OffensiveSecurityAgent,
   type OffensiveSecurityAgentInput,
-} from "../agents/offSecAgent";
+} from "../harness";
 import { startAgentExecution } from "../runtime/agentExecution";
 import type { SessionInfo } from "../session";
 import {
@@ -14,7 +14,6 @@ import {
 export interface RunAgentResult {
   streamResult: StreamTextResult<ToolSet, never>;
   session: SessionInfo;
-  lance?: import("../agents/lance").LanceMetrics;
 }
 
 /**
@@ -30,6 +29,7 @@ export interface RunAgentResult {
 export async function runOffensiveSecurityAgent(
   input: (OffensiveSecurityAgentInput | CreateAgentInput) & {
     onSessionReady?: (session: SessionInfo) => void;
+    onAgentReady?: (agent: OffensiveSecurityAgent) => void;
   },
 ): Promise<RunAgentResult> {
   const resolved = resolveRootReasoning(input);
@@ -40,14 +40,12 @@ export async function runOffensiveSecurityAgent(
     : await OffensiveSecurityAgent.create(input as CreateAgentInput);
 
   input.onSessionReady?.(agent.session);
+  input.onAgentReady?.(agent);
 
   await startAgentExecution(agent).result;
   return {
     streamResult: agent.streamResult,
     session: agent.session,
-    ...(agent.lanceRuntime
-      ? { lance: agent.lanceRuntime.metrics(input.model) }
-      : {}),
   };
 }
 
@@ -58,6 +56,7 @@ export type OffensiveSecurityAgentClientInput = (
 ) & {
   abortSignal?: never;
   onSessionReady?: (session: SessionInfo) => void;
+  onAgentReady?: never;
 };
 
 /**
@@ -68,8 +67,11 @@ export type OffensiveSecurityAgentClientInput = (
 export function createOffensiveSecurityAgentClient(): {
   run: (input: OffensiveSecurityAgentClientInput) => Promise<RunAgentResult>;
   abort: () => void;
+  /** Ends the model step in flight so a message already in the run's inbox is read now; false when nothing could be interrupted. */
+  interrupt: () => boolean;
 } {
   const controller = new AbortController();
+  let agent: OffensiveSecurityAgent | undefined;
   let started = false;
   return {
     run(input) {
@@ -82,10 +84,16 @@ export function createOffensiveSecurityAgentClient(): {
       return runOffensiveSecurityAgent({
         ...input,
         abortSignal: controller.signal,
+        onAgentReady: (ready) => {
+          agent = ready;
+        },
       });
     },
     abort() {
       controller.abort();
+    },
+    interrupt() {
+      return agent?.interrupt() ?? false;
     },
   };
 }

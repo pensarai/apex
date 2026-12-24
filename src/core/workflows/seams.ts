@@ -1,5 +1,3 @@
-import type { AgentHooks, Finding } from "../agents/offSecAgent";
-import type { PlaywrightMcpSession } from "../agents/offSecAgent/tools";
 import {
   AttackSurfaceRegistry,
   type AttackSurfaceRegistryOps,
@@ -8,7 +6,9 @@ import {
   FindingsRegistry,
   type FindingsRegistryOps,
 } from "../findings/registry";
+import type { AgentHooks, Finding } from "../harness";
 import { newSessionId } from "../id/id";
+import type { PlaywrightMcpSession } from "../tools";
 import { runWithBoundedConcurrency } from "../utils/concurrency";
 
 // ---------------------------------------------------------------------------
@@ -216,7 +216,7 @@ function withConcurrencyLimit(
  * {@link inProcessSeams}. Console (or any durable host) overrides members to
  * swap in DBOS-backed child workflows, DB-backed registries, deterministic
  * ids, browser reattach-by-lease, and persistence hooks, without the
- * workflows (`pentest.ts` / `whiteboxAttackSurface.ts` / `fastStrike.ts`)
+ * workflows (`pentest.ts` / `whiteboxAttackSurface.ts`)
  * changing.
  */
 export interface WorkflowSeams {

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
-import type { CreateAgentInput } from "../agents/offSecAgent";
+import type { CreateAgentInput } from "../harness";
 import { sessions } from "../session";
 import {
   createOffensiveSecurityAgentClient,
@@ -63,7 +63,7 @@ const fake = vi.hoisted(() => {
   return { FakeOffensiveSecurityAgent };
 });
 
-vi.mock("../agents/offSecAgent", () => ({
+vi.mock("../harness", () => ({
   OffensiveSecurityAgent: fake.FakeOffensiveSecurityAgent,
 }));
 

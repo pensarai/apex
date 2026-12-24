@@ -3,7 +3,7 @@
 // Returns empty for out-of-scope URLs to prevent credential leakage.
 // Precedence: session < credential < request (later wins).
 // The Biome `noRestrictedGlobals` rule forbids raw `fetch` under
-// `src/core/agents/offSecAgent/tools/**` so callers must route here.
+// `src/core/tools/**` so callers must route here.
 
 import {
   fetchWithScopedRedirects,
@@ -162,12 +162,13 @@ export function targetFetch(
   session: ResolverSession,
   url: string,
   init?: RequestInit,
+  alsoReachable: (hopUrl: string) => boolean = () => false,
 ): Promise<RedirectFetchResult> {
   const strict = session.config?.scopeConstraints?.strictScope === true;
   const callerHeaders = normalizeHeadersInit(init?.headers);
   const { headers: _headers, ...requestInit } = init ?? {};
   return fetchWithScopedRedirects(url, requestInit, (hopUrl, context) => {
-    if (strict && !isUrlReachable(hopUrl, session)) {
+    if (strict && !isUrlReachable(hopUrl, session) && !alsoReachable(hopUrl)) {
       throw new Error(
         context.redirectCount > 0
           ? `Scope violation: redirect destination ${hopUrl} is not in the immutable run policy`
@@ -315,6 +316,10 @@ const shellInjectorRegistry: ReadonlyMap<string, ShellInjector> = new Map<
   ["sqlmap", injectSqlmap],
   ["nikto", injectNikto],
 ]);
+
+export const SHELL_HEADER_TOOLS: readonly string[] = [
+  ...shellInjectorRegistry.keys(),
+];
 
 // ---------------------------------------------------------------------------
 // Shell command header injection

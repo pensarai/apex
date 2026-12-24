@@ -49,6 +49,7 @@ const RetryDecisionSchema = z
       "stream-rate-limit",
       "stream-idle",
       "stream-incomplete",
+      "stream-transport",
       "object-rate-limit",
       "context-restart",
     ]),

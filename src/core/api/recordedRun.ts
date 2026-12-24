@@ -6,6 +6,7 @@ import {
 } from "../ai";
 import type { CredentialManager } from "../credentials";
 import type { AgentEventBus } from "../eventBus";
+import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
 import { RunPersistenceError } from "../runtime/persistenceError";
 import { composeRecordedExecution } from "../runtime/recordedExecution";
 import { createRunContextRecorder } from "../runtime/runContext";
@@ -13,12 +14,14 @@ import { createRunControl } from "../runtime/runControl";
 import {
   RunControlInterruption,
   type RunControlStore,
+  type RunMessageStore,
 } from "../runtime/runControlStore";
 import { runDeadline } from "../runtime/runDeadline";
 import {
   collectSessionEvidence,
   inspectSessionEvidence,
 } from "../runtime/runEvidence";
+import { createRunInbox } from "../runtime/runInbox";
 import { createRunInferenceRecorder } from "../runtime/runInference";
 import type { RunModelStore } from "../runtime/runModelStore";
 import { restoreRunContext } from "../runtime/runRecoveryContext";
@@ -40,12 +43,17 @@ import {
 } from "../session";
 import { type RunAgentResult, runOffensiveSecurityAgent } from "./offesecAgent";
 
+const OPERATOR_REQUEST_POLL_MS = 250;
 const TASK_TOOL_NAMES = new Set(["create_task", "update_task", "list_tasks"]);
 
 export type RecordedRunAgentInput = {
   /** Raw (unparsed) run spec — the parsed, normalized form is the only version stored or executed. */
   spec: unknown;
-  store: RunModelStore & RunToolStore & RunControlStore & RunRecoveryStore;
+  store: RunModelStore &
+    RunToolStore &
+    RunControlStore &
+    Partial<RunMessageStore> &
+    RunRecoveryStore;
   authConfig?: AIAuthConfig;
   credentialManager?: CredentialManager;
   eventBus?: AgentEventBus;
@@ -141,7 +149,14 @@ export async function resumeRecordedAgent(
         throw new Error("Recovery attempt changed; inspect the run again");
       }
       const { spec } = record;
-      if (!["running", "paused", "failed"].includes(record.status)) {
+      // A message waiting on a finished run continues it, whoever ended it.
+      const continuing =
+        ["completed", "failed", "cancelled"].includes(record.status) &&
+        (await store.listMessages?.(runId))?.some((m) => !m.deliveredAt);
+      if (
+        !continuing &&
+        !["running", "paused", "failed"].includes(record.status)
+      ) {
         throw new Error(`Run status ${record.status} cannot be recovered`);
       }
       if (input.abortSignal?.aborted) throw new Error("Resume was aborted");
@@ -177,7 +192,7 @@ export async function resumeRecordedAgent(
         store.listRecoveries(runId),
       ]);
       if (!context) throw new Error("Canonical context checkpoint is missing");
-      if (!control || control.intent === "stop")
+      if (!control || (control.intent === "stop" && !continuing))
         throw new Error("Control is missing or stop was requested");
       if (!evidence || !enrollment)
         throw new Error("Evidence inventory or recovery enrollment is missing");
@@ -213,6 +228,7 @@ export async function resumeRecordedAgent(
         approvals,
         retries,
         recoveries,
+        continuation: continuing,
       });
       if (!plan.ok) throw new RunRecoveryBlockedError(plan.blockers);
       const restored = restoreRunContext({
@@ -220,12 +236,18 @@ export async function resumeRecordedAgent(
         session,
         context: { ...context, messages: plan.messages },
       });
-      continuation = { session, context, ...restored };
+      continuation = {
+        session,
+        context,
+        ...restored,
+        ...(continuing && { systemPrompt: restored.effectiveSystem }),
+      };
       await store.claimRecovery(runId, {
         expectedAttemptId: record.attemptId,
         expectedContext: { epoch: context.epoch, revision: context.revision },
         expectedControlRevision: control.revision,
         reconstruction: plan.reconstruction,
+        ...(continuing && { continuation: true as const }),
       });
       const claimed = await store.get(runId);
       if (!claimed) throw new Error("Claimed run is missing");
@@ -247,6 +269,8 @@ interface RecordedContinuation {
   context: RecoveryPlanContext;
   messages: RecoveryPlanContext["messages"];
   baseSystem: string;
+  /** Set when a message resumes a finished run: it is sent the system prompt it was, as is. */
+  systemPrompt?: string;
 }
 
 async function executeRecordedRun(
@@ -346,6 +370,7 @@ async function executeRecordedRun(
               allowedHosts: spec.scope.allowedHosts,
               allowedPorts: spec.scope.allowedPorts,
               strictScope: spec.scope.strictScope,
+              allowObservedHosts: spec.scope.allowObservedHosts,
             },
             allowDestructiveActions: spec.scope.allowDestructiveActions,
             allowRateLimitTesting: spec.scope.allowRateLimitTesting,
@@ -402,6 +427,7 @@ async function executeRecordedRun(
         beforeTool: control.beforeTool,
       });
 
+      let inbox: ReturnType<typeof createRunInbox> | undefined;
       const contextRecorder = createRunContextRecorder({
         initial: continuation?.context,
         runId,
@@ -426,6 +452,7 @@ async function executeRecordedRun(
               revision,
               change,
               await collectEvidence(),
+              inbox?.takeDelivered(),
             );
           },
         },
@@ -433,6 +460,38 @@ async function executeRecordedRun(
 
       await control.beforeDispatch();
       agentStarted = true;
+      const messages = hasMessageStore(input.store) ? input.store : undefined;
+      inbox = messages
+        ? createRunInbox({
+            runId,
+            attemptId,
+            store: messages,
+            hasLiveChildren: () =>
+              inProcessSubagentSpawner.liveChildren(session.id).length > 0,
+          })
+        : undefined;
+      let stopFailure: unknown;
+      let agent: { interrupt(): boolean } | undefined;
+      const interrupted = new Set<string>();
+      const applyOperatorRequests = async (store: RunMessageStore) => {
+        for (const message of await store.listMessages(runId)) {
+          if (
+            message.interruptRequestedAt &&
+            !message.deliveredAt &&
+            !interrupted.has(message.id)
+          ) {
+            interrupted.add(message.id);
+            agent?.interrupt();
+          }
+        }
+      };
+      const stopPoll = setInterval(() => {
+        if (!messages) return;
+        applyOperatorRequests(messages).catch((error: unknown) => {
+          stopFailure ??= error;
+          clearInterval(stopPoll);
+        });
+      }, OPERATOR_REQUEST_POLL_MS);
       result = await runWithInferenceRecorder(executionRecorder, () =>
         runOffensiveSecurityAgent({
           session,
@@ -442,6 +501,7 @@ async function executeRecordedRun(
             ? {
                 system: continuation.baseSystem,
                 messages: continuation.messages,
+                systemPrompt: continuation.systemPrompt,
               }
             : spec.system
               ? { system: spec.system }
@@ -460,8 +520,13 @@ async function executeRecordedRun(
             : {}),
           ...(input.eventBus ? { eventBus: input.eventBus } : {}),
           ...(abortSignal ? { abortSignal } : {}),
+          ...(inbox ? { inbox } : {}),
+          onAgentReady: (ready) => {
+            agent = ready;
+          },
         }),
-      );
+      ).finally(() => clearInterval(stopPoll));
+      if (stopFailure) throw stopFailure;
       await control.dispose();
       await flushRecorders();
     } catch (error) {
@@ -522,6 +587,12 @@ async function executeRecordedRun(
     await control.dispose();
     deadline.dispose();
   }
+}
+
+function hasMessageStore<T extends Partial<RunMessageStore>>(
+  store: T,
+): store is T & RunMessageStore {
+  return typeof store.claimMessages === "function";
 }
 
 function onlyControlInterruptions(error: unknown): boolean {

@@ -23,11 +23,15 @@ const mocks = vi.hoisted(() => {
   }
   return { inputs, consume, update, abortAndDrain, Agent };
 });
-vi.mock("../agents/offSecAgent", () => ({
+vi.mock("../harness", () => ({
   OffensiveSecurityAgent: mocks.Agent,
 }));
-vi.mock("../agents/specialized/pentest/agent", () => ({
-  TargetedPentestAgent: mocks.Agent,
+vi.mock("../harness/agentRunner", () => ({
+  createAgentFromConfig: (
+    _config: unknown,
+    _input: unknown,
+    input: Record<string, unknown>,
+  ) => new mocks.Agent(input),
 }));
 vi.mock("../session", () => ({
   sessions: { updateModelReasoning: mocks.update },

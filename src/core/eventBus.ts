@@ -1,6 +1,29 @@
 import { EventEmitter } from "node:events";
-import type { TextStreamPart, ToolSet } from "ai";
+import type { ProviderMetadata, TextStreamPart, ToolSet } from "ai";
+import type { VerificationDecision } from "./findings/verification";
 import type { OllamaModelLoadEvent } from "./ollama";
+
+export type PendingModelLoad = Pick<
+  AgentEventMap["model-loading"],
+  "model" | "firstTokenStartedAt"
+>;
+
+export type BackgroundJobState = {
+  jobId: string;
+  command: string;
+  toolName?: "document_vulnerability";
+  success?: boolean;
+  verdict?: "accepted" | "rejected" | "duplicate";
+  verificationDecision?: VerificationDecision;
+  status: "running" | "completed";
+  startedAt: number;
+  finishedAt?: number;
+  stdout: string;
+  stderr: string;
+  exitCode?: number;
+  error?: string;
+  subagentId?: string;
+};
 
 /**
  * Typed event map for the agent event bus.
@@ -12,7 +35,9 @@ import type { OllamaModelLoadEvent } from "./ollama";
  * events (`command-output`, `error`) round out the map.
  */
 export type AgentEventMap = {
-  "model-loading": OllamaModelLoadEvent & {
+  "model-loading": Omit<OllamaModelLoadEvent, "status"> & {
+    status: OllamaModelLoadEvent["status"] | "finished";
+    firstTokenStartedAt?: number;
     subagentId?: string;
     sessionId?: string;
   };
@@ -34,18 +59,25 @@ export type AgentEventMap = {
     subagentId?: string;
     sessionId?: string;
     messageId?: string;
+    providerMetadata?: ProviderMetadata;
   };
   /** A reasoning block opened. Lets consumers time the thinking window. */
   "reasoning-start": {
     subagentId?: string;
     sessionId?: string;
     messageId?: string;
+    providerMetadata?: ProviderMetadata;
   };
-  /** A reasoning block closed. Paired with `reasoning-start` to derive duration. */
+  /**
+   * A reasoning block closed. Paired with `reasoning-start` to derive duration.
+   * The block's `providerMetadata` (signature, redacted data) is the last one any
+   * of its events carried, as the AI SDK records it for replay.
+   */
   "reasoning-end": {
     subagentId?: string;
     sessionId?: string;
     messageId?: string;
+    providerMetadata?: ProviderMetadata;
   };
   "tool-call-start": {
     toolCallId: string;
@@ -119,6 +151,8 @@ export type AgentEventMap = {
     /** The completed child's own session id (`ses_…`). */
     sessionId?: string;
     status: "completed" | "failed";
+    /** Set when its parent or a user stopped the child; `status` is then `failed`. */
+    stopped?: true;
     /** Omitted means top-level. Auto-populated by {@link AgentEventBus.attachChild}. */
     parentSubagentId?: string;
     /** Parent agent's session id (`ses_…`). Auto-populated by {@link AgentEventBus.attachChild}. */
@@ -154,15 +188,54 @@ export type AgentEventMap = {
     summary: string;
     /** Approved/denied calls replayed verbatim after the reset. */
     pinnedToolCallIds: string[];
+    /** The user message sent in place of the dropped history; absent from compactions recorded before it was kept. */
+    prompt?: string;
+    /** Whether the restart resent the latest user message after the prompt; absent from compactions recorded before it was kept. */
+    replayedLatestUser?: boolean;
     subagentId?: string;
     sessionId?: string;
     messageId?: string;
     partId?: string;
   };
+  /** Tool results cleared to free context from this step on, with the text the model was sent in their place. */
+  "tool-results-cleared": {
+    results: { toolCallId: string; value: string }[];
+    subagentId?: string;
+    sessionId?: string;
+    messageId?: string;
+  };
+  "background-job": BackgroundJobState;
+  "background-finding-documented": {
+    toolCallId: string;
+    output: {
+      success: true;
+      finding: Record<string, unknown>;
+      filepath: string;
+    };
+  };
   "command-output": { data: string; subagentId?: string };
+  /** A fresh run's first user turn and system prompt, exactly as the model receives them; a continued run has none. */
+  "run-prompt": {
+    text: string;
+    system: string;
+    /** `system` without run-specific sections, as the trace records it; keep it to continue the run. */
+    traceSystem?: string;
+    /** What the caller's supplied context put in `system`, without its text. */
+    suppliedContext?: import("./harness/suppliedContext").SuppliedContextReceipt;
+    subagentId?: string;
+    sessionId?: string;
+    messageId?: string;
+    partId?: string;
+  };
+  /** The loop handed an inbound message to the model. */
+  "message-delivered": {
+    message: import("./harness/inbox").InboundMessage;
+    subagentId?: string;
+    sessionId?: string;
+  };
   error: { error: unknown; subagentId?: string };
   "trace-record": {
-    record: import("./agents/offSecAgent/trace").TraceRecord;
+    record: import("./harness/trace").TraceRecord;
     subagentId?: string;
   };
 };
@@ -204,7 +277,12 @@ const CHILD_BUS_FORWARD_POLICY: {
   "subagent-complete": "forward",
   "step-finish": "forward",
   "context-compacted": "forward",
+  "tool-results-cleared": "forward",
+  "background-job": "forward",
+  "background-finding-documented": "forward",
   "command-output": "forward",
+  "run-prompt": "forward",
+  "message-delivered": "forward",
   error: "forward",
   "trace-record": "forward",
   // Emitted only by orchestrator workflow code (pentest.ts,
@@ -360,7 +438,12 @@ export class AgentEventBus {
         });
         break;
       case "reasoning-start":
-        this.emit("reasoning-start", { subagentId, sessionId, messageId });
+        this.emit("reasoning-start", {
+          subagentId,
+          sessionId,
+          messageId,
+          providerMetadata: chunk.providerMetadata,
+        });
         break;
       case "reasoning-delta":
         this.emit("reasoning-delta", {
@@ -368,10 +451,16 @@ export class AgentEventBus {
           subagentId,
           sessionId,
           messageId,
+          providerMetadata: chunk.providerMetadata,
         });
         break;
       case "reasoning-end":
-        this.emit("reasoning-end", { subagentId, sessionId, messageId });
+        this.emit("reasoning-end", {
+          subagentId,
+          sessionId,
+          messageId,
+          providerMetadata: chunk.providerMetadata,
+        });
         break;
       case "tool-input-start":
         this.emit("tool-call-start", {

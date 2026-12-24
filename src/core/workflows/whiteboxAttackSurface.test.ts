@@ -3,13 +3,15 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgentHooks } from "../agents/offSecAgent";
-import type { AppInfo } from "../agents/specialized/whiteboxAttackSurface";
+import type { AppInfo } from "../agents/whitebox-attack-surface/types";
 import type { AIModel } from "../ai";
 import { AgentEventBus } from "../eventBus";
+import type { AgentHooks } from "../harness";
+import { inheritRuntime } from "../harness/inheritRuntime";
 import * as idModule from "../id/id";
 import * as surfaceModule from "../integrations/surface";
 import type { SessionInfo } from "../session";
+import { endpointAssetFileName } from "../tools/endpointAssetFileName";
 import * as concurrencyModule from "../utils/concurrency";
 import {
   type ConcurrencyRunner,
@@ -20,6 +22,7 @@ import {
 
 const mocks = vi.hoisted(() => ({
   errorLog: vi.fn(),
+  warnLog: vi.fn(),
   codeAgentInputs: [] as Array<Record<string, unknown>>,
   consumeImpl: null as
     | ((input: Record<string, unknown>) => Promise<unknown>)
@@ -33,59 +36,69 @@ vi.mock("../logger/structured", async (importOriginal) => {
     createLogger: (...args: Parameters<typeof actual.createLogger>) => {
       const logger = actual.createLogger(...args);
       logger.error = mocks.errorLog;
+      logger.warn = mocks.warnLog;
       return logger;
     },
   };
 });
 
-vi.mock("../agents/specialized/codeAgent/agent", () => ({
-  CodeAgent: class {
-    private readonly input: Record<string, unknown>;
-    constructor(input: Record<string, unknown>) {
-      this.input = input;
-      mocks.codeAgentInputs.push(input);
-    }
-    async consume() {
-      if (mocks.consumeImpl) return mocks.consumeImpl(this.input);
-      const objective = String(this.input.objective ?? "");
-      if (objective.startsWith("# Identify All Applications")) {
-        return {
-          repoType: "single-app",
-          packageManager: "bun",
-          apps: [
-            {
-              name: "web",
-              type: "web_application",
-              framework: "next",
-              description: "test app",
-              location: ".",
-            },
-          ],
-        };
+vi.mock("../harness/agentRunner", () => ({
+  createAgentFromConfig: (_config: unknown, input: Record<string, unknown>) =>
+    new (class {
+      private readonly input: Record<string, unknown>;
+      constructor(input: Record<string, unknown>) {
+        this.input = input;
+        mocks.codeAgentInputs.push(input);
       }
-      return { summary: "ok" };
-    }
-  },
+      async consume() {
+        if (mocks.consumeImpl) return mocks.consumeImpl(this.input);
+        const objective = String(this.input.objective ?? "");
+        if (objective.startsWith("# Identify All Applications")) {
+          return {
+            repoType: "single-app",
+            packageManager: "bun",
+            apps: [
+              {
+                name: "web",
+                type: "web_application",
+                framework: "next",
+                description: "test app",
+                location: ".",
+              },
+            ],
+          };
+        }
+        return { summary: "ok" };
+      }
+    })(input),
 }));
 
-import type { SubagentSpawner } from "../agents/offSecAgent/subagentSpawner";
-import { CodeAgent } from "../agents/specialized/codeAgent/agent";
+import { codeAgentConfig } from "../agents/code-agent/config";
+import { createAgentFromConfig } from "../harness/agentRunner";
+import type { SubagentSpawner } from "../harness/subagentSpawner";
 
-// Routes spawned "code" children through the mocked CodeAgent so tests can
+// Routes children spawned as code-agent through the mocked runner so tests can
 // observe the inputs the spawner seam hands a child.
 const codeSpawner: SubagentSpawner = {
   async spawn(opts) {
     const { spec, runtime } = opts;
-    if (spec.type !== "code") throw new Error("unexpected spawn type");
-    const agent = new CodeAgent({
-      ...spec,
+    if (spec.type !== "agent" || spec.agent !== "code-agent")
+      throw new Error("unexpected spawn type");
+    const input = {
+      ...(spec.input as object),
+      objective: spec.task,
+      projectThreatModel: runtime.projectThreatModel,
+      attackSurfaceRegistry: runtime.attackSurfaceRegistry,
       backends: runtime.backends,
       subagentName: opts.subagentName,
-    } as never);
+    };
+    const agent = createAgentFromConfig(codeAgentConfig, input, input as never);
     return (await agent.consume()) as never;
   },
   spawnMany: (items, worker) =>
     Promise.all(items.map((item, i) => worker(item, i))),
+  start: () => Promise.reject(new Error("unexpected background spawn")),
+  liveChildren: () => [],
 } as SubagentSpawner;
 
 import {
@@ -114,6 +127,7 @@ beforeEach(() => {
 afterEach(() => {
   mocks.codeAgentInputs.length = 0;
   mocks.consumeImpl = null;
+  mocks.warnLog.mockClear();
   vi.restoreAllMocks();
   rmSync(rootPath, { recursive: true, force: true });
 });
@@ -237,6 +251,35 @@ describe("runWhiteboxAttackSurfaceWorkflow — AgentHooks", () => {
     expect(childContexts).toHaveLength(2);
     expect(mocks.codeAgentInputs[0]?.toolExecutionContext).toBe(sharedContext);
     expect(childContexts).toEqual([appContext, appContext]);
+  });
+
+  it("gives discovery children every inherited runtime field except the tool protocol", async () => {
+    const hooks = Object.fromEntries(
+      Object.keys(inheritRuntime({})).map((key) => [key, { sentinel: key }]),
+    ) as AgentHooks;
+    const runtimes: Record<string, unknown>[] = [];
+    await runWhiteboxAttackSurfaceWorkflow({
+      codebasePath: "/repo",
+      model: "test-model",
+      session,
+      surfaceIntegrationEnabled: false,
+      subagentSpawner: {
+        ...codeSpawner,
+        spawn: (request) => {
+          runtimes.push(request.runtime as unknown as Record<string, unknown>);
+          return codeSpawner.spawn(request);
+        },
+      },
+      hooks,
+    });
+    expect(runtimes.length).toBeGreaterThan(0);
+    for (const runtime of runtimes)
+      for (const key of Object.keys(inheritRuntime({})) as Array<
+        keyof AgentHooks
+      >)
+        expect(runtime[key], key).toBe(
+          key === "toolProtocol" ? undefined : hooks[key],
+        );
   });
 
   it("reaches the Phase 1 apps-discovery agent with the caller's own AgentHooks object", async () => {
@@ -380,12 +423,8 @@ describe("runWhiteboxAttackSurfaceApp — standalone, no runWhiteboxAttackSurfac
 describe("opt-in incremental recon on the existing root", () => {
   it("roundtrips unchanged, modified, deleted and new assets through real backend tools without app fanout", async () => {
     const { LocalBackends } = await import("../tools/backends/local");
-    const { documentEndpoint } = await import(
-      "../agents/offSecAgent/tools/documentEndpoint"
-    );
-    const { documentApp } = await import(
-      "../agents/offSecAgent/tools/documentApp"
-    );
+    const { documentEndpoint } = await import("../tools/documentEndpoint");
+    const { documentApp } = await import("../tools/documentApp");
     const { readFileSync, existsSync } = await import("node:fs");
     const ownedRoot = join(rootPath, "owned-sandbox");
     const assetsPath = join(ownedRoot, "assets");
@@ -515,6 +554,18 @@ describe("opt-in incremental recon on the existing root", () => {
         {} as never,
       );
       expect(output).toMatchObject({ success: true });
+      const withoutMethod = await endpoint.execute(
+        {
+          appName: "New app",
+          routePath: "/no-method",
+          file: "new-app/no-method.ts",
+          description: "endpoint documented without a method",
+          riskLevel: "LOW",
+          toolCallDescription: "endpoint without method",
+        } as never,
+        {} as never,
+      );
+      expect(withoutMethod).toMatchObject({ success: true });
       return {
         repoType: "monorepo",
         packageManager: "bun",
@@ -558,13 +609,22 @@ describe("opt-in incremental recon on the existing root", () => {
     expect(
       result.apps.find((app) => app.name === "New app")?.apiEndpoints[0],
     ).toMatchObject({ path: "/new", file: "new-app/route.ts" });
+    expect(
+      result.apps
+        .find((app) => app.name === "New app")
+        ?.apiEndpoints.find((ep) => ep.path === "/no-method"),
+    ).toMatchObject({ method: "UNKNOWN", file: "new-app/no-method.ts" });
     expect(existsSync(join(session.rootPath, "assets"))).toBe(false);
     expect(existsSync(join(session.rootPath, "apps"))).toBe(false);
   });
 
   it("leaves the unmarked schema, objective, tools and identity unchanged", async () => {
-    const { AppsDiscoveryResultSchema, WHITEBOX_APPS_DISCOVERY_SYSTEM_PROMPT } =
-      await import("../agents/specialized/whiteboxAttackSurface");
+    const { AppsDiscoveryResultSchema } = await import(
+      "../agents/whitebox-attack-surface/types"
+    );
+    const { WHITEBOX_APPS_DISCOVERY_SYSTEM_PROMPT } = await import(
+      "../agents/whitebox-attack-surface/prompts"
+    );
     const ids = {
       newSessionId: vi.fn(
         (name: string, ordinal: number) => `${name}:${ordinal}`,
@@ -720,6 +780,190 @@ it.each([
       },
     }),
   ).rejects.toThrow(/enumeration|pagination/);
+});
+
+it("normalizes nullable fields and warns on invalid endpoint records without losing prior inventory", async () => {
+  const { LocalBackends } = await import("../tools/backends/local");
+  const { mkdirSync, writeFileSync } = await import("node:fs");
+  const assetsPath = join(rootPath, "assets");
+  const appPath = join(assetsPath, "api");
+  mkdirSync(appPath, { recursive: true });
+  const metadata = {
+    name: "API",
+    type: "api" as const,
+    framework: "Express",
+    description: "app",
+    location: "api",
+  };
+  const previousPage = {
+    method: "PAGE",
+    path: "/previous-page",
+    file: "page.ts",
+    pentestObjectives: ["keep page objective"],
+  };
+  const previousApi = {
+    method: "GET",
+    path: "/previous-api",
+    file: "api.ts",
+    pentestObjectives: [],
+  };
+  const seededFile = endpointAssetFileName(metadata.name, previousPage.path);
+  writeFileSync(join(appPath, "app.json"), JSON.stringify(metadata));
+  for (const [file, record] of Object.entries({
+    "asset_nullable.json": {
+      method: null,
+      routePath: "/nullable",
+      handler: null,
+      line: null,
+      authRequired: null,
+      description: null,
+      pentestObjectives: null,
+      riskScore: null,
+      threatModel: null,
+      transport: null,
+      grpc: null,
+    },
+    [seededFile]: {
+      method: "GET",
+      routePath: "/changed-path",
+      authRequired: "yes",
+    },
+    "asset_previous_api.json": {
+      method: "GET",
+      routePath: previousApi.path,
+      grpc: { serviceFqn: "sample.Service" },
+    },
+    "asset_new_invalid.json": {
+      method: "GET",
+      routePath: "/new-invalid",
+      line: "12",
+    },
+  })) {
+    writeFileSync(join(appPath, file), JSON.stringify(record));
+  }
+
+  const backends = LocalBackends({
+    session,
+    agentCwd: rootPath,
+    fileWorkspaceRoot: rootPath,
+    subagentSpawner: codeSpawner,
+  });
+  mocks.consumeImpl = async () => ({ changedApps: [] });
+  const result = await runWhiteboxAttackSurfaceWorkflow({
+    codebasePath: rootPath,
+    model: {} as AIModel,
+    session,
+    hooks: { backends },
+    incremental: {
+      assetsPath,
+      diffPath: join(rootPath, "diff"),
+      existingResult: {
+        repoType: "single-app",
+        packageManager: "bun",
+        apps: [
+          { ...metadata, pages: [previousPage], apiEndpoints: [previousApi] },
+        ],
+        summary: {
+          totalApps: 1,
+          totalPages: 1,
+          totalApiEndpoints: 1,
+          totalPentestObjectives: 1,
+        },
+      },
+    },
+  });
+  expect(result.apps[0]?.pages).toEqual([previousPage]);
+  expect(result.apps[0]?.apiEndpoints).toEqual(
+    expect.arrayContaining([
+      previousApi,
+      { method: "UNKNOWN", path: "/nullable", file: "", pentestObjectives: [] },
+    ]),
+  );
+  expect(result.apps[0]?.apiEndpoints).toHaveLength(2);
+  expect(mocks.warnLog).toHaveBeenCalledTimes(3);
+  for (const [filename, path] of [
+    [seededFile, ["authRequired"]],
+    ["asset_previous_api.json", ["grpc", "method"]],
+    ["asset_new_invalid.json", ["line"]],
+  ]) {
+    expect(mocks.warnLog).toHaveBeenCalledWith(
+      "Invalid recon endpoint artifact",
+      { filename, issues: [{ path, code: "invalid_type" }] },
+    );
+  }
+});
+
+it.each([
+  ["unreadable", undefined, "Recon artifact read failed"],
+  [
+    "invalid",
+    JSON.stringify({ routePath: 1 }),
+    "Recon artifact failed validation",
+  ],
+  ["non-JSON", "{", "Recon artifact is not valid JSON"],
+  [
+    "invalid app metadata",
+    "{}",
+    "Recon artifact failed validation",
+    "app.json",
+  ],
+])("reports a %s incremental asset with a static message and the path as a property", async (_name, content, message, file = "asset_0.json") => {
+  const { LocalBackends } = await import("../tools/backends/local");
+  const { mkdirSync, writeFileSync } = await import("node:fs");
+  const ownedRoot = join(rootPath, "owned-sandbox-bad-asset");
+  const assetsPath = join(ownedRoot, "assets");
+  mkdirSync(join(assetsPath, "api"), { recursive: true });
+  writeFileSync(
+    join(assetsPath, "api", "app.json"),
+    JSON.stringify({
+      name: "API",
+      type: "api",
+      framework: "Express",
+      description: "app",
+      location: "api",
+    }),
+  );
+  const assetPath = join(assetsPath, "api", file);
+  const backends = LocalBackends({
+    session,
+    agentCwd: ownedRoot,
+    fileWorkspaceRoot: ownedRoot,
+    subagentSpawner: codeSpawner,
+  });
+  if (content === undefined) {
+    const readRaw = backends.fs.readRaw.bind(backends.fs);
+    vi.spyOn(backends.fs, "readRaw").mockImplementation(async (path) =>
+      path.endsWith("asset_0.json")
+        ? ({ success: false, error: "denied", content: "" } as never)
+        : readRaw(path),
+    );
+  }
+  writeFileSync(assetPath, content ?? "{}");
+  mocks.consumeImpl = async () => ({ changedApps: [] });
+  const error = await runWhiteboxAttackSurfaceWorkflow({
+    codebasePath: ownedRoot,
+    model: {} as AIModel,
+    session,
+    hooks: { backends },
+    incremental: {
+      assetsPath,
+      diffPath: join(ownedRoot, "diff"),
+      existingResult: {
+        repoType: "single-app",
+        packageManager: "bun",
+        apps: [],
+        summary: {
+          totalApps: 0,
+          totalPages: 0,
+          totalApiEndpoints: 0,
+          totalPentestObjectives: 0,
+        },
+      },
+    },
+  }).catch((e: unknown) => e as Error & { path?: string });
+  expect(error).toBeInstanceOf(Error);
+  expect((error as Error).message).toBe(message);
+  expect((error as Error & { path?: string }).path).toBe(assetPath);
 });
 
 it("uses the injected ID factory for surface endpoint children in dispatch order", async () => {

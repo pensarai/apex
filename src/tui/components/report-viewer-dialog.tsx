@@ -4,7 +4,7 @@ import { useMemo, useRef } from "react";
 import { Dialog } from "../context/dialog";
 import { useTheme } from "../theme";
 import DialogLayout from "./dialog-layout";
-import { useMarkdownRenderNode, useMarkdownSyntaxStyle } from "./shared";
+import { useMarkdownRenderBlock, useMarkdownSyntaxStyle } from "./shared";
 
 interface ReportViewerDialogProps {
   content: string;
@@ -22,7 +22,7 @@ export default function ReportViewerDialog({
   const { colors } = useTheme();
   const scrollRef = useRef<ScrollBoxRenderable>(null);
   const syntaxStyle = useMarkdownSyntaxStyle();
-  const renderNode = useMarkdownRenderNode();
+  const renderBlock = useMarkdownRenderBlock();
 
   const lineCount = useMemo(() => content.split("\n").length, [content]);
 
@@ -88,8 +88,9 @@ export default function ReportViewerDialog({
           <markdown
             content={content}
             syntaxStyle={syntaxStyle}
+            fg={colors.text}
             conceal={true}
-            renderNode={renderNode}
+            renderBlock={renderBlock}
           />
         </scrollbox>
       </DialogLayout>

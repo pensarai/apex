@@ -14,7 +14,11 @@ if (typeof globalThis.Bun === "undefined") {
     (arg) => !["--obfuscate", "--redact", "-O", "--verbose", "--quiet"].includes(arg),
   );
   for (let i = commandArgs.length - 1; i >= 0; i--) {
-    if (commandArgs[i] === "--log-level") {
+    if (commandArgs[i] === "--no-mcp" || commandArgs[i].startsWith("--mcp-config=")) {
+      commandArgs.splice(i, 1);
+    } else if (commandArgs[i] === "--mcp-config") {
+      commandArgs.splice(i, 2);
+    } else if (commandArgs[i] === "--log-level") {
       const next = commandArgs[i + 1];
       commandArgs.splice(i, next !== undefined && !next.startsWith("-") ? 2 : 1);
     }

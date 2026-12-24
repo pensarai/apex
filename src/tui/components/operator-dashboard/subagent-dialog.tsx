@@ -28,28 +28,39 @@ type View = { type: "hub" } | { type: "detail"; id: string };
 
 interface SubagentDialogProps {
   store: SubagentStore;
+  /** Stops one running child; settles once it unwound or the stop timed out. */
+  onStop?: (childId: string) => Promise<unknown>;
 }
 
 function renderStatusNode(
   status: SubagentSession["status"],
   colors: ReturnType<typeof useTheme>["colors"],
+  stopping = false,
 ): ReactNode {
   switch (status) {
     case "running":
-      return <AsciiSpinner label="running" fg={colors.warning} />;
+      return (
+        <AsciiSpinner
+          label={stopping ? "stopping" : "running"}
+          fg={colors.warning}
+        />
+      );
     case "completed":
       return <text fg={colors.success} content={"\u2713 completed"} />;
     case "failed":
       return <text fg={colors.error} content={"\u2717 failed"} />;
+    case "stopped":
+      return <text fg={colors.textMuted} content={"\u25a0 stopped"} />;
     case "cancelled":
       return <text fg={colors.textMuted} content={"\u25cb cancelled"} />;
   }
 }
 
-export default function SubagentDialog({ store }: SubagentDialogProps) {
+export default function SubagentDialog({ store, onStop }: SubagentDialogProps) {
   const { colors } = useTheme();
   const { setSize, clear } = useDialog();
   const [view, setView] = useState<View>({ type: "hub" });
+  const [stopping, setStopping] = useState<ReadonlySet<string>>(new Set());
   const viewRef = useRef(view);
   viewRef.current = view;
 
@@ -77,6 +88,12 @@ export default function SubagentDialog({ store }: SubagentDialogProps) {
       }
       return;
     }
+    const current = viewRef.current;
+    if (key.name === "s" && current.type === "detail" && onStop) {
+      key.preventDefault?.();
+      setStopping((prev) => new Set(prev).add(current.id));
+      void onStop(current.id);
+    }
   });
 
   if (view.type === "detail") {
@@ -95,7 +112,7 @@ export default function SubagentDialog({ store }: SubagentDialogProps) {
           fg={colors.textMuted}
           content={`[${safeIdx + 1}/${sorted.length}]`}
         />
-        {renderStatusNode(session.status, colors)}
+        {renderStatusNode(session.status, colors, stopping.has(session.id))}
       </box>
     );
 
@@ -107,6 +124,11 @@ export default function SubagentDialog({ store }: SubagentDialogProps) {
         footerActions={[
           { key: "\u2190\u2192", label: "prev/next" },
           { key: "\u2191\u2193", label: "scroll" },
+          ...(onStop &&
+          session.status === "running" &&
+          !stopping.has(session.id)
+            ? [{ key: "s", label: "stop" }]
+            : []),
         ]}
       >
         <SubagentDetailView

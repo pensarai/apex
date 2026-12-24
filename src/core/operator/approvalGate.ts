@@ -239,13 +239,6 @@ export class ApprovalGate extends EventEmitter {
   }
 }
 
-class ApprovalBlockedError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "ApprovalBlockedError";
-  }
-}
-
 export class ApprovalDeniedError extends Error {
   constructor(message: string) {
     super(message);
@@ -263,25 +256,4 @@ export class ApprovalTimeoutError extends ApprovalDeniedError {
     super(message);
     this.name = "ApprovalTimeoutError";
   }
-}
-
-/**
- * Wrap a tool's execute function with approval-gate logic.
- *
- * When the gate requires approval the wrapped function will block
- * until the operator approves the call.
- */
-function wrapToolWithApproval<TArgs extends Record<string, unknown>, TResult>(
-  gate: ApprovalGate,
-  toolName: string,
-  originalTool: (args: TArgs) => Promise<TResult>,
-): (args: TArgs & { toolCallId?: string }) => Promise<TResult> {
-  return async (args) => {
-    const toolCallId =
-      args.toolCallId || `tc_${Date.now()}_${randomBytes(4).toString("hex")}`;
-    const { toolCallId: _, ...toolArgs } = args;
-
-    await gate.check(toolName, toolCallId, toolArgs as Record<string, unknown>);
-    return originalTool(toolArgs as TArgs);
-  };
 }

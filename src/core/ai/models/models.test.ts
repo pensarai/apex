@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_OPENAI_REASONING_EFFORT,
   getOpenAIReasoningEfforts,
+  modelSupportsImages,
   modelSupportsOpenAIReasoning,
+  modelSupportsToolResultImages,
   normalizeOpenAIReasoningEffort,
 } from "../ai";
 import {
@@ -14,6 +16,44 @@ import {
 } from "./index";
 
 describe("Bedrock catalog ids", () => {
+  it("lists Opus 5.5 for the Pensar gateway", () => {
+    const id = "pensar:anthropic.claude-opus-5-5";
+    expect(getModelInfo(id)).toMatchObject({
+      name: "Claude Opus 5.5",
+      provider: "pensar",
+      contextLength: 1_000_000,
+      inputModalities: ["text", "image"],
+    });
+    expect(modelSupportsToolResultImages(id)).toBe(false);
+  });
+
+  it.each([
+    ["anthropic.claude-opus-5-5", "Bedrock"],
+    ["us.anthropic.claude-opus-5-5", "US"],
+    ["global.anthropic.claude-opus-5-5", "Global"],
+  ])("registers %s with the Opus 5.5 limits and modalities", (id, label) => {
+    expect(getModelInfo(id)).toMatchObject({
+      name: `Claude Opus 5.5 (${label})`,
+      provider: "bedrock",
+      contextLength: 1_000_000,
+      inputModalities: ["text", "image"],
+    });
+    expect(getMaxOutputTokens(id)).toBe(128_000);
+    expect(modelSupportsToolResultImages(id)).toBe(false);
+  });
+
+  it.each([
+    ["global.zai.glm-5.3", 128_000],
+    ["us.zai.glm-5.3", 128_000],
+    ["global.zai.glm-5.4", 131_072],
+    ["us.zai.glm-5.4", 131_072],
+  ])("routes %s to Bedrock with its context and output limits", (id, maxOutput) => {
+    expect(getModelInfo(id)).toMatchObject({
+      provider: "bedrock",
+      contextLength: 1_048_576,
+    });
+    expect(getMaxOutputTokens(id)).toBe(maxOutput);
+  });
   it("lists Sonnet 4.6 under the ids Bedrock accepts, which carry no -v1 suffix", () => {
     for (const id of [
       "anthropic.claude-sonnet-4-6",
@@ -85,13 +125,16 @@ describe("getMaxOutputTokens", () => {
     );
   });
 
-  it("registers GLM 5.3 with its OpenRouter limits", () => {
-    expect(getModelInfo("z-ai/glm-5.3")).toMatchObject({
-      name: "GLM 5.3",
+  it.each([
+    ["GLM 5.3", "z-ai/glm-5.3"],
+    ["GLM 5.4", "z-ai/glm-5.4"],
+  ])("registers %s with its OpenRouter limits", (name, id) => {
+    expect(getModelInfo(id)).toMatchObject({
+      name,
       provider: "openrouter",
       contextLength: 1_048_576,
     });
-    expect(getMaxOutputTokens("z-ai/glm-5.3")).toBe(131_072);
+    expect(getMaxOutputTokens(id)).toBe(131_072);
   });
 
   it("recognizes GLM 5 / 5.2's 131.1K max-output window", () => {
@@ -146,6 +189,37 @@ describe("getMaxOutputTokens", () => {
       provider: "openrouter",
       contextLength: 1_000_000,
     });
+  });
+
+  it("registers the Bedrock frontier models with their documented limits", () => {
+    for (const [id, name] of [
+      ["us.anthropic.claude-opus-5", "Claude Opus 5 (US)"],
+      ["global.anthropic.claude-sonnet-5-5", "Claude Sonnet 5.5 (Global)"],
+      ["us.moonshotai.kimi-k3.1", "Moonshot AI Kimi K3.1 (US)"],
+    ] as const) {
+      expect(getModelInfo(id)).toMatchObject({
+        name,
+        provider: "bedrock",
+        contextLength: 1_000_000,
+      });
+    }
+    expect(getMaxOutputTokens("us.anthropic.claude-opus-5")).toBe(128_000);
+    expect(getMaxOutputTokens("us.moonshotai.kimi-k3.1")).toBe(131_072);
+    for (const id of [
+      "us.openai.gpt-6.3-astra",
+      "global.openai.gpt-6-astra",
+      "us.openai.gpt-6.2-sol",
+      "global.openai.gpt-6.1-terra",
+    ]) {
+      expect(getModelInfo(id)).toMatchObject({
+        provider: "bedrock",
+        contextLength: 1_050_000,
+        toolResultModalities: ["text"],
+      });
+      expect(getMaxOutputTokens(id)).toBe(
+        id.includes("gpt-6.3-astra") ? 130_000 : 128_000,
+      );
+    }
   });
 
   it("pins latest-tier Claude (4.6 + 4.7 + 4.8) to 128K output", () => {
@@ -507,5 +581,105 @@ describe("open-weight gateway models", () => {
     ]);
     expect(normalizeOpenAIReasoningEffort(id)).toBe("medium");
     expect(normalizeOpenAIReasoningEffort(id, "max")).toBe("max");
+  });
+});
+
+describe("inputModalities & modelSupportsImages", () => {
+  it("declares inputModalities on every catalog model", () => {
+    const missing = AVAILABLE_MODELS.filter(
+      (m) => !m.inputModalities || !m.inputModalities.includes("text"),
+    );
+    expect(missing.map((m) => m.id)).toEqual([]);
+  });
+
+  it("records documented multimodal capabilities on ModelInfo", () => {
+    expect(getModelInfo("z-ai/glm-5.4").inputModalities).toEqual([
+      "text",
+      "image",
+      "video",
+    ]);
+    expect(getModelInfo("global.zai.glm-5.3").inputModalities).toEqual([
+      "text",
+    ]);
+    expect(getModelInfo("us.amazon.nova-pro-v1:0").inputModalities).toEqual([
+      "text",
+      "image",
+      "video",
+    ]);
+    expect(getModelInfo("us.amazon.nova-micro-v1:0").inputModalities).toEqual([
+      "text",
+    ]);
+  });
+
+  it.each([
+    "claude-sonnet-4-5",
+    "claude-opus-4-6",
+    "global.anthropic.claude-opus-4-8",
+    "global.anthropic.claude-haiku-5-5",
+    "anthropic/claude-sonnet-5.5",
+    "pensar:anthropic.claude-opus-4-7",
+    "gpt-5.4",
+    "gpt-6.1-sol",
+    "mantle:openai.gpt-6.1-sol",
+    "openai/gpt-5.5-pro",
+    "gemini-2.5-pro",
+    "google/gemini-3-pro-preview",
+    "z-ai/glm-5.4",
+    "global.zai.glm-5.4",
+    "us.zai.glm-5.4",
+    "us.amazon.nova-pro-v1:0",
+    "moonshotai.kimi-k2.5",
+    "qwen/qwen3.8-max-0902",
+    "deepseek/deepseek-v4.1-flash",
+  ])("allows image input for %s", (id) => {
+    expect(modelSupportsImages(id)).toBe(true);
+  });
+
+  it.each([
+    "global.zai.glm-5.3",
+    "us.zai.glm-5.3",
+    "z-ai/glm-5.3",
+    "concentrate:glm-5.3",
+    "z-ai/glm-5.2",
+    "zai.glm-5",
+    "anthropic.claude-3-5-haiku-20241022-v1:0",
+    "pensar:anthropic.claude-3-5-haiku-20241022-v1:0",
+    "anthropic.claude-v2",
+    "us.amazon.nova-micro-v1:0",
+    "gpt-3.5-turbo",
+    "o3-mini",
+    "deepseek/deepseek-v4-pro-0813",
+    "mercury-2",
+    "custom:local:unknown-model",
+    "",
+  ])("treats %s as text-only", (id) => {
+    expect(modelSupportsImages(id)).toBe(false);
+  });
+
+  it.each([
+    "global.anthropic.claude-opus-4-6-v1",
+    "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+    "us.amazon.nova-pro-v1:0",
+    "us.amazon.nova-lite-v1:0",
+    "z-ai/glm-5.4",
+    "claude-opus-4-6",
+    "gpt-5.4",
+  ])("allows tool-result images for %s", (id) => {
+    expect(modelSupportsToolResultImages(id)).toBe(true);
+  });
+
+  it.each([
+    "global.zai.glm-5.4",
+    "us.zai.glm-5.4",
+    "moonshotai.kimi-k2.5",
+    "us.mistral.pixtral-large-2502-v1:0",
+    "meta.llama3-2-90b-instruct-v1:0",
+    "us.meta.llama4-scout-17b-instruct-v1:0",
+    "global.zai.glm-5.3",
+    "us.amazon.nova-micro-v1:0",
+    "custom:local:unknown-model",
+    "",
+  ])("blocks tool-result images for %s", (id) => {
+    expect(modelSupportsToolResultImages(id)).toBe(false);
   });
 });

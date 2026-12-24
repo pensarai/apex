@@ -1,7 +1,8 @@
 /** Host- and engine-neutral tool backend contracts. */
 
-import type { CreateFileResult } from "../../agents/offSecAgent/tools/createFile";
-import type { EmailAdapterResolver } from "../../agents/offSecAgent/tools/email/adapters";
+import type { z } from "zod";
+import type { CreateFileResult } from "../createFile";
+import type { EmailAdapterResolver } from "../email/adapters";
 import type {
   BrowserClickResult,
   BrowserConsoleResult,
@@ -9,16 +10,27 @@ import type {
   BrowserFillResult,
   BrowserNavigateResult,
   BrowserScreenshotResult,
-} from "../../agents/offSecAgent/tools/playwrightMcp";
-import type { SmsInbox } from "../../agents/offSecAgent/tools/smsInbox";
+} from "../playwrightMcp";
+import type {
+  CoverageSchema,
+  EntryType,
+  SearchPageSchema,
+  SearchScopeSchema,
+  SendResultSchema,
+  SessionEntrySchema,
+  SessionPageSchema,
+  SessionRefSchema,
+} from "../sessions/spec";
+import type { SmsInbox } from "../smsInbox";
+import type { DesktopBackend } from "./desktop";
 
 export type {
   ApplyPatchResult,
   FilePatchResult,
-} from "../../agents/offSecAgent/tools/applyPatch";
-export type { GlobResult } from "../../agents/offSecAgent/tools/glob";
-export type { GrepResult } from "../../agents/offSecAgent/tools/grep";
-export type { ListFilesResult } from "../../agents/offSecAgent/tools/listFiles";
+} from "../applyPatch";
+export type { GlobResult } from "../glob";
+export type { GrepResult } from "../grep";
+export type { ListFilesResult } from "../listFiles";
 export type {
   BrowserClickResult,
   BrowserConsoleResult,
@@ -26,14 +38,14 @@ export type {
   BrowserFillResult,
   BrowserNavigateResult,
   BrowserScreenshotResult,
-} from "../../agents/offSecAgent/tools/playwrightMcp";
-export type { ReadFileResult } from "../../agents/offSecAgent/tools/readFile";
+} from "../playwrightMcp";
+export type { ReadFileResult } from "../readFile";
 
-import type { ApplyPatchResult } from "../../agents/offSecAgent/tools/applyPatch";
-import type { GlobResult } from "../../agents/offSecAgent/tools/glob";
-import type { GrepResult } from "../../agents/offSecAgent/tools/grep";
-import type { ListFilesResult } from "../../agents/offSecAgent/tools/listFiles";
-import type { ReadFileResult } from "../../agents/offSecAgent/tools/readFile";
+import type { ApplyPatchResult } from "../applyPatch";
+import type { GlobResult } from "../glob";
+import type { GrepResult } from "../grep";
+import type { ListFilesResult } from "../listFiles";
+import type { ReadFileResult } from "../readFile";
 
 /**
  * Whole-file write result. `create_file` returns this directly; `update_file`
@@ -112,6 +124,7 @@ export interface WriteOpts {
 export interface DeleteOpts {
   confineToCwd?: boolean;
   expected?: string;
+  cleanupAfterAbort?: boolean;
 }
 
 /**
@@ -121,6 +134,7 @@ export interface DeleteOpts {
  */
 export interface RawReadResult {
   success: boolean;
+  notFound?: boolean;
   error: string;
   content: string;
   path: string;
@@ -157,6 +171,8 @@ export type CommandEvent =
       timedOut: boolean;
       stdoutTruncated?: boolean;
       stderrTruncated?: boolean;
+      /** Set when the command was still running and moved to the background; its exit arrives as a `background-command` message. */
+      backgroundJobId?: string;
     };
 
 export interface RunOpts {
@@ -165,6 +181,8 @@ export interface RunOpts {
   /** Extra env for this command only (isolated via `env … bash -lc`). */
   envVars?: Record<string, string>;
   abortSignal?: AbortSignal;
+  /** The caller takes an `end` with `backgroundJobId` in place of the exit; without it the host waits for the real exit. */
+  allowBackground?: boolean;
 }
 
 export interface CommandBackend {
@@ -213,9 +231,9 @@ export interface HttpResponse {
   error?: string;
   method?: string;
   title?: string;
-  capture?: import("../../agents/offSecAgent/tools/httpRequest").HttpRequestResult["capture"];
+  capture?: import("../httpRequest").HttpRequestResult["capture"];
   contentTruncated?: boolean;
-  stopReason?: import("../../agents/offSecAgent/tools/getPage").GetPageResponse["stopReason"];
+  stopReason?: import("../getPage").GetPageResponse["stopReason"];
 }
 
 export interface HttpBackend {
@@ -258,6 +276,22 @@ export interface BrowserBackend {
   getCookies(o?: { urls?: string[] }): Promise<BrowserCookiesResult>;
 }
 
+/** A browser backend that can also report the requests its pages make. */
+export interface ObservingBrowserBackend extends BrowserBackend {
+  /**
+   * Returns the fetch/XHR requests pages made since the last call, and
+   * forgets them.
+   */
+  drainObservedRequests(): Promise<ObservedRequest[]>;
+}
+
+/** A request a page made on its own, and the frame that made it. */
+export interface ObservedRequest {
+  url: string;
+  pageUrl: string;
+  isRedirect?: boolean;
+}
+
 /** One request a session test domain received. */
 export interface CallbackHit {
   id: string;
@@ -273,11 +307,35 @@ export interface CallbackHit {
   late: boolean;
 }
 
+/** Which limit stopped storing a path's callbacks. */
+export type CallbackUnstoredReason = "path-quota" | "storage-cap";
+
+/** A path with callbacks that were counted, not stored. */
+export interface CallbackUnstoredPath {
+  /** Path and query, as its first callback was received. */
+  path: string;
+  /** Every callback on this path, stored or not. */
+  hits: number;
+  storedHits: number;
+  lastReceivedAt: string;
+  lastSourceIp: string | null;
+  /** Hosts that don't say leave it out. */
+  reason?: CallbackUnstoredReason;
+}
+
 export interface CallbackHits {
   /** Every stored hit, oldest first. */
   hits: CallbackHit[];
   /** Every request received, including ones past the host's storage cap. */
   totalHits: number;
+  /**
+   * Paths with unstored callbacks, most recent first, matching the read's
+   * marker when it had one. Hosts without per-path quotas leave it out.
+   */
+  unstoredPaths?: CallbackUnstoredPath[];
+  unstoredPathsTruncated?: boolean;
+  /** Callbacks on new paths past the host's path limit: counted, path unknown. */
+  ungroupedHits?: number;
 }
 
 /** The host could not answer. Never the same as "no callback arrived". */
@@ -294,7 +352,10 @@ export interface CallbackHitsUnavailable {
 export interface CallbackBackend {
   /** Bare hostnames; validated against the target scope where read. */
   readonly domains: ReadonlyArray<string>;
-  readHits(): Promise<CallbackHits | CallbackHitsUnavailable>;
+  /** `marker` lets the host filter `unstoredPaths` by path substring. */
+  readHits(options?: {
+    marker?: string;
+  }): Promise<CallbackHits | CallbackHitsUnavailable>;
 }
 
 /** The #1051 inbox seams, relocated. */
@@ -330,6 +391,80 @@ export interface RepoCloneBackend {
   clone(req: RepoCloneRequest): Promise<RepoCloneResult>;
 }
 
+export type { EntryType } from "../sessions/spec";
+export type SessionRef = z.infer<typeof SessionRefSchema>;
+export type Coverage = z.infer<typeof CoverageSchema>;
+export type SessionEntry = z.infer<typeof SessionEntrySchema>;
+export type SessionPage = z.infer<typeof SessionPageSchema>;
+export type SearchPage = z.infer<typeof SearchPageSchema>;
+export type SearchScope = z.infer<typeof SearchScopeSchema>;
+export type SendResult = z.infer<typeof SendResultSchema>;
+
+export interface Page<T> {
+  items: T[];
+  coverage: Coverage;
+}
+
+/**
+ * Sessions in the calling run's tree. `"current"` is the calling session,
+ * resolved by the host from the run. A session outside the caller's tree is
+ * reported as not found. A backend is bound to one caller and must not be
+ * shared across sessions.
+ */
+export interface SessionBackend {
+  list(
+    scope: { parentId: "current" | string },
+    page: { cursor?: string; limit: number },
+  ): Promise<Page<SessionRef>>;
+  read(
+    ref: { sessionId: "current" | string },
+    page: {
+      before?: number;
+      limit: number;
+      full?: boolean;
+      types?: EntryType[];
+    },
+  ): Promise<SessionPage>;
+  search(
+    scope: SearchScope,
+    query: string,
+    cursor?: string,
+  ): Promise<SearchPage>;
+  /**
+   * Persists the message for the target's next step, and starts a finished
+   * target again with the message as its first input. The target is a session
+   * the caller started or the caller's parent; any other session is not found.
+   */
+  send(
+    target: { sessionId: string },
+    text: string,
+    kind?: "message" | "question",
+  ): Promise<SendResult>;
+}
+
+export interface BackgroundCommandStatus {
+  jobId: string;
+  status: "running" | "completed";
+  success: boolean;
+  error: string;
+  exitCode?: number;
+  stdout: string;
+  stderr: string;
+}
+
+/** Starts a command that outlives the call; its exit reaches the run's inbox as a `background-command` message. */
+export interface BackgroundCommandBackend {
+  start(
+    cmd: string,
+    o?: Omit<RunOpts, "abortSignal">,
+  ): Promise<{ jobId: string }>;
+  /** The run's jobs whose completion has not been read yet. */
+  list(): Promise<BackgroundCommandStatus[]>;
+  status(jobId: string): Promise<BackgroundCommandStatus>;
+  /** Stops a running job; its completion still arrives. */
+  cancel(jobId: string): Promise<BackgroundCommandStatus>;
+}
+
 export interface ToolBackends {
   fs: FsBackend;
   command: CommandBackend;
@@ -342,8 +477,14 @@ export interface ToolBackends {
   http: HttpBackend;
   browser: BrowserBackend;
   inbox: InboxBackend;
+  /** Desktop capture and input for the current execution session, when enabled by its host. */
+  desktop?: DesktopBackend;
   /** Requests to the session's test domains. Only a host that owns them supplies it. */
   callbacks?: CallbackBackend;
+  /** Sessions in the run's tree. Unset → the session tools report they are unavailable. */
+  sessions?: SessionBackend;
+  /** Background `execute_command` on hosts whose runs are recorded; unset → only a local run can background. */
+  backgroundCommand?: BackgroundCommandBackend;
   /**
    * True when these backends route through a real sandbox whose filesystem is
    * the contained workspace root (not the host). Tools that write artifacts

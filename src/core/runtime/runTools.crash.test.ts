@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ToolSet } from "ai";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { wrapRecordedTools } from "../agents/offSecAgent/recordedTools";
+import { wrapRecordedTools } from "../harness/recordedTools";
 import { createRunToolRecorder } from "./runTools";
 import { openSqliteRunStore } from "./sqliteRunStore";
 
@@ -34,28 +34,6 @@ function tempDir(prefix: string): string {
 
 function tempDb(): string {
   return join(tempDir("runtools-db-"), "runs.sqlite");
-}
-
-function specFixture(cwd: string) {
-  return {
-    schemaVersion: 1,
-    configVersion: 1,
-    runId: RUN_ID,
-    prompt: "Request the target once and summarize the response.",
-    target: `http://127.0.0.1:${targetPort}`,
-    model: "claude-sonnet-5-5",
-    activeTools: ["http_request"],
-    environment: { kind: "local", cwd },
-    scope: {
-      version: 1,
-      allowedHosts: ["127.0.0.1"],
-      allowedPorts: [targetPort],
-      strictScope: true,
-      allowDestructiveActions: false,
-      allowRateLimitTesting: false,
-    },
-    credentialRefs: [],
-  };
 }
 
 async function withStore<T>(
@@ -126,7 +104,7 @@ function childSource(mode: "crash-mid-flight" | "settle-then-crash"): {
   const runToolsSource = join(import.meta.dirname, "runTools.ts");
   const recordedToolsSource = join(
     import.meta.dirname,
-    "../agents/offSecAgent/recordedTools.ts",
+    "../harness/recordedTools.ts",
   );
   const cwd = tempDir("runtools-child-cwd-");
   const sessionRoot = tempDir("runtools-child-session-");

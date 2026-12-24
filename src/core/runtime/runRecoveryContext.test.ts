@@ -1,11 +1,11 @@
 import type { ModelMessage } from "ai";
 import { describe, expect, it } from "vitest";
-import { buildSessionWorkspaceSection } from "../agents/offSecAgent";
+import { buildSessionWorkspaceSection } from "../harness";
 import {
   buildBundledAssetsSection,
   buildRuntimeContextSection,
   UNKNOWN_FACTS,
-} from "../agents/offSecAgent/runtimeContext";
+} from "../harness/runtimeContext";
 import type { SessionInfo } from "../session";
 import { restoreRunContext } from "./runRecoveryContext";
 import type { RunRecord } from "./runStore";
@@ -428,6 +428,22 @@ describe("restoreRunContext", () => {
             scopeConstraints: {
               ...ses.config?.scopeConstraints,
               strictScope: false,
+            },
+          },
+        },
+      }),
+    },
+    {
+      name: "observed hosts flag",
+      mutate: (_rec: RunRecord, ses: SessionInfo) => ({
+        record: _rec,
+        session: {
+          ...ses,
+          config: {
+            ...ses.config,
+            scopeConstraints: {
+              ...ses.config?.scopeConstraints,
+              allowObservedHosts: true,
             },
           },
         },

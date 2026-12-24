@@ -7,6 +7,7 @@ import {
 
 import { getClaudeCapabilities } from "../models";
 import type { ReasoningEffort } from "../reasoning";
+import { readErrorResponseBody } from "./errorResponseBody";
 
 export const CONCENTRATE_BASE_URL = "https://api.concentrate.ai/v1";
 export const CONCENTRATE_GLM_5_3_MODEL_ID = "concentrate:glm-5.3";
@@ -115,7 +116,7 @@ export const CONCENTRATE_QWEN_REASONING_EFFORTS: Readonly<
   ],
 };
 
-const RETRYABLE_STATUSES = new Set([424, 429, 500, 503, 504]);
+const RETRYABLE_STATUSES = new Set([424, 429, 500, 503, 504, 529]);
 
 export type ConcentrateFetch = (
   input: RequestInfo | URL,
@@ -167,7 +168,7 @@ export function createConcentrateFetch(
     const response = await fetchFn(input, init);
     if (response.ok) return response;
 
-    const body = await response.text();
+    const { body, cause } = await readErrorResponseBody(response, init?.signal);
     const parsed = parseErrorBody(body);
     throw new APICallError({
       message:
@@ -179,6 +180,7 @@ export function createConcentrateFetch(
       responseHeaders: responseHeaders(response.headers),
       responseBody: body,
       data: parsed.data,
+      cause,
       isRetryable: RETRYABLE_STATUSES.has(response.status),
     });
   };

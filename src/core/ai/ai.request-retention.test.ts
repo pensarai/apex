@@ -259,6 +259,8 @@ describe("streamResponse SDK request-body retention", () => {
           stepSeq: i,
           cacheReadTokens: 0,
           cacheWriteTokens: 0,
+          usageEventId: expect.any(String),
+          occurredAt: expect.any(String),
         },
       });
     }

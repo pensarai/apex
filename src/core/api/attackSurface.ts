@@ -1,14 +1,10 @@
 import {
   type AttackSurfaceAgentInput,
   type AttackSurfaceResult,
-  BlackboxAttackSurfaceAgent,
-} from "../agents/specialized/attackSurface/blackboxAgent";
-import {
-  type GeneralizedAttackSurfaceAgentInput,
-  type GeneralizedAttackSurfaceResult,
-  runGeneralizedReconToReport,
-} from "../agents/specialized/attackSurface/generalizedAgent";
-import type { WhiteboxAttackSurfaceResult } from "../agents/specialized/whiteboxAttackSurface";
+  blackboxAttackSurfaceConfig,
+} from "../agents/blackbox-attack-surface/config";
+import type { WhiteboxAttackSurfaceResult } from "../agents/whitebox-attack-surface/types";
+import { createAgentFromConfig } from "../harness/agentRunner";
 import { runWhiteboxAttackSurfaceWorkflow } from "../workflows/whiteboxAttackSurface";
 
 // ---------------------------------------------------------------------------
@@ -52,7 +48,11 @@ export async function runAttackSurfaceAgent(
 async function runBlackboxAttackSurface(
   input: AttackSurfaceAgentInput,
 ): Promise<AttackSurfaceResult> {
-  const agent = new BlackboxAttackSurfaceAgent(input);
+  const agent = createAgentFromConfig<AttackSurfaceResult>(
+    blackboxAttackSurfaceConfig,
+    input,
+    input,
+  );
 
   const { results, targets, resultsPath, assetsPath } = await agent.consume();
 
@@ -70,19 +70,7 @@ async function runBlackboxAttackSurface(
 export type {
   GeneralizedAttackSurfaceAgentInput,
   GeneralizedAttackSurfaceResult,
-} from "../agents/specialized/attackSurface/generalizedAgent";
-
-/**
- * Run the generalized, origin-driven attack-surface agent. Given only an
- * origin, it discovers the services hosted there, maps them to connected
- * repositories where applicable, and produces application-level threat models
- * and pentest objectives.
- */
-export async function runGeneralizedAttackSurface(
-  input: GeneralizedAttackSurfaceAgentInput,
-): Promise<GeneralizedAttackSurfaceResult> {
-  return runGeneralizedReconToReport(input);
-}
+} from "../agents/generalized-attack-surface/task";
 
 // ---------------------------------------------------------------------------
 // Whitebox (source code analysis)

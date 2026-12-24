@@ -54,8 +54,15 @@ vi.mock("ai", async () => {
 vi.mock("./ai", () => ({
   buildOpenRouterProviderOptions: vi.fn(() => undefined),
   buildReasoningProviderOptions: vi.fn(() => undefined),
+  claimCallInStep: vi.fn(() => ({ step: undefined, call: "summary" })),
+  getContextWindow: vi.fn(() => 128_000),
   mergeProviderOptions: vi.fn(() => undefined),
   recordContextRestart: vi.fn(async () => {}),
+  reportCallInStep: vi.fn(async () => {}),
+  trackAttemptStart: (model: unknown) => ({
+    model,
+    startedAt: () => undefined,
+  }),
   resumeMessagesWithPinned: vi.fn(() => undefined),
   streamResponse: mocks.streamResponse,
 }));

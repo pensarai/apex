@@ -63,6 +63,7 @@ export interface AppSummary {
   domainId: string | null;
   domainUrl: string | null;
   createdAt: string;
+  archivedAt: string | null;
 }
 
 export interface AppDetail extends AppSummary {
@@ -192,6 +193,7 @@ export interface DeleteResult {
 export interface ListAppsOptions {
   limit?: number;
   offset?: number;
+  includeArchived?: boolean;
 }
 
 /**
@@ -203,6 +205,7 @@ export async function listApps(opts?: ListAppsOptions): Promise<ListAppsPage> {
   const params = new URLSearchParams();
   if (opts?.limit !== undefined) params.set("limit", String(opts.limit));
   if (opts?.offset !== undefined) params.set("offset", String(opts.offset));
+  if (opts?.includeArchived) params.set("includeArchived", "true");
   const qs = params.toString();
   return apiRequest<ListAppsPage>("GET", `/apps${qs ? `?${qs}` : ""}`);
 }
@@ -220,8 +223,12 @@ export async function listAppsAll(): Promise<AppSummary[]> {
   return all;
 }
 
-export async function getApp(appId: string): Promise<AppDetail> {
-  return apiRequest<AppDetail>("GET", `/apps/${appId}`);
+export async function getApp(
+  appId: string,
+  opts?: { includeArchived?: boolean },
+): Promise<AppDetail> {
+  const qs = opts?.includeArchived ? "?includeArchived=true" : "";
+  return apiRequest<AppDetail>("GET", `/apps/${appId}${qs}`);
 }
 
 export async function createApp(data: CreateAppInput): Promise<AppDetail> {
@@ -324,6 +331,7 @@ export interface SearchAppsOptions {
   type?: ApplicationType;
   limit?: number;
   offset?: number;
+  includeArchived?: boolean;
 }
 
 export interface SearchAppsResult {
@@ -342,6 +350,7 @@ export async function searchApps(
   if (opts?.type) params.set("type", opts.type);
   if (opts?.limit !== undefined) params.set("limit", String(opts.limit));
   if (opts?.offset !== undefined) params.set("offset", String(opts.offset));
+  if (opts?.includeArchived) params.set("includeArchived", "true");
   return apiRequest<SearchAppsResult>(
     "GET",
     `/search/apps?${params.toString()}`,

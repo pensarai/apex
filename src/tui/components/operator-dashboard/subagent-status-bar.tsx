@@ -26,7 +26,7 @@ export const SubagentStatusBar = memo(function SubagentStatusBar({
 }: SubagentStatusBarProps) {
   const { colors } = useTheme();
 
-  const { total, running, completed, failed, cancelled } = counts;
+  const { total, running, completed, failed, stopped, cancelled } = counts;
   if (total === 0) return null;
 
   const allDone = running === 0;
@@ -41,6 +41,8 @@ export const SubagentStatusBar = memo(function SubagentStatusBar({
     parts.push({ label: `${completed} complete`, color: colors.success });
   if (failed > 0)
     parts.push({ label: `${failed} failed`, color: colors.error });
+  if (stopped > 0)
+    parts.push({ label: `${stopped} stopped`, color: colors.textMuted });
   if (cancelled > 0)
     parts.push({ label: `${cancelled} cancelled`, color: colors.textMuted });
 

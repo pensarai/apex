@@ -11,16 +11,14 @@ import { join } from "node:path";
 import type { StreamTextOnStepFinishCallback, ToolSet } from "ai";
 import pLimit from "p-limit";
 import { z } from "zod";
-import type { AgentHooks } from "../agents/offSecAgent";
 import {
-  inProcessSubagentSpawner,
-  type SpawnOptions,
-  type SubagentSpawner,
-  spawnBatch,
-} from "../agents/offSecAgent/subagentSpawner";
-import { endpointAssetFileName } from "../agents/offSecAgent/tools/endpointAssetFileName";
-import type { DocumentedEndpointRecord } from "../agents/specialized/attackSurface/schemas";
-import { CodeAgent } from "../agents/specialized/codeAgent/agent";
+  type CodeAgentInput,
+  codeAgentConfig,
+} from "../agents/code-agent/config";
+import {
+  WHITEBOX_APPS_DISCOVERY_SYSTEM_PROMPT,
+  WHITEBOX_DISCOVERY_SYSTEM_PROMPT,
+} from "../agents/whitebox-attack-surface/prompts";
 import {
   type App,
   type AppInfo,
@@ -31,14 +29,8 @@ import {
   DiscoverySummarySchema,
   type Endpoint,
   EndpointSchema,
-  WHITEBOX_APPS_DISCOVERY_SYSTEM_PROMPT,
-  WHITEBOX_DISCOVERY_SYSTEM_PROMPT,
   type WhiteboxAttackSurfaceResult,
-} from "../agents/specialized/whiteboxAttackSurface";
-import {
-  type AgentConcurrencyLimiter,
-  runAppEndpointDocumentation,
-} from "../agents/specialized/whiteboxAttackSurface/endpointDocumentationAgent";
+} from "../agents/whitebox-attack-surface/types";
 import type {
   AIAuthConfig,
   AIModel,
@@ -47,19 +39,38 @@ import type {
   ReasoningSetting,
   ThinkingEffort,
 } from "../ai";
+import type { DocumentedEndpointRecord } from "../attack-surface/schemas";
 import type { AgentEventBus } from "../eventBus";
+import type { AgentHooks } from "../harness";
+import { createAgentFromConfig } from "../harness/agentRunner";
+import { inheritRuntime } from "../harness/inheritRuntime";
+import {
+  inProcessSubagentSpawner,
+  type SpawnOptions,
+  type SubagentSpawner,
+  spawnBatch,
+} from "../harness/subagentSpawner";
 import { mapAppWithSurface } from "../integrations/surface";
 import { createLogger } from "../logger/structured";
 import type { SessionInfo } from "../session";
 import { collectCommand } from "../tools/backends/collectCommand";
 import type { ToolBackends } from "../tools/backends/types";
+import { endpointAssetFileName } from "../tools/endpointAssetFileName";
 import { scopedLogger } from "../util/lazyLogger";
+import {
+  type AgentConcurrencyLimiter,
+  runAppEndpointDocumentation,
+} from "./endpointDocumentation";
 import {
   assertDepth,
   inProcessSeams,
   resolveItemHooks,
   type WorkflowSeams,
 } from "./seams";
+
+function codeAgent<TResult>(input: CodeAgentInput<TResult>) {
+  return createAgentFromConfig<TResult>(codeAgentConfig, input, input);
+}
 
 const log = scopedLogger(() => createLogger("whitebox-workflow"));
 
@@ -122,7 +133,7 @@ function toAppMetadata(
 }
 
 // System prompts and intermediate schemas live in
-// `src/core/agents/specialized/whiteboxAttackSurface/{prompts,types}.ts`.
+// `src/core/agents/whitebox-attack-surface/{prompts,types}.ts`.
 // This file is the orchestration layer that consumes them.
 
 // ---------------------------------------------------------------------------
@@ -292,16 +303,19 @@ export async function runWhiteboxAttackSurfaceApp(
 
     return {
       spec: {
-        type: "code",
-        codebasePath,
-        objective,
-        system: WHITEBOX_DISCOVERY_SYSTEM_PROMPT,
-        excludeTools: ["document_app"],
-        responseSchema: DiscoverySummarySchema,
-        projectThreatModel,
-        attackSurfaceRegistry,
+        type: "agent",
+        agent: "code-agent",
+        task: objective,
+        input: {
+          codebasePath,
+          system: WHITEBOX_DISCOVERY_SYSTEM_PROMPT,
+          excludeTools: ["document_app"],
+          responseSchema: DiscoverySummarySchema,
+        },
       },
       runtime: {
+        projectThreatModel,
+        attackSurfaceRegistry,
         findingPolicy: hooksForApp.findingPolicy,
         model,
         session,
@@ -313,12 +327,10 @@ export async function runWhiteboxAttackSurfaceApp(
         reasoning,
         onStepFinish,
         onCacheMetrics,
-        backends: hooksForApp.backends,
         sandbox: hooksForApp.sandbox,
-        languageModelMiddleware: hooksForApp.languageModelMiddleware,
-        usageRecorder: hooksForApp.usageRecorder,
-        toolExecutionContext: hooksForApp.toolExecutionContext,
-        streamIdFactory: hooksForApp.streamIdFactory,
+        ...inheritRuntime(hooksForApp),
+        // Discovery children run with the default tool protocol, not the parent's.
+        toolProtocol: undefined,
       },
       subagentId,
       subagentName: TASK_TYPE_LABELS[type],
@@ -515,7 +527,7 @@ export async function runWhiteboxAttackSurfaceWorkflow(
   if (input.incremental && !hooks?.backends)
     throw new Error("Incremental recon requires owned artifact backends");
 
-  const appsAgent = new CodeAgent<AppsDiscoveryResult>({
+  const appsAgent = codeAgent<AppsDiscoveryResult>({
     codebasePath,
     objective: input.incremental
       ? buildIncrementalObjective(
@@ -890,18 +902,19 @@ function readAppsFromAssetsDirectory(
         const data = JSON.parse(raw) as DocumentedEndpointRecord;
 
         const endpoint = assetRecordToEndpoint(data);
-        if (!endpoint) {
-          log.debug(
-            `readAssets: ${file}: failed schema validation (assetRecordToEndpoint returned null)`,
-          );
+        if (!endpoint.success) {
+          log.debug("readAssets: invalid endpoint artifact", {
+            filename: file,
+            issues: endpoint.issues,
+          });
           parseFailed++;
           continue;
         }
 
         if (isPageEndpoint(data)) {
-          pages.push(endpoint);
+          pages.push(endpoint.data);
         } else {
-          apiEndpoints.push(endpoint);
+          apiEndpoints.push(endpoint.data);
         }
       } catch {
         log.warn(
@@ -933,9 +946,7 @@ function readAppsFromAssetsDirectory(
  * Convert a {@link DocumentedEndpointRecord} (from document_endpoint) to an
  * {@link Endpoint} (for the whitebox result schema).
  */
-function assetRecordToEndpoint(
-  record: DocumentedEndpointRecord,
-): Endpoint | null {
+function assetRecordToEndpoint(record: DocumentedEndpointRecord) {
   const rawMethod = record.method;
   const method = Array.isArray(rawMethod)
     ? rawMethod.join(", ")
@@ -947,19 +958,23 @@ function assetRecordToEndpoint(
   const parsed = EndpointSchema.safeParse({
     method,
     path,
-    handler: record.handler,
+    handler: record.handler ?? undefined,
     file,
-    line: record.line,
-    authRequired: record.authRequired,
-    description: record.description,
+    line: record.line ?? undefined,
+    authRequired: record.authRequired ?? undefined,
+    description: record.description ?? undefined,
     pentestObjectives: record.pentestObjectives ?? [],
-    riskScore: record.riskScore,
-    threatModel: record.threatModel,
-    transport: record.transport,
-    grpc: record.grpc,
+    riskScore: record.riskScore ?? undefined,
+    threatModel: record.threatModel ?? undefined,
+    transport: record.transport ?? undefined,
+    grpc: record.grpc ?? undefined,
   });
 
-  return parsed.success ? parsed.data : null;
+  if (parsed.success) return parsed;
+  return {
+    success: false as const,
+    issues: parsed.error.issues.map(({ path, code }) => ({ path, code })),
+  };
 }
 
 /**
@@ -1432,7 +1447,7 @@ export async function runIncrementalWhiteboxAttackSurfaceWorkflow(
   );
 
   const incrementalSubagentId = seams.ids.newSessionId("incremental-recon", 0);
-  const agent = new CodeAgent<IncrementalResult>({
+  const agent = codeAgent<IncrementalResult>({
     codebasePath,
     objective,
     system: WHITEBOX_DISCOVERY_SYSTEM_PROMPT,
@@ -1610,7 +1625,7 @@ For new endpoints, use \`document_endpoint\` with:
 - \`file\` set to the source-code file (e.g., \`src/routes/users.ts\`) — this is NOT the route
 - \`line\`, \`handler\`, \`authRequired\` filled in
 
-For modified endpoints, update the existing JSON file via \`execute_command\`.
+For modified endpoints, update the existing JSON file via \`execute_command\`. Preserve the existing JSON schema: omit optional fields instead of setting them to null; keep \`authRequired\` boolean, \`line\` a number, and \`pentestObjectives\` an array of strings.
 For removed endpoints, delete the file via \`execute_command\`.
 
 **IMPORTANT: ONE entry per route path.** Do NOT create separate entries for different HTTP methods on the same path.
@@ -1691,8 +1706,28 @@ async function readIncrementalReconAssets(
   const read = async (path: string): Promise<unknown> => {
     abortSignal?.throwIfAborted();
     const result = await fs.readRaw(path);
-    if (!result.success) throw new Error(`Recon artifact read failed: ${path}`);
-    return JSON.parse(result.content);
+    if (!result.success)
+      throw Object.assign(new Error("Recon artifact read failed"), { path });
+    try {
+      return JSON.parse(result.content);
+    } catch (cause) {
+      throw Object.assign(
+        new Error("Recon artifact is not valid JSON", { cause }),
+        { path },
+      );
+    }
+  };
+  const validate = <T extends z.ZodType>(
+    schema: T,
+    raw: unknown,
+    path: string,
+  ): z.output<T> => {
+    const parsed = schema.safeParse(raw);
+    if (parsed.success) return parsed.data;
+    throw Object.assign(
+      new Error("Recon artifact failed validation", { cause: parsed.error }),
+      { path, issueCount: parsed.error.issues.length },
+    );
   };
   const apps: App[] = [];
   for (const directory of await list(assetsPath)) {
@@ -1704,7 +1739,8 @@ async function readIncrementalReconAssets(
     )
       throw new Error("Invalid recon artifact directory");
     const appPath = join(assetsPath, directory);
-    const metadata = AppInfoSchema.parse(await read(join(appPath, "app.json")));
+    const appJson = join(appPath, "app.json");
+    const metadata = validate(AppInfoSchema, await read(appJson), appJson);
     const previousApp = existing.apps.find((app) => app.name === metadata.name);
     const app: App = {
       ...previousApp,
@@ -1712,21 +1748,51 @@ async function readIncrementalReconAssets(
       pages: [],
       apiEndpoints: [],
     };
+    const priorEndpoints = previousApp
+      ? [
+          ...previousApp.pages.map((endpoint) => ({ endpoint, page: true })),
+          ...previousApp.apiEndpoints.map((endpoint) => ({
+            endpoint,
+            page: false,
+          })),
+        ]
+      : [];
+    const fallbacks = new Set<(typeof priorEndpoints)[number]>();
+    const validPaths = new Set<string>();
     for (const file of await list(appPath)) {
       if (file === "app.json" || !file.endsWith(".json")) continue;
       if (file.includes("/") || file === "..")
         throw new Error("Invalid recon artifact filename");
-      const raw = await read(join(appPath, file));
-      const record = z
-        .object({
-          method: z.union([z.string(), z.array(z.string())]),
-          routePath: z.string(),
-        })
-        .passthrough()
-        .parse(raw) as DocumentedEndpointRecord;
-      const endpoint = assetRecordToEndpoint(record);
-      if (!endpoint)
-        throw new Error(`Invalid recon endpoint artifact: ${file}`);
+      const filePath = join(appPath, file);
+      const record = validate(
+        z
+          .object({
+            method: z.union([z.string(), z.array(z.string())]).nullish(),
+            routePath: z.string(),
+          })
+          .passthrough(),
+        await read(filePath),
+        filePath,
+      ) as DocumentedEndpointRecord;
+      const parsed = assetRecordToEndpoint(record);
+      if (!parsed.success) {
+        log.warn("Invalid recon endpoint artifact", {
+          filename: file,
+          issues: parsed.issues,
+        });
+        const prior =
+          priorEndpoints.find(
+            ({ endpoint }) =>
+              endpointAssetFileName(metadata.name, endpoint.path) === file,
+          ) ??
+          priorEndpoints.find(
+            ({ endpoint }) => endpoint.path === record.routePath,
+          );
+        if (prior) fallbacks.add(prior);
+        continue;
+      }
+      const endpoint = parsed.data;
+      validPaths.add(endpoint.path);
       const previous =
         previousApp &&
         [...previousApp.pages, ...previousApp.apiEndpoints].find(
@@ -1745,6 +1811,10 @@ async function readIncrementalReconAssets(
             : {}),
       };
       (isPageEndpoint(record) ? app.pages : app.apiEndpoints).push(restored);
+    }
+    for (const { endpoint, page } of fallbacks) {
+      if (!validPaths.has(endpoint.path))
+        (page ? app.pages : app.apiEndpoints).push(endpoint);
     }
     apps.push(app);
   }

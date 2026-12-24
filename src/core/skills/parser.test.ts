@@ -68,6 +68,30 @@ Do stuff.`;
     expect(instructions).toBe("Do stuff.");
   });
 
+  it("accepts trailing whitespace on the opening and closing delimiter lines", () => {
+    const { manifest, instructions } = parseSkillMd(
+      "---  \t\nname: Spaced\ndescription: Delimiters with spaces\n---\t \nBody",
+    );
+    expect(manifest.name).toBe("Spaced");
+    expect(instructions).toBe("Body");
+  });
+
+  it("accepts a YAML comment on the opening delimiter line", () => {
+    const { manifest, instructions } = parseSkillMd(
+      "--- # skill manifest\r\nname: Commented\r\ndescription: Has a comment\r\n---\r\nBody",
+    );
+    expect(manifest.name).toBe("Commented");
+    expect(instructions).toBe("Body");
+  });
+
+  it("ends the frontmatter only at a line that is just ---", () => {
+    const { manifest, instructions } = parseSkillMd(
+      '---\nname: Quoted\ndescription: "Use --- as a separator"\n---\nBody',
+    );
+    expect(manifest.description).toBe("Use --- as a separator");
+    expect(instructions).toBe("Body");
+  });
+
   it("throws when missing opening ---", () => {
     expect(() => parseSkillMd("name: test")).toThrow(
       "missing YAML frontmatter",

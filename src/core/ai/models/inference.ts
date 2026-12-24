@@ -7,5 +7,6 @@ export const INFERENCE_MODELS: ModelInfo[] = [
     name: "DeepSeek V4.1 Flash 1017 Cyber",
     provider: "inference",
     contextLength: 1_040_000,
+    inputModalities: ["text"],
   },
 ];

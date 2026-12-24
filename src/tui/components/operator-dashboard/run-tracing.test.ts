@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import type { TraceRecord } from "../../../core/agents/offSecAgent";
 import { AgentEventBus } from "../../../core/eventBus";
+import type { TraceRecord } from "../../../core/harness";
 import type { SessionInfo } from "../../../core/session";
 import { RunTraceSession } from "./run-tracing";
 
@@ -43,7 +43,7 @@ describe("RunTraceSession", () => {
   it("counts deduped subagent step tokens, ignoring orchestrator steps", () => {
     const bus = new AgentEventBus();
     const recordTokenUsage = vi.fn();
-    const trace = new RunTraceSession(bus, {
+    new RunTraceSession(bus, {
       isCurrent: () => true,
       recordTokenUsage,
       attach: async () => async () => {},
@@ -138,7 +138,7 @@ describe("RunTraceSession", () => {
   it("drops records when the generation guard fails", () => {
     const bus = new AgentEventBus();
     const recordTokenUsage = vi.fn();
-    const trace = new RunTraceSession(bus, {
+    new RunTraceSession(bus, {
       isCurrent: () => false, // stale generation
       recordTokenUsage,
       attach: async () => async () => {},

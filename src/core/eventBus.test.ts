@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TextStreamPart, ToolSet } from "ai";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { StepTraceWriter, type TraceRecord } from "./agents/offSecAgent/trace";
 import { AgentEventBus, type StreamIdContext } from "./eventBus";
+import { StepTraceWriter, type TraceRecord } from "./harness/trace";
 import { isPartId, newMessageId, newSessionId } from "./id/id";
 
 // ---------------------------------------------------------------------------
@@ -256,6 +256,35 @@ describe("emitStreamPart — native id threading", () => {
       expect(e.sessionId).toBe(sessionId);
       expect(e.messageId).toBe(messageId);
     }
+  });
+
+  it("carries each reasoning event's provider metadata, which a replay needs to send the block back", () => {
+    const bus = new AgentEventBus();
+    const received: Array<{ providerMetadata?: unknown }> = [];
+    bus.on("reasoning-start", (e) => received.push(e));
+    bus.on("reasoning-delta", (e) => received.push(e));
+    bus.on("reasoning-end", (e) => received.push(e));
+
+    const redacted = { anthropic: { redactedData: "opaque" } };
+    const signed = { anthropic: { signature: "sig" } };
+    bus.emitStreamPart(
+      part({ type: "reasoning-start", id: "r1", providerMetadata: redacted }),
+    );
+    bus.emitStreamPart(
+      part({
+        type: "reasoning-delta",
+        id: "r1",
+        text: "",
+        providerMetadata: signed,
+      }),
+    );
+    bus.emitStreamPart(part({ type: "reasoning-end", id: "r1" }));
+
+    expect(received.map((e) => e.providerMetadata)).toEqual([
+      redacted,
+      signed,
+      undefined,
+    ]);
   });
 
   it("accepts a bare subagentId string for backward compatibility", () => {

@@ -8,19 +8,6 @@
 //    eliminate the split. The lint rule for module barriers exempts this.
 
 export type {
-  LanceMetrics,
-  LanceOptions,
-  ObjectiveCandidate,
-  ObjectiveVerification,
-} from "../agents/lance";
-export { LANCE_CONFIG, LANCE_DESCRIPTION } from "../agents/lance";
-export type { LanceBudget } from "../agents/lanceBudget";
-export type {
-  FindingPolicy,
-  OffensiveSecurityAgentInput,
-} from "../agents/offSecAgent";
-export { EXTERNAL_FINDING_POLICY_CAPABILITY } from "../agents/offSecAgent";
-export type {
   CreateNativeRolloutEvidenceCaptureInput,
   NativeRolloutCaptureLimits,
   NativeRolloutCaptureReportV1,
@@ -33,6 +20,11 @@ export {
   createNativeRolloutEvidenceCapture,
   DEFAULT_NATIVE_ROLLOUT_CAPTURE_LIMITS,
 } from "../ai";
+export type {
+  FindingPolicy,
+  OffensiveSecurityAgentInput,
+} from "../harness";
+export { EXTERNAL_FINDING_POLICY_CAPABILITY } from "../harness";
 export type {
   RunCheckpointStore,
   SessionEvidence,
@@ -106,7 +98,6 @@ export type { AttackSurfaceInput } from "./attackSurface";
 export { runAttackSurfaceAgent } from "./attackSurface";
 export type { AuthenticationAgentInput } from "./authentication";
 export { runAuthenticationAgent } from "./authentication";
-export { runBenchmarkComparisonAgent } from "./benchmark";
 export { runPentestAgent } from "./blackboxPentest";
 export {
   getPensarApiUrl,
@@ -121,12 +112,30 @@ export type {
   ListDomainsResult,
 } from "./domains";
 export { createDomain, listDomains } from "./domains";
-export type { EnvironmentAgentInput, EnvironmentResult } from "./environment";
-export { runEnvironmentAgent } from "./environment";
+export type {
+  IncidentDetail,
+  IncidentEventPage,
+  IncidentListOptions,
+  IncidentLogPage,
+  IncidentPage,
+  IncidentSummary,
+} from "./incidents";
+export {
+  getIncident,
+  getIncidentLogAttachment,
+  listIncidentEvents,
+  listIncidentLogs,
+  listIncidents,
+} from "./incidents";
 export type {
   AgentLogEntry,
+  AppliedRemediation,
+  BulkUpdateIssuesInput,
+  BulkUpdateIssuesResult,
   ClosedDisposition,
   CommentAuthor,
+  CreateIssueInput,
+  CreateIssueResult,
   DispatchPentestInput,
   DispatchPentestResult,
   FixDetail,
@@ -140,22 +149,37 @@ export type {
   LinkPullRequestResult,
   ListAgentLogsResult,
   ListTargetLogsResult,
+  PentestStatus,
+  PentestTargetStatus,
   PentestTargetSummary,
   PullRequestSummary,
+  RefinedRemediation,
+  Remediation,
+  RemediationHandoff,
+  RemediationSelfCheckEntry,
+  RemediationSummary,
+  RequestRemediationResult,
   RetestIssueResult,
   ScanDetail,
   ScanSummary,
   SearchAgentLogsResult,
   SearchTargetLogsResult,
+  StaffIssueFields,
   UpdateIssueResult,
 } from "./issues";
 export {
+  bulkUpdateIssues,
   CLOSED_DISPOSITIONS,
+  createIssue,
   createIssueComment,
   dispatchPentest,
+  getCurrentRemediation,
   getFix,
   getIssue,
   getIssueEvidence,
+  getPentestReportDownload,
+  getRemediation,
+  getRemediationHandoff,
   getScan,
   linkPullRequest,
   listAgentLogs,
@@ -164,9 +188,14 @@ export {
   listIssuePullRequests,
   listIssueRetests,
   listIssues,
+  listPentestReports,
   listPentestTargets,
+  listRemediations,
   listScans,
   listTargetLogs,
+  pentestSchedules,
+  refineRemediation,
+  requestRemediation,
   retestIssue,
   searchAgentLogs,
   searchTargetLogs,
@@ -187,7 +216,6 @@ export {
   listKnowledge,
   updateKnowledge,
 } from "./knowledge";
-export { type RunLanceInput, runLance } from "./lance";
 export { serveLocalRunWorker } from "./localWorker";
 export type {
   OffensiveSecurityAgentClientInput,
@@ -230,6 +258,22 @@ export type {
   ThreatModelWorkflowResult,
 } from "./threatModel";
 export { runThreatModelWorkflow } from "./threatModel";
+export type {
+  AppTopology,
+  TopologyListFilters,
+  TopologyPage,
+  TopologyRecordVersion,
+} from "./topology";
+export {
+  createTopologyRecord,
+  excludeTopologyRecord,
+  getAppTopology,
+  getTopologyRecord,
+  listTopology,
+  listTopologyVersions,
+  restoreTopologyVersion,
+  updateTopologyRecord,
+} from "./topology";
 export type {
   TrajectoryEvidenceFile,
   TrajectoryExportErrorCode,

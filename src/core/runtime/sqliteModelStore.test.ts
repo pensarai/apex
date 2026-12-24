@@ -335,6 +335,22 @@ describe("settlement and tool observation", () => {
 });
 
 describe("retry records", () => {
+  it("persists connection recovery with its own retry authority", async () => {
+    await withStore(tempDb(), async (store) => {
+      const runId = "run_transport_retry";
+      const exec = await admitRunning(store, runId);
+      await store.recordRetry(runId, exec, {
+        authority: "stream-transport",
+        count: 1,
+        maxRetries: 3,
+        delayMs: 0,
+      });
+      expect(await store.listRetries(runId)).toEqual([
+        expect.objectContaining({ authority: "stream-transport", count: 1 }),
+      ]);
+    });
+  });
+
   it("persists sequence, timestamps, and counters; rejects count above max", async () => {
     await withStore(tempDb(), async (store) => {
       const runId = "run_model_retry";

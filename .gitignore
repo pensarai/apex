@@ -6,6 +6,8 @@ temp
 
 # lockfiles (using bun, not npm)
 package-lock.json
+# Installed with npm ci into the offsec sandbox images; gated by scripts/osv-gate.ts.
+!src/core/tools/offsec-sandbox/package-lock.json
 yarn.lock
 
 # output
@@ -26,9 +28,6 @@ coverage
 # logs
 logs
 *.log
-# but keep benchmark execution logs
-!benchmarks/**/logs
-!benchmarks/**/*.log
 report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 
 # dotenv environment variable files
@@ -55,8 +54,6 @@ build
 
 .pensar
 
-.benchmark-logs
-
 .apex-cache
 # SST auto-generated env types
 sst-env.d.ts
@@ -67,7 +64,11 @@ sst-env.d.ts
 !.agents/skills/create-skill/
 !.agents/skills/code-comments/
 !.agents/skills/pr/
+!.agents/skills/harness-composability/
 .claude/skills/*
 !.claude/skills/.gitkeep
 !.claude/skills/create-skill
+!.claude/skills/code-comments
+!.claude/skills/pr
+!.claude/skills/harness-composability
 .claude/settings.local.json

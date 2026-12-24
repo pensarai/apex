@@ -4,7 +4,13 @@ const apiRequest = vi.hoisted(() => vi.fn());
 
 vi.mock("./apiClient", () => ({ apiRequest }));
 
-import { createEndpoint, updateEndpoint } from "./apps";
+import {
+  createEndpoint,
+  getApp,
+  listApps,
+  searchApps,
+  updateEndpoint,
+} from "./apps";
 
 const APP_ID = "44444444-4444-4444-4444-444444444444";
 const ENDPOINT_ID = "55555555-5555-5555-5555-555555555555";
@@ -74,5 +80,42 @@ describe("updateEndpoint", () => {
       `/endpoints/${ENDPOINT_ID}`,
       { transport: "connect" },
     );
+  });
+});
+
+describe("includeArchived", () => {
+  beforeEach(() => {
+    apiRequest.mockReset();
+    apiRequest.mockResolvedValue({});
+  });
+
+  it("listApps sends includeArchived only when set", async () => {
+    await listApps({ includeArchived: true });
+    expect(apiRequest).toHaveBeenLastCalledWith(
+      "GET",
+      "/apps?includeArchived=true",
+    );
+    await listApps();
+    expect(apiRequest).toHaveBeenLastCalledWith("GET", "/apps");
+  });
+
+  it("getApp sends includeArchived only when set", async () => {
+    await getApp(APP_ID, { includeArchived: true });
+    expect(apiRequest).toHaveBeenLastCalledWith(
+      "GET",
+      `/apps/${APP_ID}?includeArchived=true`,
+    );
+    await getApp(APP_ID);
+    expect(apiRequest).toHaveBeenLastCalledWith("GET", `/apps/${APP_ID}`);
+  });
+
+  it("searchApps sends includeArchived only when set", async () => {
+    await searchApps("x", { includeArchived: true });
+    expect(apiRequest).toHaveBeenLastCalledWith(
+      "GET",
+      "/search/apps?q=x&includeArchived=true",
+    );
+    await searchApps("x");
+    expect(apiRequest).toHaveBeenLastCalledWith("GET", "/search/apps?q=x");
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { mergeAuthCredentials } from "../core/agents/offSecAgent/tools/delegateAuth";
 import { CredentialManager } from "../core/credentials";
+import { mergeAuthCredentials } from "../core/tools/delegateAuth";
 
 describe("mergeAuthCredentials", () => {
   it("carries additional fields from the session credentials", () => {

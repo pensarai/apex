@@ -5,9 +5,9 @@ import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
 import { stepCountIs } from "ai";
 import { MockLanguageModelV3 } from "ai/test";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { inProcessSubagentSpawner } from "../agents/offSecAgent/subagentSpawner";
-import { httpRequest } from "../agents/offSecAgent/tools/httpRequest";
-import type { ToolContext } from "../agents/offSecAgent/tools/types";
+import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
+import { httpRequest } from "../tools/httpRequest";
+import type { ToolContext } from "../tools/types";
 import { ModelStreamDrainError } from "./modelStreamDrain";
 
 const state = vi.hoisted(() => ({ model: undefined as unknown }));
@@ -40,6 +40,7 @@ function fixture(
     failure?: Error;
     malformed?: boolean;
     usageBarrier?: ReturnType<typeof deferred>;
+    usageRecorder?: () => void;
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "repair-drain-"));
@@ -163,6 +164,7 @@ function fixture(
     silent: true,
     abortSignal: abort.signal,
     onStepFinish,
+    usageRecorder: options.usageRecorder,
   });
   const events: string[] = [];
   let consumerSettled = false;
@@ -210,7 +212,8 @@ async function start(f: ReturnType<typeof fixture>) {
 describe("attempt-owned tool repair", () => {
   it("joins ignored cancellation before continuation and suppresses late effects", async () => {
     vi.useFakeTimers();
-    const f = fixture();
+    const usageRecorder = vi.fn();
+    const f = fixture({ usageRecorder });
     try {
       await start(f);
       await vi.advanceTimersByTimeAsync(300001);
@@ -232,6 +235,8 @@ describe("attempt-owned tool repair", () => {
           ([e]) => e.response.id === "tool-repair",
         ),
       ).toHaveLength(0);
+      // The abandoned repair was still billed, beside the continuation's step.
+      expect(usageRecorder).toHaveBeenCalledTimes(2);
     } finally {
       await f.cleanup();
     }

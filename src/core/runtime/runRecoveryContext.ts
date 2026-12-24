@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { ModelMessage } from "ai";
-import { buildSessionWorkspaceSection } from "../agents/offSecAgent";
+import { buildSessionWorkspaceSection } from "../harness";
 import type { SessionInfo } from "../session";
 import type { ContextReference } from "./runContext";
 import type { RunRecord } from "./runStore";
@@ -20,6 +20,8 @@ export interface RestoredRunContext {
   messages: ModelMessage[];
   /** Saved base prompt; the agent re-appends current runtime facts, assets, and workspace. */
   baseSystem: string;
+  /** The system prompt exactly as it was last sent. */
+  effectiveSystem: string;
 }
 
 // Mirrors the taskDriven derivation in recordedRun admission.
@@ -56,7 +58,9 @@ function requireSessionConsistency(
     !scope ||
     !isDeepStrictEqual(scope.allowedHosts ?? [], spec.scope.allowedHosts) ||
     !isDeepStrictEqual(scope.allowedPorts ?? [], spec.scope.allowedPorts) ||
-    scope.strictScope !== spec.scope.strictScope
+    scope.strictScope !== spec.scope.strictScope ||
+    (scope.allowObservedHosts ?? false) !==
+      (spec.scope.allowObservedHosts ?? false)
   ) {
     throw blocker("session scope constraints do not match the admitted spec");
   }
@@ -191,5 +195,5 @@ export function restoreRunContext(
     );
   }
 
-  return { messages: structuredClone(messages), baseSystem };
+  return { messages: structuredClone(messages), baseSystem, effectiveSystem };
 }

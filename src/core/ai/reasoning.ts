@@ -78,6 +78,8 @@ export function resolveReasoningSetting(
   if (cap.transport === "google" || model.startsWith("custom:"))
     return undefined;
   const effort = input.openAIReasoningEffort;
+  if (cap.transport === "bedrock" && cap.alwaysOn && effort === "none")
+    return "low";
   if (defaults === "model" && effort == null) return "default";
   if (model === CONCENTRATE_GLM_5_3_MODEL_ID && effort)
     return effort === "none" || effort === "low"
@@ -170,6 +172,11 @@ export function getReasoningCapabilities(
   }
   const { provider } = getModelInfo(modelId);
   if (
+    provider === "bedrock" &&
+    /^(?:us|global)\.zai\.glm-5\.[34]$/.test(modelId)
+  )
+    return { ...effort("bedrock", EXTENDED, "max"), alwaysOn: true };
+  if (
     provider === "local" ||
     provider === "ollama" ||
     provider === "hoonify" ||
@@ -223,7 +230,7 @@ export function getReasoningCapabilities(
     };
   }
   const native = modelId
-    .replace(/^(?:pensar:|concentrate:|bedrock-mantle:)/, "")
+    .replace(/^(?:pensar:|concentrate:|bedrock-mantle:|mantle:)/, "")
     .replace(/^(?:(?:us|global|eu|au|jp|ap)\.)?anthropic[./]/, "")
     .replace(/^(?:openai[/.]|google\/)/, "")
     .replace(/-\d{4}-\d{2}-\d{2}$/, "")
@@ -442,6 +449,12 @@ export function buildModelReasoningOptions(
       : disabled
         ? undefined
         : setting;
+  if (cap.transport === "bedrock" && !cap.thinking)
+    return {
+      bedrock: {
+        additionalModelRequestFields: { reasoning_effort: selectedEffort },
+      },
+    };
   if (cap.transport === "openrouter") {
     return {
       openrouter: {

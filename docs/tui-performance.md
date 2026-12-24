@@ -141,13 +141,15 @@ bun run perf:tui 5 .cache/scrolling-idle.json scrolling-idle
 bun run test:tui
 ```
 
-`transcript-scrolling-v1` uses the production message list and text projection,
+`transcript-scrolling-v2` uses the production message list and text projection,
 100/1,000-message histories, and actual mouse-wheel input. After 16 warm-up
 notches, it measures 60 upward and 60 downward notches, with either no updates or
 30 interleaved text updates below the viewport. Each notch must move one row.
 It reports wheel-to-explicit-frame p95, combined stream/wheel p95, CPU, transcript
-traversals, and actual `Renderable.updateFromLayout` calls. The geometry counter
-is installed only in the fixture and restored on cleanup. Captures and post-replay
+traversals, and `layoutReads`: the native geometry reads OpenTUI reports per frame
+(`getNativeStats().frameWork.geometryReads`), summed over the measured frames.
+Before v2 (OpenTUI 0.1.x) `layoutReads` counted JS `Renderable.updateFromLayout`
+calls, so v1 and v2 work counts are not comparable. Captures and post-replay
 correctness checks are outside the measured loop. There is no physical-terminal
 presentation measurement, automatic-frame scheduling, active spinner, or tool-heavy
 history in this fixture.

@@ -36,6 +36,17 @@ Classify before editing:
 
 Do not convert a parallel series into a dependent stack, flatten a dependent stack, or PATCH native-stack bases merely to make the UI look tidy.
 
+## Link the native stack
+
+A dependent stack is linked natively, so GitHub shows and merges it as one stack. Push every branch and create each PR per `create-and-update.md`, bottom first: `base` is `canary` for the bottom PR and the branch of the PR below for the rest. Then link them, bottom to top, and check the result:
+
+```
+gh stack link <bottom PR> <next PR> … <top PR>
+gh api repos/OWNER/REPO/pulls/<N> --jq .stack
+```
+
+Pass PR numbers, not branch names: given a branch with no PR, `gh stack link` pushes it and creates the PR itself. Run the same command again after a refresh or after adding, removing or reordering a PR, so the native stack matches the branches. A parallel series is not linked.
+
 ## Body format
 
 Every member gets the same table and a bold current row. Keep this block at the very top:

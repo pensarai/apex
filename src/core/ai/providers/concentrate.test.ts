@@ -127,6 +127,38 @@ describe("createConcentrateModel", () => {
 });
 
 describe("createConcentrateFetch", () => {
+  it("preserves complete context-overflow JSON when the error body never closes", async () => {
+    vi.useFakeTimers();
+    try {
+      const data = { error: { message: "Maximum context length exceeded" } };
+      const cancel = vi.fn();
+      const response = new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(JSON.stringify(data)));
+          },
+          cancel,
+        }),
+        { status: 400 },
+      );
+      const fetchConcentrate = createConcentrateFetch(async () => response);
+      const rejected = expect(
+        fetchConcentrate(`${CONCENTRATE_BASE_URL}/responses`),
+      ).rejects.toMatchObject({
+        statusCode: 400,
+        isRetryable: false,
+        message: data.error.message,
+        data,
+        cause: { message: "Error response body read timed out" },
+      });
+      await vi.advanceTimersByTimeAsync(5_000);
+      await rejected;
+      expect(cancel).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     [400, false],
     [401, false],
@@ -187,5 +219,81 @@ describe("createConcentrateFetch", () => {
     await expect(
       fetchConcentrate(`${CONCENTRATE_BASE_URL}/responses`),
     ).resolves.toBe(response);
+  });
+
+  it("preserves HTTP status and cause when reading a non-2xx body stalls", async () => {
+    const stall = Object.assign(
+      new Error(
+        "Inference response body stalled: no bytes for 240000ms (half-open stream)",
+      ),
+      { name: "InferenceBodyStallError" },
+    );
+    const stalledBody = new ReadableStream({
+      start(controller) {
+        controller.error(stall);
+      },
+    });
+    const fetchMock: ConcentrateFetch = vi.fn(
+      async () => new Response(stalledBody, { status: 401 }),
+    );
+    const fetchConcentrate = createConcentrateFetch(fetchMock);
+
+    try {
+      await fetchConcentrate(`${CONCENTRATE_BASE_URL}/responses`, {
+        method: "POST",
+      });
+      throw new Error("Expected Concentrate request to fail");
+    } catch (error) {
+      expect(APICallError.isInstance(error)).toBe(true);
+      if (!APICallError.isInstance(error)) return;
+      expect(error.statusCode).toBe(401);
+      expect(error.isRetryable).toBe(false);
+      expect(error.cause).toBe(stall);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("propagates caller abort when cancelled during non-2xx body read", async () => {
+    const controller = new AbortController();
+    const abortReason = new DOMException("caller cancelled", "AbortError");
+    const pendingBody = new ReadableStream({
+      start(streamController) {
+        controller.signal.addEventListener("abort", () => {
+          streamController.error(abortReason);
+        });
+      },
+    });
+    const fetchMock: ConcentrateFetch = vi.fn(
+      async () => new Response(pendingBody, { status: 401 }),
+    );
+    const fetchConcentrate = createConcentrateFetch(fetchMock);
+
+    const promise = fetchConcentrate(`${CONCENTRATE_BASE_URL}/responses`, {
+      method: "POST",
+      signal: controller.signal,
+    });
+    controller.abort(abortReason);
+
+    await expect(promise).rejects.toBe(abortReason);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels an unresponsive error body as soon as the caller aborts", async () => {
+    const controller = new AbortController();
+    const reason = new DOMException("caller cancelled", "AbortError");
+    const cancel = vi.fn();
+    const pendingBody = new ReadableStream<Uint8Array>({ cancel });
+    const fetchConcentrate = createConcentrateFetch(
+      async () => new Response(pendingBody, { status: 503 }),
+    );
+    const result = fetchConcentrate(`${CONCENTRATE_BASE_URL}/responses`, {
+      signal: controller.signal,
+    });
+    const rejected = expect(result).rejects.toBe(reason);
+
+    await vi.waitFor(() => expect(pendingBody.locked).toBe(true));
+    controller.abort(reason);
+    await rejected;
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(reason);
   });
 });

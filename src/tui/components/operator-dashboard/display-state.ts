@@ -62,7 +62,7 @@ export function applyToolCallDelta(
   const contentText = extractStreamableContent(parsed);
   const logs = contentText ? contentText.split("\n") : undefined;
 
-  const idx = messages.findIndex(
+  const idx = messages.findLastIndex(
     (m) => isToolMessage(m) && m.toolCallId === toolCallId,
   );
   if (idx === -1) return messages as DisplayMessage[];
@@ -77,7 +77,7 @@ export function applyToolCall(
   toolName: string,
   args?: Record<string, unknown>,
 ): DisplayMessage[] {
-  const idx = messages.findIndex(
+  const idx = messages.findLastIndex(
     (m) => isToolMessage(m) && m.toolCallId === toolCallId,
   );
   if (idx !== -1) {
@@ -109,7 +109,7 @@ export function applyToolResult(
   toolCallId: string,
   result?: unknown,
 ): DisplayMessage[] {
-  const idx = messages.findIndex(
+  const idx = messages.findLastIndex(
     (m) => isToolMessage(m) && m.toolCallId === toolCallId,
   );
   if (idx === -1) return messages as DisplayMessage[];

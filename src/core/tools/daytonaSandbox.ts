@@ -1,9 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Sandbox } from "@daytona/sdk";
-import type {
-  SandboxExecuteOptions,
-  UnifiedSandbox,
-} from "../agents/offSecAgent/tools";
+import type { SandboxExecuteOptions, UnifiedSandbox } from "./";
 
 type ExecutionProcess = Pick<
   Sandbox["process"],

@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { PATCHING_ACTIVE_TOOLS } from "../core/agents/patching-agent/config";
 import {
   BASE_SYSTEM_PROMPT,
   buildBaseSystemPrompt,
   buildSessionWorkspaceSection,
-} from "../core/agents/offSecAgent";
-import { PATCHING_ACTIVE_TOOLS } from "../core/agents/specialized/patching";
+} from "../core/harness";
 import { parseWebFlags } from "../tui/utils/command-flags";
 
 // =============================================================================
@@ -168,7 +168,7 @@ describe("buildBaseSystemPrompt", () => {
   it("always includes core identity regardless of mode", () => {
     const cwdPrompt = buildBaseSystemPrompt({ sandboxMode: false });
     const sandboxPrompt = buildBaseSystemPrompt({ sandboxMode: true });
-    const corePhrase = "expert offensive security engineer";
+    const corePhrase = "an offensive security engineer";
     expect(cwdPrompt).toContain(corePhrase);
     expect(sandboxPrompt).toContain(corePhrase);
   });

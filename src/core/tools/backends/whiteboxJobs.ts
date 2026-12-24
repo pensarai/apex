@@ -1,4 +1,3 @@
-import type { ToolContext } from "../../agents/offSecAgent/tools/types";
 import { createWhiteboxJobKernel } from "../../whitebox/jobKernel";
 import {
   type JobRequest,
@@ -6,6 +5,7 @@ import {
 } from "../../whitebox/jobSupervisor";
 import * as native from "../../whitebox/jobs";
 import type { WhiteboxJobRecord } from "../../whitebox/types";
+import type { ToolContext } from "../types";
 import { resolveBackends } from "./resolve";
 
 const remoteLog = /^logs\/whitebox\/remote-(wjob_[a-f0-9]{64})\.log$/;

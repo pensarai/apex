@@ -4,20 +4,6 @@ import { CweEntrySchema, ValidatedCweEntrySchema } from "../../lib/cwe/types";
 import { EvidenceFileEntrySchema } from "../../lib/evidence/types";
 
 /**
- * Supported vulnerability classes for testing
- */
-export type VulnerabilityClass =
-  | "sqli" // SQL/NoSQL Injection
-  | "idor" // IDOR/Authorization/Access Control
-  | "xss" // Cross-Site Scripting
-  | "command-injection" // Command/OS Injection
-  | "lfi" // Local File Inclusion / Path Traversal
-  | "ssrf" // Server-Side Request Forgery
-  | "crypto" // Cryptographic vulnerabilities (malleability, padding oracle, weak algorithms)
-  | "cve" // Known CVE exploitation (version-specific vulnerabilities)
-  | "generic"; // XXE, SSTI, CSRF, etc.
-
-/**
  * Authentication information for testing
  */
 export interface AuthenticationInfo {
@@ -26,66 +12,6 @@ export interface AuthenticationInfo {
   credentials?: string; // username:password
   cookies?: string; // Session cookies
   headers?: string; // Auth headers
-}
-
-/**
- * Session information passed to VulnerabilityTestAgent
- */
-interface SessionInfo {
-  id: string;
-  rootPath: string;
-  findingsPath: string;
-  logsPath: string;
-  pocsPath: string;
-}
-
-/**
- * Input for VulnerabilityTestAgent
- */
-interface VulnerabilityTestInput {
-  /** Target endpoint URL */
-  target: string;
-
-  /** Testing objective from AttackSurfaceAgent */
-  objective: string;
-
-  /** Vulnerability class to test for */
-  vulnerabilityClass: VulnerabilityClass;
-
-  /** Authentication information */
-  authenticationInfo?: AuthenticationInfo;
-
-  /** Human-readable authentication instructions */
-  authenticationInstructions?: string;
-
-  /** Outcome guidance controlling exploit behavior */
-  outcomeGuidance: string;
-
-  /** Session information */
-  session: SessionInfo;
-}
-
-/**
- * Result from VulnerabilityTestAgent
- */
-interface VulnerabilityTestResult {
-  /** Whether any vulnerabilities were found */
-  vulnerabilitiesFound: boolean;
-
-  /** Number of findings documented */
-  findingsCount: number;
-
-  /** Paths to POC scripts created */
-  pocPaths: string[];
-
-  /** Paths to finding JSON files */
-  findingPaths: string[];
-
-  /** Summary of testing performed */
-  summary: string;
-
-  /** Error if agent encountered issues */
-  error?: string;
 }
 
 /**
@@ -125,15 +51,3 @@ export const DocumentFindingSchema = z.object({
     "Ordered multi-application hop chain when the finding spans System members",
   ),
 });
-
-type DocumentFindingInput = z.infer<typeof DocumentFindingSchema>;
-
-/**
- * Result from document_vulnerability tool
- */
-interface DocumentFindingResult {
-  success: boolean;
-  findingPath?: string;
-  error?: string;
-  message: string;
-}

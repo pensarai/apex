@@ -93,7 +93,6 @@ function Fixture({
 }
 
 const RENDERER_OPTIONS = {
-  useThread: false,
   screenMode: "alternate-screen",
   exitOnCtrlC: false,
   clock: {
@@ -157,11 +156,11 @@ interface Harness {
 
 function buildHarness(setup: FixtureSetup, commits: string[]): Harness {
   const { renderer, mockInput, renderOnce, captureCharFrame } = setup;
-  const fgChannels = (x: number, y: number) => {
-    const buffer = renderer.currentRenderBuffer.buffers.fg;
-    const base = (y * renderer.terminalWidth + x) * 4;
-    return [buffer[base], buffer[base + 1], buffer[base + 2], buffer[base + 3]];
-  };
+  const fgChannels = (x: number, y: number) =>
+    renderer.currentRenderBuffer.withBuffers(({ fg, width }) => {
+      const base = (y * width + x) * 4;
+      return Array.from(fg.subarray(base, base + 4));
+    });
   return {
     updateCount: () => commits.filter((p) => p === "update").length,
     tick: async (ms = 50) => {
@@ -198,6 +197,21 @@ function isolateRealStreams() {
   };
 }
 
+// The test renderer has no terminal session, so the "restore-modes" control
+// opentui sends on refocus after a blur fails with InvalidPhase and the focus
+// event is never emitted. A real terminal restores modes and emits focus.
+function skipTerminalModeRestore(setup: FixtureSetup) {
+  const session = (
+    setup.renderer as unknown as {
+      nativeSession: { control: (command: { kind: string }) => void };
+    }
+  ).nativeSession;
+  const control = session.control.bind(session);
+  session.control = (command) => {
+    if (command.kind !== "restore-modes") control(command);
+  };
+}
+
 // Isolation and fake timers span mount through destroy: the seam's escape
 // writes and the animation's interval both happen inside. The renderer is
 // torn down while fake timers still own scheduling, and the outer finally
@@ -212,6 +226,7 @@ async function withTestHarness(
     let setup: FixtureSetup | null = null;
     try {
       setup = await mount();
+      skipTerminalModeRestore(setup);
       await fn(setup);
     } finally {
       const mounted = setup;

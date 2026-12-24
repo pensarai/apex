@@ -3,11 +3,11 @@ import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { PerCommandShell } from "../agents/offSecAgent/tools/perCommandShell";
-import type { ToolContext } from "../agents/offSecAgent/tools/types";
 import type { SessionInfo } from "../session";
 import { LocalBackends } from "../tools/backends";
 import type { CommandBackend, CommandEvent } from "../tools/backends/types";
+import { PerCommandShell } from "../tools/perCommandShell";
+import type { ToolContext } from "../tools/types";
 import { DEFAULT_WHITEBOX_EXCLUDED_DIRS } from "./profiles";
 import { profileCodebase } from "./repoProfile";
 

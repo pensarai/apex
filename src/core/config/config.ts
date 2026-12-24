@@ -1,12 +1,11 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { type LanceBudget, lanceBudgetSchema } from "../agents/lanceBudget";
-import type { FindingPolicy } from "../agents/offSecAgent";
 import type { ReasoningSetting } from "../ai";
 import { type HoonifyModel, loadHoonifyModels } from "../hoonify";
 import { getCurrentVersion } from "../installation";
 import { discoverOllama, type OllamaCatalog } from "../ollama";
+import { discoverBaseten } from "./baseten";
 import {
   type CustomProviders,
   loadCustomProviders,
@@ -16,9 +15,6 @@ import {
 const DEFAULT_CONFIG: Config = {
   responsibleUseAccepted: false,
   defaultHeaders: { "User-Agent": "pensar-apex" },
-  strikeMode: false,
-  lanceMode: false,
-  findingPolicy: "native",
 };
 
 export interface Config {
@@ -34,6 +30,7 @@ export interface Config {
   /** Runtime catalog; fetched using the current key and never persisted. */
   hoonifyModels?: HoonifyModel[];
   hoonifyCatalogError?: string;
+  basetenCatalogError?: string;
   bedrockAPIKey?: string | null;
   pensarAPIKey?: string | null;
   customProviders?: CustomProviders;
@@ -72,15 +69,12 @@ export interface Config {
     | "max"
     | "ultra"
     | null;
-  // Default workflow for newly created TUI operator sessions.
-  strikeMode?: boolean;
-  lanceMode?: boolean;
-  lanceBudget?: LanceBudget;
-  findingPolicy?: FindingPolicy;
   // Whitebox attack surface: when false, skip the @pensar/surface deterministic
   // enumeration path and use the legacy pages+apiEndpoints discovery agents.
   // Defaults to true when unset.
   surfaceIntegrationEnabled?: boolean;
+  // Persistent goals (/goal in the operator). Defaults to true when unset.
+  goalsEnabled?: boolean;
   // WorkOS CLI auth (replaces pensarAPIKey for new auth flow)
   accessToken?: string | null;
   refreshToken?: string | null;
@@ -140,17 +134,11 @@ function applyEnvFallbacks(parsedConfig: Partial<Config>): Config {
     responsibleUseAccepted: parsedConfig.responsibleUseAccepted ?? false,
     defaultHeaders:
       parsedConfig.defaultHeaders ?? DEFAULT_CONFIG.defaultHeaders,
-    strikeMode: parsedConfig.strikeMode ?? DEFAULT_CONFIG.strikeMode,
-    lanceMode: parsedConfig.lanceMode === true,
-    lanceBudget:
-      parsedConfig.lanceBudget === undefined
-        ? undefined
-        : lanceBudgetSchema.parse(parsedConfig.lanceBudget),
-    findingPolicy:
-      parsedConfig.findingPolicy === "external" ? "external" : "native",
     surfaceIntegrationEnabled:
       parsedConfig.surfaceIntegrationEnabled ??
       parseBoolEnv(process.env.PENSAR_SURFACE_INTEGRATION),
+    goalsEnabled:
+      parsedConfig.goalsEnabled ?? parseBoolEnv(process.env.PENSAR_GOALS),
     version,
     customProviders: loadCustomProviders(parsedConfig.customProviders),
     openAiAPIKey: parsedConfig.openAiAPIKey ?? process.env.OPENAI_API_KEY,
@@ -181,6 +169,16 @@ function applyEnvFallbacks(parsedConfig: Partial<Config>): Config {
   };
 }
 
+function stripRetiredSettings(
+  config: Partial<Config> & Record<string, unknown>,
+) {
+  delete config.strikeMode;
+  delete config.lanceMode;
+  delete config.lanceBudget;
+  delete config.findingPolicy;
+  return config;
+}
+
 export async function get(): Promise<Config> {
   const folder = path.join(os.homedir(), ".pensar");
   const file = path.join(folder, "config.json");
@@ -190,7 +188,7 @@ export async function get(): Promise<Config> {
     .catch(() => false);
   if (!exists) await init();
   const parsedConfig = exists
-    ? JSON.parse(await fs.readFile(file, "utf8"))
+    ? stripRetiredSettings(JSON.parse(await fs.readFile(file, "utf8")))
     : DEFAULT_CONFIG;
   const loaded = applyEnvFallbacks(parsedConfig);
   if (loaded.hoonifyAPIKey?.trim()) {
@@ -202,6 +200,17 @@ export async function get(): Promise<Config> {
           ? error.message
           : "Could not load Hoonify models.";
     }
+  }
+  try {
+    loaded.customProviders = {
+      ...(await discoverBaseten()),
+      ...loaded.customProviders,
+    };
+  } catch (error) {
+    loaded.basetenCatalogError =
+      error instanceof Error
+        ? error.message
+        : "Could not discover Baseten models.";
   }
   loaded.ollama = await discoverOllama();
   return loaded;
@@ -223,9 +232,10 @@ export async function update(config: Partial<Config>) {
   const currentConfig = exists
     ? JSON.parse(await fs.readFile(file, "utf8"))
     : DEFAULT_CONFIG;
-  const newConfig = { ...currentConfig, ...config };
+  const newConfig = stripRetiredSettings({ ...currentConfig, ...config });
   delete newConfig.ollama;
   delete newConfig.hoonifyModels;
   delete newConfig.hoonifyCatalogError;
+  delete newConfig.basetenCatalogError;
   await fs.writeFile(file, JSON.stringify(newConfig));
 }

@@ -96,13 +96,11 @@ export function hasAnyProviderConfigured(config: Config): boolean {
   );
 }
 
-function getModelsByProvider(providerId: ProviderType): ModelInfo[] {
-  return AVAILABLE_MODELS.filter((model) => model.provider === providerId);
-}
-
 export function getAvailableModels(config: Config): ModelInfo[] {
   const models = AVAILABLE_MODELS.filter((model) => {
-    return isProviderConfigured(model.provider as ProviderType, config);
+    const provider =
+      model.provider === "bedrock-mantle" ? "bedrock" : model.provider;
+    return isProviderConfigured(provider as ProviderType, config);
   });
 
   for (const [providerId, provider] of Object.entries(

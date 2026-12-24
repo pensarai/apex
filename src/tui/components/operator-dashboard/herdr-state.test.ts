@@ -14,6 +14,7 @@ const ready: HerdrDashboardSnapshot = {
   sessionId: "ses_123",
   modelId: "anthropic/claude-sonnet-4",
   obfuscateEnabled: false,
+  launchArgs: [],
 };
 
 describe("buildHerdrSnapshot", () => {
@@ -89,6 +90,24 @@ describe("buildHerdrSnapshot", () => {
 });
 
 describe("buildHerdrSnapshot resume argv", () => {
+  it("keeps the MCP launch flags for the session and for home", () => {
+    const launchArgs = ["--mcp-config", "/home/user/mcp.json"];
+    expect(
+      buildHerdrSnapshot({ ...ready, launchArgs }).session?.resumeArgv,
+    ).toEqual([
+      "pensar",
+      "--resume",
+      "ses_123",
+      "--model",
+      "anthropic/claude-sonnet-4",
+      "--mcp-config",
+      "/home/user/mcp.json",
+    ]);
+    expect(
+      buildHomeHerdrReport(false, ["--no-mcp"]).session?.resumeArgv,
+    ).toEqual(["pensar", "--no-mcp"]);
+  });
+
   it("resumes the session with its model baked in", () => {
     const report = buildHerdrSnapshot(ready);
 
@@ -145,7 +164,7 @@ describe("buildHerdrSnapshot resume argv", () => {
 
 describe("buildHomeHerdrReport", () => {
   it("resets the pane to a plain pensar launch without a session id", () => {
-    const report = buildHomeHerdrReport(false);
+    const report = buildHomeHerdrReport(false, []);
 
     expect(report).toEqual({
       state: "idle",
@@ -155,7 +174,7 @@ describe("buildHomeHerdrReport", () => {
   });
 
   it("preserves --obfuscate for the home launch", () => {
-    const report = buildHomeHerdrReport(true);
+    const report = buildHomeHerdrReport(true, []);
 
     expect(report.session?.resumeArgv).toEqual(["pensar", "--obfuscate"]);
   });

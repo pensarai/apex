@@ -3,11 +3,12 @@ import { mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PerCommandShell } from "../../agents/offSecAgent/tools/perCommandShell";
-import type { ReadFileResult } from "../../agents/offSecAgent/tools/readFile";
-import { readFile as readFileTool } from "../../agents/offSecAgent/tools/readFile";
-import type { ToolContext } from "../../agents/offSecAgent/tools/types";
 import { createLocalResearchFetchToken } from "../../http/researchFetchToken";
+import { canObserveRequests } from "../browserObservedHosts";
+import { PerCommandShell } from "../perCommandShell";
+import type { ReadFileResult } from "../readFile";
+import { readFile as readFileTool } from "../readFile";
+import type { ToolContext } from "../types";
 import { LocalBackends, runLocalProgram } from "./local";
 import type { CommandEvent } from "./types";
 
@@ -513,5 +514,30 @@ describe("LocalBackends.repoClone", () => {
     });
     expect(result.success).toBe(false);
     expect(result.error).toBeTruthy();
+  });
+});
+
+describe("LocalBackends.browser observed requests", () => {
+  it("reports the requests the local browser saw", async () => {
+    const seen = [
+      { url: "https://api.example.org/v1", pageUrl: "https://example.com/" },
+    ];
+    const callTool = vi.fn(async () => `### Result\n${JSON.stringify(seen)}`);
+    const { browser } = LocalBackends(
+      makeCtx({
+        agentCwd: tmp("apex-be-"),
+        browserSession: {
+          callTool,
+        } as unknown as ToolContext["browserSession"],
+      }),
+    );
+
+    if (!canObserveRequests(browser)) throw new Error("cannot observe");
+    expect(await browser.drainObservedRequests()).toEqual(seen);
+    expect(callTool).toHaveBeenCalledWith(
+      "browser_run_code",
+      expect.anything(),
+      undefined,
+    );
   });
 });

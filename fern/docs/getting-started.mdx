@@ -18,17 +18,26 @@ Install Apex using your preferred method:
 
 <Tabs>
   <Tab title="macOS/Linux">
-    ```bash curl -fsSL https://pensarai.com/install.sh | bash ```
+    ```bash
+    curl -fsSL https://pensar.dev/install.sh | bash
+    ```
   </Tab>
   <Tab title="Homebrew">
-    ```bash brew tap pensarai/tap brew install apex ```
+    ```bash
+    brew tap pensarai/tap
+    brew install apex
+    ```
   </Tab>
   <Tab title="Windows">
-    ```powershell irm https://www.pensarai.com/apex.ps1 | iex ```
+    ```powershell
+    irm https://www.pensar.dev/apex.ps1 | iex
+    ```
   </Tab>
   <Tab title="npm">
-    ```bash npm install -g @pensar/apex ``` Requires
-    [Node.js](https://nodejs.org)
+    ```bash
+    npm install -g @pensar/apex
+    ```
+    Requires [Node.js](https://nodejs.org)
   </Tab>
 </Tabs>
 
@@ -85,11 +94,7 @@ Before running Apex, you need to configure your AI provider API key. Apex suppor
   </Accordion>
 </AccordionGroup>
 
-<img
-  src="./assets/providers.png"
-  alt="Provider selection screen"
-  style={{ borderRadius: "8px", marginTop: "16px" }}
-/>
+![Provider selection screen](./assets/providers.png)
 
 <Callout intent="info">
   **Tip:** You'll configure your API key directly in Apex using the `/providers`
@@ -125,6 +130,7 @@ pensar login logout                         # Disconnect from Pensar Console
 pensar pentests                             # List/get/dispatch pentests
 pensar issues                               # List/get/update security issues
 pensar fixes <issueId>                      # List/get security fixes
+pensar remediations list <issueId>          # List/get/request/refine remediations
 pensar logs <issueId>                       # List/search agent execution logs
 pensar upgrade                              # Update to the latest version
 pensar doctor                               # Check & install optional dependencies
@@ -138,16 +144,34 @@ For **best performance** and maximum compatibility with security tools, we recom
 
 <Steps>
   <Step title="Clone the Repository">
-    ```bash git clone https://github.com/pensarai/apex.git cd apex/container ```
+    ```bash
+    git clone https://github.com/pensarai/apex.git
+    cd apex/container
+    ```
   </Step>
   <Step title="Configure Environment">
-    ```bash cp env.example .env # Edit .env and add your API keys ```
+    ```bash
+    cp env.example .env
+    # Edit .env and add your API keys
+    ```
   </Step>
-  <Step title="Start Container">```bash docker compose up --build -d ```</Step>
+  <Step title="Start Container">
+    ```bash
+    docker compose up --build -d
+    ```
+  </Step>
   <Step title="Enter Container">
-    ```bash docker compose exec kali-apex bash ```
+    ```bash
+    docker compose exec kali-apex bash
+    ```
   </Step>
-  <Step title="Run Apex">Inside the container, run: ```bash pensar ```</Step>
+  <Step title="Run Apex">
+    Inside the container, run:
+
+    ```bash
+    pensar
+    ```
+  </Step>
 </Steps>
 
 <Callout intent="info">
@@ -206,4 +230,4 @@ Now that Apex is installed, here's how to get started:
 
 ## Need Help?
 
-If you encounter any issues or have questions, reach out to our support team at [team@pensarai.com](mailto:team@pensarai.com).
+If you encounter any issues or have questions, reach out to our support team at [team@pensar.dev](mailto:team@pensar.dev).

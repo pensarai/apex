@@ -23,8 +23,8 @@ import {
   type SandboxExecutionResult,
   type ToolContext,
   type UnifiedSandbox,
-} from "../src/core/agents/offSecAgent";
-import { inProcessSubagentSpawner } from "../src/core/agents/offSecAgent/subagentSpawner";
+} from "../src/core/harness";
+import { inProcessSubagentSpawner } from "../src/core/harness/subagentSpawner";
 
 // ---------------------------------------------------------------------------
 // Daytona REST API helpers
@@ -49,7 +49,7 @@ async function createDaytonaSandbox(): Promise<DaytonaSandboxInfo> {
     method: "POST",
     headers,
     body: JSON.stringify({
-      image: "daytona/node:20-slim",
+      image: "node:22.23.5", // full image: setup needs curl, unzip and git
       resources: { cpu: 2, memory: 4, disk: 10 },
       public: true,
       autoStopInterval: 0,

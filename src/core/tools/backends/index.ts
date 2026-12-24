@@ -2,6 +2,7 @@
 
 export type { DaytonaExecutionSandboxOptions } from "../daytonaSandbox";
 export { createDaytonaExecutionSandbox } from "../daytonaSandbox";
+export type { DesktopAction, DesktopBackend, DesktopResult } from "./desktop";
 export {
   CAPS,
   deleteViaSandbox,
@@ -21,9 +22,11 @@ export {
   type ToolPolicyCall,
   ToolPolicyDeniedError,
 } from "./policy";
-export { resolveBackends } from "./resolve";
+export { isSandboxed, resolveBackends } from "./resolve";
 export type {
   ApplyPatchResult,
+  BackgroundCommandBackend,
+  BackgroundCommandStatus,
   BrowserBackend,
   BrowserClickResult,
   BrowserConsoleResult,
@@ -37,8 +40,12 @@ export type {
   CallbackHit,
   CallbackHits,
   CallbackHitsUnavailable,
+  CallbackUnstoredPath,
+  CallbackUnstoredReason,
   CommandBackend,
   CommandEvent,
+  Coverage,
+  EntryType,
   FilePatchResult,
   FsBackend,
   GitArgs,
@@ -55,10 +62,18 @@ export type {
   InboxBackend,
   ListFilesResult,
   ListOpts,
+  Page,
   RawReadResult,
   ReadFileResult,
   ReadOpts,
   RunOpts,
+  SearchPage,
+  SearchScope,
+  SendResult,
+  SessionBackend,
+  SessionEntry,
+  SessionPage,
+  SessionRef,
   ToolBackends,
   WriteMode,
   WriteResult,

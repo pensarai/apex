@@ -11,3 +11,13 @@ it("renders tool lifecycle updates without arguments in the native TUI", () => {
   expect(result.error).toBeUndefined();
   expect(result.status, result.stderr).toBe(0);
 });
+
+it("shows a connector call like any tool, obfuscated like any tool", () => {
+  const result = spawnSync(
+    "bun",
+    [join(import.meta.dirname, "__tests__/connector-call-display.tsx")],
+    { encoding: "utf8", timeout: 10_000 },
+  );
+  expect(result.error).toBeUndefined();
+  expect(result.status, result.stderr).toBe(0);
+});

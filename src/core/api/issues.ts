@@ -10,10 +10,29 @@ import { apiRequest } from "./apiClient";
 
 // ── Types ────────────────────────────────────────────────────────────
 
+export type PentestStatus =
+  | "queued"
+  | "running"
+  | "paused"
+  | "completed"
+  | "incomplete"
+  | "failed";
+
+export type PentestTargetStatus =
+  | "queued"
+  | "inProgress"
+  | "retrying"
+  | "paused"
+  | "resuming"
+  | "completed"
+  | "incomplete"
+  | "error";
+
 export interface ScanSummary {
   id: string;
   label: string;
-  status: string;
+  status: PentestStatus;
+  failureCode?: string;
   scanType?: string;
   branch?: string;
   startedAt?: string;
@@ -26,6 +45,20 @@ export interface ScanDetail extends ScanSummary {
   errorMessage?: string;
   issuesFound: number;
   reportReady: boolean;
+}
+
+export interface PentestReportSummary {
+  id: string;
+  status: "generating" | "completed" | "failed" | "approved" | "signed";
+  createdAt: string;
+  completedAt: string | null;
+  downloadPath: string | null;
+}
+
+export interface PentestReportDownload {
+  url: string;
+  filename: string;
+  expiresAt: string;
 }
 
 /**
@@ -123,6 +156,17 @@ export interface IssueDetail {
   closedComments: string | null;
   closedDisposition: ClosedDisposition | null;
   duplicateOf: string | null;
+  /** The remediation version the customer applied; null when none is. */
+  appliedRemediation: AppliedRemediation | null;
+}
+
+export interface AppliedRemediation {
+  id: string;
+  version: number;
+  category: string;
+  /** Only a retest verifies; a version named as deployed is applied, not verified. */
+  verification: "verified" | "still_vulnerable" | "unverified";
+  retestId: string | null;
 }
 
 export interface IssueEvidence {
@@ -178,6 +222,8 @@ export interface IssueRetest {
   evidence: string | null;
   recommendation: string | null;
   error: string | null;
+  /** The applied remediation version this retest verified. */
+  remediationId: string | null;
   queuedAt?: string;
   startedAt?: string;
   completedAt?: string;
@@ -243,6 +289,10 @@ export interface PullRequestSummary {
   url: string;
   status: string;
   createMethod: string;
+  /** The surface a customer last linked the PR through; null when Pensar opened or linked it. */
+  linkedVia: "mcp" | "rest" | "cli" | "chat" | "console" | null;
+  /** The remediation version the PR carries; merging it does not mark that version applied. */
+  remediationId: string | null;
   createdAt: string;
 }
 
@@ -256,17 +306,82 @@ export interface LinkPullRequestResult {
     name: string | null;
     pullRequest: string;
   };
+  /** The version the PR was linked to; null when the issue has no remediation. */
+  remediation: { id: string; version: number } | null;
 }
 
 export interface FixSummary {
   id: string;
-  filePath: string;
+  /** Null when the fix row has no file path recorded. */
+  filePath: string | null;
+  /** Null for a patch written before remediation versions were recorded. */
+  remediationId: string | null;
+  version: number | null;
+  category: string | null;
 }
 
 export interface FixDetail extends FixSummary {
-  diff: string;
-  explanation: string;
+  diff: string | null;
+  explanation: string | null;
   issueId: string;
+}
+
+export interface RemediationSummary {
+  id: string;
+  issueId: string;
+  version: number;
+  previousVersionId: string | null;
+  category: string;
+  /** True for the version the issue's fixes hold now. */
+  isCurrent: boolean;
+  origin: "patching" | "chat" | "refine" | "recorded";
+  /** The user who refined it or the operator who saved it in chat; null otherwise. */
+  createdBy: string | null;
+  createdAt: string;
+}
+
+export interface RemediationSelfCheckEntry {
+  status: "passed" | "failed" | "not_run";
+  reason?: string;
+}
+
+export interface Remediation extends RemediationSummary {
+  files: {
+    fixId: string;
+    filePath: string | null;
+    diff: string | null;
+    explanation: string | null;
+  }[];
+  /** Every file's diff as one patch that `git apply` accepts. */
+  patch: string;
+  baseSha: string | null;
+  /** Reported by the patching agent, never verified. */
+  selfCheck: {
+    lint: RemediationSelfCheckEntry;
+    tests: RemediationSelfCheckEntry;
+    poc: RemediationSelfCheckEntry;
+  } | null;
+  pullRequestTitle: string | null;
+  pullRequestBody: string | null;
+  /** Hands this version to a coding agent, with the steps that link the result back. */
+  prompt: string;
+}
+
+export interface RequestRemediationResult {
+  issueId: string;
+  jobId: string;
+  status: "queued";
+  message: string;
+}
+
+export interface RefinedRemediation extends RemediationSummary {
+  fileCount: number;
+}
+
+export interface RemediationHandoff {
+  /** Null when the issue has no remediation; the prompt still hands off the finding. */
+  remediation: { id: string; version: number } | null;
+  prompt: string;
 }
 
 export interface DispatchPentestResult {
@@ -287,7 +402,8 @@ export interface PentestTargetSummary {
   url: string | null;
   applicationId: string;
   applicationName: string;
-  status: string;
+  status: PentestTargetStatus;
+  failureCode?: string;
   attempt: number;
   startedAt?: string;
   completedAt?: string;
@@ -362,11 +478,50 @@ export async function listPentestTargets(
   );
 }
 
+export async function listPentestReports(
+  pentestId: string,
+): Promise<PentestReportSummary[]> {
+  return apiRequest(
+    "GET",
+    `/pentests/${encodeURIComponent(pentestId)}/reports`,
+  );
+}
+
+export async function getPentestReportDownload(
+  pentestId: string,
+  reportId: string,
+): Promise<PentestReportDownload> {
+  return apiRequest(
+    "GET",
+    `/pentests/${encodeURIComponent(pentestId)}/reports/${encodeURIComponent(reportId)}/download`,
+  );
+}
+
 export interface DispatchPentestInput {
+  forceNew?: boolean;
+  allowRateLimitTesting?: boolean;
+  rateLimitRps?: number;
+  allowDestructiveActions?: boolean;
   branch?: string;
   scanLevel?: "priority" | "full";
   endpointIds?: string[];
+  applicationIds?: string[];
   knowledgeEntryIds?: string[];
+  customTest?: {
+    /** The custom objectives. */
+    brief: string;
+    label?: string;
+    applications: { applicationId: string; endpointIds?: string[] }[];
+    relationships?: {
+      fromApplicationId: string;
+      toApplicationId: string;
+      type: string;
+      notes?: string;
+      transport?: string;
+      auth?: string;
+      crossesTrustBoundary?: boolean;
+    }[];
+  };
 }
 
 export async function dispatchPentest(
@@ -419,9 +574,91 @@ export async function updateIssue(
     closedDisposition?: ClosedDisposition;
     /** UUID or label of the original; sent only with the `duplicate` disposition. */
     duplicateOf?: string;
-  },
+    /** Pensar staff only; other credentials get a 403. */
+    name?: string;
+    /** Pensar staff only; other credentials get a 403. */
+    description?: string;
+  } & StaffIssueFields,
 ): Promise<UpdateIssueResult> {
   return apiRequest<UpdateIssueResult>("PATCH", `/issues/${issueId}`, data);
+}
+
+/**
+ * Technical finding fields only Pensar staff may write; other credentials get
+ * a 403. The Console derives the CVSS score and severity from the metrics.
+ */
+export interface StaffIssueFields {
+  cvss?: { vector: string } | { metrics: Record<string, string> };
+  cweMapping?: string[];
+  location?: string;
+  startLineNumber?: number;
+  endLineNumber?: number;
+  branch?: string;
+  /** Application UUID in the selected workspace. */
+  application?: string;
+  poc?: { fileName: string; contents: string };
+  prTitle?: string;
+  prDescription?: string;
+  /** The evidence envelope: `{ status: "ready", steps: [...], generatedAt }`. */
+  evidenceSteps?: unknown;
+}
+
+export interface CreateIssueInput extends StaffIssueFields {
+  name: string;
+  description: string;
+  /** Turned into a severity-default CVSS when no `cvss` is sent. */
+  severity?: "critical" | "high" | "medium" | "low";
+  status?: "open" | "closed" | "false-positive" | "in-review";
+  /** Endpoint UUID in the selected workspace; also sets the application. */
+  endpointId?: string;
+  /** A retry with the same key returns the finding the first call created. */
+  idempotencyKey?: string;
+}
+
+export interface CreateIssueResult {
+  success: boolean;
+  /** False when a retry returned the finding an earlier call created. */
+  created: boolean;
+  issue: UpdateIssueResult["issue"] & { issueLabel: string | null };
+}
+
+/** Create a finding in the selected workspace. Pensar staff only. */
+export async function createIssue(
+  input: CreateIssueInput,
+): Promise<CreateIssueResult> {
+  return apiRequest<CreateIssueResult>("POST", "/issues", input);
+}
+
+export interface BulkUpdateIssuesInput {
+  /** 1 to 500 UUIDs or labels in the selected workspace. */
+  issueIds: string[];
+  /** Required unless `application` is sent. */
+  status?: "open" | "closed" | "false-positive" | "in-review";
+  /** Application UUID in the selected workspace to link every issue to. */
+  application?: string;
+  closedDisposition?: ClosedDisposition;
+  /** UUID or label of the original; sent only with the `duplicate` disposition. */
+  duplicateOf?: string;
+  closedReason?: string;
+  closedComments?: string;
+  /** Check permissions and report the changes without writing them. */
+  dryRun?: boolean;
+}
+
+export interface BulkUpdateIssuesResult {
+  dryRun: boolean;
+  updated: {
+    id: string;
+    issueLabel: string | null;
+    changes: { field: string; from?: unknown; to?: unknown }[];
+  }[];
+}
+
+/** One status and one shared close record applied to every issue, in a single request. */
+export async function bulkUpdateIssues(
+  input: BulkUpdateIssuesInput,
+): Promise<BulkUpdateIssuesResult> {
+  return apiRequest<BulkUpdateIssuesResult>("PATCH", "/issues", input);
 }
 
 /**
@@ -454,23 +691,58 @@ export async function createIssueComment(
   );
 }
 
-export async function retestIssue(issueId: string): Promise<RetestIssueResult> {
-  return apiRequest<RetestIssueResult>("POST", `/issues/${issueId}/retest`);
+/**
+ * The optional `remediationId` of retest, PR link and handoff. Absent selects
+ * each call's own default; an empty id is refused, so a missing value is never
+ * silently sent as no version.
+ */
+function remediationIdOption(options?: {
+  remediationId?: string;
+}): string | undefined {
+  const id = options?.remediationId;
+  if (id === undefined) return undefined;
+  if (!id.trim()) {
+    throw new Error(
+      "remediationId is empty: pass a remediation version id, or leave remediationId out",
+    );
+  }
+  return id;
 }
 
 /**
- * Link an externally opened pull request to an issue so Pensar tracks its
- * status and closes the issue when the PR merges. `issueId` accepts a UUID
- * or a `VULN-XXXXXX` label. Idempotent per (issue, url).
+ * Queue a retest. `remediationId` names the remediation version you deployed:
+ * Pensar records it as applied, and a passing retest verifies that version.
+ * Without it the retest credits no version.
+ */
+export async function retestIssue(
+  issueId: string,
+  options?: { remediationId?: string },
+): Promise<RetestIssueResult> {
+  const remediationId = remediationIdOption(options);
+  return apiRequest<RetestIssueResult>(
+    "POST",
+    `/issues/${issueId}/retest`,
+    remediationId ? { remediationId } : undefined,
+  );
+}
+
+/**
+ * Link an externally opened pull request, and the remediation version it
+ * applies, to an issue so Pensar tracks it. Without `remediationId` a newly
+ * linked pull request records no version. Merging does not close the issue:
+ * retest it once the fix is deployed. `issueId` accepts a UUID or a
+ * `VULN-XXXXXX` label. Idempotent per (issue, url).
  */
 export async function linkPullRequest(
   issueId: string,
   url: string,
+  options?: { remediationId?: string },
 ): Promise<LinkPullRequestResult> {
+  const remediationId = remediationIdOption(options);
   return apiRequest<LinkPullRequestResult>(
     "POST",
     `/issues/${issueId}/pull-requests`,
-    { url },
+    remediationId ? { url, remediationId } : { url },
   );
 }
 
@@ -489,6 +761,81 @@ export async function listFixes(issueId: string): Promise<FixSummary[]> {
 
 export async function getFix(fixId: string): Promise<FixDetail> {
   return apiRequest<FixDetail>("GET", `/fixes/${fixId}`);
+}
+
+/** An issue's remediation versions, newest first. */
+export async function listRemediations(
+  issueId: string,
+): Promise<RemediationSummary[]> {
+  return apiRequest<RemediationSummary[]>(
+    "GET",
+    `/issues/${issueId}/remediations`,
+  );
+}
+
+export async function getRemediation(
+  remediationId: string,
+): Promise<Remediation> {
+  return apiRequest<Remediation>("GET", `/remediations/${remediationId}`);
+}
+
+export async function getCurrentRemediation(
+  issueId: string,
+): Promise<Remediation> {
+  return apiRequest<Remediation>(
+    "GET",
+    `/issues/${issueId}/remediations/current`,
+  );
+}
+
+/**
+ * Queue Pensar's patching agent to generate a new remediation, replacing the
+ * current patch. Earlier versions stay readable.
+ */
+export async function requestRemediation(
+  issueId: string,
+): Promise<RequestRemediationResult> {
+  return apiRequest<RequestRemediationResult>(
+    "POST",
+    `/issues/${issueId}/remediations`,
+  );
+}
+
+/**
+ * The prompt that hands an issue to a coding agent: the finding, the
+ * remediation version (the current one unless `remediationId` names another),
+ * and the steps that link the result back.
+ */
+export async function getRemediationHandoff(
+  issueId: string,
+  options?: { remediationId?: string },
+): Promise<RemediationHandoff> {
+  const remediationId = remediationIdOption(options);
+  const query = remediationId
+    ? `?${new URLSearchParams({ remediationId })}`
+    : "";
+  return apiRequest<RemediationHandoff>(
+    "GET",
+    `/issues/${issueId}/handoff${query}`,
+  );
+}
+
+/**
+ * Save `patch` as the issue's next version, attributed to you: a unified diff
+ * covering every file the version changes, new ones included, as
+ * `git -c core.quotePath=false diff --cached HEAD --no-renames` prints it once
+ * they are staged. Refused with 409 when `remediationId` is no longer current, and with
+ * 403 for a workspace API key.
+ */
+export async function refineRemediation(
+  remediationId: string,
+  patch: string,
+): Promise<RefinedRemediation> {
+  return apiRequest<RefinedRemediation>(
+    "POST",
+    `/remediations/${remediationId}/refinements`,
+    { patch },
+  );
 }
 
 export async function listAgentLogs(
@@ -556,5 +903,17 @@ export async function searchTargetLogs(
     "POST",
     `/targets/${targetId}/logs/search`,
     { query, ...opts },
+  );
+}
+
+export async function pentestSchedules(
+  method: "GET" | "POST" | "PATCH" | "DELETE",
+  id?: string,
+  input?: unknown,
+) {
+  return apiRequest<unknown>(
+    method,
+    `/pentest-schedules${id ? `/${encodeURIComponent(id)}` : ""}`,
+    input,
   );
 }

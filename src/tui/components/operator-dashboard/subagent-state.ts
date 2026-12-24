@@ -1,4 +1,5 @@
 import type { Dispatch, SetStateAction } from "react";
+import type { PendingModelLoad } from "../../../core/eventBus";
 import { loadSubagents } from "../../../core/session/persistence";
 import type { DisplayMessage } from "../agent-display";
 // Importing through the shared barrel pulls in opentui/ink-using components
@@ -9,15 +10,21 @@ import {
   tryParsePartialJson,
 } from "../shared/message-utils";
 
-export type SubagentStatus = "running" | "completed" | "failed" | "cancelled";
+export type SubagentStatus =
+  | "running"
+  | "completed"
+  | "failed"
+  | "stopped"
+  | "cancelled";
 
 export type SubagentCounts = Readonly<Record<SubagentStatus | "total", number>>;
 
 export const SUBAGENT_STATUS_ORDER: Record<SubagentStatus, number> = {
   running: 0,
   completed: 1,
-  cancelled: 2,
-  failed: 3,
+  stopped: 2,
+  cancelled: 3,
+  failed: 4,
 };
 
 export interface SubagentSession {
@@ -28,7 +35,7 @@ export interface SubagentSession {
   completedAt?: Date;
   input: unknown;
   messages: DisplayMessage[];
-  modelLoading?: string | null;
+  modelLoading?: PendingModelLoad | null;
   parentToolCallId?: string;
 }
 
@@ -98,6 +105,7 @@ export function createSubagentStore(): SubagentStore {
     running: 0,
     completed: 0,
     failed: 0,
+    stopped: 0,
     cancelled: 0,
   };
   const listeners = new Set<() => void>();
@@ -117,6 +125,7 @@ export function createSubagentStore(): SubagentStore {
       running: 0,
       completed: 0,
       failed: 0,
+      stopped: 0,
       cancelled: 0,
     };
     for (const session of next.values()) nextCounts[session.status]++;
@@ -125,6 +134,7 @@ export function createSubagentStore(): SubagentStore {
       counts.running !== nextCounts.running ||
       counts.completed !== nextCounts.completed ||
       counts.failed !== nextCounts.failed ||
+      counts.stopped !== nextCounts.stopped ||
       counts.cancelled !== nextCounts.cancelled;
     // Both snapshots must be current before either subscription can read them.
     snapshot = next;
@@ -189,8 +199,11 @@ export function markSubagentsInterrupted(
  */
 export function createSubagentSessionHelpers(setState: SetState) {
   // Streaming-delta buffers held outside the message shape so parser scratch
-  // never leaks into `args`. Keyed by toolCallId; cleared on finalization.
+  // never leaks into `args`. Keyed by subagent and toolCallId, since two
+  // children can stream the same id; cleared on finalization.
   const toolArgsDeltaBuffers = new Map<string, { accumulated: string }>();
+  const bufferKey = (id: string, toolCallId: string) =>
+    JSON.stringify([id, toolCallId]);
 
   const spawnSession = (id: string, name?: string, input?: unknown) => {
     setState((prev) => {
@@ -201,7 +214,8 @@ export function createSubagentSessionHelpers(setState: SetState) {
         status: "running",
         spawnedAt: new Date(),
         input: input ?? null,
-        messages: [],
+        // A finished child that is continued keeps its transcript.
+        messages: prev.get(id)?.messages ?? [],
       });
       return next;
     });
@@ -238,6 +252,8 @@ export function createSubagentSessionHelpers(setState: SetState) {
     toolCallId: string,
     toolName: string,
   ) => {
+    // A reused id starts over rather than append to the earlier call's text.
+    toolArgsDeltaBuffers.delete(bufferKey(id, toolCallId));
     setState((prev) => {
       const session = prev.get(id);
       if (!session) return prev;
@@ -266,9 +282,10 @@ export function createSubagentSessionHelpers(setState: SetState) {
     toolCallId: string,
     argsTextDelta: string,
   ) => {
-    const existing = toolArgsDeltaBuffers.get(toolCallId);
+    const key = bufferKey(id, toolCallId);
+    const existing = toolArgsDeltaBuffers.get(key);
     const accumulated = (existing?.accumulated ?? "") + argsTextDelta;
-    toolArgsDeltaBuffers.set(toolCallId, { accumulated });
+    toolArgsDeltaBuffers.set(key, { accumulated });
 
     const parsed = tryParsePartialJson(accumulated);
     if (!parsed) return;
@@ -280,7 +297,7 @@ export function createSubagentSessionHelpers(setState: SetState) {
       const session = prev.get(id);
       if (!session) return prev;
 
-      const idx = session.messages.findIndex(
+      const idx = session.messages.findLastIndex(
         (m) => m.role === "tool" && m.toolCallId === toolCallId,
       );
       if (idx === -1) return prev;
@@ -304,12 +321,12 @@ export function createSubagentSessionHelpers(setState: SetState) {
     toolName: string,
     args?: Record<string, unknown>,
   ) => {
-    toolArgsDeltaBuffers.delete(toolCallId);
+    toolArgsDeltaBuffers.delete(bufferKey(id, toolCallId));
     setState((prev) => {
       const session = prev.get(id);
       if (!session) return prev;
 
-      const idx = session.messages.findIndex(
+      const idx = session.messages.findLastIndex(
         (m) => m.role === "tool" && m.toolCallId === toolCallId,
       );
 
@@ -344,12 +361,12 @@ export function createSubagentSessionHelpers(setState: SetState) {
     toolCallId: string,
     result: unknown,
   ) => {
-    toolArgsDeltaBuffers.delete(toolCallId);
+    toolArgsDeltaBuffers.delete(bufferKey(id, toolCallId));
     setState((prev) => {
       const session = prev.get(id);
       if (!session) return prev;
 
-      const idx = session.messages.findIndex(
+      const idx = session.messages.findLastIndex(
         (m) => m.role === "tool" && m.toolCallId === toolCallId,
       );
       if (idx === -1) return prev;
@@ -363,7 +380,7 @@ export function createSubagentSessionHelpers(setState: SetState) {
     });
   };
 
-  const setModelLoading = (id: string, model: string | null) => {
+  const setModelLoading = (id: string, model: PendingModelLoad | null) => {
     setState((prev) => {
       const session = prev.get(id);
       if (!session || session.status !== "running") return prev;
@@ -373,7 +390,10 @@ export function createSubagentSessionHelpers(setState: SetState) {
     });
   };
 
-  const completeSession = (id: string, status: "completed" | "failed") => {
+  const completeSession = (
+    id: string,
+    status: "completed" | "failed" | "stopped",
+  ) => {
     setState((prev) => {
       const session = prev.get(id);
       if (!session) return prev;
@@ -405,8 +425,20 @@ export function createSubagentSessionHelpers(setState: SetState) {
     });
   };
 
+  /** A finished child that reads a new message is running again. */
+  const resumeSession = (id: string) => {
+    setState((prev) => {
+      const session = prev.get(id);
+      if (!session || session.status === "running") return prev;
+      const next = new Map(prev);
+      next.set(id, { ...session, status: "running", completedAt: undefined });
+      return next;
+    });
+  };
+
   return {
     spawnSession,
+    resumeSession,
     appendText,
     addStreamingToolCall,
     appendToolCallDelta,

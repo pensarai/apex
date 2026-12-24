@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ToolContext } from "../../agents/offSecAgent/tools/types";
+import type { ToolContext } from "../types";
 import { LocalBackends } from "./local";
 import { defaultPolicy, ToolPolicyDeniedError } from "./policy";
 import type { CommandEvent } from "./types";
@@ -122,6 +122,16 @@ describe("defaultPolicy", () => {
     });
     expect(decision.allow).toBe(false);
     if (!decision.allow) expect(decision.reason).toMatch(/port 8443/);
+  });
+
+  it("allows browser navigation to about:blank under strict scope", async () => {
+    const decision = await defaultPolicy.beforeCall({
+      backend: "browser",
+      op: "navigate",
+      args: { url: "about:blank" },
+      ctx: scopedCtx(),
+    });
+    expect(decision).toEqual({ allow: true });
   });
 
   it("allows direct browser navigation when no scope is configured", async () => {
