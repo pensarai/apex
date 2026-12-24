@@ -251,6 +251,11 @@ function lookupOutputBudgetByPattern(modelId: string): number {
     return 131_072;
   }
 
+  // Bedrock caps Kimi K3 below the 131,072 Kimi K3.1 accepts.
+  if (/^(?:global|us)\.moonshotai\.kimi-k3$/.test(modelId)) {
+    return 128_000;
+  }
+
   if (modelId.includes("kimi-k3")) {
     return 131_072;
   }
