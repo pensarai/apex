@@ -214,6 +214,7 @@ argument for a dismissal usually lives.
         "email": "ada@example.com",
         "type": "user"
       },
+      "sentViaApi": false,
       "createdAt": "2026-08-14T10:22:31.000Z",
       "editedAt": null,
       "url": "https://console.pensar.dev/acme/VULN-000123#comment-66666666-7777-8888-9999-000000000000"
@@ -224,10 +225,13 @@ argument for a dismissal usually lives.
 ```
 
 `author` is `null` when the person who wrote the comment no longer has an
-account. `editedAt` is `null` until the comment is edited. Mentions stay inline
-in `body` as `@first.last` — there is no separate mentions field.
+account. `sentViaApi` is `true` when the comment was posted using an API key.
+`editedAt` is `null` until the comment is edited. Mentions stay inline in `body`
+as `@first.last` — there is no separate mentions field.
 
-Default page size is 50; the maximum is 200.
+Default page size is 50; the maximum is 200. API keys require
+`issues:readComments` (implied by `issues:writeComments`, `issues:read`, or
+`issues:write`).
 
 ### Post a Comment
 
@@ -240,9 +244,9 @@ shape above. Mentions written as `@first.last` notify that person, exactly as
 they do from the Console.
 
 <Note>
-  Posting requires a **user login** (`pensar login`). A workspace API key is
-  accepted for reading comments but rejected for posting, because it has no
-  author to attribute the comment to.
+  Works with either a user login (`pensar login`) or a workspace API key with
+  `issues:writeComments` (superseded by `issues:write`). Comments posted with an
+  API key are attributed to the key owner and marked `sentViaApi: true`.
 </Note>
 
 ## Examples
