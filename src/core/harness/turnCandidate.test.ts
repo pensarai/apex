@@ -267,7 +267,7 @@ it("awaits tool closure and usage before asking the host to accept", async () =>
     },
   });
   await expect(agent.consume()).resolves.toEqual({ answer: 1 });
-  expect(order).toEqual(["tool closed", "usage recorded", "host", "resolved"]);
+  expect(order).toEqual(["usage recorded", "tool closed", "host", "resolved"]);
 });
 
 it("keeps restored tracker state through host continuations without re-emitting recorded events", async () => {
@@ -408,39 +408,50 @@ it("does not retry a failed host acknowledgment from a continued turn", async ()
   expect(calls).toBe(2);
 });
 
-it.each([
-  "transcript",
-  "usage",
-])("keeps early legacy response capture but exposes its late %s persistence failure through drained", async (kind) => {
-  const failure = new Error(`${kind} commit failed`);
+it("keeps early legacy response capture but exposes its late transcript persistence failure through drained", async () => {
+  const failure = new Error("transcript commit failed");
   state.model = new MockLanguageModelV3({
     doStream: async () => resultCall(1),
   });
   let failed = false;
-  const agent = makeAgent(
-    kind === "usage"
-      ? {
-          usageRecorder: async () => {
-            throw failure;
-          },
+  const agent = makeAgent({
+    contextRecorder: {
+      checkpoint: async ({ messages }) => {
+        if (messages.some((message) => message.role === "tool")) {
+          failed = true;
+          throw failure;
         }
-      : {
-          contextRecorder: {
-            checkpoint: async ({ messages }) => {
-              if (messages.some((message) => message.role === "tool")) {
-                failed = true;
-                throw failure;
-              }
-            },
-            flush: async () => {
-              if (failed) throw failure;
-            },
-            latest: () => undefined,
-          },
-        },
-  );
+      },
+      flush: async () => {
+        if (failed) throw failure;
+      },
+      latest: () => undefined,
+    },
+  });
   await expect(agent.consume()).resolves.toEqual({ answer: 1 });
   await expect(agent.drained).rejects.toBe(failure);
+});
+
+it("rejects legacy response capture before tool execution when completed usage cannot persist", async () => {
+  const failure = new Error("usage commit failed");
+  const executeTool = vi.fn();
+  state.model = new MockLanguageModelV3({
+    doStream: async () => resultCall(1),
+  });
+  const agent = makeAgent({
+    usageRecorder: async () => {
+      throw failure;
+    },
+    toolExecutionContext: {
+      run: async (call, execute) => {
+        executeTool(call);
+        return execute();
+      },
+    },
+  });
+  await expect(agent.consume()).rejects.toBe(failure);
+  await expect(agent.drained).resolves.toBeUndefined();
+  expect(executeTool).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -975,6 +986,78 @@ it("refuses host acceptance when the final host callback rejects", async () => {
   });
   await expect(agent.consume()).rejects.toBe(failure);
   expect(hook).not.toHaveBeenCalled();
+});
+
+it.each([
+  false,
+  true,
+])("offers the same last-step tools after cold resume as uninterrupted work (native=%s)", async (native) => {
+  const config: NativeAgentConfig = {
+    name: "remaining-step-fixture",
+    description: "Synthetic budget fixture",
+    tools: [],
+    skills: [],
+    limits: { steps: 3 },
+    reportError: false,
+    prompt: { system: "Fixed system", task: () => "Original task" },
+    output: z.object({ answer: z.number() }),
+  };
+  async function run(consumedBeforeStart: number) {
+    let consumed = consumedBeforeStart;
+    const rosters: string[][] = [];
+    state.model = new MockLanguageModelV3({
+      doStream: async ({ tools }) => {
+        rosters.push((tools ?? []).map((tool) => tool.name));
+        return resultCall(consumed + 1);
+      },
+    });
+    const agent = makeAgent(
+      {
+        activeTools: ["remember", "response"],
+        extraTools: {
+          remember: tool({
+            inputSchema: z.object({ note: z.string() }),
+            execute: async ({ note }) => note,
+          }),
+        },
+        remainingPrimarySteps: () => 3 - consumed,
+        usageRecorder: async (_model, _inputTokens, _outputTokens, context) => {
+          if (!context?.usageKind) consumed += 1;
+        },
+        onTurnCandidate: async (candidate) => {
+          expect(candidate.canContinue).toBe(consumed < 3);
+          return consumed < 3
+            ? {
+                action: "continue",
+                messages: [{ role: "user", content: "Continue" }],
+              }
+            : { action: "accept" };
+        },
+        ...(consumedBeforeStart
+          ? {
+              messages: [
+                { role: "user", content: "Original task" },
+                { role: "assistant", content: "Two completed steps" },
+                { role: "user", content: "Continue" },
+              ],
+            }
+          : {}),
+      },
+      native ? config : undefined,
+    );
+    await expect(agent.consume()).resolves.toEqual({ answer: 3 });
+    await agent.drained;
+    expect(consumed).toBe(3);
+    return rosters;
+  }
+  const uninterrupted = await run(0);
+  const cold = await run(2);
+  expect(uninterrupted).toEqual([
+    ["remember", "response"],
+    ["remember", "response"],
+    ["response"],
+  ]);
+  expect(cold).toEqual([uninterrupted[2]]);
 });
 
 it("does not start the host callback after a Stop during the recorder flush", async () => {

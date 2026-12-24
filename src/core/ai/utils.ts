@@ -44,7 +44,7 @@ import {
   modelSupportsImages,
   modelSupportsToolResultImages,
   recordContextRestart,
-  reportCallInStep,
+  reportStreamCallInStep,
   resumeMessagesWithPinned,
   type StreamResponseOpts,
   streamResponse,
@@ -867,7 +867,6 @@ async function summarizeConversation(
     // streamText masks the real failure as AI_NoOutputGeneratedError; the ladder
     // below matches on the context-length error.
     let streamError: unknown;
-    const slot = claimCallInStep("summary");
     const attempts = trackAttemptStart(model);
     const result = streamText({
       model: attempts.model,
@@ -896,25 +895,42 @@ async function summarizeConversation(
     });
     try {
       // Awaited together so no rejection goes unobserved.
-      const [text, usage, finishReason, providerMetadata, toolCalls] =
+      const [text, usage, finishReason, providerMetadata, toolCalls, response] =
         await Promise.all([
           result.text,
           result.usage,
           result.finishReason,
           result.providerMetadata,
           result.toolCalls,
+          result.response,
         ]);
       // An error part still resolves these, with partial output; rethrowing keeps
       // the real provider failure instead of the generic rejection below.
       if (streamError !== undefined) throw streamError;
+      let responseId = response.id;
+      if (!responseId) {
+        // Older raw journals preserve the timestamp but may contain an empty ID.
+        const { step, call } = claimCallInStep("summary");
+        responseId = JSON.stringify([
+          "recorded-summary",
+          response.timestamp,
+          step?.sessionId ?? opts.sessionId,
+          step?.stepSeq,
+          call,
+        ]);
+      }
       return {
         text,
         usage,
         finishReason,
         providerMetadata,
         toolCalls,
-        startedAt: attempts.startedAt(),
-        slot,
+        startedAt: attempts.startedAt()?.toISOString(),
+        slot: claimCallInStep("summary", {
+          id: responseId,
+          kind: "summary",
+          usageKey: `summary:${JSON.stringify([opts.model, responseId])}`,
+        }),
       };
     } catch (error) {
       throw streamError ?? error;
@@ -941,6 +957,10 @@ async function summarizeConversation(
   ): Promise<void> => {
     if (!attempt.usage) return;
     const { usage, providerMetadata } = attempt;
+    const startedAt = attempt.startedAt
+      ? new Date(attempt.startedAt)
+      : undefined;
+    await reportStreamCallInStep(opts, { ...attempt, usage, startedAt });
     // An auxiliary usage event has no transcript; keep the large source history out of callbacks.
     await opts.onStepFinish?.({
       text: "",
@@ -963,7 +983,7 @@ async function summarizeConversation(
       request: {},
       response: {
         id: "summarization",
-        timestamp: attempt.startedAt,
+        timestamp: startedAt,
         modelId: "",
         messages: [],
       },
@@ -971,11 +991,6 @@ async function summarizeConversation(
       stepType: "initial",
       isContinued: false,
     } as unknown as Parameters<NonNullable<typeof opts.onStepFinish>>[0]);
-    await reportCallInStep(
-      opts.model,
-      { ...attempt, usage },
-      opts.usageRecorder,
-    );
   };
 
   let usedBaseHistory = summaryBase;

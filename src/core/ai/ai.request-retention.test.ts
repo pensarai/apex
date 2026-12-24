@@ -267,9 +267,9 @@ describe("streamResponse SDK request-body retention", () => {
     expect(events).toEqual([
       ...Array.from({ length: TOTAL_STEPS }, (_, i) => [
         `fetch:${i}`,
+        `usage:${i}`,
         `stepBegin:${i}`,
         `stepEnd:${i}`,
-        `usage:${i}`,
       ]).flat(),
       "finish",
     ]);

@@ -1258,6 +1258,7 @@ export class OffensiveSecurityAgent<TResult = void> {
         tools: streamTools,
         activeTools: streamActiveTools,
         stopWhen,
+        remainingPrimarySteps: input.remainingPrimarySteps,
         finalStepTools: onTurnCandidate
           ? [
               ...new Set([
@@ -1286,6 +1287,15 @@ export class OffensiveSecurityAgent<TResult = void> {
               this.candidateAcceptancePending = true;
               await input.toolExecutionRecorder?.flush();
               const last = steps.at(-1);
+              // A call held for approval ends the turn; its decision resumes it.
+              if (
+                last?.content.some(
+                  (part) => part.type === "tool-approval-request",
+                )
+              ) {
+                this.candidateAcceptancePending = false;
+                return undefined;
+              }
               const calls: TurnCandidateToolCall[] = (
                 last?.toolCalls ?? []
               ).map((call) => {
@@ -1345,13 +1355,15 @@ export class OffensiveSecurityAgent<TResult = void> {
                   ? input.stopWhen
                   : [input.stopWhen]
                 : [];
-              const canContinue = !(
+              const stopped = (
                 await Promise.all(
                   conditions.map((condition) =>
                     condition({ steps: [...steps] }),
                   ),
                 )
               ).some(Boolean);
+              const canContinue =
+                !stopped && (input.remainingPrimarySteps?.() ?? Infinity) > 0;
               const toolCounts = new Map<string, number>();
               for (const step of steps)
                 for (const call of step.toolCalls)
