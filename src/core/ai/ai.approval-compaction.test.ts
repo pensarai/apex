@@ -1080,3 +1080,58 @@ describe("a stock summary round trip", () => {
     }
   });
 });
+
+describe("host settlement through compaction", () => {
+  it("acknowledges a proactively compacted terminal stream only once", async () => {
+    const t = setup();
+    const getTurnContinuation = vi.fn(async () => undefined);
+    await t.drive(
+      t.model({ main: ["ok"] }),
+      [
+        user,
+        { role: "assistant", content: PADDING },
+        { role: "user", content: "finish" },
+      ],
+      { contextLength: SMALL, extra: { getTurnContinuation } },
+    );
+    expect(t.summaryRequests).toHaveLength(1);
+    expect(getTurnContinuation).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    "proactive",
+    "reactive",
+  ] as const)("propagates host rejection through %s compaction without inference retries", async (mode) => {
+    const t = setup();
+    const failure =
+      mode === "proactive"
+        ? Object.assign(new Error("host rate limit"), { statusCode: 429 })
+        : new Error("host context length rejected");
+    let calls = 0;
+    const getTurnContinuation = vi.fn(async () => {
+      if (++calls === 1) throw failure;
+      return undefined;
+    });
+    await expect(
+      t.drive(
+        t.model({
+          main: mode === "proactive" ? ["ok"] : ["context-error", "ok"],
+        }),
+        [
+          user,
+          {
+            role: "assistant",
+            content: mode === "proactive" ? PADDING : "prior",
+          },
+          { role: "user", content: "finish" },
+        ],
+        {
+          contextLength: mode === "proactive" ? SMALL : LARGE,
+          extra: { getTurnContinuation },
+        },
+      ),
+    ).rejects.toBe(failure);
+    expect(t.mainRequests).toHaveLength(mode === "proactive" ? 1 : 2);
+    expect(getTurnContinuation).toHaveBeenCalledTimes(1);
+  });
+});

@@ -88,6 +88,124 @@ function rateLimited(): LanguageModelV3StreamResult {
   ]);
 }
 
+it.each([
+  "step callback",
+  "primary usage write",
+] as const)("does not retry a hosted turn when its %s fails alongside a provider error", async (write) => {
+  const failure = new Error("Hosted step write failed");
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const rejectWrite = vi.fn(async () => {
+    started.resolve();
+    await release.promise;
+    throw failure;
+  });
+  const finish = {
+    type: "finish",
+    finishReason: { unified: "stop", raw: "stop" },
+    usage,
+  } satisfies LanguageModelV3StreamPart;
+  const doStream = vi
+    .fn(async () => textStream("Incorrect retry"))
+    .mockImplementationOnce(async () =>
+      streamOf([
+        { type: "text-start", id: "first" },
+        { type: "text-delta", id: "first", delta: "First attempt" },
+        { type: "text-end", id: "first" },
+        { type: "error", error: new Error("rate limit exceeded") },
+        finish,
+      ]),
+    );
+  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  const getTurnContinuation = vi.fn(async () => undefined);
+  const consumed = drain(
+    streamResponse({
+      prompt: "synthetic input",
+      model: MODEL,
+      silent: true,
+      getTurnContinuation,
+      ...(write === "step callback"
+        ? { onStepFinish: rejectWrite }
+        : { usageRecorder: rejectWrite }),
+    }),
+  );
+  void consumed.catch(() => {});
+  await started.promise;
+  expect(doStream).toHaveBeenCalledOnce();
+  release.resolve();
+  await expect(consumed).rejects.toBe(failure);
+  expect(rejectWrite).toHaveBeenCalledOnce();
+  expect(doStream).toHaveBeenCalledOnce();
+  expect(getTurnContinuation).not.toHaveBeenCalled();
+});
+
+it.each([
+  "stalled",
+  "rejected",
+] as const)("bounds Stop while a hosted step write is %s", async (outcome) => {
+  vi.useFakeTimers();
+  const abort = new AbortController();
+  const started = Promise.withResolvers<void>();
+  const write = Promise.withResolvers<void>();
+  const failure = new Error("Hosted step write failed");
+  try {
+    const doStream = vi.fn(async () => ({
+      stream: new ReadableStream<LanguageModelV3StreamPart>({
+        start(controller) {
+          controller.enqueue({ type: "text-start", id: "first" });
+          controller.enqueue({
+            type: "text-delta",
+            id: "first",
+            delta: "First attempt",
+          });
+          controller.enqueue({ type: "text-end", id: "first" });
+          controller.enqueue({
+            type: "finish",
+            finishReason: { unified: "stop", raw: "stop" },
+            usage,
+          });
+          controller.close();
+        },
+      }),
+    }));
+    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+    const getTurnContinuation = vi.fn(async () => undefined);
+    const result = streamResponse({
+      prompt: "synthetic input",
+      model: MODEL,
+      silent: true,
+      abortSignal: abort.signal,
+      getTurnContinuation,
+      onStepFinish: async () => {
+        started.resolve();
+        await write.promise;
+      },
+    });
+    const stream = result.fullStream[Symbol.asyncIterator]();
+    await stream.next();
+    void Promise.resolve(result.text).catch(() => {});
+    await started.promise;
+    abort.abort();
+    const rejected = vi.fn();
+    const stopped = stream.return?.();
+    void stopped?.catch(rejected);
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(rejected).not.toHaveBeenCalled();
+    if (outcome === "rejected") write.reject(failure);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(rejected).toHaveBeenCalledExactlyOnceWith(
+      outcome === "rejected"
+        ? failure
+        : expect.objectContaining({ name: "ModelStreamDrainTimeoutError" }),
+    );
+    expect(doStream).toHaveBeenCalledOnce();
+    expect(getTurnContinuation).not.toHaveBeenCalled();
+  } finally {
+    write.resolve();
+    vi.useRealTimers();
+  }
+});
+
 function probeCall(): LanguageModelV3StreamResult {
   return streamOf([
     { type: "stream-start", warnings: [] },
@@ -1323,4 +1441,44 @@ it("aborts during rate-limit retry backoff without starting another provider cal
     }),
   );
   expect(doStream).toHaveBeenCalledTimes(1);
+});
+
+it("does not retry a failed host continuation from its parent's earlier history", async () => {
+  const effect = vi.fn(async () => "written");
+  const failure = Object.assign(new Error("Incomplete model stream"), {
+    name: "IncompleteModelStreamError",
+  });
+  const doStream = vi
+    .fn()
+    .mockResolvedValueOnce(textStream("Candidate"))
+    .mockResolvedValueOnce(
+      streamOf([
+        {
+          type: "tool-call",
+          toolCallId: "revision-write",
+          toolName: "effect",
+          input: "{}",
+        },
+        { type: "error", error: failure },
+      ]),
+    )
+    .mockImplementation(async () => textStream("Incorrect parent retry"));
+  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+  const getTurnContinuation = vi
+    .fn()
+    .mockResolvedValueOnce([
+      { role: "user", content: "Revise the original answer" },
+    ])
+    .mockResolvedValue(undefined);
+  const result = streamResponse({
+    prompt: "synthetic input",
+    model: MODEL,
+    silent: true,
+    getTurnContinuation,
+    tools: { effect: { inputSchema: z.object({}), execute: effect } },
+  });
+  await expect(drain(result)).rejects.toBe(failure);
+  expect(doStream).toHaveBeenCalledTimes(2);
+  expect(effect).toHaveBeenCalledTimes(1);
+  expect(getTurnContinuation).toHaveBeenCalledTimes(1);
 });
