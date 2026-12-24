@@ -1,6 +1,10 @@
 import type { Dispatch, SetStateAction } from "react";
 import type { PendingModelLoad } from "../../../core/eventBus";
-import { loadSubagents } from "../../../core/session/persistence";
+import type { PlanSnapshot } from "../../../core/harness/plan";
+import {
+  loadSessionEvents,
+  loadSubagents,
+} from "../../../core/session/persistence";
 import type { DisplayMessage } from "../agent-display";
 // Importing through the shared barrel pulls in opentui/ink-using components
 // which reference bun:* in their dep chain — vitest under Node can't resolve
@@ -9,6 +13,7 @@ import {
   extractStreamableContent,
   tryParsePartialJson,
 } from "../shared/message-utils";
+import { recordedPlanSnapshot } from "../shared/plan-state";
 
 export type SubagentStatus =
   | "running"
@@ -35,6 +40,7 @@ export interface SubagentSession {
   completedAt?: Date;
   input: unknown;
   messages: DisplayMessage[];
+  initialPlan?: PlanSnapshot;
   modelLoading?: PendingModelLoad | null;
   parentToolCallId?: string;
 }
@@ -73,6 +79,10 @@ export function loadSubagentSessionsFromDisk(
       spawnedAt: sub.createdAt,
       completedAt,
       input: { target: sub.target },
+      initialPlan: recordedPlanSnapshot(
+        loadSessionEvents(rootPath, sub.id),
+        sub.id,
+      ),
       messages,
     });
   }

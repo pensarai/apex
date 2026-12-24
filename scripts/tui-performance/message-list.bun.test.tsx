@@ -81,3 +81,30 @@ test("transcript still responds to message, approval and theme changes", async (
     await act(() => setup.renderer.destroy());
   }
 });
+
+test("accepted plan stays visible beside a compacted transcript", async () => {
+  registerBuiltinThemes();
+  const setup = await testRender(
+    <ThemeProvider>
+      <MessageList
+        messages={[]}
+        initialPlan={{
+          version: 1,
+          revision: 2,
+          plan: [
+            { step: "Inspect", status: "completed" },
+            { step: "Verify", status: "in_progress" },
+          ],
+        }}
+      />
+    </ThemeProvider>,
+    { width: 60, height: 12 },
+  );
+  try {
+    await act(setup.renderOnce);
+    const frame = setup.captureCharFrame();
+    expect(frame).toContain("Plan  1/2 complete  Verify");
+  } finally {
+    await act(() => setup.renderer.destroy());
+  }
+});

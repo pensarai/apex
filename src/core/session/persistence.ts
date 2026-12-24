@@ -87,6 +87,8 @@ export interface UIMessage {
   toolName?: string;
   args?: Record<string, unknown>;
   result?: unknown;
+  /** Model history may contain cleared or bounded tool output. */
+  fromModelHistory?: boolean;
   status?: "pending" | "completed" | "error";
 }
 
@@ -714,6 +716,7 @@ function convertMessagesToUI(
             toolName: part.toolName,
             args: input,
             result: interrupted ? "Interrupted" : result,
+            fromModelHistory: true,
             status: cancelled || interrupted ? "error" : "completed",
           });
         }

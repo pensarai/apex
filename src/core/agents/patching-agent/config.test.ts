@@ -19,7 +19,11 @@ vi.mock("../../harness", () => ({
 }));
 
 import { createAgentFromConfig } from "../../harness/agentRunner";
-import { PATCHING_ACTIVE_TOOLS, patchingAgentConfig } from "./config";
+import {
+  legacyPatchingAgentConfig,
+  PATCHING_ACTIVE_TOOLS,
+  patchingAgentConfig,
+} from "./config";
 import { buildPatchingPrompt, buildSystemPrompt } from "./prompts";
 import { resolvePatchingAgentsMd } from "./task";
 import type { PatchingAgentInput } from "./types";
@@ -40,8 +44,7 @@ describe("patching-agent toolset", () => {
         "run_code_query",
         "web_search",
         "get_page",
-        "create_task",
-        "update_task",
+        "update_plan",
         "list_tasks",
         "create_file",
         "update_file",
@@ -56,6 +59,19 @@ describe("patching-agent toolset", () => {
     expect(PATCHING_ACTIVE_TOOLS).not.toContain("ask_user_questions");
     expect(PATCHING_ACTIVE_TOOLS).not.toContain("spawn_coding_agent");
     expect(PATCHING_ACTIVE_TOOLS).not.toContain("browser_navigate");
+  });
+});
+
+describe("patching-agent legacy replay", () => {
+  it("preserves the admitted old tools and prompt only on the legacy config", () => {
+    expect(legacyPatchingAgentConfig.tools).toContain("create_task");
+    expect(legacyPatchingAgentConfig.prompt).toMatchObject({
+      system: expect.stringContaining("create_task"),
+    });
+    expect(patchingAgentConfig.tools).not.toContain("create_task");
+    expect(patchingAgentConfig.prompt).toMatchObject({
+      system: expect.not.stringContaining("create_task"),
+    });
   });
 });
 
@@ -197,7 +213,7 @@ describe("resolvePatchingAgentsMd", () => {
 describe("patching prompts", () => {
   it("prescribes the autonomous coding-agent workflow and new tools", () => {
     const system = buildSystemPrompt();
-    expect(system).toContain("Track Work with Tasks");
+    expect(system).toContain("Track progress");
     expect(system).toContain("apply_patch");
     expect(system).toContain("git_status");
     expect(system).toContain("web_search");
@@ -218,6 +234,7 @@ describe("patching prompts", () => {
     expect(prompt).toContain("SQL Injection");
     expect(prompt).toContain("src/auth.ts");
     expect(prompt).toContain("Self-Check with Git");
-    expect(prompt).toContain("create_task");
+    expect(prompt).toContain("update_plan");
+    expect(prompt).not.toContain("create_task");
   });
 });

@@ -145,3 +145,32 @@ describe("list_files result summary", () => {
     expect(summary?.text).toContain("EACCES");
   });
 });
+
+describe("whole-list plan summaries", () => {
+  const plan = {
+    version: 1,
+    revision: 2,
+    plan: [
+      { step: "Inspect", status: "completed" },
+      { step: "Verify", status: "in_progress" },
+    ],
+  };
+  it("shows the same accepted snapshot for writes and reads", () => {
+    const expected = {
+      text: "1/2 complete · Verify",
+      isError: false,
+      fullText: "[completed] Inspect\n[in_progress] Verify",
+    };
+    expect(getResultSummary(plan, "update_plan")).toEqual(expected);
+    expect(getResultSummary(plan, "list_tasks")).toEqual(expected);
+  });
+  it("shows clear and failed writes without fabricated progress", () => {
+    expect(
+      getResultSummary({ version: 1, revision: 3, plan: [] }, "update_plan")
+        ?.text,
+    ).toBe("Plan cleared");
+    expect(getResultSummary({ success: false }, "update_plan")?.isError).toBe(
+      true,
+    );
+  });
+});

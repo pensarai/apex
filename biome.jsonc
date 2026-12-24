@@ -104,7 +104,11 @@
                 "message": "Import from the core/ai barrel (index), not inference-attempt internals."
               },
               {
-                "group": ["**/core/harness/*", "!**/core/harness/index"],
+                "group": [
+                  "**/core/harness/*",
+                  "!**/core/harness/index",
+                  "!**/core/harness/plan"
+                ],
                 "message": "Import from the offSecAgent barrel (index), not its internals."
               },
               {
