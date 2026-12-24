@@ -73,6 +73,7 @@ export const MAX_RECON_CONTINUATIONS = 3;
  * session holds everything documented so far, so a continuation pass is told
  * what exists and what review_topology still flags, and picks up from there.
  * After {@link MAX_RECON_CONTINUATIONS} passes without a report the run fails.
+ * Hosts that own continuation can disable these extra passes.
  */
 export async function runGeneralizedReconToReport(
   input: GeneralizedAttackSurfaceAgentInput,
@@ -84,7 +85,10 @@ export async function runGeneralizedReconToReport(
       i,
       i,
     ),
+  options: { continueWithoutReport?: boolean } = {},
 ): Promise<GeneralizedAttackSurfaceResult> {
+  const maxContinuations =
+    options.continueWithoutReport === false ? 0 : MAX_RECON_CONTINUATIONS;
   const root = input.session.rootPath;
   let first = input;
   if (input.update) {
@@ -106,11 +110,7 @@ export async function runGeneralizedReconToReport(
     first = { ...input, updateBrief: start.brief };
   }
   let result = await createAgent(first).consume();
-  for (
-    let pass = 1;
-    !result.results && pass <= MAX_RECON_CONTINUATIONS;
-    pass++
-  ) {
+  for (let pass = 1; !result.results && pass <= maxContinuations; pass++) {
     result = await createAgent({
       ...first,
       continuation: describeDocumentedTopology(root, pass),
@@ -118,7 +118,7 @@ export async function runGeneralizedReconToReport(
   }
   if (!result.results)
     throw new Error(
-      `Generalized recon for ${input.target} stopped before create_attack_surface_report after ${MAX_RECON_CONTINUATIONS} continuation passes (session ${input.session.id})`,
+      `Generalized recon for ${input.target} stopped before create_attack_surface_report after ${maxContinuations} continuation passes (session ${input.session.id})`,
     );
   return input.update
     ? { ...result, ...finishUpdate(input.update, root, input.session.id) }
