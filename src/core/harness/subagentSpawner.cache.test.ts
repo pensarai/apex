@@ -21,6 +21,7 @@ vi.mock("../ai/utils", async () => ({
   getProviderModel: () => state.model,
 }));
 
+import { AgentEventBus, type AgentEventMap } from "../eventBus";
 import type { SessionInfo } from "../session";
 import type { ToolBackends } from "../tools/backends/types";
 import { InProcessInbox, registerInbox } from "./inProcessInbox";
@@ -134,6 +135,7 @@ const systemOf = (request: Request) =>
 
 async function runAndContinue(beforeContinue?: () => void) {
   const spawner = createInProcessSubagentSpawner();
+  const parentBus = new AgentEventBus();
   const original: Request[] = [];
   state.model = recording(original, [
     () => command("c1", "printf one"),
@@ -161,6 +163,7 @@ async function runAndContinue(beforeContinue?: () => void) {
     },
     parentSessionId: PARENT,
     subagentId: CHILD,
+    parentBus,
   });
 
   beforeContinue?.();
@@ -168,7 +171,9 @@ async function runAndContinue(beforeContinue?: () => void) {
   commands.length = 0;
   const continued: Request[] = [];
   state.model = recording(continued, [() => text("Mapped /api.")]);
-  await spawner.continue(
+  const completed = Promise.withResolvers<AgentEventMap["subagent-complete"]>();
+  parentBus.once("subagent-complete", completed.resolve);
+  const outcome = await spawner.continue(
     PARENT,
     CHILD,
     {
@@ -180,7 +185,13 @@ async function runAndContinue(beforeContinue?: () => void) {
     },
     { concurrency: 4 },
   );
-  await vi.waitFor(() => expect(continued).toHaveLength(1));
+  expect(outcome).toEqual({ continued: true, generation: 1 });
+  // This text-only child reports completion after its transcript writes drain.
+  expect(await completed.promise).toMatchObject({
+    subagentId: CHILD,
+    status: "completed",
+  });
+  expect(continued).toHaveLength(1);
   return { last: original.at(-1) as Request, first: continued[0] as Request };
 }
 
