@@ -2,6 +2,7 @@ import type { LanguageModelV3Prompt } from "@ai-sdk/provider";
 import type { ModelMessage } from "ai";
 import { describe, expect, it, vi } from "vitest";
 import { normalizeResumeMessages } from "./ai";
+import { convertToBedrockFormat } from "./providers/pensarFormatters";
 import {
   getProviderModel,
   hoistBedrockToolResultImages,
@@ -115,6 +116,61 @@ describe("normalizeBedrockToolInput & sanitizeBedrockPrompt", () => {
     expect(normalizeBedrockToolInput(42)).toEqual({
       rawInvalidInput: 42,
     });
+  });
+
+  it("wraps non-plain objects and objects with toJSON so JSON.stringify always yields a JSON object", () => {
+    const date = new Date("2026-12-23T09:02:14.000Z");
+    const boxedString = new String("hello");
+    const customToJson = { toJSON: () => "not-an-object" };
+
+    for (const value of [date, boxedString, customToJson]) {
+      const normalized = normalizeBedrockToolInput(value);
+      expect(normalized).toEqual({ rawInvalidInput: value });
+      const parsed: unknown = JSON.parse(JSON.stringify(normalized));
+      expect(
+        typeof parsed === "object" && parsed !== null && !Array.isArray(parsed),
+      ).toBe(true);
+    }
+  });
+
+  it("normalizes non-object tool-call inputs in convertToBedrockFormat", () => {
+    const body = convertToBedrockFormat("global.anthropic.claude-opus-4-6-v1", {
+      prompt: [
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "tool-call",
+              toolCallId: "tc-1",
+              toolName: "http_request",
+              input: "{not valid json",
+            },
+            {
+              type: "tool-call",
+              toolCallId: "tc-2",
+              toolName: "http_request",
+              input: '["a","b"]',
+            },
+            {
+              type: "tool-call",
+              toolCallId: "tc-3",
+              toolName: "http_request",
+              input: '{"url":"https://example.com"}',
+            },
+          ],
+        },
+      ],
+    });
+
+    const messages = body.messages as Array<{
+      role: string;
+      content: Array<{ type: string; input: unknown }>;
+    }>;
+    expect(messages[0]?.content.map((part) => part.input)).toEqual([
+      { rawInvalidInput: "{not valid json" },
+      { rawInvalidInput: '["a","b"]' },
+      { url: "https://example.com" },
+    ]);
   });
 
   it("returns the same prompt reference when all tool-call inputs are already plain objects", () => {
