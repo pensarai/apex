@@ -300,7 +300,7 @@ describe("directDependencies", () => {
         "vitest/tar": ["tar@7.5.13", "", {}, "sha512-n"],
       },
     }`;
-    expect([...directDependencies("bun.lock", lock)].sort()).toEqual([
+    expect([...directDependencies("bun.lock", lock)!].sort()).toEqual([
       "esbuild@0.25.0",
       "tar@7.5.24",
       "vitest@4.1.12",
@@ -319,7 +319,7 @@ describe("directDependencies", () => {
         "@scope/x": ["@scope/x@workspace:packages/x"],
       },
     }`;
-    expect([...directDependencies("bun.lock", lock)].sort()).toEqual([
+    expect([...directDependencies("bun.lock", lock)!].sort()).toEqual([
       "tar@6.2.1",
       "tar@7.5.24",
     ]);
@@ -339,10 +339,30 @@ describe("directDependencies", () => {
         "node_modules/camoufox-js/node_modules/tar": { version: "7.5.13" },
       },
     });
-    expect([...directDependencies("package-lock.json", lock)].sort()).toEqual([
+    expect([...directDependencies("package-lock.json", lock)!].sort()).toEqual([
       "camoufox-js@0.13.0",
       "typescript@5.8.2",
     ]);
+  });
+
+  it("reads npm v1 direct dependencies from the manifest and hoisted versions", () => {
+    const lock = JSON.stringify({
+      lockfileVersion: 1,
+      dependencies: {
+        direct: { version: "1.2.3" },
+        transitive: { version: "2.0.0" },
+      },
+    });
+    expect(
+      directDependencies("package-lock.json", lock, {
+        dependencies: { direct: "^1.0.0" },
+        optionalDependencies: { missing: "^1.0.0" },
+      }),
+    ).toEqual(new Set(["direct@1.2.3"]));
+    expect(directDependencies("package-lock.json", lock, {})).toEqual(
+      new Set(),
+    );
+    expect(directDependencies("package-lock.json", lock)).toBeNull();
   });
 });
 
