@@ -17,6 +17,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import * as readline from "node:readline";
+import { config } from "../core/config";
 import {
   detectInstallMethod,
   type InstallMethod,
@@ -155,6 +156,14 @@ async function cleanDataDir(): Promise<{
     .access(pensarDir)
     .then(() => true)
     .catch(() => false);
+
+  try {
+    await config.clearKeyringCredentials();
+  } catch (err) {
+    errors.push(
+      `Failed to remove credentials from the OS keyring: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
 
   if (!dirExists) {
     return { removed, preserved, errors };
