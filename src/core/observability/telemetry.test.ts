@@ -773,8 +773,13 @@ describe("auxiliary model lifecycle", () => {
     await expect(drain(stream)).rejects.toThrow("persistence boom");
   });
 
-  it("preserves a successful tool repair when its usage callback rejects", async () => {
+  it.each([
+    false,
+    true,
+  ])("preserves legacy repair but refuses hosted work after its usage callback rejects (hosted=%s)", async (hosted) => {
     let call = 0;
+    const failure = new Error("repair persistence boom");
+    const host = vi.fn(async () => ({ action: "accept" as const }));
     mockState.model = new MockLanguageModelV3({
       provider: "mock-anthropic",
       modelId: MODEL,
@@ -855,38 +860,45 @@ describe("auxiliary model lifecycle", () => {
     let callbackCompleted = false;
     const executeProbe = vi.fn();
 
-    await drain(
-      streamResponse({
-        prompt: "hi",
-        model: MODEL,
-        silent: true,
-        onStepFinish: async (event) => {
-          events.push(event as never);
-          await new Promise((resolve) => setTimeout(resolve, 5));
-          callbackCompleted = true;
-          if (
-            (event as { response: { id?: string } }).response.id ===
-            "tool-repair"
-          ) {
-            throw new Error("repair persistence boom");
-          }
-        },
-        tools: {
-          probe: {
-            description: "test tool",
-            inputSchema: z.object({ q: z.string() }),
-            execute: async (input: { q: string }) => {
-              executeProbe(input);
-              return `echo:${input.q}`;
-            },
+    const stream = streamResponse({
+      prompt: "hi",
+      model: MODEL,
+      silent: true,
+      ...(hosted ? { getTurnContinuation: host } : {}),
+      onStepFinish: async (event) => {
+        events.push(event as never);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        callbackCompleted = true;
+        if (
+          (event as { response: { id?: string } }).response.id === "tool-repair"
+        ) {
+          throw failure;
+        }
+      },
+      tools: {
+        probe: {
+          description: "test tool",
+          inputSchema: z.object({ q: z.string() }),
+          execute: async (input: { q: string }) => {
+            executeProbe(input);
+            return `echo:${input.q}`;
           },
         },
-        stopWhen: stepCountIs(2),
-      }),
-    );
+      },
+      stopWhen: stepCountIs(2),
+    });
+    if (hosted) await expect(drain(stream)).rejects.toBe(failure);
+    else await drain(stream);
 
     expect(callbackCompleted).toBe(true);
-    expect(executeProbe).toHaveBeenCalledWith({ q: "fixed" });
+    if (hosted) {
+      expect(executeProbe).not.toHaveBeenCalled();
+      expect(host).not.toHaveBeenCalled();
+      expect(call).toBe(1);
+    } else {
+      expect(executeProbe).toHaveBeenCalledWith({ q: "fixed" });
+      expect(call).toBe(2);
+    }
 
     const repairEvent = events.find((e) => e.response.id === "tool-repair");
     expect(repairEvent).toBeDefined();

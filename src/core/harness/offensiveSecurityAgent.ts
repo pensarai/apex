@@ -105,6 +105,8 @@ import {
   type CreateAgentInput,
   type OffensiveSecurityAgentInput,
   type StreamIdFactory,
+  type TurnCandidate,
+  type TurnCandidateToolCall,
 } from "./types";
 
 function isGenericAbortError(error: unknown): boolean {
@@ -853,6 +855,8 @@ export class OffensiveSecurityAgent<TResult = void> {
     let resolveInStreamContext: ReturnType<typeof AsyncLocalStorage.snapshot>;
     const onTurnCandidate = input.onTurnCandidate;
     let candidateResponse: { result: unknown; toolCallId: string } | undefined;
+    let retainedResponse: typeof candidateResponse;
+    let endingAttemptPending = false;
     let finishFailure: { error: unknown } | undefined;
     const captureResponse = (result: unknown) => {
       this._responseToolFired = true;
@@ -899,9 +903,9 @@ export class OffensiveSecurityAgent<TResult = void> {
               throw new Error(
                 "Background jobs still have pending results. Continue independent work or end with a brief waiting message; completion notices arrive automatically. Submit your final response after incorporating those results.",
               );
-            if (input.onTurnCandidate)
+            if (input.onTurnCandidate) {
               candidateResponse = { result, toolCallId: options.toolCallId };
-            else captureResponse(result);
+            } else captureResponse(result);
           },
           input.validateResponse
             ? (result) => {
@@ -927,7 +931,8 @@ export class OffensiveSecurityAgent<TResult = void> {
         execute: async (args, options) => {
           const refusal = await this.refuseRunEnd(name);
           if (refusal) return refusal;
-          if (name !== RESPONSE_TOOL_NAME) this._runEndingToolFired = true;
+          if (!onTurnCandidate && name !== RESPONSE_TOOL_NAME)
+            this._runEndingToolFired = true;
           return accept(args, options);
         },
       };
@@ -949,9 +954,9 @@ export class OffensiveSecurityAgent<TResult = void> {
     let stopWhen = input.stopWhen;
     if (input.responseSchema || input.runEndingTools?.length) {
       const responseStop: StopCondition<ToolSet> = () =>
-        this._responseToolFired ||
-        this._runEndingToolFired ||
-        candidateResponse !== undefined;
+        onTurnCandidate
+          ? endingAttemptPending
+          : this._responseToolFired || this._runEndingToolFired;
       if (!stopWhen) {
         stopWhen = responseStop;
       } else if (Array.isArray(stopWhen)) {
@@ -1243,33 +1248,88 @@ export class OffensiveSecurityAgent<TResult = void> {
         tools: streamTools,
         activeTools: streamActiveTools,
         stopWhen,
-        finalStepTools: (input.responseSchema
-          ? [RESPONSE_TOOL_NAME]
-          : input.runEndingTools?.length
-            ? input.runEndingTools
-            : undefined
-        )?.concat(
-          streamActiveTools.includes(REPORT_ERROR_TOOL_NAME)
-            ? [REPORT_ERROR_TOOL_NAME]
-            : [],
-        ),
+        finalStepTools: onTurnCandidate
+          ? [
+              ...new Set([
+                ...(input.responseSchema ? [RESPONSE_TOOL_NAME] : []),
+                ...(input.runEndingTools ?? []),
+                REPORT_ERROR_TOOL_NAME,
+              ]),
+            ].filter(
+              (name) =>
+                streamActiveTools.includes(name) && streamTools[name]?.execute,
+            )
+          : (input.responseSchema
+              ? [RESPONSE_TOOL_NAME]
+              : input.runEndingTools?.length
+                ? input.runEndingTools
+                : undefined
+            )?.concat(
+              streamActiveTools.includes(REPORT_ERROR_TOOL_NAME)
+                ? [REPORT_ERROR_TOOL_NAME]
+                : [],
+            ),
         toolChoice: "auto",
         getTurnContinuation: onTurnCandidate
-          ? async (steps) => {
+          ? async (steps, finishReason) => {
               if (finishFailure) throw finishFailure.error;
-              if (!candidateResponse && !this._runEndingToolFired) return;
               this.candidateAcceptancePending = true;
               await input.toolExecutionRecorder?.flush();
               const last = steps.at(-1);
-              const result = last?.toolResults.findLast((result) =>
-                candidateResponse
-                  ? result.toolCallId === candidateResponse.toolCallId
-                  : input.runEndingTools?.includes(result.toolName),
-              );
-              if (!result)
-                throw new Error(
-                  "Run-ending tool did not produce a settled result",
+              const calls: TurnCandidateToolCall[] = (
+                last?.toolCalls ?? []
+              ).map((call) => {
+                const outcome = last?.content.findLast(
+                  (part) =>
+                    (part.type === "tool-result" ||
+                      part.type === "tool-error") &&
+                    part.toolCallId === call.toolCallId,
                 );
+                if (
+                  !outcome ||
+                  (outcome.type !== "tool-result" &&
+                    outcome.type !== "tool-error")
+                )
+                  throw new Error(
+                    `Tool ${call.toolCallId} did not produce a settled outcome`,
+                  );
+                return {
+                  toolCallId: call.toolCallId,
+                  toolName: call.toolName,
+                  input: call.input,
+                  outcome:
+                    outcome.type === "tool-result"
+                      ? { type: "result", result: outcome.output }
+                      : {
+                          type: "error",
+                          error: {
+                            name:
+                              outcome.error instanceof Error
+                                ? outcome.error.name
+                                : "Error",
+                            message:
+                              outcome.error instanceof Error
+                                ? outcome.error.message
+                                : String(outcome.error),
+                          },
+                        },
+                };
+              });
+              if (candidateResponse) {
+                if (
+                  calls.find(
+                    (call) => call.toolCallId === candidateResponse?.toolCallId,
+                  )?.outcome.type === "result"
+                )
+                  retainedResponse = candidateResponse;
+                else candidateResponse = undefined;
+              }
+              const result = calls.findLast((call) =>
+                candidateResponse
+                  ? call.toolCallId === candidateResponse.toolCallId
+                  : call.toolName === RESPONSE_TOOL_NAME ||
+                    input.runEndingTools?.includes(call.toolName),
+              );
               const conditions = input.stopWhen
                 ? Array.isArray(input.stopWhen)
                   ? input.stopWhen
@@ -1282,23 +1342,42 @@ export class OffensiveSecurityAgent<TResult = void> {
                   ),
                 )
               ).some(Boolean);
+              const toolCounts = new Map<string, number>();
+              for (const step of steps)
+                for (const call of step.toolCalls)
+                  toolCounts.set(
+                    call.toolName,
+                    (toolCounts.get(call.toolName) ?? 0) + 1,
+                  );
+              const candidate: TurnCandidate = {
+                completedSteps: steps.length,
+                canContinue,
+                toolCallCounts: Object.fromEntries(toolCounts),
+                batch: { step: steps.length, calls },
+                ...(result
+                  ? {
+                      ...result,
+                      kind: candidateResponse ? "response" : "tool",
+                      result: candidateResponse
+                        ? candidateResponse.result
+                        : result.outcome.type === "result"
+                          ? result.outcome.result
+                          : undefined,
+                    }
+                  : {
+                      kind: "stop",
+                      reason: canContinue ? "natural" : "limit",
+                      finishReason,
+                      text: last?.text ?? "",
+                    }),
+              };
               await this.writer.waitForPendingWrites();
               if (this.writer.eventsLost)
                 throw new Error(
                   "Agent event log is incomplete; the turn cannot be accepted",
                 );
               input.abortSignal?.throwIfAborted();
-              const decision = await onTurnCandidate({
-                kind: candidateResponse ? "response" : "tool",
-                toolName: result.toolName,
-                toolCallId: result.toolCallId,
-                input: result.input,
-                result: candidateResponse
-                  ? candidateResponse.result
-                  : result.output,
-                completedSteps: steps.length,
-                canContinue,
-              });
+              const decision = await onTurnCandidate(candidate);
               input.abortSignal?.throwIfAborted();
               if (decision.action === "continue") {
                 if (!canContinue)
@@ -1308,11 +1387,21 @@ export class OffensiveSecurityAgent<TResult = void> {
                 if (decision.messages.length === 0)
                   throw new Error("A continued candidate requires a message");
                 candidateResponse = undefined;
+                endingAttemptPending = false;
                 this._runEndingToolFired = false;
-                return decision.messages;
+                return decision;
+              }
+              const responseId =
+                decision.responseToolCallId ?? candidateResponse?.toolCallId;
+              if (responseId !== undefined) {
+                if (retainedResponse?.toolCallId !== responseId)
+                  throw new Error(
+                    "Host selected an unavailable structured response",
+                  );
+                captureResponse(retainedResponse.result);
               }
               this.candidateAcceptancePending = false;
-              if (candidateResponse) captureResponse(candidateResponse.result);
+              return { action: "accept" };
             }
           : undefined,
         getFinalResponseMessages:
@@ -1402,6 +1491,13 @@ export class OffensiveSecurityAgent<TResult = void> {
             await input.onStepFinish?.(event);
             return;
           }
+
+          if (onTurnCandidate)
+            endingAttemptPending = event.toolCalls.some((call) =>
+              call.toolName === RESPONSE_TOOL_NAME
+                ? call.toolCallId === candidateResponse?.toolCallId
+                : input.runEndingTools?.includes(call.toolName),
+            );
 
           const canonical =
             input.contextRecorder?.latest() ??

@@ -462,6 +462,58 @@ describe("inbox delivery", () => {
       expect(spawner.stop).not.toHaveBeenCalled();
     });
 
+    it("waits for a child's completion before offering a natural stop to the host", async () => {
+      const live = { current: [worker] as object[] };
+      const host = vi.fn(async () => ({ action: "accept" as const }));
+      const inbox = new InProcessInbox(() => live.current.length > 0);
+      const drain = inbox.drain.bind(inbox);
+      const waiting = vi
+        .spyOn(inbox, "drain")
+        .mockImplementation(async (options) => {
+          if (options.wait) {
+            expect(host).not.toHaveBeenCalled();
+            live.current = [];
+            inbox.push({
+              id: "child-complete",
+              origin: "subagent-completed",
+              outcome: "completed",
+              from: { sessionId: "ses_bg", name: "worker-1" },
+              text: "Verified child evidence",
+              createdAt: "2026-12-18T00:00:00Z",
+            });
+          }
+          return drain(options);
+        });
+      let calls = 0;
+      state.model = new MockLanguageModelV3({
+        doStream: async ({ prompt }) => {
+          calls++;
+          if (calls === 1) return respond("early");
+          if (calls === 2) return textResponse("Waiting for the worker.");
+          expect(calls).toBe(3);
+          expect(JSON.stringify(prompt)).toContain("Verified child evidence");
+          return respond("final");
+        },
+      });
+      const spawner = spawnerWith(live);
+      const agent = makeAgent({
+        inbox,
+        subagentSpawner: spawner,
+        onTurnCandidate: host,
+        activeTools: ["response"],
+        responseSchema: z.object({ summary: z.string() }),
+      } as Partial<OffensiveSecurityAgentInput<void>>);
+      expect(await agent.consume()).toEqual({ summary: "final" });
+      expect(waiting).toHaveBeenCalledWith(
+        expect.objectContaining({ wait: true }),
+      );
+      expect(host).toHaveBeenCalledTimes(1);
+      expect(host).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: "response", completedSteps: 3 }),
+      );
+      expect(spawner.stop).not.toHaveBeenCalled();
+    });
+
     it("stops them and is accepted on the last allowed step", async () => {
       const live = { current: [worker] as object[] };
       let calls = 0;

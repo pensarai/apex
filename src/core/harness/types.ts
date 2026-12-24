@@ -1,4 +1,5 @@
 import type {
+  FinishReason,
   LanguageModelMiddleware,
   ModelMessage,
   StopCondition,
@@ -160,18 +161,41 @@ export interface ToolExecutionContext {
   finish?(call: ToolExecutionCall): Promise<void>;
 }
 
-export interface TurnCandidate {
-  kind: "response" | "tool";
+export interface TurnCandidateToolCall {
   toolName: string;
   toolCallId: string;
   input: unknown;
-  result: unknown;
-  completedSteps: number;
-  canContinue: boolean;
+  outcome:
+    | { type: "result"; result: unknown }
+    | { type: "error"; error: { name: string; message: string } };
 }
 
+export type TurnCandidate = {
+  completedSteps: number;
+  canContinue: boolean;
+  /** Cumulative model tool calls, including failed calls, across this consume invocation. */
+  toolCallCounts: Record<string, number>;
+  batch: {
+    /** One-based cumulative model step within this consume invocation. */
+    step: number;
+    calls: TurnCandidateToolCall[];
+  };
+} & (
+  | (TurnCandidateToolCall & {
+      kind: "response" | "tool";
+      /** Validated structured data for response; the tool output otherwise. */
+      result: unknown;
+    })
+  | {
+      kind: "stop";
+      reason: "natural" | "limit";
+      finishReason: FinishReason;
+      text: string;
+    }
+);
+
 export type TurnCandidateDecision =
-  | { action: "accept" }
+  | { action: "accept"; responseToolCallId?: string }
   | { action: "continue"; messages: ModelMessage[] };
 
 export interface AgentHooks {
