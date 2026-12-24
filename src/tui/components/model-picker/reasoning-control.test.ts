@@ -1,21 +1,57 @@
-import { spawnSync } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { afterAll, expect, it } from "vitest";
 
-for (const scenario of [
+const fixture = join(import.meta.dirname, "__tests__/reasoning-control.tsx");
+const scenarioTimeout = 30_000;
+
+let worker: ChildProcess | undefined;
+afterAll(() => {
+  worker?.kill();
+});
+
+it.each([
   "effort",
   "toggle",
   "unknown",
   "compact",
-  "inference",
-] as const) {
-  it(`renders and operates the ${scenario} model picker`, () => {
-    const result = spawnSync(
-      "bun",
-      [join(import.meta.dirname, "__tests__/reasoning-control.tsx"), scenario],
-      { encoding: "utf8", timeout: 30000 },
-    );
-    expect(result.error).toBeUndefined();
-    expect(result.status, result.stderr).toBe(0);
+])("renders and operates the %s model picker", async (scenario) => {
+  worker ??= spawn("bun", [fixture], {
+    stdio: ["ignore", "inherit", "inherit", "ipc"],
   });
-}
+  if (!worker.connected) throw new Error("Model picker worker disconnected");
+
+  const pending = new AbortController();
+  const options = { signal: pending.signal };
+  const timeout = setTimeout(() => pending.abort(), scenarioTimeout);
+  try {
+    const result = Promise.race([
+      once(worker, "message", options).then(
+        ([message]) => message as { error?: string },
+      ),
+      once(worker, "exit", options).then(([code, signal]) => {
+        throw new Error(`Model picker worker exited: ${signal ?? code}`);
+      }),
+    ]);
+    worker.send(scenario);
+    const { error } = await result;
+    if (error !== undefined) throw new Error(error);
+  } finally {
+    clearTimeout(timeout);
+    if (pending.signal.aborted) {
+      worker.kill();
+      worker = undefined;
+    }
+    pending.abort();
+  }
+});
+
+it("renders and operates the inference model picker", () => {
+  const result = spawnSync("bun", [fixture, "inference"], {
+    encoding: "utf8",
+    timeout: scenarioTimeout,
+  });
+  expect(result.error).toBeUndefined();
+  expect(result.status, result.stderr).toBe(0);
+});
