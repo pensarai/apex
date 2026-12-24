@@ -8,6 +8,7 @@ import type { z } from "zod";
 import type { GrpcPentestContext } from "../attack-surface/grpcSchema";
 import type { BrowserEngine } from "../tools/playwrightMcp";
 import type {
+  AgentHooks,
   AgentMode,
   SpecializedAgentInput,
   SystemPentestScope,
@@ -77,6 +78,12 @@ export interface AgentDefinition<
 
   /** Extra tools this definition injects, merged on top of `opts.extraTools`. */
   extraTools?: (opts: TOpts, state: TState) => ToolSet | undefined;
+
+  /** Trusted host acceptance after a run-ending tool's stream and usage settle. */
+  onTurnCandidate?: (
+    opts: TOpts,
+    state: TState,
+  ) => AgentHooks["onTurnCandidate"];
 
   /** Produces `consume()`'s typed result from the finished stream and, when
    * the response tool executes, its schema-validated result. */
