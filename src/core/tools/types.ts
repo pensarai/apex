@@ -19,6 +19,7 @@ import type { AgentEventBus } from "../eventBus";
 import type { AttackSurfaceRegistry } from "../findings/attackSurfaceRegistry";
 import type { FindingsRegistry } from "../findings/registry";
 import type { AgentInbox } from "../harness/inbox";
+import type { PlanProjection } from "../harness/plan";
 import type { SubagentDepth } from "../harness/subagentDepth";
 import type { SubagentSpawner } from "../harness/subagentSpawner";
 import type { StepTraceWriter } from "../harness/trace";
@@ -50,6 +51,7 @@ import type { SmsInbox } from "./smsInbox";
  */
 export type ToolContext = {
   backgroundJobs?: BackgroundJobs;
+  plan?: PlanProjection;
   /** The run's inbox. Unset when the run cannot receive messages. */
   inbox?: AgentInbox;
   findingPolicy?: FindingPolicy;
