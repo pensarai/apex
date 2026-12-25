@@ -8,15 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import {
-  afterAll,
-  afterEach,
-  beforeAll,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildConnectorTools } from "../connectors";
 import { setLogSink } from "../logger/structured";
 import {
@@ -83,7 +75,7 @@ function provider(cfg: McpConfig, opts = {}) {
   return p;
 }
 
-afterEach(async () => {
+afterAll(async () => {
   await Promise.all(providers.splice(0).map((p) => p.close()));
 });
 
@@ -274,7 +266,7 @@ describe("loadMcpConfig", () => {
 });
 
 describe("createLocalMcpProvider over stdio", () => {
-  it("lists only allowlisted tools, with the config's readOnly", async () => {
+  it.concurrent("lists only allowlisted tools, with the config's readOnly", async () => {
     const p = provider(
       config({
         docs: stdioServer("ok", {
@@ -314,14 +306,14 @@ describe("createLocalMcpProvider over stdio", () => {
     ]);
   });
 
-  it("does not trust the server's readOnlyHint", async () => {
+  it.concurrent("does not trust the server's readOnlyHint", async () => {
     const p = provider(
       config({ docs: stdioServer("ok", { echo: { readOnly: false } }) }),
     );
     expect((await p.list())[0]?.readOnly).toBe(false);
   });
 
-  it("invokes by the original MCP tool name and maps results", async () => {
+  it.concurrent("invokes by the original MCP tool name and maps results", async () => {
     const p = provider(
       config({
         docs: stdioServer("ok", {
@@ -341,7 +333,7 @@ describe("createLocalMcpProvider over stdio", () => {
     expect(await call("fail")).toEqual({ output: "denied", isError: true });
   });
 
-  it("keeps content marked for the user only away from the model", async () => {
+  it.concurrent("keeps content marked for the user only away from the model", async () => {
     const p = provider(
       config({ docs: stdioServer("ok", { audience: READ_ONLY }) }),
     );
@@ -366,7 +358,7 @@ describe("createLocalMcpProvider over stdio", () => {
     });
   });
 
-  it("validates output for tools from every page of the tool list", async () => {
+  it.concurrent("validates output for tools from every page of the tool list", async () => {
     const p = provider(
       config({
         docs: stdioServer("paged", { typed: READ_ONLY, echo: READ_ONLY }),
@@ -404,7 +396,7 @@ describe("createLocalMcpProvider over stdio", () => {
     );
   });
 
-  it("refuses a tool outside the allowlist", async () => {
+  it.concurrent("refuses a tool outside the allowlist", async () => {
     const p = provider(
       config({ docs: stdioServer("ok", { echo: READ_ONLY }) }),
     );
@@ -442,7 +434,7 @@ describe("createLocalMcpProvider over stdio", () => {
     }
   });
 
-  it("keeps the other servers' tools when one fails to start or connect", async () => {
+  it.concurrent("keeps the other servers' tools when one fails to start or connect", async () => {
     const p = provider(
       config({
         broken: stdioServer("crash", { echo: READ_ONLY }),
@@ -495,14 +487,14 @@ describe("createLocalMcpProvider over stdio", () => {
     expect(warning).not.toContain("xxxx");
   });
 
-  it("skips an allowlisted tool the server does not offer", async () => {
+  it.concurrent("skips an allowlisted tool the server does not offer", async () => {
     const p = provider(
       config({ docs: stdioServer("ok", { echo: READ_ONLY, gone: READ_ONLY }) }),
     );
     expect((await p.list()).map((s) => s.name)).toEqual(["echo"]);
   });
 
-  it("cancels a call when its abort signal fires", async () => {
+  it.concurrent("cancels a call when its abort signal fires", async () => {
     const p = provider(
       config({ docs: stdioServer("ok", { slow: READ_ONLY }) }),
     );
@@ -541,6 +533,7 @@ describe("createLocalMcpProvider over stdio", () => {
   });
 
   it("still closes and kills the server when the process listing is denied", async () => {
+    await Promise.all(providers.splice(0).map((p) => p.close()));
     const exitHandlers = process.listenerCount("exit");
     const p = provider(
       config({ docs: stdioServer("stubborn", { echo: READ_ONLY }) }),
@@ -572,7 +565,7 @@ describe("createLocalMcpProvider over stdio", () => {
     });
   });
 
-  it("reconnects a server that went away before the next call", async () => {
+  it.concurrent("reconnects a server that went away before the next call", async () => {
     const p = provider(
       config({ docs: stdioServer("ok", { pid: READ_ONLY, quit: READ_ONLY }) }),
     );
@@ -592,7 +585,7 @@ describe("createLocalMcpProvider over stdio", () => {
     expect(second.output).toBe(first.output);
   });
 
-  it("validates a replacement's output like the first connection's", async () => {
+  it.concurrent("validates a replacement's output like the first connection's", async () => {
     const p = provider(
       config({
         docs: stdioServer("paged", {
@@ -615,7 +608,7 @@ describe("createLocalMcpProvider over stdio", () => {
     expect(String(result.output)).toMatch(/output schema/);
   });
 
-  it("frames, caps and redacts a replacement's initialization error", async () => {
+  it.concurrent("frames, caps and redacts a replacement's initialization error", async () => {
     const marker = join(tmpdir(), `mcp-once-${randomUUID()}`);
     const p = provider(
       config({
@@ -698,7 +691,7 @@ describe("createLocalMcpProvider over stdio", () => {
     return { p, call, marker };
   }
 
-  it("reports only that it closed when close lands during a failed reconnect", async () => {
+  it.concurrent("reports only that it closed when close lands during a failed reconnect", async () => {
     const { p, call, marker } = await droppedServer();
     try {
       const reconnecting = call("pid").catch((error: Error) => error);
@@ -718,7 +711,7 @@ describe("createLocalMcpProvider over stdio", () => {
     }
   });
 
-  it("stops waiting for a reconnect when the call is cancelled", async () => {
+  it.concurrent("stops waiting for a reconnect when the call is cancelled", async () => {
     const { call, marker } = await droppedServer();
     try {
       const controller = new AbortController();
@@ -734,7 +727,7 @@ describe("createLocalMcpProvider over stdio", () => {
     }
   });
 
-  it("starts no reconnect for a call already cancelled", async () => {
+  it.concurrent("starts no reconnect for a call already cancelled", async () => {
     const { call, marker } = await droppedServer();
     const unhandled: unknown[] = [];
     const onUnhandled = (reason: unknown) => unhandled.push(reason);
@@ -757,7 +750,7 @@ describe("createLocalMcpProvider over stdio", () => {
     }
   });
 
-  it("launches no replacement once close has started", async () => {
+  it.concurrent("launches no replacement once close has started", async () => {
     const marker = join(tmpdir(), `mcp-once-${randomUUID()}`);
     const p = provider(
       config({
@@ -789,7 +782,7 @@ describe("createLocalMcpProvider over stdio", () => {
     await rm(marker, { force: true });
   });
 
-  it("closes a server still connecting, and refuses calls after close", async () => {
+  it.concurrent("closes a server still connecting, and refuses calls after close", async () => {
     const p = provider(
       config({ hung: stdioServer("hang", { echo: READ_ONLY }) }),
     );
@@ -800,7 +793,7 @@ describe("createLocalMcpProvider over stdio", () => {
     expect(await p.list()).toEqual([]);
   });
 
-  it("closes when the run's abort signal fires", async () => {
+  it.concurrent("closes when the run's abort signal fires", async () => {
     const controller = new AbortController();
     const p = provider(
       config({ docs: stdioServer("ok", { echo: READ_ONLY }) }),
@@ -822,7 +815,7 @@ describe("createLocalMcpProvider over stdio", () => {
     );
   });
 
-  it("lets go of the run's abort signal once closed", async () => {
+  it.concurrent("lets go of the run's abort signal once closed", async () => {
     const controller = new AbortController();
     const add = vi.spyOn(controller.signal, "addEventListener");
     const remove = vi.spyOn(controller.signal, "removeEventListener");
@@ -836,7 +829,7 @@ describe("createLocalMcpProvider over stdio", () => {
     expect(remove).toHaveBeenCalledWith("abort", add.mock.calls[0]![1]);
   });
 
-  it("frames and caps a protocol error like any other result", async () => {
+  it.concurrent("frames and caps a protocol error like any other result", async () => {
     const p = provider(
       config({ docs: stdioServer("ok", { throws: READ_ONLY }) }),
     );
@@ -870,7 +863,7 @@ describe("createLocalMcpProvider over stdio", () => {
     ).toThrow();
   });
 
-  it("feeds the connector adapter: aliases dotted names, drops write tools without a gate", async () => {
+  it.concurrent("feeds the connector adapter: aliases dotted names, drops write tools without a gate", async () => {
     const p = provider(
       config({
         docs: stdioServer("ok", {
@@ -886,7 +879,7 @@ describe("createLocalMcpProvider over stdio", () => {
     expect(built.names).toEqual(["cx_mcp_docs__files_read"]);
   });
 
-  it("has the adapter scrub every server's values from results", async () => {
+  it.concurrent("has the adapter scrub every server's values from results", async () => {
     const p = provider(
       config({
         vault: stdioServer(

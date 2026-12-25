@@ -36,7 +36,7 @@ describe("PerCommandShell — fresh invocation semantics", () => {
     return dir;
   };
 
-  it("runs each invocation in a fresh shell: cd/export/functions do not leak", async () => {
+  it.concurrent("runs each invocation in a fresh shell: cd/export/functions do not leak", async () => {
     const shell = make();
 
     const first = await shell.execute(
@@ -60,7 +60,7 @@ describe("PerCommandShell — fresh invocation semantics", () => {
     expect(leakedFn.stdout).not.toContain("fn-ran");
   });
 
-  it("supports explicit cwd and per-invocation env, with per-call env overriding constructor extras", async () => {
+  it.concurrent("supports explicit cwd and per-invocation env, with per-call env overriding constructor extras", async () => {
     const dir = fixtureDir();
     const shell = make({
       cwd: process.cwd(),
@@ -89,7 +89,7 @@ describe("PerCommandShell — fresh invocation semantics", () => {
     }
   });
 
-  it("bare wait with background jobs completes naturally (no internal monitor)", async () => {
+  it.concurrent("bare wait with background jobs completes naturally (no internal monitor)", async () => {
     const shell = make();
     const r = await shell.execute("sleep 0.2 & wait; printf finished");
     expect(r.exitCode).toBe(0);
@@ -104,7 +104,7 @@ describe("PerCommandShell — fresh invocation semantics", () => {
     }
   });
 
-  it("preserves exact stdout/stderr separation, CRLF bytes, and exit codes", async () => {
+  it.concurrent("preserves exact stdout/stderr separation, CRLF bytes, and exit codes", async () => {
     const shell = make();
     const r = await shell.execute(
       "printf 'line-a\\r\\nline-b\\r\\n'; printf 'err-1\\r\\n' >&2; exit 7",
@@ -114,7 +114,7 @@ describe("PerCommandShell — fresh invocation semantics", () => {
     expect(r.stderr).toBe("err-1\r\n");
   });
 
-  it("keeps a verbose process running past the capture cap and reports truncation", async () => {
+  it.concurrent("keeps a verbose process running past the capture cap and reports truncation", async () => {
     const dir = fixtureDir();
     const shell = make();
     // ~2 MiB of output — past the 1 MiB per-stream cap. Capture stays
@@ -134,7 +134,7 @@ describe("PerCommandShell — fresh invocation semantics", () => {
     expect(existsSync(join(dir, "completed.sentinel"))).toBe(true);
   });
 
-  it("delivers live stdout events via onData", async () => {
+  it.concurrent("delivers live stdout events via onData", async () => {
     const shell = make();
     const events: string[] = [];
     const r = await shell.execute("echo first; sleep 0.3; echo second", {
@@ -207,7 +207,7 @@ describe("PerCommandShell — termination guarantees", () => {
     }
   }
 
-  it("timeout kills a pure-builtin loop in the leader and returns partial capture", async () => {
+  it.concurrent("timeout kills a pure-builtin loop in the leader and returns partial capture", async () => {
     const shell = make();
     const started = Date.now();
     const r = await shell.execute("printf hit-1; while :; do :; done", {
@@ -223,7 +223,7 @@ describe("PerCommandShell — termination guarantees", () => {
     expect(elapsed).toBeLessThan(2_000);
   }, 10_000);
 
-  it("caller abort kills the invocation and returns partial capture", async () => {
+  it.concurrent("caller abort kills the invocation and returns partial capture", async () => {
     const shell = make();
     const ac = new AbortController();
     const r = await shell.execute("printf abort-hit; sleep 30", {
@@ -240,7 +240,7 @@ describe("PerCommandShell — termination guarantees", () => {
     expect(r.stderr).toContain("aborted");
   }, 10_000);
 
-  it("cancelCurrentCommand cancels the active invocation only", async () => {
+  it.concurrent("cancelCurrentCommand cancels the active invocation only", async () => {
     const shell = make();
     expect(shell.cancelCurrentCommand()).toBe(false);
 
@@ -264,7 +264,7 @@ describe("PerCommandShell — termination guarantees", () => {
     expect(after.stdout).toBe("recovered");
   }, 10_000);
 
-  it("aborts a TERM-resistant descendant only after the SIGKILL escalation — group confirmed gone at settlement", async () => {
+  it.concurrent("aborts a TERM-resistant descendant only after the SIGKILL escalation — group confirmed gone at settlement", async () => {
     const dir = fixtureDir();
     const shell = make();
     const pidFile = join(dir, "resistant.pid");
@@ -305,7 +305,7 @@ describe("PerCommandShell — termination guarantees", () => {
     }
   }, 15_000);
 
-  it("a completed nonzero exit sweeps its background children (failed launcher)", async () => {
+  it.concurrent("a completed nonzero exit sweeps its background children (failed launcher)", async () => {
     const dir = fixtureDir();
     const shell = make();
     const pidFile = join(dir, "failed.pid");
@@ -330,7 +330,7 @@ describe("PerCommandShell — termination guarantees", () => {
     }
   }, 15_000);
 
-  it("a successful launcher's redirected service survives, including an unrelated later timeout", async () => {
+  it.concurrent("a successful launcher's redirected service survives, including an unrelated later timeout", async () => {
     const dir = fixtureDir();
     const shell = make();
     const pidFile = join(dir, "svc.pid");
@@ -369,7 +369,7 @@ describe("PerCommandShell — termination guarantees", () => {
     }
   }, 15_000);
 
-  it("an inherited-pipe child keeps the invocation pending until the deadline", async () => {
+  it.concurrent("an inherited-pipe child keeps the invocation pending until the deadline", async () => {
     const shell = make();
     const started = Date.now();
     // NOT redirected: the child holds our stdout pipe, so 'close' waits —
@@ -382,7 +382,7 @@ describe("PerCommandShell — termination guarantees", () => {
     expect(elapsed).toBeLessThan(2_000);
   }, 10_000);
 
-  it("spawn failure resolves with the cause, not a hang", async () => {
+  it.concurrent("spawn failure resolves with the cause, not a hang", async () => {
     const shell = make();
     const started = Date.now();
     const r = await shell.execute("echo hello", {
@@ -394,7 +394,7 @@ describe("PerCommandShell — termination guarantees", () => {
     expect(Date.now() - started).toBeLessThan(2_000);
   }, 10_000);
 
-  it("an already-aborted signal returns immediately without spawning work", async () => {
+  it.concurrent("an already-aborted signal returns immediately without spawning work", async () => {
     const shell = make();
     const ac = new AbortController();
     ac.abort();
@@ -405,7 +405,7 @@ describe("PerCommandShell — termination guarantees", () => {
     expect(r.stderr).toContain("aborted");
   });
 
-  it("dispose returns a bounded idempotent barrier that awaits the active invocation's settlement", async () => {
+  it.concurrent("dispose returns a bounded idempotent barrier that awaits the active invocation's settlement", async () => {
     const shell = new PerCommandShell();
     let output = "";
     const pending = shell.execute("printf dispose-hit; sleep 30", {
@@ -441,7 +441,7 @@ describe("PerCommandShell — termination guarantees", () => {
     expect(after.stderr).toContain("disposed");
   }, 10_000);
 
-  it("FIFO-serializes concurrent invocations so cancel targets exactly one", async () => {
+  it.concurrent("FIFO-serializes concurrent invocations so cancel targets exactly one", async () => {
     const shell = make();
     const first = shell.execute("printf a; sleep 30", {
       timeoutSeconds: 60,
@@ -466,7 +466,7 @@ describe("PerCommandShell — termination guarantees", () => {
     expect(secondResult.stdout).toBe("b-ok");
   }, 15_000);
 
-  it("dispose barrier drains the FIFO tail — all queued calls settle before it resolves", async () => {
+  it.concurrent("dispose barrier drains the FIFO tail — all queued calls settle before it resolves", async () => {
     const shell = new PerCommandShell();
     const active = shell.execute("sleep 30");
     // Counter attached to each queued execute promise — it must read 20 the
@@ -497,7 +497,7 @@ describe("PerCommandShell — termination guarantees", () => {
     await Promise.allSettled([active, ...queued]);
   }, 15_000);
 
-  it("preserves the first terminal cause: a natural failure outruns a late deadline inside cleanup", async () => {
+  it.concurrent("preserves the first terminal cause: a natural failure outruns a late deadline inside cleanup", async () => {
     const dir = fixtureDir();
     const shell = make();
     const pidFile = join(dir, "natural.pid");
