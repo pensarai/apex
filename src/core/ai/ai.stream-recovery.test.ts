@@ -795,6 +795,79 @@ describe("incomplete model stream recovery", () => {
   });
 });
 
+describe("model stream ending without a provider stop reason", () => {
+  function endedWithoutStop(raw?: string): LanguageModelV3StreamResult {
+    return streamOf([
+      { type: "stream-start", warnings: [] },
+      { type: "finish", finishReason: { unified: "other", raw }, usage },
+    ]);
+  }
+
+  it("resumes the turn instead of ending it", async () => {
+    const { recorder, retries } = recordingRetries();
+    const getFinalResponseMessages = vi.fn(() => []);
+    const doStream = vi
+      .fn()
+      .mockResolvedValueOnce(endedWithoutStop())
+      .mockImplementation(async () => textStream("Complete"));
+    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+    const result = streamResponse({
+      prompt: "synthetic input",
+      model: MODEL,
+      silent: true,
+      inferenceRecorder: recorder,
+      getFinalResponseMessages,
+    });
+    await drain(result);
+    expect(await result.text).toBe("Complete");
+    expect(doStream).toHaveBeenCalledTimes(2);
+    expect(retries).toEqual([
+      expect.objectContaining({ authority: "stream-incomplete", count: 1 }),
+    ]);
+    expect(getFinalResponseMessages).not.toHaveBeenCalledWith("other");
+  });
+
+  it("ends the turn when the provider reported its stop reason", async () => {
+    const { recorder, retries } = recordingRetries();
+    const getFinalResponseMessages = vi.fn(() => []);
+    const doStream = vi.fn(async () => endedWithoutStop("malformed_tool_use"));
+    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+    const result = streamResponse({
+      prompt: "synthetic input",
+      model: MODEL,
+      silent: true,
+      inferenceRecorder: recorder,
+      getFinalResponseMessages,
+    });
+    await drain(result);
+    expect(doStream).toHaveBeenCalledTimes(1);
+    expect(retries).toEqual([]);
+    expect(getFinalResponseMessages).toHaveBeenCalledWith("other");
+  });
+
+  it("ends the turn as before once the resumes are spent", async () => {
+    const { recorder, retries } = recordingRetries();
+    const getFinalResponseMessages = vi.fn(() => []);
+    const doStream = vi.fn(async () => endedWithoutStop());
+    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+    const result = streamResponse({
+      prompt: "synthetic input",
+      model: MODEL,
+      silent: true,
+      inferenceRecorder: recorder,
+      getFinalResponseMessages,
+    });
+    await drain(result);
+    expect(doStream).toHaveBeenCalledTimes(4);
+    expect(retries).toEqual(
+      [1, 2, 3].map((count) =>
+        expect.objectContaining({ authority: "stream-incomplete", count }),
+      ),
+    );
+    expect(getFinalResponseMessages).toHaveBeenCalledWith("other");
+  });
+});
+
 it.each([
   "abort",
   "provider-400",
