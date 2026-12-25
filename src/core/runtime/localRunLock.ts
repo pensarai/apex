@@ -1,4 +1,5 @@
-import { mkdir, open, realpath, stat } from "node:fs/promises";
+import { closeSync, openSync } from "node:fs";
+import { mkdir, realpath, stat } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import type { ExecutionLock, RecoveryEnvironment } from "./runRecoveryStore";
@@ -25,6 +26,19 @@ function openLockConnection(filename: string): LockDatabase {
   return new Ctor(filename);
 }
 
+function createPrivateFile(filename: string): void {
+  // Closing a descriptor drops this process's POSIX SQLite locks. Existing
+  // files must stay unopened; new descriptors must be closed before yielding.
+  let fd: number;
+  try {
+    fd = openSync(filename, "ax", 0o600);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return;
+    throw error;
+  }
+  closeSync(fd);
+}
+
 export async function acquireLocalRunLock(
   runId: string,
   databasePath: string,
@@ -40,12 +54,13 @@ export async function acquireLocalRunLock(
   // database file may not exist yet on a first claim — create it first.
   const resolved = path.resolve(databasePath);
   await mkdir(path.dirname(resolved), { recursive: true, mode: 0o700 });
-  const dbFile = await open(resolved, "a", 0o600);
-  await dbFile.close();
+  createPrivateFile(resolved);
   const canonical = await realpath(resolved);
+  if (!(await stat(canonical)).isFile()) {
+    throw new Error("The run database path is not a regular file");
+  }
   const filename = `${canonical}.${runId}.lock`;
-  const file = await open(filename, "a", 0o600);
-  await file.close();
+  createPrivateFile(filename);
 
   const db = openLockConnection(filename);
   let released = false;

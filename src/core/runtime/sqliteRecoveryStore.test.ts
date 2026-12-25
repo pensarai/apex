@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -259,6 +259,95 @@ describe("per-run execution lock", () => {
     again.release();
   });
 
+  it("keeps the cross-process lock after a same-process collision", async () => {
+    const dbPath = tempDb();
+    const runId = "run_lock_collision";
+    const script = join(
+      tempDir("recoverystore-lock-contender-"),
+      "contender.ts",
+    );
+    writeFileSync(
+      script,
+      `
+import { acquireLocalRunLock } from ${JSON.stringify(join(import.meta.dirname, "localRunLock.ts"))};
+const [dbPath, runId] = process.argv.slice(2);
+try {
+  const lock = await acquireLocalRunLock(runId, dbPath);
+  lock.release();
+  console.log("acquired");
+} catch (error) {
+  if (!(error instanceof Error) || !error.message.includes("held by another executor")) throw error;
+  console.log("blocked");
+}
+`,
+    );
+    const contend = () => {
+      const child = spawnSync("bun", [script, dbPath, runId], {
+        encoding: "utf8",
+        timeout: 20_000,
+      });
+      expect(child.error).toBeUndefined();
+      expect(child.status, child.stderr).toBe(0);
+      return child.stdout.trim();
+    };
+    const first = await acquireLocalRunLock(runId, dbPath);
+    try {
+      expect(contend()).toBe("blocked");
+      await expect(acquireLocalRunLock(runId, dbPath)).rejects.toThrow(
+        /held by another executor/,
+      );
+      expect(contend()).toBe("blocked");
+    } finally {
+      first.release();
+    }
+    expect(contend()).toBe("acquired");
+  });
+
+  it("preserves an existing database transaction while acquiring a run lock", async () => {
+    const dbPath = tempDb();
+    const script = join(tempDir("recoverystore-db-contender-"), "contender.ts");
+    writeFileSync(
+      script,
+      `
+import { Database } from "bun:sqlite";
+let db;
+try {
+  db = new Database(process.argv[2]);
+  db.exec("PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE; ROLLBACK");
+  console.log("acquired");
+} catch (error) {
+  if (!(error instanceof Error) || !error.message.includes("database is locked")) throw error;
+  console.log("blocked");
+} finally {
+  db?.close();
+}
+`,
+    );
+    const contend = () => {
+      const child = spawnSync("bun", [script, dbPath], {
+        encoding: "utf8",
+        timeout: 20_000,
+      });
+      expect(child.error).toBeUndefined();
+      expect(child.status, child.stderr).toBe(0);
+      return child.stdout.trim();
+    };
+    const db = rawDb(dbPath);
+    try {
+      db.exec("CREATE TABLE held(value INTEGER); BEGIN EXCLUSIVE");
+      expect(contend()).toBe("blocked");
+      const lock = await acquireLocalRunLock("run_database_lock", dbPath);
+      try {
+        expect(contend()).toBe("blocked");
+      } finally {
+        lock.release();
+      }
+    } finally {
+      db.close();
+    }
+    expect(contend()).toBe("acquired");
+  });
+
   it("excludes a live process and releases after SIGKILL", async () => {
     const dbPath = tempDb();
     const fixtureDir = tempDir("recoverystore-lock-fixture-");
@@ -328,6 +417,12 @@ await new Promise<never>(() => {});
     await expect(acquireLocalRunLock("../escape", tempDb())).rejects.toThrow(
       /not a valid lock file component/,
     );
+  });
+
+  it("rejects a directory as the database path", async () => {
+    await expect(
+      acquireLocalRunLock("run_database_dir", tempDir("recoverystore-dir-")),
+    ).rejects.toThrow();
   });
 });
 
