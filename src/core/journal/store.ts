@@ -9,7 +9,7 @@ import type {
   ReviewDisposition,
 } from "./types";
 
-export type JournalErrorCode =
+type JournalErrorCode =
   | "unauthorized"
   | "revision-conflict"
   | "source-event-conflict"
@@ -17,14 +17,13 @@ export type JournalErrorCode =
   | "closed"
   | "invalid-state";
 
-export type JournalWriteResult<T = undefined> =
+export type JournalWriteResult =
   | {
       ok: true;
       sequence: number;
       entityRevision?: number;
       deduplicated: boolean;
       entry: JournalEntry;
-      data?: T;
     }
   | {
       ok: false;
@@ -34,7 +33,7 @@ export type JournalWriteResult<T = undefined> =
       currentOwner?: JournalParticipant;
     };
 
-export interface JournalCommandBase {
+interface JournalCommandBase {
   caller: JournalParticipant;
   runId: string;
   scopeRevision: string;

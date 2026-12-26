@@ -1,5 +1,4 @@
 export { reduceTaskJournal } from "./reducer";
-export { openSqliteTaskJournalStore } from "./sqliteStore";
 export type {
   AdmitScopeCommand,
   AnswerOrReferReviewCommand,
