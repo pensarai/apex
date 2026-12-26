@@ -27,10 +27,17 @@ jobs:
 
       - name: Detect Fern changes
         id: fern
-        if: github.event_name == 'pull_request'
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
         run: |
-          # Compare the PR merge checkout to its base parent, not the previous PR commit.
-          if git diff --quiet HEAD^1 HEAD -- fern/ .github/workflows/check.yml; then
+          # Use the PR merge's base parent or the ref before the entire push.
+          base=HEAD^1
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            base="$PUSH_BEFORE"
+          fi
+          # A shallow checkout may not contain the push base; check Fern in that case.
+          if git cat-file -e "$base^{commit}" 2>/dev/null &&
+             git diff --quiet "$base" HEAD -- fern/ .github/workflows/check.yml; then
             echo "unchanged=true" >> "$GITHUB_OUTPUT"
           fi
 
