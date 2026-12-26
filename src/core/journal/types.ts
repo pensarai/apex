@@ -2,17 +2,14 @@ import { z } from "zod";
 
 export const JOURNAL_SCHEMA_VERSION = 1 as const;
 
-export const JournalParticipantKindSchema = z.enum([
+const JournalParticipantKindSchema = z.enum([
   "host",
   "lead",
   "worker",
   "operator",
 ]);
-export type JournalParticipantKind = z.infer<
-  typeof JournalParticipantKindSchema
->;
 
-export const JournalParticipantSchema = z
+const JournalParticipantSchema = z
   .object({
     kind: JournalParticipantKindSchema,
     id: z.string().min(1),
@@ -20,7 +17,7 @@ export const JournalParticipantSchema = z
   .strict();
 export type JournalParticipant = z.infer<typeof JournalParticipantSchema>;
 
-export const JournalVerdictSchema = z.enum([
+const JournalVerdictSchema = z.enum([
   "verified",
   "denied",
   "excluded",
@@ -31,18 +28,16 @@ export const JournalVerdictSchema = z.enum([
 ]);
 export type JournalVerdict = z.infer<typeof JournalVerdictSchema>;
 
-export const ObjectiveDisplayStateSchema = z.enum([
-  "needs-review",
-  "excluded",
-  "complete",
-  "blocked",
-  "in-progress",
-  "incomplete",
-  "unstarted",
-]);
-export type ObjectiveDisplayState = z.infer<typeof ObjectiveDisplayStateSchema>;
+export type ObjectiveDisplayState =
+  | "needs-review"
+  | "excluded"
+  | "complete"
+  | "blocked"
+  | "in-progress"
+  | "incomplete"
+  | "unstarted";
 
-export const AssignmentStatusSchema = z.enum([
+const AssignmentStatusSchema = z.enum([
   "assigned",
   "active",
   "finished",
@@ -51,7 +46,7 @@ export const AssignmentStatusSchema = z.enum([
 ]);
 export type AssignmentStatus = z.infer<typeof AssignmentStatusSchema>;
 
-export const ReviewDispositionSchema = z.enum([
+const ReviewDispositionSchema = z.enum([
   "confirmed",
   "withdrawn",
   "superseded",
@@ -59,18 +54,18 @@ export const ReviewDispositionSchema = z.enum([
 ]);
 export type ReviewDisposition = z.infer<typeof ReviewDispositionSchema>;
 
-export const EvidenceRefSchema = z
+const EvidenceRefSchema = z
   .object({
     id: z.string().min(1),
     kind: z.string().min(1),
     label: z.string().max(240).optional(),
     uri: z.string().max(1024).optional(),
-    trusted: z.boolean().default(true),
+    trusted: z.boolean().default(false),
   })
   .strict();
 export type EvidenceRef = z.infer<typeof EvidenceRefSchema>;
 
-export const AdmittedObjectiveSchema = z
+const AdmittedObjectiveSchema = z
   .object({
     objectiveId: z.string(),
     title: z.string().min(1).max(300),
@@ -99,14 +94,14 @@ const JournalEntryBaseSchema = z.object({
   timestamp: z.string().min(1),
 });
 
-export const ScopeAdmittedEntrySchema = JournalEntryBaseSchema.extend({
+const ScopeAdmittedEntrySchema = JournalEntryBaseSchema.extend({
   kind: z.literal("scope-admitted"),
   objectives: z.array(AdmittedObjectiveSchema),
   supersedesRevision: z.string().min(1).nullable().default(null),
 }).strict();
 export type ScopeAdmittedEntry = z.infer<typeof ScopeAdmittedEntrySchema>;
 
-export const AssignmentRecordedEntrySchema = JournalEntryBaseSchema.extend({
+const AssignmentRecordedEntrySchema = JournalEntryBaseSchema.extend({
   kind: z.literal("assignment-recorded"),
   assignmentId: z.string().min(1),
   objectiveId: z.string().min(1),
@@ -123,7 +118,7 @@ export type AssignmentRecordedEntry = z.infer<
   typeof AssignmentRecordedEntrySchema
 >;
 
-export const OutcomeRecordedEntrySchema = JournalEntryBaseSchema.extend({
+const OutcomeRecordedEntrySchema = JournalEntryBaseSchema.extend({
   kind: z.literal("outcome-recorded"),
   unitId: z.string(),
   objectiveId: z.string().optional(),
@@ -138,7 +133,7 @@ export const OutcomeRecordedEntrySchema = JournalEntryBaseSchema.extend({
 }).strict();
 export type OutcomeRecordedEntry = z.infer<typeof OutcomeRecordedEntrySchema>;
 
-export const ReviewOpenedEntrySchema = JournalEntryBaseSchema.extend({
+const ReviewOpenedEntrySchema = JournalEntryBaseSchema.extend({
   kind: z.literal("review-opened"),
   requestId: z.string().min(1),
   requestRevision: z.number().int().positive(),
@@ -155,7 +150,7 @@ export const ReviewOpenedEntrySchema = JournalEntryBaseSchema.extend({
 }).strict();
 export type ReviewOpenedEntry = z.infer<typeof ReviewOpenedEntrySchema>;
 
-export const ReviewAnsweredEntrySchema = JournalEntryBaseSchema.extend({
+const ReviewAnsweredEntrySchema = JournalEntryBaseSchema.extend({
   kind: z.literal("review-answered"),
   requestId: z.string().min(1),
   requestRevision: z.number().int().positive(),
@@ -165,7 +160,7 @@ export const ReviewAnsweredEntrySchema = JournalEntryBaseSchema.extend({
 }).strict();
 export type ReviewAnsweredEntry = z.infer<typeof ReviewAnsweredEntrySchema>;
 
-export const ReviewClosedEntrySchema = JournalEntryBaseSchema.extend({
+const ReviewClosedEntrySchema = JournalEntryBaseSchema.extend({
   kind: z.literal("review-closed"),
   requestId: z.string().min(1),
   requestRevision: z.number().int().positive(),
@@ -326,19 +321,4 @@ export interface ReducedTaskJournal {
   revisionOrder: string[];
   integrityIssues: JournalIntegrityIssue[];
   sequenceGaps: Array<{ expectedSequence: number; actualSequence: number }>;
-}
-
-export interface ExternalUnitCoverage {
-  unitId: string;
-  verdict: JournalVerdict;
-  settled: boolean;
-  excluded?: boolean;
-  blocker?: string | null;
-}
-
-export interface JournalCoverageDiff {
-  scopeRevision: string;
-  sequence: number;
-  matches: boolean;
-  differences: string[];
 }

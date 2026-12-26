@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  compareJournalWithCoverage,
-  type ExternalUnitCoverage,
   JOURNAL_SCHEMA_VERSION,
   type JournalEntry,
+  JournalEntrySchema,
   reduceTaskJournal,
 } from "./index";
 
@@ -24,8 +23,79 @@ function base(sequence: number, eventId: string, scopeRevision = "v1") {
   };
 }
 
-describe("reduceTaskJournal — Slice 1 exit test & fixtures", () => {
-  it("exit test: admits A, B, C; assigns A & B to W7, leaves C unassigned; settles A, blocks B, finishes W7; invariant under reorder, replay and restart", () => {
+describe("reduceTaskJournal", () => {
+  const admission = {
+    ...base(1, "admit"),
+    kind: "scope-admitted",
+    supersedesRevision: null,
+    objectives: [
+      {
+        objectiveId: "section",
+        title: "Check totals",
+        acceptanceCriteriaRef: "report",
+        requiredUnitIds: ["totals"],
+        policyExclusion: null,
+        unitExclusions: {},
+        legacyInvalid: false,
+      },
+    ],
+  } satisfies JournalEntry;
+
+  it("rejects a history assembled from multiple runs", () => {
+    const other = { ...admission, ...base(2, "other"), runId: "other-run" };
+    expect(() => reduceTaskJournal([admission, other])).toThrow(/run/i);
+  });
+
+  it("does not count a host decision without a receipt as complete", () => {
+    const outcome = {
+      ...base(2, "result"),
+      kind: "outcome-recorded",
+      unitId: "totals",
+      verdict: "verified",
+      settled: true,
+      attemptId: null,
+      observationId: null,
+      blocker: null,
+      untestedReason: null,
+      evidenceRefs: [],
+      legacyInvalid: false,
+    } satisfies JournalEntry;
+    const missing = reduceTaskJournal([admission, outcome]);
+    expect(missing.revisions.v1.summary).toMatchObject({
+      complete: 0,
+      completeRun: false,
+    });
+    const unspecified = JournalEntrySchema.parse({
+      ...outcome,
+      evidenceRefs: [{ kind: "receipt", id: "unspecified" }],
+    });
+    expect(
+      reduceTaskJournal([admission, unspecified]).revisions.v1.summary
+        .completeRun,
+    ).toBe(false);
+    const recorded = reduceTaskJournal([
+      admission,
+      {
+        ...outcome,
+        evidenceRefs: [{ kind: "receipt", id: "ok", trusted: true }],
+      },
+    ]);
+    expect(recorded.revisions.v1.summary).toMatchObject({
+      complete: 1,
+      completeRun: true,
+    });
+  });
+
+  it("detects a missing first event even when the next row is a duplicate", () => {
+    const next = { ...admission, sequence: 2 };
+    const history = reduceTaskJournal([next, next]);
+    expect(history.sequenceGaps).toEqual([
+      { expectedSequence: 1, actualSequence: 2 },
+    ]);
+    expect(history.lastContiguousSequence).toBe(0);
+  });
+
+  it("preserves completed, blocked and unstarted work across replay and restart", () => {
     const entries: JournalEntry[] = [
       {
         ...base(1, "ev-admit"),
@@ -143,17 +213,6 @@ describe("reduceTaskJournal — Slice 1 exit test & fixtures", () => {
       },
     ];
 
-    const externalCoverage: ExternalUnitCoverage[] = [
-      { unitId: "chk-a", verdict: "denied", settled: true, blocker: null },
-      {
-        unitId: "chk-b",
-        verdict: "blocked",
-        settled: false,
-        blocker: "Missing December totals fixture",
-      },
-      { unitId: "chk-c", verdict: "not-tested", settled: false, blocker: null },
-    ];
-
     function assertSnapshot(input: JournalEntry[]) {
       const reduced = reduceTaskJournal(input);
       expect(reduced.integrityIssues).toEqual([]);
@@ -175,9 +234,15 @@ describe("reduceTaskJournal — Slice 1 exit test & fixtures", () => {
         ["B", "blocked"],
         ["C", "unstarted"],
       ]);
-      const diff = compareJournalWithCoverage(reduced, "v1", externalCoverage);
-      expect(diff.matches).toBe(true);
-      expect(diff.differences).toEqual([]);
+      expect(
+        scope.objectives.flatMap((o) =>
+          o.units.map((u) => [u.unitId, u.verdict, u.settled]),
+        ),
+      ).toEqual([
+        ["chk-a", "denied", true],
+        ["chk-b", "blocked", false],
+        ["chk-c", "not-tested", false],
+      ]);
     }
 
     assertSnapshot(entries);

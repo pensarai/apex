@@ -1,10 +1,9 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   type AdmittedObjective,
   type AssignmentRecordedEntry,
   type EvidenceRef,
-  type ExternalUnitCoverage,
   JOURNAL_SCHEMA_VERSION,
-  type JournalCoverageDiff,
   type JournalEntry,
   JournalEntrySchema,
   type JournalIntegrityIssue,
@@ -23,29 +22,6 @@ import {
   type ReviewOpenedEntry,
 } from "./types";
 
-const SETTLED_DECISION_VERDICTS = new Set<JournalVerdict>([
-  "verified",
-  "denied",
-  "excluded",
-]);
-
-function canonicalPayload(entry: JournalEntry): string {
-  const { sequence: _sequence, ...rest } = entry;
-  return JSON.stringify(sortKeys(rest));
-}
-
-function sortKeys(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(sortKeys);
-  if (value !== null && typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
-      out[key] = sortKeys((value as Record<string, unknown>)[key]);
-    }
-    return out;
-  }
-  return value;
-}
-
 interface MutableUnit {
   unitId: string;
   excluded: boolean;
@@ -62,7 +38,6 @@ interface MutableUnit {
   observationIds: string[];
   observedVerdicts: Set<JournalVerdict>;
   hasExplicitDecision: boolean;
-  hasExplicitUntestedReason: boolean;
   evidenceRefs: EvidenceRef[];
   legacyInvalid: boolean;
 }
@@ -72,8 +47,6 @@ interface MutableScope {
   supersedesRevision: string | null;
   admittedSequence: number;
   objectives: AdmittedObjective[];
-  objectiveIds: Set<string>;
-  unitToObjectiveIds: Map<string, Set<string>>;
   units: Map<string, MutableUnit>;
   unmatchedLegacyUnits: Map<string, MutableUnit>;
   assignments: Map<string, ReducedAssignmentState>;
@@ -102,7 +75,6 @@ function createMutableUnit(
     observationIds: [],
     observedVerdicts: new Set(),
     hasExplicitDecision: excluded,
-    hasExplicitUntestedReason: false,
     evidenceRefs: [],
     legacyInvalid,
   };
@@ -117,7 +89,7 @@ function finalizeUnit(unit: MutableUnit): ReducedUnitState {
     !activeAttempt &&
     unit.finishedAttemptIds.size > 0 &&
     !unit.hasExplicitDecision &&
-    !unit.hasExplicitUntestedReason &&
+    unit.untestedReasons.length === 0 &&
     unit.blocker === null;
 
   return {
@@ -174,21 +146,18 @@ function applyAssignment(
     return;
   }
 
-  const next: ReducedAssignmentState = {
-    assignmentId: entry.assignmentId,
-    objectiveId: entry.objectiveId,
-    unitIds: [...entry.unitIds],
-    workerId: entry.workerId,
-    ...(entry.workerSessionId
-      ? { workerSessionId: entry.workerSessionId }
-      : {}),
-    attemptId: entry.attemptId,
-    generation: entry.generation,
-    entityRevision: entry.entityRevision,
-    status: entry.status,
-    untestedReason: entry.untestedReason,
-  };
-  scope.assignments.set(entry.assignmentId, next);
+  const {
+    schemaVersion,
+    runId,
+    sequence,
+    eventId,
+    source,
+    scopeRevision,
+    timestamp,
+    kind,
+    ...assignment
+  } = entry;
+  scope.assignments.set(entry.assignmentId, assignment);
 
   for (const unitId of entry.unitIds) {
     const unit = scope.units.get(unitId);
@@ -204,7 +173,6 @@ function applyAssignment(
       unit.finishedAttemptIds.add(entry.attemptId);
       if (entry.untestedReason) {
         pushUnique(unit.untestedReasons, entry.untestedReason);
-        unit.hasExplicitUntestedReason = true;
       }
     } else if (entry.status === "superseded") {
       unit.activeAttemptIds.delete(entry.attemptId);
@@ -249,75 +217,36 @@ function applyOutcome(
   }
   dedupeEvidenceRefs(admittedUnit.evidenceRefs, entry.evidenceRefs);
 
-  const hasUntrusted = entry.evidenceRefs.some((ref) => !ref.trusted);
-  if (hasUntrusted) {
+  pushUnique(admittedUnit.untestedReasons, entry.untestedReason);
+  if (admittedUnit.excluded) return;
+
+  const decision = entry.verdict === "verified" || entry.verdict === "denied";
+  if (decision) admittedUnit.observedVerdicts.add(entry.verdict);
+  const missingReceipt =
+    decision && entry.settled && entry.evidenceRefs.length === 0;
+  if (missingReceipt || entry.evidenceRefs.some((ref) => !ref.trusted)) {
     admittedUnit.untrustedEvidence = true;
-    admittedUnit.settled = false;
     issues.push({
       kind: "untrusted-evidence",
       sequence: entry.sequence,
       eventId: entry.eventId,
-      message: `Outcome for unit "${unitId}" includes untrusted evidence reference`,
+      message: `Outcome for unit "${unitId}" has missing or untrusted evidence`,
     });
   }
-
-  if (entry.untestedReason) {
-    pushUnique(admittedUnit.untestedReasons, entry.untestedReason);
-    admittedUnit.hasExplicitUntestedReason = true;
-  }
-
-  if (admittedUnit.excluded) {
-    return;
-  }
-
-  if (entry.verdict === "verified" || entry.verdict === "denied") {
-    admittedUnit.observedVerdicts.add(entry.verdict);
-  }
-
-  const hasConflict =
-    admittedUnit.observedVerdicts.has("verified") &&
-    admittedUnit.observedVerdicts.has("denied");
-
-  if (hasConflict) {
-    admittedUnit.conflictingEvidence = true;
-    admittedUnit.settled = false;
-    admittedUnit.verdict = entry.verdict;
-    return;
-  }
-
   admittedUnit.verdict = entry.verdict;
-
-  if (entry.verdict === "blocked") {
-    admittedUnit.blocker = entry.blocker ?? "Blocked";
-    admittedUnit.settled = false;
-    admittedUnit.hasExplicitDecision = true;
-    return;
-  }
-
-  if (entry.verdict === "unknown") {
-    admittedUnit.settled = false;
-    return;
-  }
-
-  if (entry.verdict === "unresolved") {
-    admittedUnit.settled = false;
-    admittedUnit.blocker = entry.blocker;
-    return;
-  }
-
-  if (entry.verdict === "not-tested") {
-    admittedUnit.settled = false;
-    return;
-  }
-
-  if (SETTLED_DECISION_VERDICTS.has(entry.verdict)) {
-    admittedUnit.blocker = null;
-    admittedUnit.hasExplicitDecision = true;
-    admittedUnit.settled =
-      entry.settled &&
-      !admittedUnit.conflictingEvidence &&
-      !admittedUnit.untrustedEvidence;
-  }
+  admittedUnit.conflictingEvidence = admittedUnit.observedVerdicts.size > 1;
+  admittedUnit.blocker =
+    entry.verdict === "blocked"
+      ? (entry.blocker ?? "Blocked")
+      : entry.verdict === "unresolved"
+        ? entry.blocker
+        : null;
+  admittedUnit.hasExplicitDecision = decision || entry.verdict === "blocked";
+  admittedUnit.settled =
+    decision &&
+    entry.settled &&
+    !admittedUnit.conflictingEvidence &&
+    !admittedUnit.untrustedEvidence;
 }
 
 function applyReviewOpened(scope: MutableScope, entry: ReviewOpenedEntry) {
@@ -533,63 +462,34 @@ function summarizeScope(
   integrityIssues: JournalIntegrityIssue[],
   sequenceGaps: Array<{ expectedSequence: number; actualSequence: number }>,
 ): ReducedScopeSummary {
-  let required = 0;
-  let complete = 0;
-  let blocked = 0;
-  let inProgress = 0;
-  let incomplete = 0;
-  let unstarted = 0;
-  let needsReview = 0;
-  let excluded = 0;
-
-  for (const obj of objectives) {
-    if (obj.displayState === "excluded") {
-      excluded += 1;
-      continue;
-    }
-    required += 1;
-    switch (obj.displayState) {
-      case "complete":
-        complete += 1;
-        break;
-      case "blocked":
-        blocked += 1;
-        break;
-      case "in-progress":
-        inProgress += 1;
-        break;
-      case "incomplete":
-        incomplete += 1;
-        break;
-      case "unstarted":
-        unstarted += 1;
-        break;
-      case "needs-review":
-        needsReview += 1;
-        break;
-    }
-  }
-
-  const pendingDecisions = reviews.filter((r) => r.status === "open").length;
-  const completeRun =
-    required > 0 &&
-    complete === required &&
-    needsReview === 0 &&
-    unmatchedLegacyUnits.length === 0 &&
-    integrityIssues.length === 0 &&
-    sequenceGaps.length === 0;
-
+  const counts: Record<ObjectiveDisplayState, number> = {
+    complete: 0,
+    blocked: 0,
+    "in-progress": 0,
+    incomplete: 0,
+    unstarted: 0,
+    "needs-review": 0,
+    excluded: 0,
+  };
+  for (const objective of objectives) counts[objective.displayState]++;
+  const required = objectives.length - counts.excluded;
   return {
     required,
-    complete,
-    blocked,
-    inProgress,
-    incomplete,
-    unstarted,
-    needsReview,
-    excluded,
-    pendingDecisions,
-    completeRun,
+    complete: counts.complete,
+    blocked: counts.blocked,
+    inProgress: counts["in-progress"],
+    incomplete: counts.incomplete,
+    unstarted: counts.unstarted,
+    needsReview: counts["needs-review"],
+    excluded: counts.excluded,
+    pendingDecisions: reviews.filter((review) => review.status === "open")
+      .length,
+    completeRun:
+      required > 0 &&
+      counts.complete === required &&
+      unmatchedLegacyUnits.length === 0 &&
+      integrityIssues.length === 0 &&
+      sequenceGaps.length === 0,
   };
 }
 
@@ -598,91 +498,58 @@ export function reduceTaskJournal(
   options?: { activeScopeRevision?: string },
 ): ReducedTaskJournal {
   const parsed = entries.map((entry) => JournalEntrySchema.parse(entry));
-  const sorted = [...parsed].sort((a, b) => a.sequence - b.sequence);
+  const sorted = parsed.sort((a, b) => a.sequence - b.sequence);
 
   const integrityIssues: JournalIntegrityIssue[] = [];
   const sequenceGaps: Array<{
     expectedSequence: number;
     actualSequence: number;
   }> = [];
-  const seenEvents = new Map<string, string>();
+  const seenEvents = new Map<string, Omit<JournalEntry, "sequence">>();
   const scopes = new Map<string, MutableScope>();
   const revisionOrder: string[] = [];
 
-  let runId: string | null = null;
+  const runId = sorted[0]?.runId ?? null;
   let headSequence = 0;
   let lastContiguousSequence = 0;
-  let seenSequence = false;
 
   for (const entry of sorted) {
-    if (runId === null) runId = entry.runId;
-
-    const digest = canonicalPayload(entry);
+    if (entry.runId !== runId)
+      throw new Error("A task journal must belong to one run");
+    const { sequence, ...payload } = entry;
+    if (sequence > headSequence + 1) {
+      sequenceGaps.push({
+        expectedSequence: headSequence + 1,
+        actualSequence: sequence,
+      });
+      integrityIssues.push({
+        kind: "sequence-gap",
+        sequence,
+        eventId: entry.eventId,
+        message: `Gap in journal sequence between ${headSequence} and ${sequence}`,
+      });
+    }
+    headSequence = sequence;
+    if (sequenceGaps.length === 0) lastContiguousSequence = sequence;
     const prior = seenEvents.get(entry.eventId);
-    if (prior !== undefined) {
-      if (prior !== digest) {
+    if (prior) {
+      if (!isDeepStrictEqual(prior, payload)) {
         integrityIssues.push({
           kind: "conflicting-source-event",
-          sequence: entry.sequence,
+          sequence,
           eventId: entry.eventId,
           message: `Duplicate source event ${entry.eventId} has conflicting content`,
         });
       }
-      if (entry.sequence > headSequence) headSequence = entry.sequence;
       continue;
     }
-    seenEvents.set(entry.eventId, digest);
-
-    if (!seenSequence) {
-      seenSequence = true;
-      if (entry.sequence > 1) {
-        sequenceGaps.push({
-          expectedSequence: 1,
-          actualSequence: entry.sequence,
-        });
-        integrityIssues.push({
-          kind: "sequence-gap",
-          sequence: entry.sequence,
-          eventId: entry.eventId,
-          message: `Missing journal entries before sequence ${entry.sequence}`,
-        });
-      } else {
-        lastContiguousSequence = 1;
-      }
-    } else if (entry.sequence > headSequence + 1) {
-      sequenceGaps.push({
-        expectedSequence: headSequence + 1,
-        actualSequence: entry.sequence,
-      });
-      integrityIssues.push({
-        kind: "sequence-gap",
-        sequence: entry.sequence,
-        eventId: entry.eventId,
-        message: `Gap in journal sequence between ${headSequence} and ${entry.sequence}`,
-      });
-    } else if (
-      sequenceGaps.length === 0 &&
-      entry.sequence === lastContiguousSequence + 1
-    ) {
-      lastContiguousSequence = entry.sequence;
-    }
-
-    if (entry.sequence > headSequence) headSequence = entry.sequence;
+    seenEvents.set(entry.eventId, payload);
 
     if (entry.kind === "scope-admitted") {
       if (!scopes.has(entry.scopeRevision)) {
-        const objectiveIds = new Set<string>();
-        const unitToObjectiveIds = new Map<string, Set<string>>();
         const units = new Map<string, MutableUnit>();
         for (const obj of entry.objectives) {
-          objectiveIds.add(obj.objectiveId);
           for (const unitId of obj.requiredUnitIds) {
-            let owners = unitToObjectiveIds.get(unitId);
-            if (!owners) {
-              owners = new Set();
-              unitToObjectiveIds.set(unitId, owners);
-            }
-            owners.add(obj.objectiveId);
             if (!units.has(unitId)) {
               const exclusionReason =
                 obj.policyExclusion?.reason ??
@@ -699,13 +566,7 @@ export function reduceTaskJournal(
           scopeRevision: entry.scopeRevision,
           supersedesRevision: entry.supersedesRevision,
           admittedSequence: entry.sequence,
-          objectives: entry.objectives.map((obj) => ({
-            ...obj,
-            requiredUnitIds: [...obj.requiredUnitIds],
-            unitExclusions: { ...obj.unitExclusions },
-          })),
-          objectiveIds,
-          unitToObjectiveIds,
+          objectives: entry.objectives,
           units,
           unmatchedLegacyUnits: new Map(),
           assignments: new Map(),
@@ -817,84 +678,5 @@ export function reduceTaskJournal(
     revisionOrder,
     integrityIssues,
     sequenceGaps,
-  };
-}
-
-export function compareJournalWithCoverage(
-  reduced: ReducedTaskJournal,
-  scopeRevision: string,
-  externalUnits: readonly ExternalUnitCoverage[],
-): JournalCoverageDiff {
-  const scope = reduced.revisions[scopeRevision];
-  const differences: string[] = [];
-
-  if (!scope) {
-    differences.push(`Scope revision "${scopeRevision}" not found in journal`);
-    return {
-      scopeRevision,
-      sequence: reduced.headSequence,
-      matches: false,
-      differences,
-    };
-  }
-
-  const journalByUnit = new Map<string, ReducedUnitState>();
-  for (const objective of scope.objectives) {
-    for (const unit of objective.units) {
-      journalByUnit.set(unit.unitId, unit);
-    }
-  }
-
-  const externalByUnit = new Map<string, ExternalUnitCoverage>();
-  for (const ext of externalUnits) {
-    externalByUnit.set(ext.unitId, ext);
-  }
-
-  for (const [unitId, journalUnit] of journalByUnit) {
-    const ext = externalByUnit.get(unitId);
-    if (!ext) {
-      differences.push(
-        `Unit "${unitId}" present in journal but missing externally`,
-      );
-      continue;
-    }
-    if (journalUnit.verdict !== ext.verdict) {
-      differences.push(
-        `Unit "${unitId}" verdict mismatch: journal=${journalUnit.verdict} external=${ext.verdict}`,
-      );
-    }
-    if (journalUnit.settled !== ext.settled) {
-      differences.push(
-        `Unit "${unitId}" settled mismatch: journal=${journalUnit.settled} external=${ext.settled}`,
-      );
-    }
-    if (ext.excluded !== undefined && journalUnit.excluded !== ext.excluded) {
-      differences.push(
-        `Unit "${unitId}" excluded mismatch: journal=${journalUnit.excluded} external=${ext.excluded}`,
-      );
-    }
-    if (
-      ext.blocker !== undefined &&
-      (journalUnit.blocker ?? null) !== (ext.blocker ?? null)
-    ) {
-      differences.push(
-        `Unit "${unitId}" blocker mismatch: journal=${journalUnit.blocker} external=${ext.blocker}`,
-      );
-    }
-  }
-
-  for (const unitId of externalByUnit.keys()) {
-    if (!journalByUnit.has(unitId)) {
-      differences.push(
-        `Unit "${unitId}" present externally but missing in journal`,
-      );
-    }
-  }
-
-  return {
-    scopeRevision,
-    sequence: reduced.headSequence,
-    matches: differences.length === 0,
-    differences,
   };
 }
