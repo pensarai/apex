@@ -172,7 +172,7 @@ function scopeJournalForCaller(
       (review) =>
         participantEquals(review.decisionOwner, caller) ||
         participantEquals(review.openedBy, caller) ||
-        review.affectedObjectiveIds.some((id) => allowedObjectiveIds.has(id)),
+        review.affectedObjectiveIds.every((id) => allowedObjectiveIds.has(id)),
     );
     revisions[rev] = {
       ...scope,
@@ -192,12 +192,15 @@ function filterEntriesForCaller(
   caller: JournalParticipant,
 ): JournalEntry[] {
   if (caller.kind !== "worker") return entries;
+  const scopedId = (revision: string, id: string) =>
+    JSON.stringify([revision, id]);
   const workerObjectiveIds = new Set<string>();
   const workerUnitIds = new Set<string>();
   for (const entry of entries) {
     if (entry.kind === "assignment-recorded" && entry.workerId === caller.id) {
-      workerObjectiveIds.add(entry.objectiveId);
-      for (const unitId of entry.unitIds) workerUnitIds.add(unitId);
+      workerObjectiveIds.add(scopedId(entry.scopeRevision, entry.objectiveId));
+      for (const unitId of entry.unitIds)
+        workerUnitIds.add(scopedId(entry.scopeRevision, unitId));
     }
   }
   return entries.filter((entry) => {
@@ -208,15 +211,19 @@ function filterEntriesForCaller(
         return entry.workerId === caller.id;
       case "outcome-recorded":
         return (
-          workerUnitIds.has(entry.unitId) ||
+          workerUnitIds.has(scopedId(entry.scopeRevision, entry.unitId)) ||
           (entry.objectiveId !== undefined &&
-            workerObjectiveIds.has(entry.objectiveId))
+            workerObjectiveIds.has(
+              scopedId(entry.scopeRevision, entry.objectiveId),
+            ))
         );
       case "review-opened":
         return (
           participantEquals(entry.decisionOwner, caller) ||
           participantEquals(entry.source, caller) ||
-          entry.affectedObjectiveIds.some((id) => workerObjectiveIds.has(id))
+          entry.affectedObjectiveIds.every((id) =>
+            workerObjectiveIds.has(scopedId(entry.scopeRevision, id)),
+          )
         );
       case "review-answered":
         return (
@@ -288,6 +295,64 @@ export async function openSqliteTaskJournalStore(
 
   function ensureOpen() {
     if (closed) throw new Error("Task journal store is closed");
+  }
+
+  function validateReviewUpdate(
+    cmd: AnswerOrReferReviewCommand | CloseOrWithdrawReviewCommand,
+    action: "answer" | "close",
+  ): Extract<JournalWriteResult, { ok: false }> | null {
+    const review = db
+      .prepare(
+        "SELECT status, request_revision, owner_kind, owner_id FROM journal_reviews WHERE run_id = ? AND request_id = ? AND scope_revision = ?",
+      )
+      .get(cmd.runId, cmd.requestId, cmd.scopeRevision) as
+      | {
+          status: string;
+          request_revision: number;
+          owner_kind: JournalParticipant["kind"];
+          owner_id: string;
+        }
+      | undefined;
+    if (!review) {
+      return {
+        ok: false,
+        code: "not-found",
+        message: `Review request ${cmd.requestId} not found`,
+      };
+    }
+    const currentOwner: JournalParticipant = {
+      kind: review.owner_kind,
+      id: review.owner_id,
+    };
+    if (review.status !== "open") {
+      return {
+        ok: false,
+        code: "closed",
+        message: `Review request ${cmd.requestId} is already closed`,
+        currentRevision: review.request_revision,
+        currentOwner,
+      };
+    }
+    if (action === "answer" && !participantEquals(cmd.caller, currentOwner)) {
+      return {
+        ok: false,
+        code: "unauthorized",
+        message: `Caller ${cmd.caller.kind}:${cmd.caller.id} is not the current decision owner (${currentOwner.kind}:${currentOwner.id})`,
+        currentRevision: review.request_revision,
+        currentOwner,
+      };
+    }
+    if (cmd.expectedRequestRevision !== review.request_revision) {
+      return {
+        ok: false,
+        code: "revision-conflict",
+        message: `Review ${cmd.requestId} expected revision ${cmd.expectedRequestRevision}, actual ${review.request_revision}`,
+        currentRevision: review.request_revision,
+        currentOwner,
+      };
+    }
+
+    return null;
   }
 
   function checkIdempotency(
@@ -659,9 +724,11 @@ export async function openSqliteTaskJournalStore(
         if (cmd.caller.kind === "worker") {
           const assigned = db
             .prepare(
-              "SELECT objective_id FROM journal_assignments WHERE run_id = ? AND worker_id = ? AND status != 'superseded'",
+              "SELECT objective_id FROM journal_assignments WHERE run_id = ? AND scope_revision = ? AND worker_id = ? AND status != 'superseded'",
             )
-            .all(cmd.runId, cmd.caller.id) as Array<{ objective_id: string }>;
+            .all(cmd.runId, cmd.scopeRevision, cmd.caller.id) as Array<{
+            objective_id: string;
+          }>;
           const assignedSet = new Set(assigned.map((r) => r.objective_id));
           const inScope = cmd.affectedObjectiveIds.every((id) =>
             assignedSet.has(id),
@@ -763,58 +830,10 @@ export async function openSqliteTaskJournalStore(
       return writeTransaction(db, () => {
         const dup = checkIdempotency(cmd.runId, cmd.eventId, digest);
         if (dup) return dup;
-        const review = db
-          .prepare(
-            "SELECT status, request_revision, owner_kind, owner_id FROM journal_reviews WHERE run_id = ? AND request_id = ?",
-          )
-          .get(cmd.runId, cmd.requestId) as
-          | {
-              status: string;
-              request_revision: number;
-              owner_kind: JournalParticipant["kind"];
-              owner_id: string;
-            }
-          | undefined;
-        if (!review) {
-          return {
-            ok: false,
-            code: "not-found",
-            message: `Review request ${cmd.requestId} not found`,
-          };
-        }
-        const currentOwner: JournalParticipant = {
-          kind: review.owner_kind,
-          id: review.owner_id,
-        };
-        if (review.status !== "open") {
-          return {
-            ok: false,
-            code: "closed",
-            message: `Review request ${cmd.requestId} is already closed`,
-            currentRevision: review.request_revision,
-            currentOwner,
-          };
-        }
-        if (!participantEquals(cmd.caller, currentOwner)) {
-          return {
-            ok: false,
-            code: "unauthorized",
-            message: `Caller ${cmd.caller.kind}:${cmd.caller.id} is not the current decision owner (${currentOwner.kind}:${currentOwner.id})`,
-            currentRevision: review.request_revision,
-            currentOwner,
-          };
-        }
-        if (cmd.expectedRequestRevision !== review.request_revision) {
-          return {
-            ok: false,
-            code: "revision-conflict",
-            message: `Review ${cmd.requestId} expected revision ${cmd.expectedRequestRevision}, actual ${review.request_revision}`,
-            currentRevision: review.request_revision,
-            currentOwner,
-          };
-        }
+        const error = validateReviewUpdate(cmd, "answer");
+        if (error) return error;
 
-        const nextRev = review.request_revision + 1;
+        const nextRev = cmd.expectedRequestRevision + 1;
         const sequence = nextSequence(cmd.runId, timestamp);
         const entry = JournalEntrySchema.parse({
           schemaVersion: JOURNAL_SCHEMA_VERSION,
@@ -877,49 +896,10 @@ export async function openSqliteTaskJournalStore(
       return writeTransaction(db, () => {
         const dup = checkIdempotency(cmd.runId, cmd.eventId, digest);
         if (dup) return dup;
-        const review = db
-          .prepare(
-            "SELECT status, request_revision, owner_kind, owner_id FROM journal_reviews WHERE run_id = ? AND request_id = ?",
-          )
-          .get(cmd.runId, cmd.requestId) as
-          | {
-              status: string;
-              request_revision: number;
-              owner_kind: JournalParticipant["kind"];
-              owner_id: string;
-            }
-          | undefined;
-        if (!review) {
-          return {
-            ok: false,
-            code: "not-found",
-            message: `Review request ${cmd.requestId} not found`,
-          };
-        }
-        const currentOwner: JournalParticipant = {
-          kind: review.owner_kind,
-          id: review.owner_id,
-        };
-        if (review.status !== "open") {
-          return {
-            ok: false,
-            code: "closed",
-            message: `Review request ${cmd.requestId} is already closed`,
-            currentRevision: review.request_revision,
-            currentOwner,
-          };
-        }
-        if (cmd.expectedRequestRevision !== review.request_revision) {
-          return {
-            ok: false,
-            code: "revision-conflict",
-            message: `Review ${cmd.requestId} expected revision ${cmd.expectedRequestRevision}, actual ${review.request_revision}`,
-            currentRevision: review.request_revision,
-            currentOwner,
-          };
-        }
+        const error = validateReviewUpdate(cmd, "close");
+        if (error) return error;
 
-        const nextRev = review.request_revision + 1;
+        const nextRev = cmd.expectedRequestRevision + 1;
         const sequence = nextSequence(cmd.runId, timestamp);
         const entry = JournalEntrySchema.parse({
           schemaVersion: JOURNAL_SCHEMA_VERSION,

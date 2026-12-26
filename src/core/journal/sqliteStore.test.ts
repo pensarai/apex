@@ -29,6 +29,108 @@ afterEach(async () => {
 });
 
 describe("openSqliteTaskJournalStore — Slice 2 exit tests", () => {
+  it("isolates worker access and review mutations when an objective ID is reused", async () => {
+    const store = await openSqliteTaskJournalStore(tempDbPath());
+    openStores.push(store);
+    const base = { caller: HOST, runId: "revisions", scopeRevision: "v1" };
+    const objectives = [
+      {
+        objectiveId: "A",
+        title: "Draft",
+        acceptanceCriteriaRef: "criteria",
+        requiredUnitIds: ["u"],
+        policyExclusion: null,
+        unitExclusions: {},
+        legacyInvalid: false,
+      },
+    ];
+    const review = {
+      ...base,
+      eventId: "open",
+      requestId: "R",
+      affectedObjectiveIds: ["A"],
+      reason: "Approval",
+      question: "Ready?",
+      neededDecision: "Approve",
+      decisionOwner: LEAD,
+    };
+    expect(
+      (await store.admitScope({ ...base, eventId: "first", objectives })).ok,
+    ).toBe(true);
+    expect(
+      (
+        await store.recordAssignment({
+          ...base,
+          eventId: "assigned",
+          assignmentId: "assignment",
+          objectiveId: "A",
+          unitIds: ["u"],
+          workerId: W1.id,
+          attemptId: "first",
+          generation: 1,
+          expectedEntityRevision: 0,
+          status: "active",
+        })
+      ).ok,
+    ).toBe(true);
+    expect((await store.openReview({ ...review, caller: W1 })).ok).toBe(true);
+    const next = { ...base, scopeRevision: "v2" };
+    expect(
+      (
+        await store.admitScope({
+          ...next,
+          eventId: "second",
+          objectives,
+          supersedesRevision: "v1",
+        })
+      ).ok,
+    ).toBe(true);
+    const otherReview = {
+      ...review,
+      ...next,
+      eventId: "other",
+      requestId: "R2",
+    };
+    expect
+      .soft(
+        await store.openReview({
+          ...otherReview,
+          caller: W1,
+          eventId: "denied",
+          requestId: "denied",
+        }),
+      )
+      .toMatchObject({ ok: false, code: "unauthorized" });
+    expect((await store.openReview(otherReview)).ok).toBe(true);
+    expect
+      .soft(
+        (await store.listEntries(base.runId, W1)).map((entry) => entry.eventId),
+      )
+      .toEqual(["assigned", "open"]);
+    const update = { ...next, requestId: "R", expectedRequestRevision: 1 };
+    expect
+      .soft(
+        await store.answerOrReferReview({
+          ...update,
+          caller: LEAD,
+          eventId: "reply",
+          reply: "Approved",
+          nextOwner: W1,
+        }),
+      )
+      .toMatchObject({ ok: false, code: "not-found" });
+    expect
+      .soft(
+        await store.closeOrWithdrawReview({
+          ...update,
+          eventId: "close",
+          reason: "Done",
+          disposition: "confirmed",
+        }),
+      )
+      .toMatchObject({ ok: false, code: "not-found" });
+  });
+
   it("handles concurrent updates, independent assignments, idempotency, source-event conflict, and withdrawn review replay across restart", async () => {
     const dbPath = tempDbPath();
     const store = await openSqliteTaskJournalStore(dbPath);
