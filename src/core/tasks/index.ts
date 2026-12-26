@@ -1,18 +1,6 @@
-/**
- * Task Decomposition System
- *
- * Per-agent, file-based task tracking for pentest agents.
- * Each agent decomposes objectives into concrete tasks (one per technique × endpoint),
- * tracks execution status, and uses task coverage as a gate before finishing.
- *
- * Storage: `{session.rootPath}/subagents/{subagentId}-tasks/{id}.json`
- *
- * Design decisions:
- * - Synchronous filesystem ops (matching trace.ts and persistence.ts patterns)
- * - Per-agent directories (no cross-agent contention, no file locking needed)
- * - High water mark for ID generation (prevents reuse after deletion)
- */
+/** Local task files and the host contract for shared task storage. */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -22,6 +10,8 @@ import { join } from "node:path";
 
 export interface Task {
   id: number;
+  ownerId?: string | null;
+  revision?: number;
   /** Short subject: "Test /api/users id param for UNION-based SQLi" */
   subject: string;
   /** Detailed test plan */
@@ -44,9 +34,15 @@ export interface Task {
   updatedAt: string;
 }
 
-export type TaskStatus = "pending" | "in_progress" | "completed" | "failed";
+export type TaskStatus =
+  | "pending"
+  | "in_progress"
+  | "completed"
+  | "failed"
+  | "blocked";
 
 export interface CreateTaskInput {
+  ownerId?: string | null;
   subject: string;
   description: string;
   objective: string;
@@ -55,10 +51,42 @@ export interface CreateTaskInput {
 }
 
 export interface UpdateTaskInput {
+  expectedRevision?: number;
+  ownerId?: string | null;
   status?: TaskStatus;
   result?: string;
   observation?: string;
   metadata?: Record<string, unknown>;
+}
+
+export interface SharedTask extends Task {
+  ownerId: string | null;
+  revision: number;
+}
+
+/** A host binds each store to the calling session and enforces ownership and revisions. */
+export interface TaskStore {
+  create(input: CreateTaskInput, requestId: string): Promise<SharedTask>;
+  update(
+    id: number,
+    input: UpdateTaskInput,
+    requestId: string,
+  ): Promise<SharedTask | null>;
+  list(): Promise<SharedTask[]>;
+}
+
+const taskStores = new AsyncLocalStorage<(sessionId: string) => TaskStore>();
+
+/** Each agent resolves its own store so children never inherit their parent's authority. */
+export function withTaskStore<T>(
+  factory: (sessionId: string) => TaskStore,
+  run: () => T,
+): T {
+  return taskStores.run(factory, run);
+}
+
+export function getTaskStore(sessionId: string): TaskStore | undefined {
+  return taskStores.getStore()?.(sessionId);
 }
 
 // ---------------------------------------------------------------------------
@@ -231,9 +259,20 @@ export function getTaskSummary(
   in_progress: number;
   completed: number;
   failed: number;
+  blocked: number;
 } {
   const tasks = preloaded ?? listTasks(tasksDir);
-  const counts = { pending: 0, in_progress: 0, completed: 0, failed: 0 };
+  return summarizeTasks(tasks);
+}
+
+export function summarizeTasks(tasks: readonly Task[]) {
+  const counts = {
+    pending: 0,
+    in_progress: 0,
+    completed: 0,
+    failed: 0,
+    blocked: 0,
+  };
   for (const t of tasks) counts[t.status]++;
   return {
     total: tasks.length,

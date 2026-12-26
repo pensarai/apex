@@ -281,6 +281,7 @@ describe("assembleAgentHooks — compile-time completeness", () => {
         "directTools",
         "nestedTools",
         "onCodeCellComplete",
+        "taskStore",
         "sandbox",
         "findingPolicy",
         "callbacks",
@@ -312,6 +313,7 @@ describe("assembleAgentHooks — compile-time completeness", () => {
       directTools: undefined,
       nestedTools: undefined,
       onCodeCellComplete: undefined,
+      taskStore: undefined,
     };
     expectTypeOf(complete).toEqualTypeOf<RequiredAgentHooks>();
 
@@ -336,6 +338,7 @@ describe("assembleAgentHooks — compile-time completeness", () => {
       directTools: undefined,
       nestedTools: undefined,
       onCodeCellComplete: undefined,
+      taskStore: undefined,
     };
     expect(missingSandbox).toBeDefined();
   });

@@ -32,6 +32,7 @@ import type { PromptInjectionLibrary } from "../prompt-injections";
 import type { AnyAgentConfig } from "../registry/agentConfig";
 import type { SessionInfo } from "../session";
 import type { SkillsRegistry } from "../skills/registry";
+import type { TaskStore } from "../tasks";
 import type { CallbackBackend, ToolBackends } from "./backends/types";
 import type { BackgroundJobs } from "./backgroundJobs";
 import type { CallbackListenerRegistry } from "./callbackListener";
@@ -194,6 +195,7 @@ export type ToolContext = {
    * Only populated when `SessionConfig.taskDriven` is enabled.
    */
   tasksDir?: string;
+  taskStore?: TaskStore;
 
   /** Enable extended thinking for sub-agents spawned by orchestration tools. */
   enableThinking?: boolean;

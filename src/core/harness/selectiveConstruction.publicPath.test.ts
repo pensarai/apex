@@ -42,7 +42,10 @@ vi.mock("../ai", async (importOriginal) => {
   };
 });
 
+import { defineAgentConfig } from "../registry/agentConfig";
 import type { SessionInfo } from "../session";
+import { type TaskStore, withTaskStore } from "../tasks";
+import { createAgentFromConfig } from "./agentRunner";
 import { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
 
 const SPECIALIST_7 = [
@@ -253,6 +256,67 @@ describe("response injection on the real path", () => {
       expect(observed.constructed).toBe(1);
       expect(keys).toEqual(["execute_command", "custom_extra"]);
       expect(stream().tools.custom_extra).toBe(added);
+    });
+  });
+});
+
+describe("shared task capability on the native config path", () => {
+  it("binds parent and child identities and offers task tools without changing configs", async () => {
+    await withRoot(async (root) => {
+      reset();
+      const parentStore: TaskStore = {
+        create: vi.fn(),
+        update: vi.fn(),
+        list: vi.fn(async () => []),
+      };
+      const childStore: TaskStore = {
+        create: vi.fn(),
+        update: vi.fn(),
+        list: vi.fn(async () => []),
+      };
+      const factory = vi.fn((sessionId: string) =>
+        sessionId === "child-session" ? childStore : parentStore,
+      );
+      const config = defineAgentConfig({
+        name: "documentation-reviewer",
+        description: "Review documentation",
+        tools: [],
+        skills: [],
+        prompt: { system: "Review the supplied document." },
+        limits: { steps: 1 },
+      });
+      const session = makeSession(root);
+      withTaskStore(factory, () => {
+        for (const subagentId of [undefined, "child-session"]) {
+          const agent = createAgentFromConfig(config, undefined, {
+            session,
+            model: "fixture-model",
+            toolProtocol: "direct",
+            subagentId,
+          });
+          void agent.streamResult;
+        }
+      });
+      expect(factory.mock.calls).toEqual([[session.id], ["child-session"]]);
+      for (const index of [0, 1]) {
+        expect(stream(index).activeTools).toEqual([
+          "create_task",
+          "update_task",
+          "list_tasks",
+        ]);
+        const list = stream(index).tools.list_tasks as {
+          execute(input: unknown, options: unknown): Promise<unknown>;
+        };
+        expect(
+          await list.execute({}, { toolCallId: "read", messages: [] }),
+        ).toMatchObject({ success: true });
+      }
+      expect(parentStore.list).toHaveBeenCalledTimes(1);
+      expect(childStore.list).toHaveBeenCalledTimes(1);
+      expect(
+        (stream(1).tools.update_task as { description: string }).description,
+      ).toContain("child-session");
+      expect(config.tools).toEqual([]);
     });
   });
 });

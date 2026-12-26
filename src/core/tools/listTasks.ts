@@ -2,7 +2,7 @@ import { tool } from "ai";
 import { z } from "zod";
 import {
   listTasks as coreListTasks,
-  getTaskSummary,
+  summarizeTasks,
   type TaskStatus,
 } from "../tasks";
 import type { ToolContext } from "./types";
@@ -24,6 +24,10 @@ type ListTasksResult = {
     objective: string;
     technique: string;
     result?: string;
+    ownerId?: string | null;
+    revision?: number;
+    description?: string;
+    observation?: string;
   }>;
   summary: {
     total: number;
@@ -31,12 +35,15 @@ type ListTasksResult = {
     in_progress: number;
     completed: number;
     failed: number;
+    blocked: number;
   };
 };
 
 export function listTasksTool(ctx: ToolContext) {
   return tool({
-    description: `List your testing tasks with status summaries.
+    description: ctx.taskStore
+      ? "Read shared tasks for this run, including owners, revisions, progress and blockers. Read before creating duplicate work or claiming an unassigned task. Use each returned revision as expectedRevision when updating. The summary counts all tasks even when status filters the displayed list."
+      : `List your testing tasks with status summaries.
 
 Call this to check coverage:
 - BEFORE calling response — verify all tasks are completed or failed (zero pending/in_progress)
@@ -44,9 +51,15 @@ Call this to check coverage:
 - After a failure to assess which alternative techniques are available
 
 Returns tasks sorted by ID with per-status counts.`,
-    inputSchema: listTasksInputSchema,
+    inputSchema: ctx.taskStore
+      ? listTasksInputSchema.extend({
+          status: z
+            .enum(["pending", "in_progress", "completed", "failed", "blocked"])
+            .optional(),
+        })
+      : listTasksInputSchema,
     execute: async ({ status }): Promise<ListTasksResult> => {
-      if (!ctx.tasksDir) {
+      if (!ctx.taskStore && !ctx.tasksDir) {
         return {
           success: false,
           error: "Task system not available — tasksDir not configured",
@@ -57,17 +70,20 @@ Returns tasks sorted by ID with per-status counts.`,
             in_progress: 0,
             completed: 0,
             failed: 0,
+            blocked: 0,
           },
         };
       }
 
       try {
         // Load all tasks once, filter for display, derive summary from full set
-        const allTasks = coreListTasks(ctx.tasksDir);
+        const allTasks = ctx.taskStore
+          ? await ctx.taskStore.list()
+          : coreListTasks(ctx.tasksDir!);
         const filtered = status
           ? allTasks.filter((t) => t.status === (status as TaskStatus))
           : allTasks;
-        const summary = getTaskSummary(ctx.tasksDir, allTasks);
+        const summary = summarizeTasks(allTasks);
 
         return {
           success: true,
@@ -78,6 +94,14 @@ Returns tasks sorted by ID with per-status counts.`,
             objective: t.objective,
             technique: t.technique,
             result: t.result,
+            ...(ctx.taskStore
+              ? {
+                  ownerId: t.ownerId,
+                  revision: t.revision,
+                  description: t.description,
+                  observation: t.observation,
+                }
+              : {}),
           })),
           summary,
         };
@@ -92,6 +116,7 @@ Returns tasks sorted by ID with per-status counts.`,
             in_progress: 0,
             completed: 0,
             failed: 0,
+            blocked: 0,
           },
         };
       }

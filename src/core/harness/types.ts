@@ -38,6 +38,7 @@ import type { RunContextRecorder } from "../runtime/runContext";
 import type { ToolExecutionRecorder } from "../runtime/runToolStore";
 import type { SessionConfig, SessionInfo } from "../session";
 import type { SkillsRegistry } from "../skills/registry";
+import type { TaskStore } from "../tasks";
 import type {
   BrowserEngine,
   PlaywrightMcpSession,
@@ -161,6 +162,7 @@ export interface ToolExecutionContext {
 }
 
 export interface AgentHooks {
+  taskStore?: TaskStore;
   /** External grading omits Apex's finding tool and leaves acceptance to the caller. */
   findingPolicy?: FindingPolicy;
 

@@ -1,0 +1,206 @@
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { SharedTask, TaskStore } from "../tasks";
+import { createTask } from "./createTask";
+import { listTasksTool } from "./listTasks";
+import type { ToolContext } from "./types";
+import { updateTask } from "./updateTask";
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0))
+    rmSync(root, { recursive: true, force: true });
+});
+function context(taskStore?: TaskStore): ToolContext {
+  const root = mkdtempSync(join(tmpdir(), "apex-shared-tasks-"));
+  roots.push(root);
+  return {
+    session: { id: "worker-one" },
+    tasksDir: join(root, "tasks"),
+    taskStore,
+  } as ToolContext;
+}
+const task: SharedTask = {
+  id: 1,
+  subject: "Review documentation",
+  description: "Verify the setup guide",
+  objective: "Documentation",
+  technique: "review",
+  status: "blocked",
+  ownerId: "worker-one",
+  revision: 2,
+  observation: "Waiting for reviewer",
+  createdAt: "2026-01-01T00:00:00Z",
+  updatedAt: "2026-01-01T00:00:00Z",
+};
+function store(): TaskStore {
+  return {
+    create: vi.fn(async () => task),
+    update: vi.fn(async () => task),
+    list: vi.fn(async () => [task]),
+  };
+}
+async function execute(
+  tool: { execute?: unknown },
+  input: unknown,
+): Promise<Record<string, unknown>> {
+  return (
+    tool.execute as (
+      input: unknown,
+      options: unknown,
+    ) => Promise<Record<string, unknown>>
+  )(input, { toolCallId: "test", messages: [] });
+}
+
+describe("shared task tools", () => {
+  it("uses host storage without writing local tasks and exposes ownership", async () => {
+    const backend = store();
+    const ctx = context(backend);
+    const result = await execute(createTask(ctx), {
+      subject: task.subject,
+      description: task.description,
+      ownerId: "worker-one",
+    });
+    expect(backend.create).toHaveBeenCalledWith(
+      {
+        subject: task.subject,
+        description: task.description,
+        objective: task.subject,
+        technique: "general",
+        ownerId: "worker-one",
+        metadata: undefined,
+      },
+      "test",
+    );
+    expect(result).toMatchObject({
+      success: true,
+      task: {
+        ownerId: "worker-one",
+        revision: 2,
+        description: task.description,
+        observation: task.observation,
+      },
+    });
+    expect(existsSync(ctx.tasksDir!)).toBe(false);
+  });
+  it("requires the revision the caller read before updating shared work", async () => {
+    const backend = store();
+    const result = await execute(updateTask(context(backend)), {
+      taskId: 1,
+      status: "completed",
+    });
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/revision/i);
+    expect(backend.update).not.toHaveBeenCalled();
+  });
+  it("forwards ownership and revisions and surfaces a storage conflict without local fallback", async () => {
+    const backend = store();
+    vi.mocked(backend.update).mockRejectedValue(
+      new Error("Task revision conflict. Read the task again."),
+    );
+    const ctx = context(backend);
+    const result = await execute(updateTask(ctx), {
+      taskId: 1,
+      status: "in_progress",
+      expectedRevision: 2,
+      ownerId: "worker-two",
+      observation: "Resuming review",
+    });
+    expect(backend.update).toHaveBeenCalledWith(
+      1,
+      {
+        status: "in_progress",
+        expectedRevision: 2,
+        ownerId: "worker-two",
+        observation: "Resuming review",
+        result: undefined,
+      },
+      "test",
+    );
+    expect(result).toEqual({
+      success: false,
+      error: "Task revision conflict. Read the task again.",
+    });
+    expect(existsSync(ctx.tasksDir!)).toBe(false);
+  });
+  it("allows an ownership-only update using a revision and exposes the resulting state", async () => {
+    const backend = store();
+    vi.mocked(backend.update).mockResolvedValue({
+      ...task,
+      ownerId: null,
+      revision: 3,
+    });
+    const result = await execute(updateTask(context(backend)), {
+      taskId: 1,
+      expectedRevision: 2,
+      ownerId: null,
+    });
+    expect(backend.update).toHaveBeenCalledWith(
+      1,
+      {
+        status: undefined,
+        result: undefined,
+        observation: undefined,
+        expectedRevision: 2,
+        ownerId: null,
+      },
+      "test",
+    );
+    expect(result).toMatchObject({
+      success: true,
+      task: {
+        ownerId: null,
+        revision: 3,
+        observation: task.observation,
+        description: task.description,
+      },
+    });
+  });
+  it("lists shared blockers and owners while counting the full set under a filter", async () => {
+    const backend = store();
+    vi.mocked(backend.list).mockResolvedValue([
+      task,
+      { ...task, id: 2, status: "completed" },
+    ]);
+    const ctx = context(backend);
+    ctx.tasksDir = undefined;
+    const result = await execute(listTasksTool(ctx), { status: "blocked" });
+    expect(result).toMatchObject({
+      success: true,
+      tasks: [
+        {
+          id: 1,
+          ownerId: "worker-one",
+          revision: 2,
+          observation: "Waiting for reviewer",
+          description: task.description,
+        },
+      ],
+      summary: { total: 2, blocked: 1, completed: 1 },
+    });
+    expect(backend.list).toHaveBeenCalledTimes(1);
+  });
+  it("preserves local create, update and list without a shared store or revision", async () => {
+    const ctx = context();
+    expect(
+      await execute(createTask(ctx), {
+        subject: task.subject,
+        description: task.description,
+      }),
+    ).toMatchObject({ success: true, task: { id: 1, status: "pending" } });
+    expect(
+      await execute(updateTask(ctx), {
+        taskId: 1,
+        status: "completed",
+        result: "Reviewed",
+      }),
+    ).toMatchObject({ success: true, task: { status: "completed" } });
+    expect(await execute(listTasksTool(ctx), {})).toMatchObject({
+      success: true,
+      summary: { total: 1, completed: 1 },
+    });
+    expect(existsSync(join(ctx.tasksDir!, "1.json"))).toBe(true);
+  });
+});

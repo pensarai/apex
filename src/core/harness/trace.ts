@@ -1,3 +1,4 @@
+import type { TaskStatus } from "../tasks";
 /**
  * Structured Step Trace — append-only per-step JSONL log.
  *
@@ -244,7 +245,7 @@ export interface TaskRecord {
   /** Task data snapshot at the time of the event */
   data: {
     subject: string;
-    status: "pending" | "in_progress" | "completed" | "failed";
+    status: TaskStatus;
     objective: string;
     technique: string;
     result?: string;
