@@ -789,16 +789,6 @@ export class OffensiveSecurityAgent<TResult = void> {
     let activeTools = (input.activeTools as string[]).filter(
       passesEmailSmsGates,
     );
-    if (toolCtx.taskStore) {
-      activeTools = [
-        ...new Set([
-          ...activeTools,
-          "create_task",
-          "update_task",
-          "list_tasks",
-        ]),
-      ];
-    }
     if (input.mode === "plan") {
       const planSet = new Set<string>(PLAN_MODE_TOOL_NAMES);
       activeTools = activeTools.filter((t) => planSet.has(t));

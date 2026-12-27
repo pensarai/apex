@@ -57,9 +57,14 @@ type CreateTaskResult = {
 };
 
 export function createTask(ctx: ToolContext) {
+  const sessionId =
+    ctx.taskStore?.sessionId === undefined
+      ? (ctx.subagentId ?? ctx.session.id)
+      : ctx.taskStore.sessionId;
+  const sessionPrefix = sessionId ? `Your session ID is ${sessionId}. ` : "";
   return tool({
     description: ctx.taskStore
-      ? `Your session ID is ${ctx.subagentId ?? ctx.session.id}. Create a shared task for this run. Read list_tasks first to avoid duplicate work. The host binds the caller and checks assignments. Workers create work for themselves. The run owner may assign another session or leave work unassigned. Record concrete work and how completion will be checked.`
+      ? `${sessionPrefix}Create a shared task for this run. Read list_tasks first to avoid duplicate work. The host binds the caller and checks assignments. Workers create work for themselves. The run owner may assign another session or leave work unassigned. Record concrete work and how completion will be checked.`
       : `Create a task to track your work.
 
 Use tasks as a lightweight todo list: decompose the job into concrete, atomic steps, create them early, and update status as you go.

@@ -89,6 +89,8 @@ export interface TaskPage {
 
 /** A host binds each store to the calling session and enforces ownership and revisions. */
 export interface TaskStore {
+  /** Canonical session ID when known synchronously; null when deferred to async resolution. */
+  readonly sessionId?: string | null;
   create(input: CreateTaskInput, requestId: string): Promise<SharedTask>;
   update(
     id: number,

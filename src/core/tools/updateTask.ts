@@ -54,9 +54,14 @@ export function updateTask(ctx: ToolContext) {
     ctx.findingPolicy === "external"
       ? "vulnerability identified with supporting evidence, OR conclusively determined the endpoint is not vulnerable / materiality is not met for this technique."
       : "vulnerability found and documented via document_vulnerability, OR conclusively determined the endpoint is not vulnerable / materiality is not met for this technique. Documentation is NOT required to complete a non-vulnerable task.";
+  const sessionId =
+    ctx.taskStore?.sessionId === undefined
+      ? (ctx.subagentId ?? ctx.session.id)
+      : ctx.taskStore.sessionId;
+  const sessionPrefix = sessionId ? `Your session ID is ${sessionId}. ` : "";
   return tool<UpdateTaskInput & { taskId: number }, UpdateTaskResult>({
     description: ctx.taskStore
-      ? `Your session ID is ${ctx.subagentId ?? ctx.session.id}. Update shared task progress or ownership using its latest expectedRevision from list_tasks. Claim unassigned work by assigning your session before starting it. Only the owner or run owner may update work. Set blocked and explain the blocker in observation or result when progress needs a decision. Record completion honestly. On a conflict, read list_tasks again before deciding what to change.`
+      ? `${sessionPrefix}Update shared task progress or ownership using its latest expectedRevision from list_tasks. Claim unassigned work by assigning your session before starting it. Only the owner or run owner may update work. Set blocked and explain the blocker in observation or result when progress needs a decision. Record completion honestly. On a conflict, read list_tasks again before deciding what to change.`
       : `Update a task's status and record results.
 
 Status transitions:
@@ -97,20 +102,6 @@ Always include a result or observation explaining the outcome.`,
         };
       }
 
-      if (
-        ctx.taskStore &&
-        !(
-          expectedRevision !== undefined &&
-          Number.isInteger(expectedRevision) &&
-          expectedRevision > 0
-        )
-      ) {
-        return {
-          success: false,
-          error:
-            "Shared task updates require expectedRevision from list_tasks.",
-        };
-      }
       try {
         const input = {
           status,

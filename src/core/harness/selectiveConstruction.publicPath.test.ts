@@ -261,7 +261,7 @@ describe("response injection on the real path", () => {
 });
 
 describe("shared task capability on the native config path", () => {
-  it("binds parent and child identities and offers task tools without changing configs", async () => {
+  it("binds parent and child identities when task tools are configured and does not inject them into other configs", async () => {
     await withRoot(async (root) => {
       reset();
       const parentStore: TaskStore = {
@@ -285,18 +285,26 @@ describe("shared task capability on the native config path", () => {
       const factory = vi.fn((sessionId: string) =>
         sessionId === "child-session" ? childStore : parentStore,
       );
-      const config = defineAgentConfig({
+      const taskConfig = defineAgentConfig({
         name: "documentation-reviewer",
         description: "Review documentation",
-        tools: [],
+        tools: ["create_task", "update_task", "list_tasks"],
         skills: [],
         prompt: { system: "Review the supplied document." },
+        limits: { steps: 1 },
+      });
+      const narrowConfig = defineAgentConfig({
+        name: "narrow-reader",
+        description: "Read-only agent without task tools",
+        tools: [],
+        skills: [],
+        prompt: { system: "Read only." },
         limits: { steps: 1 },
       });
       const session = makeSession(root);
       withTaskStore(factory, () => {
         for (const subagentId of [undefined, "child-session"]) {
-          const agent = createAgentFromConfig(config, undefined, {
+          const agent = createAgentFromConfig(taskConfig, undefined, {
             session,
             model: "fixture-model",
             toolProtocol: "direct",
@@ -304,8 +312,18 @@ describe("shared task capability on the native config path", () => {
           });
           void agent.streamResult;
         }
+        const narrow = createAgentFromConfig(narrowConfig, undefined, {
+          session,
+          model: "fixture-model",
+          toolProtocol: "direct",
+        });
+        void narrow.streamResult;
       });
-      expect(factory.mock.calls).toEqual([[session.id], ["child-session"]]);
+      expect(factory.mock.calls).toEqual([
+        [session.id],
+        ["child-session"],
+        [session.id],
+      ]);
       for (const index of [0, 1]) {
         expect(stream(index).activeTools).toEqual([
           "create_task",
@@ -319,12 +337,12 @@ describe("shared task capability on the native config path", () => {
           await list.execute({}, { toolCallId: "read", messages: [] }),
         ).toMatchObject({ success: true });
       }
+      expect(stream(2).activeTools).toEqual([]);
       expect(parentStore.list).toHaveBeenCalledTimes(1);
       expect(childStore.list).toHaveBeenCalledTimes(1);
       expect(
         (stream(1).tools.update_task as { description: string }).description,
       ).toContain("child-session");
-      expect(config.tools).toEqual([]);
     });
   });
 });

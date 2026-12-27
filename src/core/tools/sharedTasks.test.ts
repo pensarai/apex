@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { extractTaskSummaryFromMessages } from "../ai/contextManagement";
 import { type SharedTask, summarizeTasks, type TaskStore } from "../tasks";
 import { createTask } from "./createTask";
 import { listTasksTool } from "./listTasks";
@@ -89,15 +90,68 @@ describe("shared task tools", () => {
     });
     expect(existsSync(ctx.tasksDir!)).toBe(false);
   });
-  it("requires the revision the caller read before updating shared work", async () => {
+  it("requires expectedRevision in the shared update schema", () => {
     const backend = store();
-    const result = await execute(updateTask(context(backend)), {
-      taskId: 1,
-      status: "completed",
-    });
-    expect(result.success).toBe(false);
-    expect(result.error).toMatch(/revision/i);
-    expect(backend.update).not.toHaveBeenCalled();
+    const t = updateTask(context(backend));
+    const schema = t.inputSchema as {
+      safeParse: (v: unknown) => { success: boolean };
+    };
+    expect(schema.safeParse({ taskId: 1, status: "completed" }).success).toBe(
+      false,
+    );
+    expect(
+      schema.safeParse({
+        taskId: 1,
+        status: "completed",
+        expectedRevision: 1,
+      }).success,
+    ).toBe(true);
+  });
+  it("uses canonical TaskStore.sessionId in tool descriptions and omits raw slug when null", () => {
+    const canonical = { ...store(), sessionId: "ses_canonical" };
+    const deferred = { ...store(), sessionId: null };
+    const ctxCanonical = { ...context(canonical), subagentId: "pentest-1" };
+    const ctxDeferred = { ...context(deferred), subagentId: "pentest-1" };
+
+    expect(createTask(ctxCanonical).description).toContain(
+      "Your session ID is ses_canonical.",
+    );
+    expect(updateTask(ctxCanonical).description).toContain(
+      "Your session ID is ses_canonical.",
+    );
+    expect(createTask(ctxDeferred).description).not.toContain("pentest-1");
+    expect(updateTask(ctxDeferred).description).not.toContain("pentest-1");
+  });
+  it("preserves blocked task counts during compaction summary extraction", () => {
+    const summary = extractTaskSummaryFromMessages([
+      {
+        role: "tool",
+        content: [
+          {
+            type: "tool-result",
+            toolCallId: "tc1",
+            toolName: "list_tasks",
+            output: {
+              type: "json",
+              value: {
+                success: true,
+                summary: {
+                  total: 5,
+                  completed: 1,
+                  failed: 1,
+                  pending: 1,
+                  in_progress: 1,
+                  blocked: 1,
+                },
+              },
+            },
+          },
+        ],
+      },
+    ]);
+    expect(summary).toBe(
+      "Tasks: 5 total (1 completed, 1 failed, 1 pending, 1 in progress, 1 blocked)",
+    );
   });
   it("forwards ownership and revisions and surfaces a storage conflict without local fallback", async () => {
     const backend = store();
