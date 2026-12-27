@@ -81,32 +81,64 @@ describe("Inference.net provider", () => {
     expect(getProviderModel("my-local-model").provider).toBe("openai.chat");
   });
 
-  it("offers only the Cyber model with its provider-specific token limits", () => {
+  it("offers the Cyber models with their provider-specific token limits", () => {
     const config = {
       responsibleUseAccepted: true,
       selectedModelId: modelId,
       ...authConfig,
     };
-    const expected = {
-      id: modelId,
-      name: "DeepSeek V4.1 Flash 1017 Cyber",
-      provider: "inference",
-      contextLength: 1_040_000,
-      inputModalities: ["text"],
-    };
-    expect(AVAILABLE_MODELS.filter((m) => m.provider === "inference")).toEqual([
+    const expected = [
+      {
+        id: modelId,
+        name: "DeepSeek V4.1 Flash 1017 Cyber",
+        provider: "inference",
+        contextLength: 1_040_000,
+        inputModalities: ["text", "image"],
+      },
+      {
+        id: "inference:deepseek-v4.1-flash-1214-cyber",
+        name: "DeepSeek V4.1 Flash 1214 Cyber",
+        provider: "inference",
+        contextLength: 1_040_000,
+        inputModalities: ["text", "image"],
+      },
+      {
+        id: "inference:kimi-k3.1-pro-cyber",
+        name: "Kimi K3.1 Pro Cyber",
+        provider: "inference",
+        contextLength: 1_048_576,
+        inputModalities: ["text", "image"],
+      },
+    ];
+    expect(AVAILABLE_MODELS.filter((m) => m.provider === "inference")).toEqual(
       expected,
-    ]);
+    );
     expect(hasAnyProviderConfigured(config)).toBe(true);
     expect(getConfiguredProviders(config)).toContainEqual(
       expect.objectContaining({ id: "inference", configured: true }),
     );
-    expect(getAvailableModels(config)).toEqual([expected]);
-    expect(getDefaultModelForConfig(config)).toEqual(expected);
-    expect(getSavedModelForConfig(config)).toEqual(expected);
+    expect(getAvailableModels(config)).toEqual(expected);
+    expect(getDefaultModelForConfig(config)).toEqual(expected[0]);
+    expect(getSavedModelForConfig(config)).toEqual(expected[0]);
     expect(getContextWindow(modelId)).toBe(1_040_000);
     expect(getMaxOutputTokens(modelId)).toBe(393_216);
+    expect(getContextWindow("inference:deepseek-v4.1-flash-1214-cyber")).toBe(
+      1_040_000,
+    );
+    expect(getMaxOutputTokens("inference:deepseek-v4.1-flash-1214-cyber")).toBe(
+      520_000,
+    );
+    expect(getContextWindow("inference:kimi-k3.1-pro-cyber")).toBe(1_048_576);
+    expect(getMaxOutputTokens("inference:kimi-k3.1-pro-cyber")).toBe(524_288);
     expect(resolveExplicitCliModel({ model: modelId })).toBe(modelId);
+    expect(
+      resolveExplicitCliModel({
+        model: "inference:deepseek-v4.1-flash-1214-cyber",
+      }),
+    ).toBe("inference:deepseek-v4.1-flash-1214-cyber");
+    expect(
+      resolveExplicitCliModel({ model: "inference:kimi-k3.1-pro-cyber" }),
+    ).toBe("inference:kimi-k3.1-pro-cyber");
     expect(getReasoningCapabilities(modelId).control).toBe("none");
   });
 

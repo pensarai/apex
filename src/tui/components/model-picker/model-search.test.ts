@@ -32,14 +32,18 @@ const models: ModelInfo[] = [
 ];
 
 describe("filterModels", () => {
-  it("finds the configured Cyber model by the Inference.net display name", () => {
+  it("finds the configured Cyber models by the Inference.net display name", () => {
     const available = getAvailableModels({
       responsibleUseAccepted: true,
       inferenceAPIKey: "test-key",
     });
     expect(
       filterModels(available, "inference.net cyber").map((model) => model.id),
-    ).toEqual(["inference:deepseek-v4.1-flash-1017-cyber"]);
+    ).toEqual([
+      "inference:deepseek-v4.1-flash-1017-cyber",
+      "inference:deepseek-v4.1-flash-1214-cyber",
+      "inference:kimi-k3.1-pro-cyber",
+    ]);
   });
 
   it("matches a model family", () => {
