@@ -64,6 +64,29 @@ export interface SharedTask extends Task {
   revision: number;
 }
 
+export interface TaskListOptions {
+  status?: TaskStatus;
+  ownerId?: string | null;
+  afterId?: number;
+  limit?: number;
+}
+
+export interface TaskSummary {
+  total: number;
+  pending: number;
+  in_progress: number;
+  completed: number;
+  failed: number;
+  blocked: number;
+}
+
+export interface TaskPage {
+  tasks: SharedTask[];
+  /** Counts all authorized tasks in the run, before filters and pagination. */
+  summary: TaskSummary;
+  nextCursor: number | null;
+}
+
 /** A host binds each store to the calling session and enforces ownership and revisions. */
 export interface TaskStore {
   create(input: CreateTaskInput, requestId: string): Promise<SharedTask>;
@@ -72,7 +95,7 @@ export interface TaskStore {
     input: UpdateTaskInput,
     requestId: string,
   ): Promise<SharedTask | null>;
-  list(): Promise<SharedTask[]>;
+  list(options?: TaskListOptions): Promise<TaskPage>;
 }
 
 const taskStores = new AsyncLocalStorage<(sessionId: string) => TaskStore>();
@@ -253,19 +276,12 @@ export function listTasks(
 export function getTaskSummary(
   tasksDir: string,
   preloaded?: Task[],
-): {
-  total: number;
-  pending: number;
-  in_progress: number;
-  completed: number;
-  failed: number;
-  blocked: number;
-} {
+): TaskSummary {
   const tasks = preloaded ?? listTasks(tasksDir);
   return summarizeTasks(tasks);
 }
 
-export function summarizeTasks(tasks: readonly Task[]) {
+export function summarizeTasks(tasks: readonly Task[]): TaskSummary {
   const counts = {
     pending: 0,
     in_progress: 0,

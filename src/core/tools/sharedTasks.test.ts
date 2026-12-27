@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { SharedTask, TaskStore } from "../tasks";
+import { type SharedTask, summarizeTasks, type TaskStore } from "../tasks";
 import { createTask } from "./createTask";
 import { listTasksTool } from "./listTasks";
 import type { ToolContext } from "./types";
@@ -39,7 +39,11 @@ function store(): TaskStore {
   return {
     create: vi.fn(async () => task),
     update: vi.fn(async () => task),
-    list: vi.fn(async () => [task]),
+    list: vi.fn(async () => ({
+      tasks: [task],
+      summary: summarizeTasks([task]),
+      nextCursor: null,
+    })),
   };
 }
 async function execute(
@@ -158,29 +162,66 @@ describe("shared task tools", () => {
       },
     });
   });
-  it("lists shared blockers and owners while counting the full set under a filter", async () => {
+  it("forwards a bounded shared query and preserves the host summary and cursor", async () => {
     const backend = store();
-    vi.mocked(backend.list).mockResolvedValue([
-      task,
-      { ...task, id: 2, status: "completed" },
-    ]);
+    const summary = {
+      total: 9,
+      pending: 2,
+      in_progress: 1,
+      completed: 3,
+      failed: 1,
+      blocked: 2,
+    };
+    vi.mocked(backend.list).mockResolvedValue({
+      tasks: [{ ...task, id: 17, ownerId: "ses_worker_one" }],
+      summary,
+      nextCursor: 17,
+    });
     const ctx = context(backend);
     ctx.tasksDir = undefined;
-    const result = await execute(listTasksTool(ctx), { status: "blocked" });
+    const options = {
+      status: "blocked",
+      ownerId: "worker-one",
+      afterId: 10,
+      limit: 1,
+    };
+    const result = await execute(listTasksTool(ctx), options);
     expect(result).toMatchObject({
       success: true,
       tasks: [
         {
-          id: 1,
-          ownerId: "worker-one",
+          id: 17,
+          ownerId: "ses_worker_one",
           revision: 2,
-          observation: "Waiting for reviewer",
+          observation: task.observation,
           description: task.description,
         },
       ],
-      summary: { total: 2, blocked: 1, completed: 1 },
+      summary,
+      nextCursor: 17,
     });
-    expect(backend.list).toHaveBeenCalledTimes(1);
+    expect(backend.list).toHaveBeenCalledExactlyOnceWith(options);
+  });
+  it("passes the next cursor and unassigned-owner filter without fetching other pages", async () => {
+    const backend = store();
+    vi.mocked(backend.list).mockResolvedValue({
+      tasks: [{ ...task, id: 31, ownerId: null }],
+      summary: summarizeTasks([task]),
+      nextCursor: null,
+    });
+    const result = await execute(listTasksTool(context(backend)), {
+      ownerId: null,
+      afterId: 17,
+    });
+    expect(result).toMatchObject({
+      success: true,
+      tasks: [{ id: 31, ownerId: null }],
+      nextCursor: null,
+    });
+    expect(backend.list).toHaveBeenCalledExactlyOnceWith({
+      ownerId: null,
+      afterId: 17,
+    });
   });
   it("preserves local create, update and list without a shared store or revision", async () => {
     const ctx = context();
@@ -197,10 +238,12 @@ describe("shared task tools", () => {
         result: "Reviewed",
       }),
     ).toMatchObject({ success: true, task: { status: "completed" } });
-    expect(await execute(listTasksTool(ctx), {})).toMatchObject({
+    const listed = await execute(listTasksTool(ctx), {});
+    expect(listed).toMatchObject({
       success: true,
       summary: { total: 1, completed: 1 },
     });
+    expect(listed).not.toHaveProperty("nextCursor");
     expect(existsSync(join(ctx.tasksDir!, "1.json"))).toBe(true);
   });
 });

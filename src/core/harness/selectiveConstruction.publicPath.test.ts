@@ -44,7 +44,7 @@ vi.mock("../ai", async (importOriginal) => {
 
 import { defineAgentConfig } from "../registry/agentConfig";
 import type { SessionInfo } from "../session";
-import { type TaskStore, withTaskStore } from "../tasks";
+import { summarizeTasks, type TaskStore, withTaskStore } from "../tasks";
 import { createAgentFromConfig } from "./agentRunner";
 import { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
 
@@ -267,12 +267,20 @@ describe("shared task capability on the native config path", () => {
       const parentStore: TaskStore = {
         create: vi.fn(),
         update: vi.fn(),
-        list: vi.fn(async () => []),
+        list: vi.fn(async () => ({
+          tasks: [],
+          summary: summarizeTasks([]),
+          nextCursor: null,
+        })),
       };
       const childStore: TaskStore = {
         create: vi.fn(),
         update: vi.fn(),
-        list: vi.fn(async () => []),
+        list: vi.fn(async () => ({
+          tasks: [],
+          summary: summarizeTasks([]),
+          nextCursor: null,
+        })),
       };
       const factory = vi.fn((sessionId: string) =>
         sessionId === "child-session" ? childStore : parentStore,

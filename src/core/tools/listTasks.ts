@@ -3,7 +3,8 @@ import { z } from "zod";
 import {
   listTasks as coreListTasks,
   summarizeTasks,
-  type TaskStatus,
+  type TaskListOptions,
+  type TaskSummary,
 } from "../tasks";
 import type { ToolContext } from "./types";
 
@@ -29,20 +30,14 @@ type ListTasksResult = {
     description?: string;
     observation?: string;
   }>;
-  summary: {
-    total: number;
-    pending: number;
-    in_progress: number;
-    completed: number;
-    failed: number;
-    blocked: number;
-  };
+  summary: TaskSummary;
+  nextCursor?: number | null;
 };
 
 export function listTasksTool(ctx: ToolContext) {
-  return tool({
+  return tool<TaskListOptions, ListTasksResult>({
     description: ctx.taskStore
-      ? "Read shared tasks for this run, including owners, revisions, progress and blockers. Read before creating duplicate work or claiming an unassigned task. Use each returned revision as expectedRevision when updating. The summary counts all tasks even when status filters the displayed list."
+      ? "Read shared tasks for this run, including owners, revisions, progress and blockers. Read before creating duplicate work or claiming an unassigned task. Use each returned revision as expectedRevision when updating. Filter by status or ownerId (null means unassigned). Results contain at most limit tasks, default 50 and maximum 100. Pass nextCursor as afterId with the same filters to read the next page. A null nextCursor means the last page. The summary counts all tasks in the run, before filters and pagination."
       : `List your testing tasks with status summaries.
 
 Call this to check coverage:
@@ -56,9 +51,28 @@ Returns tasks sorted by ID with per-status counts.`,
           status: z
             .enum(["pending", "in_progress", "completed", "failed", "blocked"])
             .optional(),
+          ownerId: z
+            .string()
+            .min(1)
+            .nullable()
+            .optional()
+            .describe("Assigned session, or null for unassigned tasks"),
+          afterId: z
+            .number()
+            .int()
+            .nonnegative()
+            .optional()
+            .describe("Cursor returned as nextCursor by the previous page"),
+          limit: z
+            .number()
+            .int()
+            .min(1)
+            .max(100)
+            .optional()
+            .describe("Maximum tasks to return, defaults to 50"),
         })
       : listTasksInputSchema,
-    execute: async ({ status }): Promise<ListTasksResult> => {
+    execute: async (options): Promise<ListTasksResult> => {
       if (!ctx.taskStore && !ctx.tasksDir) {
         return {
           success: false,
@@ -76,12 +90,29 @@ Returns tasks sorted by ID with per-status counts.`,
       }
 
       try {
-        // Load all tasks once, filter for display, derive summary from full set
-        const allTasks = ctx.taskStore
-          ? await ctx.taskStore.list()
-          : coreListTasks(ctx.tasksDir!);
-        const filtered = status
-          ? allTasks.filter((t) => t.status === (status as TaskStatus))
+        if (ctx.taskStore) {
+          const page = await ctx.taskStore.list(options);
+          return {
+            success: true,
+            tasks: page.tasks.map((task) => ({
+              id: task.id,
+              subject: task.subject,
+              status: task.status,
+              objective: task.objective,
+              technique: task.technique,
+              result: task.result,
+              ownerId: task.ownerId,
+              revision: task.revision,
+              description: task.description,
+              observation: task.observation,
+            })),
+            summary: page.summary,
+            nextCursor: page.nextCursor,
+          };
+        }
+        const allTasks = coreListTasks(ctx.tasksDir!);
+        const filtered = options.status
+          ? allTasks.filter((task) => task.status === options.status)
           : allTasks;
         const summary = summarizeTasks(allTasks);
 
@@ -94,14 +125,6 @@ Returns tasks sorted by ID with per-status counts.`,
             objective: t.objective,
             technique: t.technique,
             result: t.result,
-            ...(ctx.taskStore
-              ? {
-                  ownerId: t.ownerId,
-                  revision: t.revision,
-                  description: t.description,
-                  observation: t.observation,
-                }
-              : {}),
           })),
           summary,
         };

@@ -1,8 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
-import { getTaskStore, type TaskStore, withTaskStore } from ".";
+import { getTaskStore, summarizeTasks, type TaskStore, withTaskStore } from ".";
 
 function store(): TaskStore {
-  return { create: vi.fn(), update: vi.fn(), list: vi.fn(async () => []) };
+  return {
+    create: vi.fn(),
+    update: vi.fn(),
+    list: vi.fn(async () => ({
+      tasks: [],
+      summary: summarizeTasks([]),
+      nextCursor: null,
+    })),
+  };
 }
 
 describe("task store host context", () => {
