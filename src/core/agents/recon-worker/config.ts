@@ -7,8 +7,12 @@ import {
   defineAgentConfig,
   requireRun,
 } from "../../registry/agentConfig";
+import { getTaskStore } from "../../tasks";
 import { buildCredentialsBlock } from "../generalized-attack-surface/prompts";
 import { buildReconWorkerPrompt, RECON_WORKER_SYSTEM_PROMPT } from "./prompts";
+
+const RECON_SHARED_TASKS_RULE =
+  "Use list_tasks, create_task, and update_task on the shared task board to track recon leads, avoid duplicating work already claimed or completed by sibling workers, and record outcomes or blockers on your claimed tasks.";
 
 export interface ReconWorkerInput extends SpecializedAgentInput {
   /** The scoped goal this worker was spawned to pursue. */
@@ -58,9 +62,13 @@ export const reconWorkerConfig = defineAgentConfig<
   prompt: {
     build: (input, run) => {
       if (input.goal === undefined) throw new Error("recon-worker has no goal");
-      const { session, credentialReferences } = requireRun(run);
+      const ctx = requireRun(run);
+      const { session, credentialReferences } = ctx;
+      const system = getTaskStore(ctx.subagentId ?? session.id)
+        ? `${RECON_WORKER_SYSTEM_PROMPT}\n\n${RECON_SHARED_TASKS_RULE}`
+        : RECON_WORKER_SYSTEM_PROMPT;
       return {
-        system: RECON_WORKER_SYSTEM_PROMPT,
+        system,
         task: buildReconWorkerPrompt(
           input.goal,
           input.target,

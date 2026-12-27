@@ -3,7 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { extractTaskSummaryFromMessages } from "../ai/contextManagement";
-import { type SharedTask, summarizeTasks, type TaskStore } from "../tasks";
+import {
+  createLocalTaskStore,
+  type SharedTask,
+  summarizeTasks,
+  type TaskStore,
+} from "../tasks";
 import { createTask } from "./createTask";
 import { listTasksTool } from "./listTasks";
 import type { ToolContext } from "./types";
@@ -299,5 +304,84 @@ describe("shared task tools", () => {
     });
     expect(listed).not.toHaveProperty("nextCursor");
     expect(existsSync(join(ctx.tasksDir!, "1.json"))).toBe(true);
+  });
+
+  it("coordinates lead and workers through createLocalTaskStore on shared disk", async () => {
+    const root = mkdtempSync(join(tmpdir(), "apex-local-shared-tasks-"));
+    roots.push(root);
+    const tasksDir = join(root, "tasks");
+    const factory = createLocalTaskStore(tasksDir, "lead-1");
+    const lead = factory("lead-1");
+    const workerA = factory("worker-a");
+    const workerB = factory("worker-b");
+
+    const created = await lead.create(
+      {
+        subject: "Test authz on /api/users",
+        description: "Verify IDOR protection across tenants",
+        objective: "Check authorization",
+        technique: "IDOR",
+      },
+      "req-1",
+    );
+    expect(created).toMatchObject({ id: 1, ownerId: null, revision: 1 });
+    // Retry deduplicates without creating a second task.
+    expect(
+      await lead.create(
+        {
+          subject: "Test authz on /api/users",
+          description: "Verify IDOR protection across tenants",
+          objective: "Check authorization",
+          technique: "IDOR",
+        },
+        "req-1",
+      ),
+    ).toMatchObject({ id: 1, revision: 1 });
+
+    // Worker A claims the unowned task and updates it.
+    const claimed = await workerA.update(
+      1,
+      { ownerId: "worker-a", status: "in_progress", expectedRevision: 1 },
+      "req-2",
+    );
+    expect(claimed).toMatchObject({
+      id: 1,
+      ownerId: "worker-a",
+      status: "in_progress",
+      revision: 2,
+    });
+
+    // Worker B cannot overwrite Worker A's task or use a stale revision.
+    await expect(
+      workerB.update(1, { status: "completed", expectedRevision: 1 }, "req-3"),
+    ).rejects.toThrow("Task changed since it was read");
+    await expect(
+      workerB.update(1, { status: "completed", expectedRevision: 2 }, "req-4"),
+    ).rejects.toThrow("Claim an unowned task before updating it");
+
+    // Worker A can add a follow-up lead and both see the shared summary.
+    const followUp = await workerA.create(
+      {
+        subject: "Check /api/admin fallback",
+        description: "Follow-up endpoint discovered during testing",
+        objective: "Check authorization",
+        technique: "Forced browsing",
+      },
+      "req-5",
+    );
+    expect(followUp.id).toBe(2);
+
+    const page1 = await lead.list({ limit: 1 });
+    expect(page1.tasks.map((t) => t.id)).toEqual([1]);
+    expect(page1.nextCursor).toBe(1);
+    expect(page1.summary).toMatchObject({
+      total: 2,
+      pending: 1,
+      in_progress: 1,
+    });
+
+    const page2 = await workerB.list({ afterId: 1, ownerId: null });
+    expect(page2.tasks.map((t) => t.id)).toEqual([2]);
+    expect(page2.nextCursor).toBeNull();
   });
 });

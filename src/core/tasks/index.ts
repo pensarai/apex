@@ -297,3 +297,196 @@ export function summarizeTasks(tasks: readonly Task[]): TaskSummary {
     ...counts,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Local shared TaskStore (file-backed for standalone multi-agent runs)
+// ---------------------------------------------------------------------------
+
+const DEFAULT_LIST_LIMIT = 50;
+const MAX_LIST_LIMIT = 100;
+
+function toSharedTask(task: Task): SharedTask {
+  return {
+    ...task,
+    ownerId: task.ownerId ?? null,
+    revision: task.revision ?? 1,
+  };
+}
+
+function requestFingerprint(value: unknown): string {
+  return JSON.stringify(value, (_key, v) => {
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      return Object.fromEntries(
+        Object.keys(v as Record<string, unknown>)
+          .sort()
+          .map((k) => [k, (v as Record<string, unknown>)[k]]),
+      );
+    }
+    return v;
+  });
+}
+
+/**
+ * File-backed {@link TaskStore} factory for standalone multi-agent runs.
+ * Lead and workers share one `tasksDir` with the same ownership, revision,
+ * and pagination contract as a hosted store.
+ */
+export function createLocalTaskStore(
+  tasksDir: string,
+  rootSessionId: string,
+): (sessionId: string) => TaskStore {
+  const seenCreates = new Map<string, { digest: string; taskId: number }>();
+  const seenUpdates = new Map<string, { digest: string; taskId: number }>();
+
+  return (sessionId: string): TaskStore => ({
+    sessionId,
+    async create(input, requestId) {
+      if (
+        sessionId !== rootSessionId &&
+        input.ownerId !== undefined &&
+        input.ownerId !== null &&
+        input.ownerId !== sessionId
+      ) {
+        throw new Error(
+          "Only the root session may assign tasks to another worker",
+        );
+      }
+
+      const key = `${sessionId}\0${requestId}`;
+      const digest = requestFingerprint(input);
+      const prior = seenCreates.get(key);
+      if (prior) {
+        if (prior.digest !== digest) {
+          throw new Error(
+            "Task request ID was already used for a different change",
+          );
+        }
+        const existing = getTask(tasksDir, prior.taskId);
+        if (existing) return toSharedTask(existing);
+      }
+
+      ensureDir(tasksDir);
+      const hwm = readHighWaterMark(tasksDir);
+      const id = hwm.nextId;
+      const now = new Date().toISOString();
+      const task: SharedTask = {
+        id,
+        ownerId: input.ownerId ?? null,
+        revision: 1,
+        subject: input.subject,
+        description: input.description,
+        status: "pending",
+        objective: input.objective,
+        technique: input.technique,
+        ...(input.metadata !== undefined && { metadata: input.metadata }),
+        createdAt: now,
+        updatedAt: now,
+      };
+      writeHighWaterMark(tasksDir, { nextId: id + 1 });
+      writeFileSync(
+        taskPath(tasksDir, id),
+        JSON.stringify(task, null, 2),
+        "utf-8",
+      );
+      seenCreates.set(key, { digest, taskId: id });
+      return task;
+    },
+
+    async update(id, input, requestId) {
+      const existingRaw = getTask(tasksDir, id);
+      if (!existingRaw) return null;
+      const existing = toSharedTask(existingRaw);
+
+      const key = `${sessionId}\0${id}\0${requestId}`;
+      const digest = requestFingerprint({ id, ...input });
+      const prior = seenUpdates.get(key);
+      if (prior) {
+        if (prior.digest !== digest) {
+          throw new Error(
+            "Task request ID was already used for a different change",
+          );
+        }
+        return existing;
+      }
+
+      if (
+        input.expectedRevision !== undefined &&
+        existing.revision !== input.expectedRevision
+      ) {
+        throw new Error(
+          "Task changed since it was read. List tasks and retry with the current revision",
+        );
+      }
+
+      if (sessionId !== rootSessionId) {
+        if (
+          existing.ownerId !== sessionId &&
+          !(existing.ownerId === null && input.ownerId === sessionId)
+        ) {
+          throw new Error(
+            "Claim an unowned task before updating it, or update a task you own",
+          );
+        }
+        if (
+          input.ownerId !== undefined &&
+          input.ownerId !== null &&
+          input.ownerId !== sessionId
+        ) {
+          throw new Error(
+            "Only the root session may assign tasks to another worker",
+          );
+        }
+      }
+
+      const updated: SharedTask = {
+        ...existing,
+        ...(input.ownerId !== undefined && { ownerId: input.ownerId }),
+        ...(input.status !== undefined && { status: input.status }),
+        ...(input.result !== undefined && { result: input.result }),
+        ...(input.observation !== undefined && {
+          observation: input.observation,
+        }),
+        ...(input.metadata !== undefined && {
+          metadata: { ...existing.metadata, ...input.metadata },
+        }),
+        revision: existing.revision + 1,
+        updatedAt: new Date().toISOString(),
+      };
+      writeFileSync(
+        taskPath(tasksDir, id),
+        JSON.stringify(updated, null, 2),
+        "utf-8",
+      );
+      seenUpdates.set(key, { digest, taskId: id });
+      return updated;
+    },
+
+    async list(options) {
+      const all = listTasks(tasksDir).map(toSharedTask);
+      const summary = summarizeTasks(all);
+      const filtered = all.filter((task) => {
+        if (options?.status !== undefined && task.status !== options.status) {
+          return false;
+        }
+        if (
+          options?.ownerId !== undefined &&
+          task.ownerId !== options.ownerId
+        ) {
+          return false;
+        }
+        if (options?.afterId !== undefined && task.id <= options.afterId) {
+          return false;
+        }
+        return true;
+      });
+      const limit = Math.min(
+        Math.max(1, options?.limit ?? DEFAULT_LIST_LIMIT),
+        MAX_LIST_LIMIT,
+      );
+      const page = filtered.slice(0, limit);
+      const nextCursor =
+        filtered.length > limit ? (page[page.length - 1]?.id ?? null) : null;
+      return { tasks: page, summary, nextCursor };
+    },
+  });
+}
