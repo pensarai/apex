@@ -13,6 +13,7 @@ import {
   defineAgentConfig,
   requireRun,
 } from "../../registry/agentConfig";
+import { getTaskStore } from "../../tasks";
 import { writeClientArtifacts } from "../../tools/topologyRecords";
 import {
   buildCredentialsBlock,
@@ -23,6 +24,9 @@ import type {
   GeneralizedAttackSurfaceAgentInput,
   GeneralizedAttackSurfaceResult,
 } from "./task";
+
+const RECON_LEAD_SHARED_TASKS_RULE =
+  "Use create_task, update_task, and list_tasks on the shared task board to coordinate recon leads across spawned recon workers, prevent duplicate probing, track blocked or pending areas, and recover coverage after compaction or continuation passes.";
 
 /** What the config reads of {@link GeneralizedAttackSurfaceAgentInput}. */
 export type GeneralizedConfigInput = Pick<
@@ -38,7 +42,12 @@ export const generalizedAttackSurfaceConfig = defineAgentConfig<
   name: "generalized-attack-surface",
   description:
     "Builds an application-level threat model and pentest objectives from an origin and its repositories.",
-  tools: GENERALIZED_ATTACK_SURFACE_TOOLS,
+  tools: [
+    ...GENERALIZED_ATTACK_SURFACE_TOOLS,
+    "create_task",
+    "update_task",
+    "list_tasks",
+  ],
   skills: [],
   connectors: "inherit",
   input: z.object({
@@ -67,9 +76,13 @@ export const generalizedAttackSurfaceConfig = defineAgentConfig<
   limits: {},
   prompt: {
     build: (input, run) => {
-      const { session, credentialReferences } = requireRun(run);
+      const ctx = requireRun(run);
+      const { session, credentialReferences } = ctx;
+      const system = getTaskStore(ctx.subagentId ?? session.id)
+        ? `${GENERALIZED_ATTACK_SURFACE_SYSTEM_PROMPT}\n\n${RECON_LEAD_SHARED_TASKS_RULE}`
+        : GENERALIZED_ATTACK_SURFACE_SYSTEM_PROMPT;
       return {
-        system: GENERALIZED_ATTACK_SURFACE_SYSTEM_PROMPT,
+        system,
         task: buildGeneralizedAttackSurfacePrompt(
           [...new Set([input.target, ...session.targets])],
           session.config?.connectedRepositories ?? [],

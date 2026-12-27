@@ -145,7 +145,12 @@ describe("generalized attack-surface agent definition", () => {
       target: "https://app.example",
     });
     expect(definition.name).toBe("generalized-attack-surface");
-    expect(tools).toEqual(GENERALIZED_ATTACK_SURFACE_TOOLS);
+    expect(tools).toEqual([
+      ...GENERALIZED_ATTACK_SURFACE_TOOLS,
+      "create_task",
+      "update_task",
+      "list_tasks",
+    ]);
   });
 
   it("drops excluded tools (host without durable clone/fan-out)", () => {
