@@ -7,6 +7,11 @@ export type ClaudeCapabilities = {
 };
 
 const CLAUDE_CAPABILITIES: Record<string, ClaudeCapabilities> = {
+  "claude-sonnet-5-6": {
+    alwaysOnThinking: true,
+    bindsThinking: true,
+    defaultEffort: "medium",
+  },
   "claude-haiku-5-5": {
     alwaysOnThinking: false,
     bindsThinking: true,
