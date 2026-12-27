@@ -162,8 +162,9 @@ describe("control enrollment and approval gating", () => {
     const { store: shared } = await openStore();
     store = shared;
     const runId = "run_ctrl_pending";
-    const gate = gated();
-    let approvalId = "";
+    const approvalCommitted = Promise.withResolvers<void>();
+    const requestApproval = shared.requestApproval;
+    const abort = new AbortController();
 
     runAgent.mockImplementationOnce(async (input: AgentInput) => {
       await primeContext(input);
@@ -179,7 +180,6 @@ describe("control enrollment and approval gating", () => {
         type: "text",
         value: "done",
       });
-      void gate;
       return RUN_RESULT;
     });
 
@@ -188,30 +188,46 @@ describe("control enrollment and approval gating", () => {
         runId,
         approval: { requiredTools: ["execute_command"] },
       }),
-      store: shared,
+      store: {
+        ...shared,
+        async requestApproval(...args) {
+          const approval = await requestApproval(...args);
+          approvalCommitted.resolve();
+          return approval;
+        },
+      },
+      abortSignal: abort.signal,
     });
 
-    // Pending: durable approval, no tool operation, no model reservation.
-    await vi.waitFor(async () => {
+    try {
+      // Pending: durable approval, no tool operation, no model reservation.
+      await Promise.race([
+        approvalCommitted.promise,
+        outcomePromise.then(() => {
+          throw new Error("Recorded run settled before requesting approval");
+        }),
+      ]);
       const approvals = await shared.listApprovals(runId);
       expect(approvals).toHaveLength(1);
-      approvalId = approvals[0].approvalId;
-    });
-    expect(await shared.listToolOperations(runId)).toEqual([]);
-    expect(await shared.listModelAttempts(runId)).toEqual([]);
-    expect(await shared.getControl(runId)).toMatchObject({
-      intent: "run",
-      runId,
-    });
+      expect(await shared.listToolOperations(runId)).toEqual([]);
+      expect(await shared.listModelAttempts(runId)).toEqual([]);
+      expect(await shared.getControl(runId)).toMatchObject({
+        intent: "run",
+        runId,
+      });
 
-    // Resolution unblocks the executor; the intent is accepted afterward.
-    await shared.resolveApproval(runId, approvalId, "approved");
-    const outcome = await outcomePromise;
-    expect(outcome.started).toBe(true);
-    expect(outcome.record.status).toBe("completed");
-    const ops = await shared.listToolOperations(runId);
-    expect(ops.map((o) => o.toolCallId)).toEqual(["tc_pending_1"]);
-    expect(ops[0]?.state).toBe("settled");
+      // Resolution unblocks the executor; the intent is accepted afterward.
+      await shared.resolveApproval(runId, approvals[0].approvalId, "approved");
+      const outcome = await outcomePromise;
+      expect(outcome.started).toBe(true);
+      expect(outcome.record.status).toBe("completed");
+      const ops = await shared.listToolOperations(runId);
+      expect(ops.map((o) => o.toolCallId)).toEqual(["tc_pending_1"]);
+      expect(ops[0]?.state).toBe("settled");
+    } finally {
+      abort.abort();
+      await Promise.allSettled([outcomePromise]);
+    }
   });
 
   it("approval survives a second connection; resolution there unblocks the executor", async () => {
