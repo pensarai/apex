@@ -31,7 +31,9 @@ const createTaskInputSchema = z.object({
     .min(1)
     .nullable()
     .optional()
-    .describe("Session assigned to this task, or null to leave it unassigned."),
+    .describe(
+      "Session assigned to this task. Omit or pass null when creating work for a spawned worker to claim.",
+    ),
   metadata: z
     .record(z.string(), z.unknown())
     .optional()
@@ -64,7 +66,7 @@ export function createTask(ctx: ToolContext) {
   const sessionPrefix = sessionId ? `Your session ID is ${sessionId}. ` : "";
   return tool({
     description: ctx.taskStore
-      ? `${sessionPrefix}Create a shared task for this run. Read list_tasks first to avoid duplicate work. The host binds the caller and checks assignments. Workers create work for themselves. The run owner may assign another session or leave work unassigned. Record concrete work and how completion will be checked.`
+      ? `${sessionPrefix}Create a shared task for this run. Read list_tasks first to avoid duplicate work. The host binds the caller and checks assignments. When delegating work to a worker you are about to spawn, leave ownerId unset (null) and pass the returned task ID to the worker so it can claim and update the task; only set ownerId to your own session for work you will execute yourself. Record concrete work and how completion will be checked.`
       : `Create a task to track your work.
 
 Use tasks as a lightweight todo list: decompose the job into concrete, atomic steps, create them early, and update status as you go.

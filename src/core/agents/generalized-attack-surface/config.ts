@@ -26,7 +26,7 @@ import type {
 } from "./task";
 
 const RECON_LEAD_SHARED_TASKS_RULE =
-  "Use create_task, update_task, and list_tasks on the shared task board to coordinate recon leads across spawned recon workers, prevent duplicate probing, track blocked or pending areas, and recover coverage after compaction or continuation passes.";
+  "Use create_task, update_task, and list_tasks on the shared task board to coordinate recon across spawned workers, prevent duplicate probing, track blocked or pending areas, and recover coverage after compaction or continuation passes. When delegating work to a worker, create the task with ownerId omitted (unassigned) and include the returned taskId in the worker's prompt so the worker can claim and update it rather than creating a duplicate.";
 
 /** What the config reads of {@link GeneralizedAttackSurfaceAgentInput}. */
 export type GeneralizedConfigInput = Pick<
