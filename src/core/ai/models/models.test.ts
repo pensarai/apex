@@ -27,6 +27,33 @@ describe("Bedrock catalog ids", () => {
     expect(modelSupportsToolResultImages(id)).toBe(false);
   });
 
+  it("registers pensar:anthropic.claude-sonnet-5-6 for the Pensar Gateway", () => {
+    const id = "pensar:anthropic.claude-sonnet-5-6";
+    expect(getModelInfo(id)).toMatchObject({
+      name: "Claude Sonnet 5.6",
+      provider: "pensar",
+      contextLength: 1_000_000,
+      inputModalities: ["text", "image"],
+    });
+    expect(getMaxOutputTokens(id)).toBe(128_000);
+    expect(modelSupportsToolResultImages(id)).toBe(true);
+  });
+
+  it.each([
+    ["anthropic.claude-sonnet-5-6", "Bedrock"],
+    ["us.anthropic.claude-sonnet-5-6", "US"],
+    ["global.anthropic.claude-sonnet-5-6", "Global"],
+  ])("registers %s with the Sonnet 5.6 limits and modalities", (id, label) => {
+    expect(getModelInfo(id)).toMatchObject({
+      name: `Claude Sonnet 5.6 (${label})`,
+      provider: "bedrock",
+      contextLength: 1_000_000,
+      inputModalities: ["text", "image"],
+    });
+    expect(getMaxOutputTokens(id)).toBe(128_000);
+    expect(modelSupportsToolResultImages(id)).toBe(true);
+  });
+
   it.each([
     ["anthropic.claude-opus-5-5", "Bedrock"],
     ["us.anthropic.claude-opus-5-5", "US"],

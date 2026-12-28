@@ -11,6 +11,13 @@ export const PENSAR_MODELS: ModelInfo[] = [
     inputModalities: ["text", "image"],
   },
   {
+    id: "pensar:anthropic.claude-sonnet-5-6",
+    name: "Claude Sonnet 5.6",
+    provider: "pensar",
+    contextLength: 1000000,
+    inputModalities: ["text", "image"],
+  },
+  {
     id: "pensar:anthropic.claude-opus-5-5",
     name: "Claude Opus 5.5",
     provider: "pensar",
