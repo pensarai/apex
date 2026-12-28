@@ -199,6 +199,9 @@ export type TurnCandidateDecision =
   | { action: "continue"; messages: ModelMessage[] };
 
 export interface AgentHooks {
+  /** Remaining original primary calls, including the upcoming call; auxiliary usage does not consume this budget. */
+  remainingPrimarySteps?: () => number;
+
   /** Awaited after the candidate's model stream, tools and usage settle; never call the agent's drain from this hook. */
   onTurnCandidate?: (
     candidate: TurnCandidate,
