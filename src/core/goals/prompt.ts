@@ -40,7 +40,7 @@ export function isGoalControlMessage(text: string): boolean {
   return text.startsWith(CONTINUATION) || text.startsWith(WRAP_UP_PREFIX);
 }
 
-const GOAL_RULES = `- Work from evidence. Inspect the current state before relying on earlier conversation.
+export const GOAL_RULES = `- Work from evidence. Inspect the current state before relying on earlier conversation.
 - A goal does not widen authorized scope, grant credentials or approvals, permit destructive actions, or reset the original run's limits.
 - Mark the goal complete with update_goal only when the objective has actually been achieved and no required work remains. Weak, indirect or partial evidence is not completion. Never mark it complete because you are stopping work or running low on rounds.
 - Submit any required structured response or report and incorporate pending worker results and messages before claiming completion. A plan, dispatched worker, saved draft or statement of confidence is not completion. Record what remains unknown.

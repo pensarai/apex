@@ -118,9 +118,17 @@ export class AgentRuntime<
     const disposeState = () => definition.dispose?.(state);
 
     try {
+      const onTurnCandidate = definition.onTurnCandidate?.(opts, state);
+      if (
+        onTurnCandidate &&
+        opts.onTurnCandidate &&
+        onTurnCandidate !== opts.onTurnCandidate
+      )
+        throw new Error("An agent cannot bind two turn-candidate hosts");
       super({
         ...opts,
         ...assembleAgentHooks(opts),
+        onTurnCandidate: onTurnCandidate ?? opts.onTurnCandidate,
         system: definition.system?.(opts, state),
         prompt: definition.prompt(opts, state),
         activeTools: definition.activeTools(opts, state),

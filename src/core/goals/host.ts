@@ -1,3 +1,4 @@
+import type { AgentHooks } from "../harness/types";
 import type { EvidenceRef } from "./tool";
 import type { EvidenceAddress, Goal, GoalStatus } from "./types";
 
@@ -30,4 +31,10 @@ export interface GoalHost {
   scheduleTurn(next: GoalNext): Promise<ScheduleResult>;
   /** Told after every status change. */
   report(goal: Goal, change: { from: GoalStatus; to: GoalStatus }): void;
+}
+
+/** Trusted services for a native run; the host owns candidate fencing and atomic goal settlement. */
+export interface NativeGoalBinding {
+  load: GoalHost["load"];
+  onTurnCandidate: NonNullable<AgentHooks["onTurnCandidate"]>;
 }

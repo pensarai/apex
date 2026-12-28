@@ -3,9 +3,16 @@ export {
   readGoalFile,
   writeGoalFile,
 } from "./fileHost";
-export type { CitedPart, GoalHost, GoalNext, ScheduleResult } from "./host";
+export type {
+  CitedPart,
+  GoalHost,
+  GoalNext,
+  NativeGoalBinding,
+  ScheduleResult,
+} from "./host";
 export {
   continuationMessage,
+  GOAL_RULES,
   goalBriefMessage,
   goalEndedMessage,
   goalPromptSection,

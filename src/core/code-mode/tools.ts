@@ -7,6 +7,7 @@ import type { CodeCellResult, CodeModeRuntime } from "./runtime";
 /** Built-in lifecycle, persistence, interaction, and evidence contracts. */
 export const CODE_MODE_DIRECT_TOOL_NAMES = [
   "response",
+  "update_goal",
   "document_vulnerability",
   "document_app",
   "document_endpoint",
