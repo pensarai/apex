@@ -32,6 +32,7 @@ interface FakeOpts extends SpecializedAgentInput {
 
 function buildHooks() {
   return {
+    onTurnCandidate: vi.fn(async () => ({ action: "accept" as const })),
     toolExecutionContext: { run: vi.fn() },
     backends: { fs: {}, command: {}, http: {}, browser: {}, inbox: {} },
     subagentSpawner: { spawnMany: vi.fn() },
@@ -281,6 +282,7 @@ describe("assembleAgentHooks — compile-time completeness", () => {
         "directTools",
         "nestedTools",
         "onCodeCellComplete",
+        "onTurnCandidate",
         "sandbox",
         "findingPolicy",
         "callbacks",
@@ -312,6 +314,7 @@ describe("assembleAgentHooks — compile-time completeness", () => {
       directTools: undefined,
       nestedTools: undefined,
       onCodeCellComplete: undefined,
+      onTurnCandidate: undefined,
     };
     expectTypeOf(complete).toEqualTypeOf<RequiredAgentHooks>();
 
@@ -336,6 +339,7 @@ describe("assembleAgentHooks — compile-time completeness", () => {
       directTools: undefined,
       nestedTools: undefined,
       onCodeCellComplete: undefined,
+      onTurnCandidate: undefined,
     };
     expect(missingSandbox).toBeDefined();
   });

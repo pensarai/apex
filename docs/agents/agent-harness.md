@@ -86,6 +86,12 @@ The existing hooks are the pattern; none of them knows which agent it serves:
 
 A host adds its own per-run fields through `extendRun` (`NativeDefinitionOptions`) and its own names through the `Names` type parameter, never by forking the path.
 
+## Host acceptance of a turn
+
+A host can pass `AgentHooks.onTurnCandidate` when constructing any root or child. After an accepted `response` call or a declared `runEndingTools` call, the harness awaits the model stream, transcript, tool records and usage before passing the tool input/result, tool-call id, cumulative step count and `canContinue` to the host. The hook returns `{ action: "accept" }` or `{ action: "continue", messages }`. Continuing appends those messages to the same conversation with the same prompt, tools, trackers, deadline and step budget; an exhausted budget cannot be extended this way.
+
+The hook may persist a candidate and await host effects. It must not await `consume()`, `drained` or `abortAndDrain()` for its own agent: the stream is waiting for the hook. With this hook, `consume()` returns only after acceptance and stream teardown, and propagates persistence or acceptance failures. Commit final product status after `consume()` settles, using the host's generation fence. Without the hook, `consume()` retains early response capture. A host must also await `drained` before closing the run: that promise rejects late stream or persistence failures that the already-returned result cannot report.
+
 ## What to avoid
 
 Each of these ages badly and drifts from the path every other agent takes.

@@ -2893,7 +2893,7 @@ describe("trace identity and root IO", () => {
       Object.defineProperty(agent, "_responseToolFired", { value: true });
 
       await expect(agent.consume()).resolves.toEqual(captured);
-      await agent.drained;
+      await expect(agent.drained).rejects.toThrow("late drain failure");
 
       const span = otel.spans().find((s) => s.name === "invoke_agent default");
       expect(String(span?.attributes["gen_ai.completion"])).toContain(
