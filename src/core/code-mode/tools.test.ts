@@ -37,6 +37,22 @@ describe("workflow tool presentation", () => {
     });
   });
 
+  test("keeps goal claims direct so the host can observe their turn boundary", () => {
+    expect(
+      resolveCodeModeToolPresentation({
+        activeTools: ["update_goal"],
+        extraTools: ["update_goal"],
+      }),
+    ).toEqual({ direct: ["update_goal"], nested: [] });
+    expect(() =>
+      resolveCodeModeToolPresentation({
+        activeTools: ["update_goal"],
+        extraTools: ["update_goal"],
+        nestedTools: ["update_goal"],
+      }),
+    ).toThrow("Cannot present update_goal as a nested workflow tool");
+  });
+
   test("explicit nested reads do not activate unavailable capabilities", () => {
     expect(
       resolveCodeModeToolPresentation({

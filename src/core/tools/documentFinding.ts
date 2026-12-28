@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import path, { join, posix, win32 } from "node:path";
 import { tool } from "ai";
 import { z } from "zod";
@@ -9,14 +10,23 @@ import {
 } from "../../lib/cvss/scorer";
 import { hasCanonicalName } from "../../lib/cwe/types";
 import type { EvidenceFileEntry } from "../../lib/evidence/types";
-import type { FindingJudgeAgentOutput } from "../agents/finding-judge/types";
 import { getModelSettings } from "../ai";
 import {
   createJudgeFailureResult,
   type FindingJudgeInput,
-  type FindingJudgeResult,
+  type NormalizedFindingJudgeResult as FindingJudgeResult,
+  judgeResultAtDeadline,
   normalizeJudgeResult,
 } from "../findings/judge";
+import type { DuplicateCheckResult } from "../findings/registry";
+import type {
+  VerificationDecision,
+  VerificationUnavailableReason,
+} from "../findings/verification";
+import {
+  type ChildDeadlineResult,
+  isChildDeadlineResult,
+} from "../harness/agentSpawn";
 import { inheritRuntime } from "../harness/inheritRuntime";
 import type { Finding } from "../harness/types";
 import { createLogger } from "../logger/structured";
@@ -24,6 +34,7 @@ import { scopedLogger } from "../util/lazyLogger";
 import { collectCommand } from "./backends/collectCommand";
 import {
   appendArtifactSummary,
+  confirmArtifactAbsence,
   resolveArtifactFs,
   resolveBackends,
   resolveScriptRunner,
@@ -55,6 +66,8 @@ import {
 import type { ToolContext } from "./types";
 
 const log = scopedLogger(() => createLogger("document-finding"));
+
+const CANDIDATE_ID_PATTERN = /^[a-f0-9]{16}$/;
 
 export const documentVulnerabilityInputSchema = z.object({
   background: z
@@ -157,6 +170,13 @@ export const documentVulnerabilityInputSchema = z.object({
     .array(z.string().min(1))
     .describe(
       "IDs from Available Credentials for every identity the successful POC authenticated as; [] when the proof was unauthenticated. Do not guess IDs and do not list credentials the POC did not use.",
+    ),
+  candidateId: z
+    .string()
+    .regex(CANDIDATE_ID_PATTERN)
+    .optional()
+    .describe(
+      "The candidateId an earlier call returned when verification was inconclusive. Set it to settle that same claim instead of filing a new one",
     ),
   useBrowserSession: z
     .boolean()
@@ -284,6 +304,46 @@ async function writeArtifact(
   return resolveArtifactFs(ctx).write(path, content, options);
 }
 
+/**
+ * Writes a call-unique artifact so a durable replay can rewrite it, but never
+ * replaces a file at that path that `owns` does not recognise as this call's.
+ */
+async function writeReplayable(
+  ctx: ToolContext,
+  path: string,
+  content: string,
+  owns: (existing: string) => boolean,
+  options: Omit<WriteOpts, "mode"> = {},
+): Promise<
+  WriteResult &
+    ({ replayed: true; savedContent: string } | { replayed?: false })
+> {
+  const fs = resolveArtifactFs(ctx);
+  const created = await fs.write(path, content, { ...options, mode: "create" });
+  if (created.success) return created;
+  const existing = await fs.readRaw(path);
+  if (!existing.success || !owns(existing.content)) return created;
+  return {
+    success: true,
+    error: "",
+    path,
+    replayed: true,
+    savedContent: existing.content,
+  };
+}
+
+function sameFindingReport(existing: string, sessionId: string, title: string) {
+  try {
+    const parsed = JSON.parse(existing) as {
+      sessionId?: string;
+      title?: string;
+    };
+    return parsed.sessionId === sessionId && parsed.title === title;
+  } catch {
+    return false;
+  }
+}
+
 function artifactPath(ctx: ToolContext, ...parts: string[]): string {
   return isRealSandbox(ctx) ? posix.join(...parts) : join(...parts);
 }
@@ -307,12 +367,191 @@ function findingsRoot(ctx: ToolContext): string {
 }
 
 /** Best-effort cleanup through the resolved artifact capability. */
-async function deleteArtifact(ctx: ToolContext, path: string): Promise<void> {
+async function deleteArtifact(
+  ctx: ToolContext,
+  path: string,
+  expectedHash: string | undefined,
+  fs = resolveArtifactFs(ctx),
+): Promise<void> {
   try {
-    await resolveArtifactFs(ctx).delete(path);
-  } catch {
-    /* best-effort */
+    const current = await fs.readRaw(path);
+    if (
+      !expectedHash ||
+      !current.success ||
+      artifactHash(current.content) !== expectedHash
+    ) {
+      log.warn("Could not verify ownership of finding artifact; keeping it", {
+        path,
+      });
+      return;
+    }
+    await fs.delete(path, { expected: current.content });
+  } catch (error) {
+    log.warn("Could not remove uncommitted finding artifact", { path, error });
   }
+}
+
+interface CandidateAttempt {
+  at: string;
+  writeId?: string;
+  decision: VerificationDecision;
+  unavailableReason?: VerificationUnavailableReason;
+  observation?: string;
+  evidenceIds?: string[];
+  reasoning: string;
+}
+
+/** A claim the judge has not settled for publication, kept so a later verification settles the same claim. */
+export interface FindingCandidate {
+  candidateId: string;
+  status: VerificationDecision;
+  target: string;
+  targetIdentity?: string;
+  title: string;
+  endpoint: string;
+  vulnerabilityClass?: string;
+  pocPath?: string;
+  findingId?: string;
+  duplicateOf?: string;
+  attempts: CandidateAttempt[];
+}
+
+function candidateIdFor(
+  target: string,
+  input: Pick<
+    DocumentVulnerabilityInput,
+    "endpoint" | "vulnerabilityClass" | "title"
+  >,
+): string {
+  return createHash("sha256")
+    .update(
+      [
+        target,
+        input.endpoint.trim(),
+        input.vulnerabilityClass?.trim().toLowerCase() ?? "",
+        input.title.trim().toLowerCase(),
+      ].join("\n"),
+    )
+    .digest("hex")
+    .slice(0, 16);
+}
+
+function candidatePath(ctx: ToolContext, candidateId: string): string {
+  return artifactPath(
+    ctx,
+    artifactsRoot(ctx),
+    "candidates",
+    `${candidateId}.json`,
+  );
+}
+
+const candidateSourceBytes = new WeakMap<FindingCandidate, string>();
+
+async function readCandidate(
+  ctx: ToolContext,
+  candidateId: string,
+): Promise<FindingCandidate | undefined> {
+  const fs = resolveArtifactFs(ctx);
+  const path = candidatePath(ctx, candidateId);
+  const read = await fs.readRaw(path);
+  if (read.success) {
+    const candidate = JSON.parse(read.content) as FindingCandidate | null;
+    if (candidate?.candidateId !== candidateId) {
+      throw new Error(
+        "Stored candidate ID does not match the requested record",
+      );
+    }
+    candidateSourceBytes.set(candidate, read.content);
+    return candidate;
+  }
+  if (read.notFound) return undefined;
+
+  const paths = isRealSandbox(ctx) ? posix : win32;
+  const root = artifactsRoot(ctx);
+  const directories: [string, string][] = [
+    [artifactPath(ctx, root, "candidates"), `${candidateId}.json`],
+    [root, "candidates"],
+  ];
+  if (isRealSandbox(ctx))
+    directories.push([posix.dirname(root), posix.basename(root)]);
+  if (await confirmArtifactAbsence(fs, directories, paths.basename))
+    return undefined;
+  throw new Error(read.error || "Failed to read candidate record");
+}
+
+async function writeCandidate(
+  ctx: ToolContext,
+  candidate: FindingCandidate,
+  knownSecrets: string[],
+  previous?: FindingCandidate,
+): Promise<void> {
+  const path = candidatePath(ctx, candidate.candidateId);
+  const expected = previous ? candidateSourceBytes.get(previous) : null;
+  if (expected === undefined) {
+    throw new Error("Candidate update requires the original record");
+  }
+  const write = await writeArtifact(
+    ctx,
+    path,
+    JSON.stringify(
+      {
+        ...candidate,
+        target: redactSecretValues(candidate.target, knownSecrets),
+        targetIdentity:
+          candidate.targetIdentity ?? artifactHash(candidate.target),
+        title: redactSecretValues(candidate.title, knownSecrets),
+        endpoint: redactSecretValues(candidate.endpoint, knownSecrets),
+        ...(candidate.duplicateOf !== undefined && {
+          duplicateOf: redactSecretValues(candidate.duplicateOf, knownSecrets),
+        }),
+        ...(candidate.vulnerabilityClass
+          ? {
+              vulnerabilityClass: redactSecretValues(
+                candidate.vulnerabilityClass,
+                knownSecrets,
+              ),
+            }
+          : {}),
+        attempts: candidate.attempts.map((attempt) => ({
+          ...attempt,
+          reasoning: redactSecretValues(attempt.reasoning, knownSecrets),
+          ...(attempt.observation
+            ? {
+                observation: redactSecretValues(
+                  attempt.observation,
+                  knownSecrets,
+                ),
+              }
+            : {}),
+        })),
+      },
+      null,
+      2,
+    ),
+    { mode: previous ? "overwrite" : "create", expected },
+  );
+  if (!write.success) throw new Error(write.error || `Failed to write ${path}`);
+}
+
+function artifactHash(content: string): string {
+  return createHash("sha256").update(content).digest("hex");
+}
+
+function candidateAttempt(
+  judge: FindingJudgeResult,
+  writeId: string,
+): CandidateAttempt {
+  return {
+    at: new Date().toISOString(),
+    writeId,
+    decision: judge.decision,
+    ...(judge.unavailableReason
+      ? { unavailableReason: judge.unavailableReason }
+      : {}),
+    ...(judge.observation ? { observation: judge.observation } : {}),
+    ...(judge.evidenceIds ? { evidenceIds: judge.evidenceIds } : {}),
+    reasoning: judge.reasoning,
+  };
 }
 
 const summaryUpdates = new Map<string, Promise<void>>();
@@ -334,6 +573,49 @@ async function updateSummary(
     release();
     if (summaryUpdates.get(path) === pending) summaryUpdates.delete(path);
   }
+}
+
+type FindingSummaryReport = Pick<Finding, "title" | "severity"> & {
+  sessionId: string;
+  target?: string;
+  cwes?: { id: string }[];
+  cvss: { scored: boolean; score: number };
+};
+
+async function reconcileFindingSummary(
+  ctx: ToolContext,
+  report: FindingSummaryReport,
+  mdFilename: string,
+): Promise<void> {
+  const summaryPath = artifactPath(
+    ctx,
+    artifactsRoot(ctx),
+    "findings-summary.md",
+  );
+  const cweTag = report.cwes?.length
+    ? ` (${report.cwes.map((c) => c.id).join(", ")})`
+    : "";
+  const cvssTag = report.cvss.scored
+    ? `(CVSS ${report.cvss.score})`
+    : "(estimated)";
+  const summaryEntry = `- [${report.severity}] ${cvssTag}${cweTag} ${report.title} - \`findings/${mdFilename}\`\n`;
+
+  await updateSummary(summaryPath, async () => {
+    const header = `# Findings Summary\n\n**Target:** ${report.target}  \n**Session:** ${report.sessionId}\n\n## All Findings\n\n`;
+    const summaryWrite = await appendArtifactSummary(
+      ctx,
+      summaryPath,
+      header,
+      summaryEntry,
+      `findings/${mdFilename}`,
+    );
+    if (!summaryWrite.success) {
+      log.warn("Failed to update findings-summary.md", {
+        error: summaryWrite.error,
+        sessionId: report.sessionId,
+      });
+    }
+  });
 }
 
 const FALLBACK_CVSS: CVSSScorerResult = {
@@ -372,7 +654,7 @@ export function documentVulnerability(ctx: ToolContext) {
   return tool({
     description: `File a vulnerability you have exploited. Not for observations, informational notes, test limitations or issues you could not exploit; put those in your final response.
 
-Pass the POC inline (pocContent, or pocRequests for pocType "http"); do not write the POC file yourself first. The tool runs it, has an independent judge check that it proves the claim, scores severity with CVSS 4.0, de-duplicates and saves. If the POC fails or the judge rejects it, you get the reason: fix it and call again.
+Pass the POC inline (pocContent, or pocRequests for pocType "http"); do not write the POC file yourself first. The tool runs it, has an independent judge check that it proves the claim, scores severity with CVSS 4.0, de-duplicates and saves. If the POC fails or the judge rejects it, you get the reason: fix it and call again. If the judge could not settle the claim (verificationInconclusive), it is kept as an unverified candidate, not a finding: fix the stated cause and call again with its candidateId.
 
 - The POC exits 0 only when the exploit worked, non-zero otherwise, and prints the evidence to stdout.
 - Bash POCs must also run on macOS and BusyBox: stay POSIX (no grep -P, bc or GNU-only flags).
@@ -403,7 +685,9 @@ In local unrecorded sessions this runs in the background: the jobId is a receipt
       try {
         return ctx.backgroundJobs.startTool(
           "document_vulnerability",
-          redactSecretValues(input.title, ctx.secretValues),
+          input.useBrowserSession
+            ? "Document finding"
+            : redactSecretValues(input.title, ctx.secretValues),
           async (signal, jobId, output) => {
             const shell = new PerCommandShell({
               cwd: ctx.agentCwd,
@@ -412,16 +696,13 @@ In local unrecorded sessions this runs in the background: the jobId is a receipt
             const abortSignal = ctx.abortSignal
               ? AbortSignal.any([signal, ctx.abortSignal])
               : signal;
-            const result = await runDocumentVulnerability(
+            const redacted = await runDocumentVulnerability(
               { ...ctx, commandShell: shell, abortSignal },
-              { ...input, pocName: `${jobId}-${slugify(input.pocName, 12)}` },
+              input,
               toolCallId,
               output,
               jobId,
             ).finally(() => shell.dispose());
-            const redacted = JSON.parse(
-              redactSecretValues(JSON.stringify(result), ctx.secretValues),
-            ) as typeof result;
             if (
               !abortSignal.aborted &&
               redacted.success &&
@@ -459,10 +740,82 @@ In local unrecorded sessions this runs in the background: the jobId is a receipt
   });
 }
 
+const RESULT_TEXT_FIELDS = new Set([
+  "applicationName",
+  "candidateUpdateWarning",
+  "concerns",
+  "description",
+  "detail",
+  "effect",
+  "endpoint",
+  "error",
+  "evidence",
+  "host",
+  "impact",
+  "judgeConcerns",
+  "judgeObservation",
+  "judgeReasoning",
+  "limitations",
+  "matchedFinding",
+  "message",
+  "name",
+  "notes",
+  "observation",
+  "path",
+  "prerequisites",
+  "reason",
+  "reasoning",
+  "references",
+  "relationshipType",
+  "remediation",
+  "stderr",
+  "stdout",
+  "target",
+  "title",
+  "toolEvidence",
+  "verificationSteps",
+  "vulnerabilityClass",
+]);
+
+function redactDocumentResult<T>(result: T, secrets?: string[]): T {
+  if (!secrets?.length) return result;
+  return JSON.parse(
+    JSON.stringify(result, (key, value) => {
+      if (!RESULT_TEXT_FIELDS.has(key)) return value;
+      if (typeof value === "string") return redactSecretValues(value, secrets);
+      if (Array.isArray(value))
+        return value.map((item) =>
+          typeof item === "string" ? redactSecretValues(item, secrets) : item,
+        );
+      return value;
+    }),
+  ) as T;
+}
+
 async function runDocumentVulnerability(
   ctx: ToolContext,
   input: DocumentVulnerabilityInput,
   toolCallId: string,
+  onProgress?: (message: string) => void,
+  jobId?: string,
+) {
+  const knownSecrets = [...(ctx.secretValues ?? [])];
+  const result = await documentFindingWithSecrets(
+    ctx,
+    input,
+    toolCallId,
+    knownSecrets,
+    onProgress,
+    jobId,
+  );
+  return redactDocumentResult(result, knownSecrets);
+}
+
+async function documentFindingWithSecrets(
+  ctx: ToolContext,
+  input: DocumentVulnerabilityInput,
+  toolCallId: string,
+  knownSecrets: string[],
   onProgress?: (message: string) => void,
   jobId?: string,
 ) {
@@ -494,9 +847,19 @@ async function runDocumentVulnerability(
     };
   }
   const credentialIds = credentialIdsCheck.credentialIds;
+  const targetKey = (targetId?: string) =>
+    targetId ?? ctx.target ?? session.targets[0] ?? "";
+  const candidateTarget = targetKey(input.targetId);
+  const candidateTargetIdentity = artifactHash(candidateTarget);
+  const matchesCandidateTarget = (
+    candidate: FindingCandidate | undefined,
+    targetIdentity = candidateTargetIdentity,
+  ) =>
+    candidate !== undefined &&
+    (candidate.targetIdentity ?? artifactHash(candidate.target)) ===
+      targetIdentity;
 
   let pocEnv: Record<string, string> | undefined;
-  let pocSecrets: string[] | undefined;
   if (input.useBrowserSession) {
     const browserSession = await readPocBrowserSession(ctx, input.endpoint);
     if (!browserSession.ok) {
@@ -507,9 +870,16 @@ async function runDocumentVulnerability(
       };
     }
     pocEnv = browserSession.env;
-    pocSecrets = browserSession.secrets;
+    knownSecrets.push(...browserSession.secrets);
   }
 
+  if (jobId) {
+    const pocName = slugify(
+      redactSecretValues(input.pocName, knownSecrets),
+      12,
+    );
+    input = { ...input, pocName: `${jobId}-${pocName}` };
+  }
   let poc: ScriptPocInput;
   try {
     poc = resolvePocScript(input, ctx, pocEnv);
@@ -556,10 +926,119 @@ async function runDocumentVulnerability(
     }
   }
 
-  const reportPaths: string[] = [];
-  let rawEvidencePath: string | undefined;
+  const ownedArtifacts = new Map<
+    string,
+    { content: string; staged?: typeof resolveArtifactFs }
+  >();
+  const durableAttemptId =
+    ctx.backends && toolCallId
+      ? artifactHash(JSON.stringify([session.id, ctx.subagentId, toolCallId]))
+      : undefined;
+  // A durable replay re-runs this call after its writes may have landed, so its
+  // call-unique paths are overwritten rather than exclusively created.
+  const replayable = durableAttemptId !== undefined;
+  const reportSuffix = jobId ?? durableAttemptId ?? randomUUID();
+  const candidateWriteId = durableAttemptId ?? randomUUID();
   let findingPersisted = false;
+  let candidateKept = false;
   try {
+    const derivedCandidateId = candidateIdFor(candidateTarget, input);
+    const requestedCandidate = await readCandidate(
+      ctx,
+      input.candidateId ?? derivedCandidateId,
+    );
+    if (input.candidateId && !requestedCandidate) {
+      return {
+        success: false,
+        error: `Unknown candidateId ${input.candidateId}`,
+        message: `No unverified candidate ${input.candidateId} exists. Use the candidateId a previous inconclusive verification returned, or omit it.`,
+      };
+    }
+    const savedCandidate =
+      input.candidateId &&
+      input.candidateId !== derivedCandidateId &&
+      !matchesCandidateTarget(requestedCandidate)
+        ? await readCandidate(ctx, derivedCandidateId)
+        : requestedCandidate;
+    const candidate = matchesCandidateTarget(savedCandidate)
+      ? savedCandidate
+      : undefined;
+    const candidateId = candidate?.candidateId ?? derivedCandidateId;
+    if (candidate?.duplicateOf) {
+      const matchTitle = redactSecretValues(
+        candidate.duplicateOf,
+        ctx.secretValues,
+      );
+      return {
+        success: false,
+        duplicate: true,
+        decision: "confirmed",
+        candidateId,
+        matchedFinding: matchTitle,
+        message: `Candidate ${candidateId} duplicates existing finding "${matchTitle}". Skipping.`,
+      };
+    }
+    if (candidate?.findingId) {
+      if (replayable && /^[a-z0-9-]+$/.test(candidate.findingId)) {
+        const root = findingsRoot(ctx);
+        const mdFilename = `${candidate.findingId}.md`;
+        const fs = resolveArtifactFs(ctx);
+        const saved = await fs.readRaw(
+          artifactPath(ctx, root, `${candidate.findingId}.json`),
+        );
+        if (
+          saved.success &&
+          sameFindingReport(saved.content, session.id, candidate.title)
+        ) {
+          const report = JSON.parse(saved.content) as FindingSummaryReport;
+          const markdown = await fs.readRaw(
+            artifactPath(ctx, root, mdFilename),
+          );
+          if (
+            markdown.success &&
+            markdown.content.split("\n", 1)[0] === `# ${report.title}`
+          ) {
+            await reconcileFindingSummary(ctx, report, mdFilename);
+          }
+        }
+      }
+      return {
+        success: false,
+        duplicate: true,
+        candidateId,
+        matchedFinding: candidate.findingId,
+        message: `Candidate ${candidateId} is already confirmed as finding ${candidate.findingId}. Skipping.`,
+      };
+    }
+
+    const settleDuplicate = async ({
+      matchedFinding,
+    }: DuplicateCheckResult) => {
+      if (
+        !candidate ||
+        !matchedFinding ||
+        (matchedFinding.targetId === undefined &&
+          session.targets.length !== 1) ||
+        !matchesCandidateTarget(
+          candidate,
+          artifactHash(targetKey(matchedFinding.targetId)),
+        )
+      )
+        return {};
+      ctx.abortSignal?.throwIfAborted();
+      await writeCandidate(
+        ctx,
+        {
+          ...candidate,
+          status: "confirmed",
+          duplicateOf: matchedFinding.title,
+        },
+        knownSecrets,
+        candidate,
+      );
+      return { candidateId, decision: "confirmed" as const };
+    };
+
     // Early dedup check — avoid POC execution + LLM calls for known vulns
     const materializedEvidence = formatMateriality(input);
 
@@ -580,12 +1059,16 @@ async function runDocumentVulnerability(
         credentialIds,
       });
       if (quickCheck.duplicate) {
-        const matchTitle = quickCheck.matchedFinding?.title ?? "unknown";
+        const matchTitle = redactSecretValues(
+          quickCheck.matchedFinding?.title ?? "unknown",
+          ctx.secretValues,
+        );
         return {
           success: false,
           duplicate: true,
           matchType: quickCheck.matchType,
           matchedFinding: matchTitle,
+          ...(await settleDuplicate(quickCheck)),
           message: `Duplicate finding (${quickCheck.matchType}): already documented as "${matchTitle}". Skipping.`,
         };
       }
@@ -602,7 +1085,55 @@ async function runDocumentVulnerability(
 
     // Phase 1: Write & execute POC
     onProgress?.("Running proof of concept…");
-    const pocResult = await executePoc(ctx, poc, pocEnv, pocSecrets);
+    const executionPoc = {
+      ...poc,
+      pocName: redactSecretValues(poc.pocName, knownSecrets),
+      pocDescription: redactSecretValues(poc.pocDescription, knownSecrets),
+    };
+    let preparedPoc = preparePoc(
+      executionPoc,
+      durableAttemptId ??
+        (requestedCandidate || savedCandidate ? randomUUID() : undefined),
+    );
+    const retainedPoc = () => ({
+      ...preparedPoc,
+      pocContent: redactSecretValues(preparedPoc.pocContent, knownSecrets),
+    });
+    let retained = retainedPoc();
+    let written = await writePoc(ctx, retained, replayable);
+    if (
+      !written.success &&
+      (
+        await resolveArtifactFs(ctx).readRaw(
+          artifactPath(ctx, pocsRoot(ctx), preparedPoc.filename),
+        )
+      ).success
+    ) {
+      preparedPoc = preparePoc(executionPoc, randomUUID());
+      retained = retainedPoc();
+      written = await writePoc(ctx, retained, false);
+    }
+    if (!written.success) {
+      throw new Error(
+        written.error || `Failed to write PoC ${preparedPoc.filename}`,
+      );
+    }
+    if (!written.replayed)
+      ownedArtifacts.set(
+        artifactPath(ctx, pocsRoot(ctx), preparedPoc.filename),
+        {
+          content: retained.pocContent,
+        },
+      );
+    const pocResult = await executePoc(
+      ctx,
+      poc.pocType,
+      preparedPoc,
+      retained.pocContent !== preparedPoc.pocContent,
+      (path, content, fs) => ownedArtifacts.set(path, { content, staged: fs }),
+      pocEnv,
+      knownSecrets,
+    );
 
     if (!pocResult.success) {
       if (pocResult.syntaxCheck?.status === "invalid") {
@@ -652,7 +1183,6 @@ async function runDocumentVulnerability(
         (check) => check.status === "invalid",
       );
       if (invalid) {
-        await cleanupPocFiles(ctx, filename);
         return {
           success: false,
           syntaxFailed: true,
@@ -696,49 +1226,122 @@ async function runDocumentVulnerability(
     const spawner = ctx.subagentSpawner;
     let judgeResult: FindingJudgeResult;
     try {
-      judgeResult = normalizeJudgeResult(
-        await spawner.spawn<FindingJudgeAgentOutput>({
-          spec: {
-            type: "agent",
-            agent: "finding-judge",
-            task: "",
-            input: { finding: judgeInput, target: ctx.target },
-          },
-          runtime: {
-            session: ctx.session,
-            ...getModelSettings(ctx),
-            abortSignal: ctx.abortSignal,
-            sandbox: ctx.sandbox,
-            ...inheritRuntime(ctx),
-            callbacks: ctx.callbacks,
-            // The judge reruns the PoC, so it needs the session the PoC ran with.
-            ...(pocEnv
-              ? {
-                  environmentVariables: {
-                    ...ctx.environmentVariables,
-                    ...pocEnv,
-                  },
-                  secretValues: [
-                    ...(ctx.secretValues ?? []),
-                    ...(pocSecrets ?? []),
-                  ],
-                }
-              : {}),
-          },
-          parentBus: ctx.eventBus,
-          subagentName: "Finding Judge",
-          lifecycleInput: { title: input.title, endpoint: input.endpoint },
-          parentSubagentId: ctx.subagentId,
-          parentToolCallId: toolCallId,
-        }),
-      );
+      const spawned = await spawner.spawn<
+        FindingJudgeResult | ChildDeadlineResult
+      >({
+        spec: {
+          type: "agent",
+          agent: "finding-judge",
+          task: "",
+          input: { finding: judgeInput, target: ctx.target },
+        },
+        runtime: {
+          session: ctx.session,
+          ...getModelSettings(ctx),
+          abortSignal: ctx.abortSignal,
+          sandbox: ctx.sandbox,
+          ...inheritRuntime(ctx),
+          callbacks: ctx.callbacks,
+          // The judge reruns the PoC, so it needs the session the PoC ran with.
+          ...(pocEnv
+            ? {
+                environmentVariables: {
+                  ...ctx.environmentVariables,
+                  ...pocEnv,
+                },
+                secretValues: knownSecrets,
+              }
+            : {}),
+        },
+        parentBus: ctx.eventBus,
+        subagentName: "Finding Judge",
+        lifecycleInput: { title: input.title, endpoint: input.endpoint },
+        parentSubagentId: ctx.subagentId,
+        parentToolCallId: toolCallId,
+      });
+      judgeResult = isChildDeadlineResult(spawned)
+        ? judgeResultAtDeadline(spawned, ctx.model)
+        : normalizeJudgeResult(spawned);
     } catch (err) {
+      ctx.abortSignal?.throwIfAborted();
       judgeResult = createJudgeFailureResult(err, ctx.model);
       log.warn("Agentic validation failed", {
         model: judgeResult.error?.model,
         type: judgeResult.error?.type,
         message: judgeResult.error?.message,
       });
+    }
+
+    ctx.abortSignal?.throwIfAborted();
+
+    const settledCandidate = (
+      status: VerificationDecision,
+      findingId?: string,
+    ): FindingCandidate => ({
+      candidateId,
+      status,
+      target: candidateTarget,
+      targetIdentity: candidateTargetIdentity,
+      title: input.title,
+      endpoint: input.endpoint,
+      ...(input.vulnerabilityClass
+        ? { vulnerabilityClass: input.vulnerabilityClass }
+        : {}),
+      ...(status === "inconclusive" ? { pocPath } : {}),
+      ...(findingId ? { findingId } : {}),
+      attempts: candidate?.attempts.some(
+        (attempt) => attempt.writeId === candidateWriteId,
+      )
+        ? candidate.attempts
+        : [
+            ...(candidate?.attempts ?? []),
+            candidateAttempt(judgeResult, candidateWriteId),
+          ],
+    });
+
+    if (judgeResult.decision === "inconclusive") {
+      // Keep the PoC and its output so a later verification can settle this claim.
+      await writePocOutputSidecar(
+        ctx,
+        filename,
+        stdout || "",
+        stderr || "",
+        exitCode ?? 0,
+        executionPoc.pocDescription,
+        (path, content) => ownedArtifacts.set(path, { content }),
+        true,
+        replayable,
+      );
+      ctx.abortSignal?.throwIfAborted();
+      await writeCandidate(
+        ctx,
+        settledCandidate("inconclusive"),
+        knownSecrets,
+        candidate,
+      );
+      candidateKept = true;
+      const unavailableReason = judgeResult.unavailableReason;
+      return {
+        success: false,
+        verificationInconclusive: true,
+        decision: judgeResult.decision,
+        unavailableReason,
+        candidateId,
+        title: redactSecretValues(input.title, ctx.secretValues),
+        endpoint: redactSecretValues(input.endpoint, ctx.secretValues),
+        ...(input.vulnerabilityClass
+          ? { vulnerabilityClass: input.vulnerabilityClass }
+          : {}),
+        pocPath,
+        judgeReasoning: judgeResult.reasoning,
+        judgeConcerns: judgeResult.concerns,
+        judgeConfidence: judgeResult.confidence,
+        message: `Verification could not settle this claim (${unavailableReason}): ${judgeResult.reasoning}\nIt is kept as unverified candidate ${candidateId}, not a finding. ${
+          unavailableReason === "observation-not-independent"
+            ? "The Judge did not provide an independently grounded observation. Do not retry this unchanged candidate."
+            : `Resolve the cause and call document_vulnerability again with candidateId "${candidateId}".`
+        }`,
+      };
     }
 
     const isVulnerability = judgeResult.findingType === "vulnerability";
@@ -750,15 +1353,27 @@ async function runDocumentVulnerability(
         ? impactAssessment
         : undefined;
     if (
-      !judgeResult.valid ||
+      judgeResult.decision !== "confirmed" ||
       judgeResult.error ||
-      (isVulnerability && !demonstratedImpact)
+      !isVulnerability ||
+      !demonstratedImpact
     ) {
-      await cleanupPocFiles(ctx, filename);
+      if (candidate) {
+        await writeCandidate(
+          ctx,
+          settledCandidate(judgeResult.decision),
+          knownSecrets,
+          candidate,
+        );
+      }
+      const confirmed =
+        judgeResult.decision === "confirmed" && !judgeResult.error;
       const reasons = [
-        judgeResult.valid && !judgeResult.error
-          ? `The evidence does not establish the claimed security impact. ${judgeResult.reasoning}`
-          : judgeResult.reasoning,
+        !confirmed
+          ? judgeResult.reasoning
+          : isVulnerability
+            ? `The evidence does not establish the claimed security impact. ${judgeResult.reasoning}`
+            : `The judge classified this as ${judgeResult.findingType}, not an exploitable vulnerability. ${judgeResult.reasoning}`,
       ];
       if (
         isVulnerability &&
@@ -779,6 +1394,11 @@ async function runDocumentVulnerability(
       return {
         success: false,
         judgeRejected: true,
+        decision: judgeResult.decision,
+        ...(judgeResult.observation
+          ? { judgeObservation: judgeResult.observation }
+          : {}),
+        ...(candidate ? { candidateId } : {}),
         judgeReasoning: reason,
         judgeConcerns: judgeResult.concerns,
         judgeConfidence: judgeResult.confidence,
@@ -789,42 +1409,48 @@ async function runDocumentVulnerability(
     ctx.abortSignal?.throwIfAborted();
 
     // Write sidecar only after judge acceptance (avoid wasted I/O on rejection)
-    await writePocOutputSidecar(
+    const savedPocOutput = await writePocOutputSidecar(
       ctx,
       filename,
       stdout || "",
       stderr || "",
       exitCode ?? 0,
-      input.pocDescription,
+      executionPoc.pocDescription,
+      (path, content) => ownedArtifacts.set(path, { content }),
+      false,
+      replayable,
     );
 
     // Build structured evidence file links
     const evidenceFiles: EvidenceFileEntry[] = [];
 
-    evidenceFiles.push({
-      path: `pocs/${filename}.output.json`,
-      type: "poc-output",
-      description: `POC execution output for ${filename}`,
-    });
+    if (savedPocOutput) {
+      evidenceFiles.push({
+        path: `pocs/${filename}.output.json`,
+        type: "poc-output",
+        description: `POC execution output for ${filename}`,
+      });
+    }
 
     // Phase 3: CVSS 4.0 scoring
     const timestamp = new Date().toISOString();
+    const reportDatePrefix = durableAttemptId
+      ? ""
+      : `${timestamp.split("T")[0]}-`;
+    const sanitizedTitle = redactSecretValues(input.title, knownSecrets);
 
-    const outputDir = isVulnerability
-      ? findingsRoot(ctx)
-      : artifactPath(ctx, artifactsRoot(ctx), "informational");
+    const outputDir = findingsRoot(ctx);
 
     let evidenceForPrompt = materializedEvidence;
 
     if (materializedEvidence.length > EVIDENCE_FILE_THRESHOLD) {
-      const evidenceFilename = `${timestamp.split("T")[0]}-${slugify(input.title, 40)}${jobId ? `-${jobId}` : ""}-evidence.txt`;
+      const evidenceFilename = `${reportDatePrefix}${slugify(sanitizedTitle, 40)}-${reportSuffix}-evidence.txt`;
       const evidenceFilePath = artifactPath(ctx, outputDir, evidenceFilename);
-      rawEvidencePath = evidenceFilePath;
-      const evidenceWrite = await writeArtifact(
+      const evidenceWrite = await writeReplayable(
         ctx,
         evidenceFilePath,
         materializedEvidence,
-        { mode: "overwrite" },
+        (existing) => existing === materializedEvidence,
       );
       if (!evidenceWrite.success) {
         throw new Error(
@@ -834,9 +1460,10 @@ async function runDocumentVulnerability(
       evidenceForPrompt =
         materializedEvidence.substring(0, EVIDENCE_FILE_THRESHOLD) +
         `\n... [truncated — full output saved to ${evidenceFilename}]`;
-      const pathPrefix = isVulnerability ? "findings" : "informational";
+      if (!evidenceWrite.replayed)
+        ownedArtifacts.set(evidenceFilePath, { content: materializedEvidence });
       evidenceFiles.push({
-        path: `${pathPrefix}/${evidenceFilename}`,
+        path: `findings/${evidenceFilename}`,
         type: "raw-evidence",
         description: `Full evidence output (${materializedEvidence.length} bytes)`,
       });
@@ -845,87 +1472,72 @@ async function runDocumentVulnerability(
     let cvssResult: CVSSScorerResult = FALLBACK_CVSS;
     let cvssWarning: string | undefined;
 
-    if (!isVulnerability) {
-      cvssResult = {
-        score: 0,
-        severity: "LOW",
-        vectorString: "",
-        metrics: FALLBACK_CVSS.metrics,
-        scoreType: "N/A",
-        reasoning: `Classified as ${judgeResult.findingType} — CVSS scoring skipped.`,
-        cwes: [],
-      };
-      cvssWarning = `Classified as ${judgeResult.findingType} — not scored.`;
-    } else if (demonstratedImpact) {
-      onProgress?.(
-        "Finding Judge accepted the finding. Calculating CVSS severity…",
+    onProgress?.(
+      "Finding Judge accepted the finding. Calculating CVSS severity…",
+    );
+    const cvssInput: CVSSScorerInput = {
+      finding: {
+        title: input.title,
+        description: input.description,
+        impact: demonstratedImpact.effect,
+        evidence: evidenceForPrompt,
+        endpoint: input.endpoint,
+        remediation: input.remediation,
+        vulnerabilityClass: input.vulnerabilityClass,
+      },
+      verifiedImpact: {
+        effect: demonstratedImpact.effect,
+        prerequisites: demonstratedImpact.prerequisites,
+      },
+      agentMessages: [],
+    };
+
+    // Deliberately no retry: an identical re-prompt seconds later has
+    // never recovered a scorer failure.
+    try {
+      cvssResult = await scoreFindingWithCVSS(
+        cvssInput,
+        ctx.model!,
+        ctx.authConfig,
+        ctx.abortSignal,
+        ctx.session.id,
+        {
+          reasoning: ctx.reasoning,
+          languageModelMiddleware: ctx.languageModelMiddleware,
+          usageRecorder: ctx.usageRecorder,
+        },
       );
-      const cvssInput: CVSSScorerInput = {
-        finding: {
-          title: input.title,
-          description: input.description,
-          impact: demonstratedImpact.effect,
-          evidence: evidenceForPrompt,
-          endpoint: input.endpoint,
-          remediation: input.remediation,
-          vulnerabilityClass: input.vulnerabilityClass,
-        },
-        verifiedImpact: {
-          effect: demonstratedImpact.effect,
-          prerequisites: demonstratedImpact.prerequisites,
-        },
-        agentMessages: [],
-      };
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const cancelled = ctx.abortSignal?.aborted === true;
 
-      // Deliberately no retry: an identical re-prompt seconds later has
-      // never recovered a scorer failure.
-      try {
-        cvssResult = await scoreFindingWithCVSS(
-          cvssInput,
-          ctx.model!,
-          ctx.authConfig,
-          ctx.abortSignal,
-          ctx.session.id,
-          {
-            reasoning: ctx.reasoning,
-            languageModelMiddleware: ctx.languageModelMiddleware,
-            usageRecorder: ctx.usageRecorder,
-          },
-        );
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : String(err);
-        const cancelled = ctx.abortSignal?.aborted === true;
+      cvssWarning = cancelled
+        ? `CVSS scoring cancelled, using estimated MEDIUM severity.`
+        : `CVSS scoring failed (${msg}), using estimated MEDIUM severity.`;
+      cvssResult = FALLBACK_CVSS;
 
-        cvssWarning = cancelled
-          ? `CVSS scoring cancelled, using estimated MEDIUM severity.`
-          : `CVSS scoring failed (${msg}), using estimated MEDIUM severity.`;
-        cvssResult = FALLBACK_CVSS;
-
-        log.warn("CVSS scoring fell back to estimated MEDIUM severity", {
-          error: msg,
-          cancelled,
-          model: ctx.model,
-          sessionId: session.id,
-          finding: input.title,
-        });
-      }
+      log.warn("CVSS scoring fell back to estimated MEDIUM severity", {
+        error: msg,
+        cancelled,
+        model: ctx.model,
+        sessionId: session.id,
+        finding: input.title,
+      });
     }
 
     ctx.abortSignal?.throwIfAborted();
     onProgress?.("Validation complete. Saving finding…");
     const severity =
       cvssResult.severity === "NONE" ? "LOW" : cvssResult.severity;
-    const impact = demonstratedImpact
-      ? `${demonstratedImpact.effect}${
-          demonstratedImpact.prerequisites.length
-            ? `\n\n**Prerequisites:**\n\n${demonstratedImpact.prerequisites.map((prerequisite) => `- ${prerequisite}`).join("\n")}`
-            : ""
-        }`
-      : input.impact;
+    const impact = `${demonstratedImpact.effect}${
+      demonstratedImpact.prerequisites.length
+        ? `\n\n**Prerequisites:**\n\n${demonstratedImpact.prerequisites.map((prerequisite) => `- ${prerequisite}`).join("\n")}`
+        : ""
+    }`;
 
     // Phase 4: Build finding and register with dedup
     const finding: Finding = {
-      title: input.title,
+      title: sanitizedTitle,
       description: input.description,
       impact,
       evidence: materializedEvidence,
@@ -944,16 +1556,19 @@ async function runDocumentVulnerability(
       credentialIds,
     };
 
-    if (isVulnerability && ctx.findingsRegistry) {
+    if (ctx.findingsRegistry) {
       const check = await ctx.findingsRegistry.register(finding);
       if (check.duplicate) {
-        await cleanupPocFiles(ctx, filename);
-        const matchTitle = check.matchedFinding?.title ?? "unknown";
+        const matchTitle = redactSecretValues(
+          check.matchedFinding?.title ?? "unknown",
+          ctx.secretValues,
+        );
         return {
           success: false,
           duplicate: true,
           matchType: check.matchType,
           matchedFinding: matchTitle,
+          ...(await settleDuplicate(check)),
           message: `Duplicate finding (${check.matchType}): already documented as "${matchTitle}". Skipping.`,
         };
       }
@@ -974,6 +1589,7 @@ async function runDocumentVulnerability(
       cwes: cvssResult.cwes,
       cvss: {
         scored: cvssWarning === undefined,
+        warning: cvssWarning && redactSecretValues(cvssWarning, knownSecrets),
         score: cvssResult.score,
         severity: cvssResult.severity,
         vectorString: cvssWarning ? "" : cvssResult.vectorString,
@@ -982,7 +1598,12 @@ async function runDocumentVulnerability(
         reasoning: cvssResult.reasoning,
       },
       judge: {
-        valid: judgeResult.valid,
+        decision: judgeResult.decision,
+        observation:
+          judgeResult.observation === undefined
+            ? undefined
+            : redactSecretValues(judgeResult.observation, knownSecrets),
+        evidenceIds: judgeResult.evidenceIds,
         findingType: judgeResult.findingType,
         confidence: judgeResult.confidence,
         reasoning: judgeResult.reasoning,
@@ -995,90 +1616,102 @@ async function runDocumentVulnerability(
         limitations: judgeResult.limitations,
       },
     };
+    let reportedFinding = findingWithMeta;
+    const reportWarningFor = (report: typeof findingWithMeta) =>
+      report.cvss.scored
+        ? undefined
+        : (report.cvss.warning ?? report.cvss.reasoning);
 
-    const findingId = `${timestamp.split("T")[0]}-${slugify(finding.title, 50)}${jobId ? `-${jobId}` : ""}`;
+    const findingId = `${reportDatePrefix}${slugify(sanitizedTitle, 50)}-${reportSuffix}`;
     const jsonFilename = `${findingId}.json`;
     const mdFilename = `${findingId}.md`;
     const jsonPath = artifactPath(ctx, outputDir, jsonFilename);
     const mdPath = artifactPath(ctx, outputDir, mdFilename);
 
     try {
-      reportPaths.push(jsonPath, mdPath);
-      const jsonWrite = await writeArtifact(
+      const jsonContent = JSON.stringify(findingWithMeta, null, 2);
+      const jsonWrite = await writeReplayable(
         ctx,
         jsonPath,
-        JSON.stringify(findingWithMeta, null, 2),
-        { mode: "overwrite" },
+        jsonContent,
+        (existing) =>
+          sameFindingReport(existing, session.id, findingWithMeta.title),
       );
       if (!jsonWrite.success) {
         throw new Error(jsonWrite.error || `Failed to write ${jsonPath}`);
       }
+      if (jsonWrite.replayed) {
+        reportedFinding = JSON.parse(
+          jsonWrite.savedContent,
+        ) as typeof findingWithMeta;
+      } else ownedArtifacts.set(jsonPath, { content: jsonContent });
 
-      const cvssSection = cvssWarning
+      const reportWarning = reportWarningFor(reportedFinding);
+      const cvssSection = reportWarning
         ? `## CVSS 4.0 Assessment
 
-**Warning:** ${cvssWarning}
+**Warning:** ${reportWarning}
 
-**Score:** ${cvssResult.score} / 10.0 (${cvssResult.severity})
-**Score Type:** ${cvssResult.scoreType}`
+**Score:** ${reportedFinding.cvss.score} / 10.0 (${reportedFinding.cvss.severity})
+**Score Type:** ${reportedFinding.cvss.scoreType}`
         : `## CVSS 4.0 Assessment
 
-**Score:** ${cvssResult.score} / 10.0 (${cvssResult.severity})
-**Vector:** \`${cvssResult.vectorString}\`
-**Score Type:** ${cvssResult.scoreType}
+**Score:** ${reportedFinding.cvss.score} / 10.0 (${reportedFinding.cvss.severity})
+**Vector:** \`${reportedFinding.cvss.vectorString}\`
+**Score Type:** ${reportedFinding.cvss.scoreType}
 
-**Reasoning:** ${cvssResult.reasoning}`;
+**Reasoning:** ${reportedFinding.cvss.reasoning}`;
 
-      const cweSection = cvssResult.cwes?.length
+      const cweSection = reportedFinding.cwes?.length
         ? `## CWE Classification
 
-${cvssResult.cwes.map((cwe) => `- **${cwe.id}**${hasCanonicalName(cwe) ? `: ${cwe.name}` : ""} — ${cwe.reasoning}`).join("\n")}`
+${reportedFinding.cwes.map((cwe) => `- **${cwe.id}**${hasCanonicalName(cwe) ? `: ${cwe.name}` : ""} — ${cwe.reasoning}`).join("\n")}`
         : "";
 
-      const hasLargeEvidence = finding.evidenceFiles?.some(
+      const hasLargeEvidence = reportedFinding.evidenceFiles?.some(
         (ef) => ef.type === "raw-evidence",
       );
       const evidenceSection = hasLargeEvidence
         ? `## Evidence
 
 \`\`\`
-${finding.evidence.substring(0, 5_000)}
+${reportedFinding.evidence.substring(0, 5_000)}
 \`\`\`
 
 > Full evidence output: see evidence files below`
         : `## Evidence
 
 \`\`\`
-${finding.evidence}
+${reportedFinding.evidence}
 \`\`\``;
 
-      const evidenceFilesSection = finding.evidenceFiles?.length
+      const evidenceFilesSection = reportedFinding.evidenceFiles?.length
         ? `## Evidence Files
 
-${finding.evidenceFiles.map((ef) => `- **[${ef.type}]** \`${ef.path}\` — ${ef.description}`).join("\n")}`
+${reportedFinding.evidenceFiles.map((ef) => `- **[${ef.type}]** \`${ef.path}\` — ${ef.description}`).join("\n")}`
         : "";
 
       const headerLines = [
-        `**Severity:** ${cvssWarning ? `${finding.severity} (estimated)` : finding.severity}`,
-        `**CVSS 4.0 Score:** ${cvssWarning ? "N/A" : `${cvssResult.score} (${cvssResult.severity})`}`,
-        ...(cvssWarning ? [] : [`**Vector:** \`${cvssResult.vectorString}\``]),
-        `**Target:** ${session.targets[0]}`,
-        `**Endpoint:** ${finding.endpoint}`,
-        `**Date:** ${timestamp}`,
-        `**Session:** ${session.id}`,
+        `**Severity:** ${reportWarning ? `${reportedFinding.severity} (estimated)` : reportedFinding.severity}`,
+        `**CVSS 4.0 Score:** ${reportWarning ? "N/A" : `${reportedFinding.cvss.score} (${reportedFinding.cvss.severity})`}`,
+        ...(reportWarning
+          ? []
+          : [`**Vector:** \`${reportedFinding.cvss.vectorString}\``]),
+        `**Target:** ${reportedFinding.target}`,
+        `**Endpoint:** ${reportedFinding.endpoint}`,
+        `**Date:** ${reportedFinding.timestamp}`,
+        `**Session:** ${reportedFinding.sessionId}`,
       ];
 
-      const impactSection = demonstratedImpact
-        ? `**Verified effect:** ${finding.impact}`
-        : finding.impact;
+      const impactSection = `**Verified effect:** ${reportedFinding.impact}`;
 
-      const markdown = `# ${finding.title}
+      const markdown = `# ${reportedFinding.title}
 
 ${headerLines.join("  \n")}
 
 ## Description
 
-${finding.description}
+${reportedFinding.description}
 
 ## Impact
 
@@ -1090,77 +1723,72 @@ ${cweSection ? `${cweSection}\n\n` : ""}${evidenceSection}
 
 ${evidenceFilesSection ? `${evidenceFilesSection}\n\n` : ""}## POC
 
-Path: \`${finding.pocPath}\`
+Path: \`${reportedFinding.pocPath}\`
 
 ## Remediation
 
-${finding.remediation}
+${reportedFinding.remediation}
 
-${finding.references ? `## References\n\n${finding.references}` : ""}
+${reportedFinding.references ? `## References\n\n${reportedFinding.references}` : ""}
 
 ---
 
 *This finding was automatically documented by the Pensar penetration testing agent.*
 `;
 
-      const mdWrite = await writeArtifact(ctx, mdPath, markdown, {
-        mode: "overwrite",
-      });
+      const mdHeading = markdown.split("\n", 1)[0];
+      const mdWrite = await writeReplayable(
+        ctx,
+        mdPath,
+        markdown,
+        (existing) => existing.split("\n", 1)[0] === mdHeading,
+      );
       if (!mdWrite.success) {
         throw new Error(mdWrite.error || `Failed to write ${mdPath}`);
       }
+      if (!mdWrite.replayed) ownedArtifacts.set(mdPath, { content: markdown });
 
-      if (isVulnerability) {
-        const summaryPath = artifactPath(
-          ctx,
-          artifactsRoot(ctx),
-          "findings-summary.md",
-        );
-        const cweTag = cvssResult.cwes?.length
-          ? ` (${cvssResult.cwes.map((c) => c.id).join(", ")})`
-          : "";
-        const cvssTag = cvssWarning
-          ? "(estimated)"
-          : `(CVSS ${cvssResult.score})`;
-        const summaryEntry = `- [${finding.severity}] ${cvssTag}${cweTag} ${finding.title} - \`findings/${mdFilename}\`\n`;
-
-        await updateSummary(summaryPath, async () => {
-          const header = `# Findings Summary\n\n**Target:** ${session.targets[0]}  \n**Session:** ${session.id}\n\n## All Findings\n\n`;
-          const summaryWrite = await appendArtifactSummary(
-            ctx,
-            summaryPath,
-            header,
-            summaryEntry,
-          );
-          if (!summaryWrite.success) {
-            log.warn("Failed to update findings-summary.md", {
-              error: summaryWrite.error,
-              sessionId: session.id,
-            });
-          }
-        });
-      }
+      await reconcileFindingSummary(ctx, reportedFinding, mdFilename);
     } catch (writeError: unknown) {
-      if (isVulnerability && ctx.findingsRegistry) {
+      if (ctx.findingsRegistry) {
         await ctx.findingsRegistry.unregister(finding);
       }
       throw writeError;
     }
 
     findingPersisted = true;
-    if (isVulnerability) ctx.documentedFindingTitles?.add(finding.title.trim());
-    const typeTag = isVulnerability
-      ? finding.severity
-      : judgeResult.findingType.toUpperCase();
-    const resultMessage = cvssWarning
-      ? `Finding documented: [${typeTag}] ${finding.title} (${cvssWarning})`
-      : `Finding documented: [${typeTag}] ${finding.title}`;
+    let candidateUpdateWarning: string | undefined;
+    if (candidate) {
+      try {
+        await writeCandidate(
+          ctx,
+          settledCandidate("confirmed", findingId),
+          knownSecrets,
+          candidate,
+        );
+      } catch (error) {
+        candidateUpdateWarning =
+          "The report was saved, but the candidate record could not be updated.";
+        log.warn(candidateUpdateWarning, { candidateId, error });
+      }
+    }
+    ctx.documentedFindingTitles?.add(finding.title.trim());
+    const typeTag = reportedFinding.severity;
+    const reportWarning = reportWarningFor(reportedFinding);
+    const resultMessage = reportWarning
+      ? `Finding documented: [${typeTag}] ${reportedFinding.title} (${reportWarning})`
+      : `Finding documented: [${typeTag}] ${reportedFinding.title}`;
 
     return {
       success: true,
-      finding: findingWithMeta,
+      decision: judgeResult.decision,
+      ...(candidate ? { candidateId } : {}),
+      finding: reportedFinding,
       filepath: mdPath,
-      message: resultMessage,
+      message: candidateUpdateWarning
+        ? `${resultMessage}. ${candidateUpdateWarning}`
+        : resultMessage,
+      ...(candidateUpdateWarning ? { candidateUpdateWarning } : {}),
       syntaxCheck: pocResult.syntaxCheck,
       ...(generatedArtifactChecks.length > 0
         ? { generatedArtifactChecks }
@@ -1174,13 +1802,30 @@ ${finding.references ? `## References\n\n${finding.references}` : ""}
       message: `Failed to document finding: ${errorMsg}`,
     };
   } finally {
-    if (jobId && !findingPersisted) {
-      // Cancellation stops validation, but must not abort removal of its owned artifacts.
-      const cleanupCtx = { ...ctx, abortSignal: undefined };
-      for (const reportPath of reportPaths)
-        await deleteArtifact(cleanupCtx, reportPath);
-      await cleanupPocFiles(cleanupCtx, preparePoc(poc).filename);
-      if (rawEvidencePath) await deleteArtifact(cleanupCtx, rawEvidencePath);
+    // Removes only this call's own files when it neither published nor kept a
+    // candidate, even after cancellation. Files a saved candidate references are
+    // kept for the whole run: Console's sandbox teardown removes them, and local
+    // runs keep them with the session.
+    const cleanupCtx = { ...ctx, abortSignal: undefined };
+    for (const [path, { content, staged }] of ownedArtifacts) {
+      if (staged && ctx.backends) {
+        // A durable backend can redact read-back bytes; this scratch path was exclusively created for this call.
+        try {
+          await staged(cleanupCtx).delete(path, {
+            expected: content,
+            cleanupAfterAbort: true,
+          });
+        } catch (error) {
+          log.warn("Could not remove staged finding artifact", { path, error });
+        }
+      } else if (staged || (!findingPersisted && !candidateKept)) {
+        await deleteArtifact(
+          cleanupCtx,
+          path,
+          artifactHash(content),
+          staged?.(cleanupCtx),
+        );
+      }
     }
   }
 }
@@ -1256,35 +1901,50 @@ function stagedPocPath(ctx: ToolContext, filename: string): string {
 }
 
 /**
- * Writes the POC through the backend, then executes it through
- * the resolved command backend, preserving the owned execution location.
+ * Executes the saved POC through the resolved command backend, preserving
+ * the owned execution location.
  */
 async function executePoc(
   ctx: ToolContext,
-  input: ScriptPocInput,
-  envVars?: Record<string, string>,
-  secrets?: string[],
+  pocType: PocType,
+  { filename, pocContent }: ReturnType<typeof preparePoc>,
+  needsPrivateCopy: boolean,
+  onStaged: (
+    path: string,
+    content: string,
+    fs: typeof resolveArtifactFs,
+  ) => void,
+  envVars: Record<string, string> | undefined,
+  knownSecrets: string[],
 ): Promise<PocExecResult> {
-  const { filename, pocContent } = preparePoc(input);
   const pocPath = artifactPath(ctx, pocsRoot(ctx), filename);
 
-  const written = await writeArtifact(ctx, pocPath, pocContent, {
-    mode: "overwrite",
-    ...(!isRealSandbox(ctx) ? { permissions: 0o755 } : {}),
-  });
-  if (!written.success) {
-    throw new Error(written.error || `Failed to write PoC ${pocPath}`);
-  }
   let executionPath = pocPath;
+  const artifactFs = resolveArtifactFs(ctx, {
+    maxTextFileBytes: SCRIPT_SYNTAX_CHECK_MAX_BYTES,
+  });
+  let syntaxFs: typeof artifactFs | undefined = artifactFs;
   if (!ctx.backends && ctx.sandbox) {
     executionPath = stagedPocPath(ctx, filename);
-    const staged = await resolveBackends(ctx).fs.write(
-      executionPath,
-      pocContent,
-      { mode: "overwrite" },
-    );
+    const fs = resolveBackends(ctx).fs;
+    let staged = await fs.write(executionPath, pocContent, { mode: "create" });
+    if (!staged.success && (await fs.readRaw(executionPath)).success) {
+      executionPath = stagedPocPath(ctx, `${randomUUID()}-${filename}`);
+      staged = await fs.write(executionPath, pocContent, { mode: "create" });
+    }
     if (!staged.success)
       throw new Error(staged.error || `Failed to stage PoC ${executionPath}`);
+    onStaged(executionPath, pocContent, (ctx) => resolveBackends(ctx).fs);
+    syntaxFs = undefined;
+  } else if (needsPrivateCopy) {
+    executionPath = artifactPath(ctx, pocsRoot(ctx), `.execution-${filename}`);
+    const staged = await artifactFs.write(executionPath, pocContent, {
+      mode: "create",
+      permissions: 0o600,
+    });
+    if (!staged.success)
+      throw new Error(staged.error || "Failed to stage private PoC");
+    onStaged(executionPath, pocContent, resolveArtifactFs);
   }
 
   // Check the executable's own staged bytes (the remote staged copy, not the
@@ -1294,40 +1954,29 @@ async function executePoc(
   // outside a confined helper workspace; staged copies and declared artifacts
   // use the workspace backend that owns them.
   const syntaxCheck = await checkScriptSyntax(ctx, {
-    language: input.pocType,
-    runner: POC_RUNNERS[input.pocType],
+    language: pocType,
+    runner: POC_RUNNERS[pocType],
     scriptPath: executionPath,
     abortSignal: ctx.abortSignal,
-    fs:
-      executionPath === pocPath
-        ? resolveArtifactFs(ctx, {
-            maxTextFileBytes: SCRIPT_SYNTAX_CHECK_MAX_BYTES,
-          })
-        : undefined,
+    fs: syntaxFs,
   });
   if (syntaxCheck.status === "invalid") {
-    await deleteArtifact(ctx, pocPath);
-    if (executionPath !== pocPath)
-      await resolveBackends(ctx).fs.delete(executionPath);
     return { success: false, filename, syntaxCheck };
   }
 
   const ran = await runPocScript(
     ctx,
-    POC_RUNNERS[input.pocType],
+    POC_RUNNERS[pocType],
     executionPath,
     60,
     envVars,
   );
   const exitCode = ran.exitCode;
   // Output is returned to the model and persisted with the finding.
-  const stdout = redactSecretValues(ran.stdout, secrets);
-  const stderr = redactSecretValues(ran.stderr, secrets);
+  const stdout = redactSecretValues(ran.stdout, knownSecrets);
+  const stderr = redactSecretValues(ran.stderr, knownSecrets);
 
   if (exitCode !== 0) {
-    await deleteArtifact(ctx, pocPath);
-    if (executionPath !== pocPath)
-      await resolveBackends(ctx).fs.delete(executionPath);
     return { success: false, filename, stdout, stderr, exitCode, syntaxCheck };
   }
 
@@ -1338,17 +1987,28 @@ async function executePoc(
 // Helpers
 // ---------------------------------------------------------------------------
 
-async function cleanupPocFiles(
+/** A replayed PoC differs from the original only in its generated `Created:` header line. */
+function withoutCreatedLine(content: string): string {
+  return content.replace(/^(?:#|\/\/) Created: .*$/m, "");
+}
+
+function writePoc(
   ctx: ToolContext,
-  filename: string,
-): Promise<void> {
-  const dir = pocsRoot(ctx);
-  await deleteArtifact(ctx, artifactPath(ctx, dir, filename));
-  await deleteArtifact(ctx, artifactPath(ctx, dir, `${filename}.output.json`));
-  if (!ctx.backends && ctx.sandbox) {
-    const path = stagedPocPath(ctx, filename);
-    await resolveBackends(ctx).fs.delete(path);
-  }
+  { filename, pocContent }: ReturnType<typeof preparePoc>,
+  replayable: boolean,
+): Promise<WriteResult & { replayed?: boolean }> {
+  const path = artifactPath(ctx, pocsRoot(ctx), filename);
+  const permissions = !isRealSandbox(ctx) ? { permissions: 0o755 } : {};
+  return replayable
+    ? writeReplayable(
+        ctx,
+        path,
+        pocContent,
+        (existing) =>
+          withoutCreatedLine(existing) === withoutCreatedLine(pocContent),
+        permissions,
+      )
+    : writeArtifact(ctx, path, pocContent, { mode: "create", ...permissions });
 }
 
 function sanitizeFilename(str: string): string {
@@ -1459,14 +2119,17 @@ function pocPortabilityAdvisories(content: string, pocType: PocType): string[] {
   return [];
 }
 
-function preparePoc(input: {
-  pocName: string;
-  pocType: PocType;
-  pocContent: string;
-  pocDescription: string;
-}): { filename: string; pocContent: string } {
+function preparePoc(
+  input: {
+    pocName: string;
+    pocType: PocType;
+    pocContent: string;
+    pocDescription: string;
+  },
+  attemptId?: string,
+): { filename: string; pocContent: string } {
   const sanitizedName = sanitizeFilename(input.pocName);
-  const filename = `poc_${sanitizedName}${POC_EXTENSIONS[input.pocType]}`;
+  const filename = `poc_${sanitizedName}${attemptId ? `-${attemptId}` : ""}${POC_EXTENSIONS[input.pocType]}`;
 
   let pocContent = input.pocContent.trim();
 
@@ -1507,36 +2170,52 @@ async function writePocOutputSidecar(
   stderr: string,
   exitCode: number,
   description: string,
-): Promise<void> {
+  onWritten: (path: string, content: string) => void,
+  required = false,
+  replayable = false,
+): Promise<boolean> {
   const outputPath = artifactPath(
     ctx,
     pocsRoot(ctx),
     `${filename}.output.json`,
   );
 
-  const result = await writeArtifact(
-    ctx,
-    outputPath,
-    JSON.stringify(
-      {
-        stdout,
-        stderr,
-        exitCode,
-        executedAt: new Date().toISOString(),
-        pocFile: filename,
-        description,
-      },
-      null,
-      2,
-    ),
-    { mode: "overwrite" },
+  const content = JSON.stringify(
+    {
+      stdout,
+      stderr,
+      exitCode,
+      executedAt: new Date().toISOString(),
+      pocFile: filename,
+      description,
+    },
+    null,
+    2,
   );
-  if (!result.success) {
-    log.warn("Failed to write PoC output sidecar", {
-      error: result.error,
-      filename,
-    });
+  const result = replayable
+    ? await writeReplayable(ctx, outputPath, content, (existing) => {
+        try {
+          return (
+            (JSON.parse(existing) as { pocFile?: string }).pocFile === filename
+          );
+        } catch {
+          return false;
+        }
+      })
+    : await writeArtifact(ctx, outputPath, content, { mode: "create" });
+  if (result.success) {
+    if (!("replayed" in result && result.replayed))
+      onWritten(outputPath, content);
+    return true;
   }
+  if (required) {
+    throw new Error(result.error || "Failed to write PoC output sidecar");
+  }
+  log.warn("Failed to write PoC output sidecar", {
+    error: result.error,
+    filename,
+  });
+  return false;
 }
 
 /** Executes the prepared PoC through the resolved command transport. */

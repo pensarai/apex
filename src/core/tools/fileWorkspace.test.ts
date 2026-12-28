@@ -3,6 +3,7 @@ import {
   chmod,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   realpath,
   rm,
@@ -13,7 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   assertWorkspaceFileAbsent,
   deleteWorkspaceFile,
@@ -25,6 +26,21 @@ import {
 } from "./fileWorkspace";
 import type { UnifiedSandbox } from "./sandbox";
 import type { ToolContext } from "./types";
+
+const unlinkFailure = vi.hoisted(() => ({ path: "" }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...fs,
+    unlink: async (file: Parameters<typeof fs.unlink>[0]) => {
+      if (unlinkFailure.path && String(file).startsWith(unlinkFailure.path))
+        throw Object.assign(new Error("Synthetic unlink failure"), {
+          code: "EACCES",
+        });
+      return fs.unlink(file);
+    },
+  };
+});
 
 const execute = promisify(execFile);
 const roots: string[] = [];
@@ -59,6 +75,7 @@ const windows: UnifiedSandbox = {
 };
 
 afterEach(async () => {
+  unlinkFailure.path = "";
   for (const root of roots.splice(0))
     await rm(root, { recursive: true, force: true });
 });
@@ -77,6 +94,23 @@ async function fixture(sandbox?: UnifiedSandbox) {
   } as ToolContext;
   return { root, workspace, ctx };
 }
+
+it("reports an exclusive write as committed when temporary cleanup fails", async () => {
+  const { workspace, ctx } = await fixture();
+  const target = join(workspace, "candidate.json");
+  unlinkFailure.path = join(workspace, ".candidate.json.");
+  await expect(
+    writeWorkspaceFile(ctx, target, "synthetic candidate", { expected: null }),
+  ).resolves.toBeUndefined();
+  await expect(readFile(target, "utf8")).resolves.toBe("synthetic candidate");
+  const temporary = (await readdir(workspace)).find((name) =>
+    name.startsWith(".candidate.json."),
+  );
+  expect(temporary).toBeDefined();
+  unlinkFailure.path = "";
+  await deleteWorkspaceFile(ctx, target, { expected: "synthetic candidate" });
+  expect(await readdir(workspace)).toEqual([]);
+});
 
 describe.each([
   { name: "local", sandbox: undefined },

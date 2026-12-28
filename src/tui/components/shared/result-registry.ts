@@ -438,6 +438,16 @@ function getResultSummaryRaw(
                 : undefined,
             };
           }
+          if (obj.verificationInconclusive) {
+            return {
+              text: `Unverified candidate kept (${String(obj.unavailableReason)})`,
+              isError: true,
+              fullText:
+                typeof obj.judgeReasoning === "string"
+                  ? obj.judgeReasoning
+                  : undefined,
+            };
+          }
           if (obj.success === false) {
             const msg = String(obj.message || obj.error || "Failed").slice(
               0,
@@ -453,7 +463,11 @@ function getResultSummaryRaw(
             finding?.title || args?.title || "Finding documented",
           );
           const severity = finding?.severity ? `[${finding.severity}] ` : "";
-          return { text: `${severity}${title}`, isError: false };
+          const warning =
+            typeof obj.candidateUpdateWarning === "string"
+              ? ` — ${obj.candidateUpdateWarning}`
+              : "";
+          return { text: `${severity}${title}${warning}`, isError: false };
         }
         return { text: "Finding documented", isError: false };
       }

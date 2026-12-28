@@ -75,8 +75,7 @@ function parseStatus(value: string | undefined) {
   return value as KnowledgeStatus;
 }
 
-async function main(): Promise<void> {
-  const args = process.argv.slice(2);
+export async function runKnowledgeCommand(args: string[]): Promise<void> {
   const sub = args[0] && !args[0].startsWith("-") ? args[0] : "list";
 
   if (sub === "help" || args.includes("--help") || args.includes("-h")) {
@@ -142,5 +141,3 @@ async function main(): Promise<void> {
     return markCommandFailed();
   }
 }
-
-await main();

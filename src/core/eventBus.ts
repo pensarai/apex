@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import type { ProviderMetadata, TextStreamPart, ToolSet } from "ai";
+import type { VerificationDecision } from "./findings/verification";
 import type { OllamaModelLoadEvent } from "./ollama";
 
 export type PendingModelLoad = Pick<
@@ -13,6 +14,7 @@ export type BackgroundJobState = {
   toolName?: "document_vulnerability";
   success?: boolean;
   verdict?: "accepted" | "rejected" | "duplicate";
+  verificationDecision?: VerificationDecision;
   status: "running" | "completed";
   startedAt: number;
   finishedAt?: number;
@@ -212,6 +214,12 @@ export type AgentEventMap = {
     };
   };
   "command-output": { data: string; subagentId?: string };
+  /** Emitted once when the stream is created, including runs initialized from message history. */
+  "system-prompt": {
+    system: string;
+    subagentId?: string;
+    sessionId?: string;
+  };
   /** A fresh run's first user turn and system prompt, exactly as the model receives them; a continued run has none. */
   "run-prompt": {
     text: string;
@@ -279,6 +287,7 @@ const CHILD_BUS_FORWARD_POLICY: {
   "background-job": "forward",
   "background-finding-documented": "forward",
   "command-output": "forward",
+  "system-prompt": "forward",
   "run-prompt": "forward",
   "message-delivered": "forward",
   error: "forward",

@@ -51,28 +51,6 @@ export interface OsvFinding {
 
 const VERSION = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$/;
 
-export const isPipRequirements = (path: string) =>
-  /^requirements.*\.txt$/.test(basename(path));
-
-export const normalizePipName = (name: string) =>
-  name.toLowerCase().replace(/[-_.]+/g, '-');
-
-/** Orders numeric Python releases; other PEP 440 versions are unordered here. */
-export function comparePipVersions(a: string, b: string): number | null {
-  const release = /^\d+(?:\.\d+)*$/;
-  const leftRelease = a.replace(/^v/i, '');
-  const rightRelease = b.replace(/^v/i, '');
-  if (!release.test(leftRelease) || !release.test(rightRelease)) return null;
-  const x = leftRelease.split('.');
-  const y = rightRelease.split('.');
-  for (let i = 0; i < Math.max(x.length, y.length); i++) {
-    const left = BigInt(x[i] ?? '0');
-    const right = BigInt(y[i] ?? '0');
-    if (left !== right) return left > right ? 1 : -1;
-  }
-  return 0;
-}
-
 /** Orders `x.y.z[-pre]` versions; null when either is not one. */
 export function compareVersions(a: string, b: string): number | null {
   const x = VERSION.exec(a);
@@ -115,6 +93,11 @@ export function nearestFix(version: string, fixed: string[]): string | null {
   const above = fixed.filter((f) => (compareVersions(f, version) ?? 0) > 0);
   above.sort((a, b) => compareVersions(a, b) ?? 0);
   return above[0] ?? null;
+}
+
+/** OpenSSF malicious-package advisories carry a `MAL-` id, as the id or as an alias of a GHSA. */
+export function isMalwareAdvisory(ids: readonly string[]): boolean {
+  return ids.some((i) => i.startsWith('MAL-'));
 }
 
 export function severityOf(maxSeverity: string | undefined): {
@@ -161,7 +144,7 @@ export function findingsFromScan(scan: OsvScan): OsvFinding[] {
         pkg: p.package.name,
         version: p.package.version,
         ...severityOf(group.max_severity),
-        malware: ids.some((i) => i.startsWith('MAL-')),
+        malware: isMalwareAdvisory(ids),
         fixAvailable: fixEvents.length > 0,
         fixedIn: nearestFix(
           p.package.version,
@@ -300,7 +283,7 @@ export function parseJsonWithTrailingCommas(text: string): unknown {
   return JSON.parse(out.join(''));
 }
 
-const DEPENDENCY_FIELDS = [
+export const DEPENDENCY_FIELDS = [
   'dependencies',
   'devDependencies',
   'optionalDependencies',
@@ -313,12 +296,37 @@ const DEPENDENCY_FIELDS = [
  * entries (keys without `node_modules/`) of a package-lock.json. Anything else
  * is transitive, including another copy of a direct dependency nested under a
  * package that pins it, which upgrading the manifest leaves where it is.
+ *
+ * An npm v1 lockfile has no `packages` map and records no manifest: its
+ * root's dependencies come from `rootManifest`, the package.json beside it,
+ * resolved to the top-level `dependencies` entries. Without one, null.
  */
-export function directDependencies(path: string, text: string): Set<string> {
+export function directDependencies(
+  path: string,
+  text: string,
+  rootManifest?: Record<string, unknown>
+): Set<string> | null {
   const isBun = basename(path) === 'bun.lock';
   const lock = (
     isBun ? parseJsonWithTrailingCommas(text) : JSON.parse(text)
   ) as Record<string, unknown>;
+  if (!isBun && lock.packages === undefined) {
+    if (!rootManifest) return null;
+    const hoisted = (lock.dependencies ?? {}) as Record<
+      string,
+      { version?: unknown } | undefined
+    >;
+    const direct = new Set<string>();
+    for (const field of DEPENDENCY_FIELDS) {
+      const deps = rootManifest[field];
+      if (!deps || typeof deps !== 'object') continue;
+      for (const name of Object.keys(deps)) {
+        const version = hoisted[name]?.version;
+        if (typeof version === 'string') direct.add(`${name}@${version}`);
+      }
+    }
+    return direct;
+  }
   const packages = (lock.packages ?? {}) as Record<string, unknown>;
   const manifests: [string, Record<string, unknown>][] = (
     isBun

@@ -8,6 +8,12 @@ import {
 } from "ai";
 import { z } from "zod";
 import type { AgentEventBus, AgentEventMap } from "../eventBus";
+import {
+  createUpdateGoalTool,
+  GOAL_RULES,
+  type NativeGoalBinding,
+  UPDATE_GOAL_TOOL_NAME,
+} from "../goals";
 import type {
   AgentLimits,
   AgentRunContext,
@@ -145,6 +151,8 @@ interface NativeRunState {
 
 /** @public Consumed by Console's durable subagent runtime. */
 export interface NativeDefinitionOptions {
+  /** Explicit authority for this run only; never copied by model-spawned children. */
+  goalHost?: NativeGoalBinding;
   /** Adds the host's own fields to the run context. */
   extendRun?(
     run: AgentRunContext,
@@ -235,6 +243,7 @@ export function nativeAgentDefinition(
   if (!("build" in config.prompt))
     assertPromptText(config, config.prompt.system);
   const hooks = config.hooks;
+  const goalHost = config.goals === true ? options.goalHost : undefined;
   const folded = spawnTask !== "" && hooks?.withTask !== undefined;
   const input = folded ? hooks?.withTask?.(spawnInput, spawnTask) : spawnInput;
   const task = folded ? "" : spawnTask;
@@ -290,7 +299,13 @@ export function nativeAgentDefinition(
           run,
           output,
           prompt: {
-            system: [prompt.system, skillCatalog].filter(Boolean).join("\n\n"),
+            system: [
+              prompt.system,
+              skillCatalog,
+              goalHost ? `# Goals\n\n${GOAL_RULES}` : undefined,
+            ]
+              .filter(Boolean)
+              .join("\n\n"),
             task: [prompt.task, task].filter(Boolean).join("\n\n"),
           },
           extra: hooks?.extraTools?.(input, run),
@@ -316,13 +331,26 @@ export function nativeAgentDefinition(
       );
       if (state.output) tools.add(RESPONSE_TOOL_NAME);
       if (reportsError(state)) tools.add(REPORT_ERROR_TOOL_NAME);
+      if (goalHost) tools.add(UPDATE_GOAL_TOOL_NAME);
       for (const name of Object.keys(state.extra?.tools ?? {})) tools.add(name);
       return [...tools];
     },
     responseSchema: (_opts, state) => state.output,
-    runEndingTools: () => config.runEndingTools,
+    runEndingTools: () =>
+      goalHost
+        ? [...(config.runEndingTools ?? []), UPDATE_GOAL_TOOL_NAME]
+        : config.runEndingTools,
+    onTurnCandidate: () => goalHost?.onTurnCandidate,
     extraTools: (opts, state) => {
       const tools: ToolSet = { ...state.extra?.tools };
+      if (goalHost)
+        tools[UPDATE_GOAL_TOOL_NAME] = createUpdateGoalTool({
+          sessionId:
+            hooks?.subagentId?.(input, state.run) ??
+            opts.subagentId ??
+            opts.session.id,
+          load: (sessionId) => goalHost.load(sessionId),
+        });
       if (reportsError(state)) {
         tools[REPORT_ERROR_TOOL_NAME] = createReportErrorTool((error) => {
           state.reportedError = error;

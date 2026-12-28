@@ -1,4 +1,9 @@
 import { z } from "zod";
+import {
+  VERIFICATION_DECISIONS,
+  type VerificationDecision,
+  type VerificationUnavailableReason,
+} from "../../findings/verification";
 
 export const FINDING_TYPES = [
   "vulnerability",
@@ -68,16 +73,23 @@ interface FindingJudgeVerificationDetails {
   limitations?: string[];
 }
 
-export interface FindingJudgeResult extends FindingJudgeVerificationDetails {
-  /** Whether the finding should be persisted as an exploitable vulnerability */
-  valid: boolean;
+export interface NormalizedFindingJudgeResult
+  extends FindingJudgeVerificationDetails {
+  /** Whether the claim was observed, observed to be false, or could not be settled */
+  decision: VerificationDecision;
+  /** A verbatim excerpt of verifier tool output behind a confirmed or contradicted decision */
+  observation?: string;
+  /** The recorded tool calls that settle a confirmed or contradicted decision */
+  evidenceIds?: string[];
+  /** Why verification could not settle the claim; set only when inconclusive */
+  unavailableReason?: VerificationUnavailableReason;
   /** Classification of the finding */
   findingType: FindingType;
   /** Confidence in the judgment (0.0-1.0) */
   confidence: number;
   /** Explanation of the judgment */
   reasoning: string;
-  /** Specific concerns identified (empty if valid) */
+  /** Specific concerns identified (empty for a confirmed high-confidence vulnerability) */
   concerns: string[];
   /** Present when the judge fell back due to an error — contains diagnostics */
   error?: {
@@ -88,11 +100,51 @@ export interface FindingJudgeResult extends FindingJudgeVerificationDetails {
   };
 }
 
+export interface FindingJudgeResult
+  extends Omit<
+    NormalizedFindingJudgeResult,
+    "decision" | "unavailableReason" | "valid"
+  > {
+  decision?: VerificationDecision;
+  /** @deprecated The "none" sentinel will be removed once Console moves to the typed decision. */
+  unavailableReason?: VerificationUnavailableReason | "none";
+  /** @deprecated Remove once Console moves to the typed decision. */
+  valid: boolean;
+}
+
+/** Reasons the judge itself can report; the caller sets timeouts, outages and failed grounding. */
+export const JUDGE_REPORTED_UNAVAILABLE_REASONS = [
+  "authentication-lost",
+  "control-absent",
+  "target-unreachable",
+  "tooling-failed",
+] as const satisfies readonly VerificationUnavailableReason[];
+
 export const FindingJudgeOutputSchema = z.object({
+  decision: z
+    .enum(VERIFICATION_DECISIONS)
+    .describe(
+      "confirmed: your own tool output shows the claimed behavior. contradicted: your own tool output shows the claim is false. inconclusive: you could not observe either way.",
+    ),
+  observation: z
+    .string()
+    .describe(
+      "For confirmed or contradicted: a verbatim excerpt, at least one full line, copied from output one of your tool calls returned. Empty when inconclusive.",
+    ),
+  evidenceIds: z
+    .array(z.string())
+    .describe(
+      `For confirmed or contradicted: the toolCallId of each of your own tool calls whose output contains observation, as shown in that call's result. Empty when inconclusive.`,
+    ),
+  unavailableReason: z
+    .enum([...JUDGE_REPORTED_UNAVAILABLE_REASONS, "none"])
+    .describe(
+      "For inconclusive: authentication-lost (the session or credentials stopped working), control-absent (no second identity, baseline or unpatched/patched comparison to tell the claim apart), target-unreachable, or tooling-failed. 'none' otherwise.",
+    ),
   valid: z
     .boolean()
     .describe(
-      "Whether the POC demonstrates a currently exploitable vulnerability that should be persisted",
+      "Deprecated: true only when decision is confirmed. Kept while Console still reads it.",
     ),
   findingType: z
     .enum(FINDING_TYPES)
@@ -114,7 +166,7 @@ export const FindingJudgeOutputSchema = z.object({
   concerns: z
     .array(z.string())
     .describe(
-      "Specific concerns identified. Empty array only when the finding is a valid high-confidence vulnerability.",
+      "Specific concerns identified. Empty array only for a confirmed high-confidence vulnerability.",
     ),
   verificationSteps: z
     .array(z.string())

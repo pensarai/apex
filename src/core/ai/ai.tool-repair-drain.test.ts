@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
 import { httpRequest } from "../tools/httpRequest";
 import type { ToolContext } from "../tools/types";
+import type { StreamResponseOpts, UsageRecorder } from "./ai";
 import { ModelStreamDrainError } from "./modelStreamDrain";
 
 const state = vi.hoisted(() => ({ model: undefined as unknown }));
@@ -38,9 +39,11 @@ function fixture(
   options: {
     aware?: boolean;
     failure?: Error;
+    getTurnContinuation?: StreamResponseOpts["getTurnContinuation"];
     malformed?: boolean;
+    providerError?: Error;
     usageBarrier?: ReturnType<typeof deferred>;
-    usageRecorder?: () => void;
+    usageRecorder?: UsageRecorder;
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "repair-drain-"));
@@ -99,7 +102,10 @@ function fixture(
           },
         ],
         finishReason: { unified: "stop" as const, raw: "stop" },
-        usage,
+        usage: {
+          ...usage,
+          inputTokens: { ...usage.inputTokens, total: 2, noCache: 2 },
+        },
         warnings: [],
       };
     } finally {
@@ -126,6 +132,7 @@ function fixture(
                 toolCallId: "call-1",
                 toolName: "http_request",
                 input,
+                ...(options.providerError && { providerExecuted: true }),
               },
             ]
           : [
@@ -145,6 +152,8 @@ function fixture(
               },
               usage,
             });
+            if (providerCalls === 1 && options.providerError)
+              c.enqueue({ type: "error", error: options.providerError });
             c.close();
           },
         }),
@@ -163,6 +172,7 @@ function fixture(
     stopWhen: stepCountIs(2),
     silent: true,
     abortSignal: abort.signal,
+    getTurnContinuation: options.getTurnContinuation,
     onStepFinish,
     usageRecorder: options.usageRecorder,
   });
@@ -210,7 +220,70 @@ async function start(f: ReturnType<typeof fixture>) {
   expect(f.generate).toHaveBeenCalledOnce();
 }
 describe("attempt-owned tool repair", () => {
-  it("joins ignored cancellation before continuation and suppresses late effects", async () => {
+  it("rejects a hosted turn when only the repair usage write fails", async () => {
+    vi.useFakeTimers();
+    const failure = new Error("Repair usage write failed");
+    const usageRecorder = vi.fn<UsageRecorder>(async (_model, inputTokens) => {
+      if (inputTokens === 2) throw failure;
+    });
+    const getTurnContinuation = vi.fn(async () => ({
+      action: "accept" as const,
+    }));
+    const f = fixture({ getTurnContinuation, usageRecorder });
+    try {
+      await start(f);
+      f.barrier.release();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(
+        usageRecorder.mock.calls.map(([, inputTokens]) => inputTokens),
+      ).toEqual(expect.arrayContaining([1, 2]));
+      await expect(f.consumed).rejects.toBe(failure);
+      expect(getTurnContinuation).not.toHaveBeenCalled();
+    } finally {
+      await f.cleanup();
+    }
+  });
+
+  it.each([
+    "provider error",
+    "idle cancellation",
+  ] as const)("does not retry a hosted turn when the repair usage write fails during %s", async (interruption) => {
+    vi.useFakeTimers();
+    const failure = new Error("Repair usage write failed");
+    const providerError =
+      interruption === "provider error"
+        ? new Error("rate limit exceeded")
+        : undefined;
+    const usageRecorder = vi.fn<UsageRecorder>(async (_model, inputTokens) => {
+      if (inputTokens === 2) throw failure;
+    });
+    const getTurnContinuation = vi.fn(async () => ({
+      action: "accept" as const,
+    }));
+    const f = fixture({ getTurnContinuation, providerError, usageRecorder });
+    try {
+      await start(f);
+      if (!providerError) {
+        await vi.advanceTimersByTimeAsync(300001);
+        expect(f.repairSignals[0]?.reason).toMatchObject({
+          name: "StreamIdleTimeoutError",
+        });
+        expect(f.providerCalls).toBe(1);
+      }
+      f.barrier.release();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(
+        usageRecorder.mock.calls.map(([, inputTokens]) => inputTokens),
+      ).toContain(2);
+      await expect(f.consumed).rejects.toBe(failure);
+      expect(f.providerCalls).toBe(1);
+      expect(getTurnContinuation).not.toHaveBeenCalled();
+    } finally {
+      await f.cleanup();
+    }
+  });
+
+  it("joins ignored cancellation after provider finish and suppresses late effects", async () => {
     vi.useFakeTimers();
     const usageRecorder = vi.fn();
     const f = fixture({ usageRecorder });
@@ -225,8 +298,8 @@ describe("attempt-owned tool repair", () => {
       expect(f.backend).not.toHaveBeenCalled();
       f.barrier.release();
       await vi.advanceTimersByTimeAsync(0);
-      await f.consumed;
-      expect(f.providerCalls).toBe(2);
+      await expect(f.consumed).rejects.toBe(first);
+      expect(f.providerCalls).toBe(1);
       expect(f.repairSettled).toBe(true);
       expect(f.backend).not.toHaveBeenCalled();
       expect(f.repairSignals[0]?.reason).toBe(first);
@@ -235,21 +308,23 @@ describe("attempt-owned tool repair", () => {
           ([e]) => e.response.id === "tool-repair",
         ),
       ).toHaveLength(0);
-      // The abandoned repair was still billed, beside the continuation's step.
+      // The original step and the abandoned repair both completed.
       expect(usageRecorder).toHaveBeenCalledTimes(2);
     } finally {
       await f.cleanup();
     }
   });
-  it("cancels an abort-aware repair before continuing", async () => {
+  it("cancels an abort-aware repair without retrying a finished provider call", async () => {
     vi.useFakeTimers();
     const f = fixture({ aware: true });
     try {
       await start(f);
       await vi.advanceTimersByTimeAsync(300001);
-      await f.consumed;
+      await expect(f.consumed).rejects.toMatchObject({
+        name: "StreamIdleTimeoutError",
+      });
       expect(f.repairSettled).toBe(true);
-      expect(f.providerCalls).toBe(2);
+      expect(f.providerCalls).toBe(1);
       expect(f.backend).not.toHaveBeenCalled();
     } finally {
       await f.cleanup();
@@ -307,9 +382,11 @@ describe("attempt-owned tool repair", () => {
       expect(f.providerCalls).toBe(1);
       usageBarrier.release();
       await vi.advanceTimersByTimeAsync(0);
-      await f.consumed;
+      await expect(f.consumed).rejects.toMatchObject({
+        name: "StreamIdleTimeoutError",
+      });
       expect(f.backend).not.toHaveBeenCalled();
-      expect(f.providerCalls).toBe(2);
+      expect(f.providerCalls).toBe(1);
     } finally {
       await f.cleanup();
     }

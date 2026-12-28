@@ -10,7 +10,7 @@ import {
 import { readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
 import type { SessionInfo } from "../session";
 import { winScriptFromEnv } from "./__tests__/sandboxScript";
@@ -526,14 +526,31 @@ it("reports scan overflow even when the extra entry ends the last directory", as
   expect(result.files.length).toBeLessThanOrEqual(200);
 });
 
-it("prunes hidden trees before they consume a wildcard scan budget", async () => {
-  const root = scratchDir();
-  mkdirSync(join(root, ".cache"));
-  mkdirSync(join(root, "src"));
-  writeFileSync(join(root, "src", "visible.ts"), "visible");
+let hiddenCacheTree: string | undefined;
+
+function getHiddenCacheTree() {
+  if (hiddenCacheTree) return hiddenCacheTree;
+  const root = mkdtempSync(join(tmpdir(), "apex-glob-test-"));
+  hiddenCacheTree = root;
+  for (const dir of [".cache", ".config", "src", "src/.config", ".env"]) {
+    mkdirSync(join(root, dir), { recursive: true });
+  }
+  writeFileSync(join(root, ".config", "settings.ts"), "config");
+  writeFileSync(join(root, "src", "visible.ts"), "source");
+  writeFileSync(join(root, "src", ".env"), "config");
   for (let i = 0; i < 20_001; i++) {
     writeFileSync(join(root, ".cache", `f${i}`), "");
   }
+  return root;
+}
+
+afterAll(() => {
+  if (hiddenCacheTree)
+    rmSync(hiddenCacheTree, { recursive: true, force: true });
+});
+
+it("prunes hidden trees before they consume a wildcard scan budget", async () => {
+  const root = getHiddenCacheTree();
   for (const sandbox of [undefined, realLinuxSandbox()]) {
     const result = await runGlob(makeCtx({ agentCwd: root, sandbox }), {
       pattern: "**/*.ts",
@@ -601,16 +618,7 @@ it("still searches hidden directories when the pattern names them", async () => 
 });
 
 it("keeps unrelated hidden caches out of explicitly hidden searches", async () => {
-  const root = scratchDir();
-  for (const dir of [".cache", ".config", "src", "src/.config", ".env"]) {
-    mkdirSync(join(root, dir), { recursive: true });
-  }
-  writeFileSync(join(root, ".config", "settings.ts"), "config");
-  writeFileSync(join(root, "src", "visible.ts"), "source");
-  writeFileSync(join(root, "src", ".env"), "config");
-  for (let i = 0; i < 20_001; i++) {
-    writeFileSync(join(root, ".cache", `f${i}`), "");
-  }
+  const root = getHiddenCacheTree();
   for (const sandbox of [undefined, realLinuxSandbox()]) {
     for (const [pattern, files] of [
       ["**/.env", ["src/.env"]],
