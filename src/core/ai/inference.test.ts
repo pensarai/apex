@@ -94,6 +94,7 @@ describe("Inference.net provider", () => {
         provider: "inference",
         contextLength: 1_040_000,
         inputModalities: ["text", "image"],
+        toolResultModalities: ["text"],
       },
       {
         id: "inference:deepseek-v4.1-flash-1214-cyber",
@@ -101,6 +102,7 @@ describe("Inference.net provider", () => {
         provider: "inference",
         contextLength: 1_040_000,
         inputModalities: ["text", "image"],
+        toolResultModalities: ["text"],
       },
       {
         id: "inference:kimi-k3.1-pro-cyber",
@@ -108,6 +110,7 @@ describe("Inference.net provider", () => {
         provider: "inference",
         contextLength: 1_048_576,
         inputModalities: ["text", "image"],
+        toolResultModalities: ["text"],
       },
     ];
     expect(AVAILABLE_MODELS.filter((m) => m.provider === "inference")).toEqual(
@@ -295,6 +298,59 @@ describe("Inference.net provider", () => {
       model: upstreamId,
       max_tokens: 393_216,
       response_format: { type: "json_schema" },
+    });
+  });
+
+  it("hoists image tool results into a user image_url message instead of stringifying base64 in tool output", async () => {
+    const fetchMock = vi.fn(async (_url: unknown, _init?: RequestInit) =>
+      completion("saw screenshot"),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const pngBase64 = Buffer.from("fake-png").toString("base64");
+    const model = getProviderModel(modelId, authConfig);
+    await model.doGenerate({
+      prompt: [
+        { role: "user", content: [{ type: "text", text: "Take screenshot" }] },
+        {
+          role: "tool",
+          content: [
+            {
+              type: "tool-result",
+              toolCallId: "call_shot",
+              toolName: "computer_use",
+              output: {
+                type: "content",
+                value: [
+                  {
+                    type: "image-data",
+                    mediaType: "image/png",
+                    data: pngBase64,
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    const toolMsg = body.messages.find(
+      (m: { role: string }) => m.role === "tool",
+    );
+    expect(toolMsg.content).not.toContain(pngBase64);
+    expect(body.messages.at(-1)).toEqual({
+      role: "user",
+      content: [
+        {
+          type: "text",
+          text: "Image from computer_use (toolCallId=call_shot):",
+        },
+        {
+          type: "image_url",
+          image_url: { url: `data:image/png;base64,${pngBase64}` },
+        },
+      ],
     });
   });
 

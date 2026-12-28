@@ -14,6 +14,7 @@ export const INFERENCE_MODELS: ModelInfo[] = [
     provider: "inference",
     contextLength: 1_040_000,
     inputModalities: ["text", "image"],
+    toolResultModalities: ["text"],
   },
   {
     id: "inference:deepseek-v4.1-flash-1214-cyber",
@@ -21,6 +22,7 @@ export const INFERENCE_MODELS: ModelInfo[] = [
     provider: "inference",
     contextLength: 1_040_000,
     inputModalities: ["text", "image"],
+    toolResultModalities: ["text"],
   },
   {
     id: "inference:kimi-k3.1-pro-cyber",
@@ -28,5 +30,6 @@ export const INFERENCE_MODELS: ModelInfo[] = [
     provider: "inference",
     contextLength: 1_048_576,
     inputModalities: ["text", "image"],
+    toolResultModalities: ["text"],
   },
 ];
