@@ -3,7 +3,7 @@ import {
   type LanguageModelV3CallOptions,
   type LanguageModelV3StreamPart,
 } from "@ai-sdk/provider";
-import { NoSuchToolError, stepCountIs } from "ai";
+import { hasToolCall, NoSuchToolError, stepCountIs } from "ai";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { streamResponse } from "./ai";
@@ -14,7 +14,7 @@ const usage = {
 };
 const malformedName =
   'list_memories" parameter_toolCallDescription="Synthetic request for existing memories';
-async function fixture(invalidName: string, mixed = false) {
+async function fixture(invalidName: string, mixed = false, hosted = false) {
   const requests: LanguageModelV3CallOptions[] = [];
   const executions = vi.fn(async () => "known tool executed");
   const repairs = vi.fn();
@@ -23,7 +23,23 @@ async function fixture(invalidName: string, mixed = false) {
     model: "global.anthropic.claude-opus-4-6-v1",
     prompt: "Synthetic tool-name perimeter test",
     silent: true,
-    stopWhen: stepCountIs(2),
+    stopWhen: hosted ? hasToolCall("list_memories") : stepCountIs(2),
+    ...(hosted
+      ? {
+          getTurnContinuation: async (steps: readonly unknown[]) =>
+            steps.length === 1
+              ? {
+                  action: "continue" as const,
+                  messages: [
+                    {
+                      role: "user" as const,
+                      content: "Continue after the rejected batch",
+                    },
+                  ],
+                }
+              : { action: "accept" as const },
+        }
+      : {}),
     authConfig: { bedrock: { apiKey: "synthetic-key", region: "us-east-1" } },
     tools: {
       list_memories: { inputSchema: z.object({}), execute: executions },
@@ -171,6 +187,17 @@ function assertRejectedCallIsTextOnly(
 }
 
 describe("unregistered tool-name continuation", () => {
+  it("projects malformed names from the previous stream before a host continuation", async () => {
+    const f = await fixture(malformedName, true, true);
+    expect(f.failure).toBeUndefined();
+    assertRejectedCallIsTextOnly(f.requests[1], malformedName);
+    expect(JSON.stringify(f.requests[1].prompt)).toContain(
+      "Continue after the rejected batch",
+    );
+    expect(await f.result.text).toContain(
+      "Continuing after rejected tool call",
+    );
+  });
   it.each([
     malformedName,
     "unknown.tool",

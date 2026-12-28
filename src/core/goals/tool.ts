@@ -1,5 +1,6 @@
 import { hasToolCall, tool } from "ai";
 import { z } from "zod";
+import type { GoalHost } from "./host";
 
 export const UPDATE_GOAL_TOOL_NAME = "update_goal";
 
@@ -33,15 +34,31 @@ export const updateGoalInputSchema = z.object({
 export type EvidenceRef = UpdateGoalInput["evidence"][number];
 export type UpdateGoalInput = z.infer<typeof updateGoalInputSchema>;
 
-export function createUpdateGoalTool() {
+export function createUpdateGoalTool(binding?: {
+  sessionId: string;
+  load: GoalHost["load"];
+}) {
   return tool({
     description:
       "Mark the active goal complete (with evidence) or blocked. Ends this turn; the harness checks the claim afterwards.",
     inputSchema: updateGoalInputSchema,
-    execute: async () => ({
-      recorded: true,
-      note: "Recorded. End your turn now; the harness checks the claim.",
-    }),
+    execute: async () => {
+      const goal = binding ? await binding.load(binding.sessionId) : null;
+      if (binding && goal && goal.sessionId !== binding.sessionId)
+        throw new Error(
+          `Goal host returned a goal for ${goal.sessionId}, expected ${binding.sessionId}`,
+        );
+      if (binding && goal?.status !== "active")
+        return {
+          recorded: false,
+          note: "No goal is active, so there is nothing to update.",
+        };
+      return {
+        recorded: true,
+        ...(goal ? { goalId: goal.id } : {}),
+        note: "Recorded. End your turn now; the harness checks the claim.",
+      };
+    },
   });
 }
 

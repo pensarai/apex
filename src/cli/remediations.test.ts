@@ -1,24 +1,53 @@
-import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { Readable } from "node:stream";
+import { format } from "node:util";
+import { describe, expect, it, vi } from "vitest";
+import { config } from "../core/config";
 import { REFINE_PATCH_COMMAND } from "./refine-patch";
+import { runRemediationsCommand } from "./remediations";
 
-const CLI = join(import.meta.dirname, "remediations.ts");
 const ISSUE = "VULN-000123";
 const REMEDIATION_ID = "44444444-4444-4444-8444-444444444444";
 const PATCH = "diff --git a/app.ts b/app.ts\n--- a/app.ts\n+++ b/app.ts\n";
 
-// Cases run through this exit before any API call, so they stay offline.
-function runRemediations(args: string[]) {
-  const result = spawnSync("bun", [CLI, ...args], { encoding: "utf8" });
-  return {
-    status: result.status,
-    stdout: result.stdout ?? "",
-    stderr: result.stderr ?? "",
-  };
+// Cases run through this exit before any API call unless apiUrl is supplied, so they stay offline.
+async function runRemediations(
+  args: string[],
+  options: { apiUrl?: string; stdin?: string } = {},
+) {
+  let stdout = "";
+  let stderr = "";
+  const log = vi.spyOn(console, "log").mockImplementation((...parts) => {
+    stdout += `${format(...parts)}\n`;
+  });
+  const error = vi.spyOn(console, "error").mockImplementation((...parts) => {
+    stderr += `${format(...parts)}\n`;
+  });
+  const getConfig = vi.spyOn(config, "get").mockImplementation(async () => {
+    if (!options.apiUrl) throw new Error("Unexpected API request");
+    return { responsibleUseAccepted: false, pensarAPIKey: "test-key" };
+  });
+  const previousExitCode = process.exitCode;
+  process.exitCode = undefined;
+  if (options.apiUrl) vi.stubEnv("PENSAR_API_URL", options.apiUrl);
+  try {
+    const stdin = Readable.from([Buffer.from(options.stdin ?? "", "utf8")]);
+    await runRemediationsCommand(args, stdin);
+    return {
+      status: Number(process.exitCode ?? 0),
+      stdout,
+      stderr,
+    };
+  } finally {
+    process.exitCode = previousExitCode;
+    vi.unstubAllEnvs();
+    getConfig.mockRestore();
+    error.mockRestore();
+    log.mockRestore();
+  }
 }
 
 // Runs the CLI against a local stand-in for the Console API and returns the one request it sent.
@@ -48,34 +77,18 @@ async function captureRequest(args: string[], stdin = "", statusCode = 200) {
   if (address === null || typeof address === "string") {
     throw new Error("no port");
   }
-  const home = mkdtempSync(join(tmpdir(), "pensar-remediations-"));
   let stdout = "";
   let stderr = "";
   try {
-    const status = await new Promise<number | null>((resolve, reject) => {
-      const child = spawn("bun", [CLI, ...args], {
-        env: {
-          ...process.env,
-          HOME: home,
-          PENSAR_API_KEY: "test-key",
-          PENSAR_API_URL: `http://127.0.0.1:${address.port}`,
-        },
-        stdio: ["pipe", "pipe", "pipe"],
-      });
-      child.stdin.end(stdin);
-      child.stdout.on("data", (data) => {
-        stdout += data.toString();
-      });
-      child.stderr.on("data", (data) => {
-        stderr += data.toString();
-      });
-      child.on("error", reject);
-      child.on("close", resolve);
+    const result = await runRemediations(args, {
+      apiUrl: `http://127.0.0.1:${address.port}`,
+      stdin,
     });
-    expect(status).toBe(statusCode < 400 ? 0 : 1);
+    stdout = result.stdout;
+    stderr = result.stderr;
+    expect(result.status).toBe(statusCode < 400 ? 0 : 1);
   } finally {
     server.close();
-    rmSync(home, { recursive: true, force: true });
   }
   if (!request) throw new Error("CLI sent no request");
   return { ...request, stdout, stderr };
@@ -143,8 +156,8 @@ describe("pensar remediations CLI", () => {
     [["get"], "not both"],
     [["get", REMEDIATION_ID, "--issue", ISSUE], "not both"],
     [["refine", REMEDIATION_ID], "--patch-file are required"],
-  ])("rejects %j before calling the API", (args, message) => {
-    const { status, stderr } = runRemediations(args);
+  ])("rejects %j before calling the API", async (args, message) => {
+    const { status, stderr } = await runRemediations(args);
     expect(status).toBe(1);
     expect(stderr).toContain(message);
   });
@@ -167,14 +180,14 @@ describe("pensar remediations CLI", () => {
     [["handoff", ISSUE, "--remediation-id="], "--remediation-id needs a value"],
     [["handoff", ISSUE, "--remediation-id"], "--remediation-id needs a value"],
     [["get", "--issue"], "--issue needs a value"],
-  ])("refuses %j, naming the offending flag or argument", (args, message) => {
-    const { status, stderr } = runRemediations(args);
+  ])("refuses %j, naming the offending flag or argument", async (args, message) => {
+    const { status, stderr } = await runRemediations(args);
     expect(status).toBe(1);
     expect(stderr).toContain(`Error: ${message}`);
     expect(stderr).toContain("Usage: pensar remediations");
   });
 
-  it("refuses a patch that is not UTF-8 instead of re-encoding it, sending nothing", () => {
+  it("refuses a patch that is not UTF-8 instead of re-encoding it, sending nothing", async () => {
     const dir = mkdtempSync(join(tmpdir(), "pensar-patch-"));
     const file = join(dir, "latin1.patch");
     writeFileSync(
@@ -185,7 +198,7 @@ describe("pensar remediations CLI", () => {
       ]),
     );
     try {
-      const { status, stderr } = runRemediations([
+      const { status, stderr } = await runRemediations([
         "refine",
         REMEDIATION_ID,
         "--patch-file",
@@ -211,29 +224,31 @@ describe("pensar remediations CLI", () => {
     expect(request.body).toEqual({ patch });
   });
 
-  it("refuses an empty patch", () => {
-    const result = spawnSync(
-      "bun",
-      [CLI, "refine", REMEDIATION_ID, "--patch-file", "-"],
-      { encoding: "utf8", input: "\n" },
+  it("refuses an empty patch", async () => {
+    const result = await runRemediations(
+      ["refine", REMEDIATION_ID, "--patch-file", "-"],
+      { stdin: "\n" },
     );
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("the patch is empty");
   });
 
-  it("prints help for `refine --help` instead of treating it as an id", () => {
-    const { status, stdout, stderr } = runRemediations(["refine", "--help"]);
+  it("prints help for `refine --help` instead of treating it as an id", async () => {
+    const { status, stdout, stderr } = await runRemediations([
+      "refine",
+      "--help",
+    ]);
     expect(status).toBe(0);
     expect(stdout).toContain("pensar remediations — Read, request and refine");
     expect(stderr).toBe("");
   });
 
-  it("gives the same refine workflow as the docs: stage every file, then diff the index", () => {
+  it("gives the same refine workflow as the docs: stage every file, then diff the index", async () => {
     const docs = readFileSync(
       join(import.meta.dirname, "../../fern/docs/cli/remediations.mdx"),
       "utf8",
     );
-    const { stdout } = runRemediations(["--help"]);
+    const { stdout } = await runRemediations(["--help"]);
     for (const text of [stdout, docs]) {
       expect(text).toContain("git add ");
       expect(text).toContain(REFINE_PATCH_COMMAND);
@@ -263,8 +278,8 @@ describe("pensar remediations CLI", () => {
     expect(refine[0]).not.toContain("pensar issues link-pr");
   });
 
-  it("refuses a blank --remediation-id on handoff instead of handing off the current version", () => {
-    const { status, stderr } = runRemediations([
+  it("refuses a blank --remediation-id on handoff instead of handing off the current version", async () => {
+    const { status, stderr } = await runRemediations([
       "handoff",
       ISSUE,
       "--remediation-id",
@@ -274,8 +289,8 @@ describe("pensar remediations CLI", () => {
     expect(stderr).toContain("remediationId is empty");
   });
 
-  it("fails on an unknown subcommand", () => {
-    const { status, stderr } = runRemediations(["apply", ISSUE]);
+  it("fails on an unknown subcommand", async () => {
+    const { status, stderr } = await runRemediations(["apply", ISSUE]);
     expect(status).toBe(1);
     expect(stderr).toContain('unknown subcommand "apply"');
   });

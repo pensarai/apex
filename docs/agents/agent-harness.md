@@ -50,6 +50,7 @@ Cases where a special case was built beside a primitive that could carry it:
    - `limits`: `steps`, and `timeMinutes` with `onDeadline` (`wrap-up` or `stop`). `subagentConcurrency` is enforced by Console's runtime; `maxSubagentDepth` can only lower the default depth limit, and is enforced in-process here and by Console's runtime.
    - `output`: a Zod schema, or a function choosing one per run. It adds the `response` tool and, unless `reportError: false`, `report_error`. `recoverIncompleteResponse` asks once more when a run ends without a response.
    - `connectors`: `inherit` or `none` (the default). `approval` (`human` or `none`) is enforced by Console.
+   - `goals: true`: permits an explicit `NativeDefinitionOptions.goalHost` binding for this run. Together they add the shared goal rules and `update_goal`; without a host, the capability adds neither. The host supplies goal storage and the shared `onTurnCandidate` callback, including claim validation and fenced settlement. The binding is not inherited by spawned agents, even copies of this config.
    - `prompt`: `system` text plus an optional `task(input, run)`, or `build(input, run)` when the system prompt depends on the run. `system` must be the text itself; the harness refuses a file path.
    - `hooks`: only for what data cannot say (next section).
 4. Test it in `config.test.ts` beside the config: roster, limits, input parsing and any hook's behavior. [`registry.test.ts`](../../src/core/registry/registry.test.ts) checks that every agent is registered; [`ported.test.ts`](../../src/core/agents/ported.test.ts) shows how to build a config's definition and spawn it by name in a test.
@@ -85,6 +86,22 @@ The existing hooks are the pattern; none of them knows which agent it serves:
 | `subagentId`, `subagentName` | the id and label events carry                                                 |
 
 A host adds its own per-run fields through `extendRun` (`NativeDefinitionOptions`) and its own names through the `Names` type parameter, never by forking the path.
+
+Goal-capable hosts keep the rules and tool schema stable and deliver goal changes as ordered conversation messages. A bound `update_goal` records the active goal id, or explicitly refuses when none is active; its receipt is a claim, not completion. The host must validate that id with its candidate and execution fence before committing a result. Provide one composed `onTurnCandidate` callback: a different callback on both the definition and runtime options is rejected.
+
+## Host acceptance of a turn
+
+A host can pass `AgentHooks.onTurnCandidate` when constructing any root or child. A validated `response`, a declared `runEndingTools` attempt, a natural ending or an exhausted step limit reaches this one boundary after the model stream, transcript, tool records and usage settle. Rejected responses retain their normal correction path; a failed configured ending tool reaches the host as an error outcome, not an accepted result. Auxiliary summarization and repair events do not change pending model-turn state.
+
+Every candidate includes `completedSteps`, `canContinue`, cumulative `toolCallCounts` and the final model step's `batch`: its one-based step number and every call's id, name, input and settled result or error in call order. Counts include failed calls and work in earlier steps, and survive continuations and compaction. These identities are scoped to one `consume()` invocation; hosts combine them with their execution fence. The `kind: "stop"` variant reports natural or limit termination, finish reason and text without inventing a tool result.
+
+The hook returns `{ action: "accept" }` or `{ action: "continue", messages }`. Continuing appends those messages to the same conversation with the same prompt, tools, trackers, deadline and step budget; an exhausted budget cannot be extended this way. The last permitted step offers the configured ending tools alongside `response`. Acceptance ends the stream without an automatic correction or wrap-up turn.
+
+Before offering a natural stop, the harness drains queued messages and waits for background completions when the original budget still permits work. Ready messages continue the conversation before host settlement; exhausted runs do not wait or gain another step. Rejected unknown tool calls remain text evidence when replayed across a host continuation, never native executable tool names.
+
+A continued structured response remains available until another validated response replaces it. A later acceptance selects it explicitly with `{ action: "accept", responseToolCallId }`; an unknown or replaced id fails. Accepting the current response needs no explicit id. Hosts must persist and replay the selected id with their decision, and validate their own goal or product fence before accepting it. Accepting a stop without a structured response preserves the existing incomplete-response error (or `allowIncomplete` result); it never fabricates a successful typed result.
+
+The hook may persist a candidate and await host effects. It must not await `consume()`, `drained` or `abortAndDrain()` for its own agent: the stream is waiting for the hook. With this hook, `consume()` returns only after acceptance and stream teardown, and propagates persistence or acceptance failures. Commit final product status after `consume()` settles, using the host's generation fence. Without the hook, `consume()` retains early response capture. A host must also await `drained` before closing the run: that promise rejects late stream or persistence failures that the already-returned result cannot report.
 
 ## What to avoid
 

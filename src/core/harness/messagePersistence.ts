@@ -37,7 +37,7 @@ export class AgentMessageWriter {
   ) => Promise<void>;
   private readonly path: string | null;
   private readonly eventsPath: string | null;
-  private eventLost = false;
+  private eventFailure: { error: unknown } | undefined;
   private eventBytes = 0;
 
   private pending: ModelMessage[] | null = null;
@@ -69,7 +69,11 @@ export class AgentMessageWriter {
 
   /** True once an event failed to reach the log: the log is incomplete for good. */
   get eventsLost(): boolean {
-    return this.eventLost;
+    return this.eventFailure !== undefined;
+  }
+
+  throwIfEventsLost(): void {
+    if (this.eventFailure) throw this.eventFailure.error;
   }
 
   /** Appends one event to the log, in order with every other write. */
@@ -79,8 +83,8 @@ export class AgentMessageWriter {
     let line: string;
     try {
       line = `${JSON.stringify(record)}\n`;
-    } catch {
-      this.eventLost = true;
+    } catch (error) {
+      this.eventFailure ??= { error };
       return;
     }
     this.tail = this.tail.then(async () => {
@@ -88,14 +92,15 @@ export class AgentMessageWriter {
         await this.validateEventLog(path);
         await appendFile(path, line);
         this.eventBytes += Buffer.byteLength(line);
-      } catch {
-        this.eventLost = true;
+      } catch (error) {
+        this.eventFailure ??= { error };
       }
     });
   }
 
   private async validateEventLog(path: string): Promise<void> {
-    if (this.eventLost) throw new Error("The recorded event log is incomplete");
+    if (this.eventFailure)
+      throw new Error("The recorded event log is incomplete");
     let committedBytes = 0;
     try {
       committedBytes = Number(await readFile(`${path}.committed`, "utf8"));
@@ -106,7 +111,10 @@ export class AgentMessageWriter {
     }
     let size = 0;
     try {
-      size = (await stat(path)).size;
+      const info = await stat(path);
+      // Leave a non-file path to the write, which reports the real error.
+      if (!info.isFile()) return;
+      size = info.size;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
@@ -164,8 +172,8 @@ export class AgentMessageWriter {
         await file.close();
       }
     });
-    this.tail = write.catch(() => {
-      this.eventLost = true;
+    this.tail = write.catch((error: unknown) => {
+      this.eventFailure ??= { error };
     });
     await write;
   }

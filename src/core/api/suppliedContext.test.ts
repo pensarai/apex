@@ -33,6 +33,7 @@ vi.mock("../ai", async (importOriginal) => {
       observed.system = request.system;
       observed.task =
         typeof request.prompt === "string" ? request.prompt : undefined;
+      if (request.system) request.onSystemPromptPrepared?.(request.system);
       // The prompts are all this suite reads; the run then fails on its first turn.
       return streamText({
         model: new MockLanguageModelV3({

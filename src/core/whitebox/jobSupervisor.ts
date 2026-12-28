@@ -251,7 +251,10 @@ export async function runWhiteboxJobOperation(
       : null;
   if (input.operation === "stop" && !current.drained) {
     requestStop();
-    current = await wait((value) => value.drained, 5000);
+    current = await wait(
+      (value) => value.drained,
+      process.platform === "win32" ? 15000 : 5000,
+    );
   }
   if (input.operation !== "read") return current.record;
   const logPath = current.record.logPath;

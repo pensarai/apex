@@ -10,14 +10,14 @@ permissions: {}
 
 jobs:
   test-shards:
-    name: shard ${{ matrix.shard }}/2
+    name: shard ${{ matrix.shard }}/4
     permissions:
       contents: read
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
 
     steps:
       - name: Checkout
@@ -41,7 +41,7 @@ jobs:
       - name: Run tests
         env:
           SHARD: ${{ matrix.shard }}
-        run: bun run test --shard="$SHARD/2"
+        run: bun run test --shard="$SHARD/4"
 
   test:
     name: test
@@ -49,7 +49,7 @@ jobs:
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
-      - name: Require both shards to pass
+      - name: Require all shards to pass
         env:
           SHARD_RESULT: ${{ needs.test-shards.result }}
         run: test "$SHARD_RESULT" = success

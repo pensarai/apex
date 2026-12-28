@@ -49,15 +49,12 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import {
-  comparePipVersions,
   compareVersions,
   directDependencies,
   findingsFromScan,
   ignoredPackagesFrom,
   ignoredVulnsFrom,
-  isPipRequirements,
   likelyFix,
-  normalizePipName,
   packageVersions,
   parseJsonWithTrailingCommas,
   splitBySource,
@@ -595,6 +592,9 @@ export const GATED_LOCKFILES = [
   'src/core/tools/offsec-sandbox/package-lock.json',
 ];
 
+const isPipRequirements = (path: string) =>
+  /^requirements.*\.txt$/.test(basename(path));
+
 function gatedLockfiles(): string[] {
   const requirements = git([
     'ls-files',
@@ -711,6 +711,21 @@ export interface GatedScan {
   ignored: Set<string>;
 }
 
+function comparePipVersions(a: string, b: string): number | null {
+  const release = /^\d+(?:\.\d+)*$/;
+  const leftRelease = a.replace(/^v/i, '');
+  const rightRelease = b.replace(/^v/i, '');
+  if (!release.test(leftRelease) || !release.test(rightRelease)) return null;
+  const x = leftRelease.split('.');
+  const y = rightRelease.split('.');
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const left = BigInt(x[i] ?? '0');
+    const right = BigInt(y[i] ?? '0');
+    if (left !== right) return left > right ? 1 : -1;
+  }
+  return 0;
+}
+
 /**
  * Scans every gated lockfile and its base copy together, then compares each
  * pair. A lockfile the PR adds is compared against an empty scan, so every
@@ -795,6 +810,9 @@ function pinnedRequirements(path: string, text: string): LockedPackages {
   }
   return { registry, other: 0 };
 }
+
+const normalizePipName = (name: string) =>
+  name.toLowerCase().replace(/[-_.]+/g, '-');
 
 const normalizePipPackage = (pkg: string) => {
   const at = pkg.lastIndexOf('@');
@@ -972,7 +990,7 @@ export function renderFullSummary(report: FullScanReport): string {
   const lines = [
     '## Full OSV scan',
     '',
-    `Gated lockfiles: ${report.lockfiles.map((l) => `\`${l}\``).join(', ')}.`,
+    `Gated lockfiles and requirements: ${report.lockfiles.map((l) => `\`${l}\``).join(', ')}.`,
     '',
   ];
   for (const p of report.problems) lines.push(`**Not checked:** ${p}`, '');
@@ -1127,7 +1145,7 @@ function fullScanReport(): FullScanReport {
         lockfile,
         isPipRequirements(lockfile)
           ? packageVersions(scans[i]!)
-          : directDependencies(lockfile, text)
+          : (directDependencies(lockfile, text) ?? new Set())
       )
     );
   });
