@@ -153,3 +153,23 @@ export function duplicatePairs(
     }
   return pairs;
 }
+
+/** Control pairs whose names describe the same thing on a layer both are enforced on. */
+export function duplicateControls(
+  controls: readonly TopologyRecord[],
+): { a: TopologyRecord; b: TopologyRecord; shared: string[] }[] {
+  const layers = (c: TopologyRecord) =>
+    Array.isArray(c.appliesTo) ? c.appliesTo.map(String) : [];
+  const pairs: { a: TopologyRecord; b: TopologyRecord; shared: string[] }[] =
+    [];
+  for (let i = 0; i < controls.length; i++)
+    for (let j = i + 1; j < controls.length; j++) {
+      const a = controls[i] as TopologyRecord;
+      const b = controls[j] as TopologyRecord;
+      const theirs = new Set(layers(b).map((n) => n.toLowerCase()));
+      const shared = layers(a).filter((n) => theirs.has(n.toLowerCase()));
+      if (shared.length && namesOverlap(String(a.name), String(b.name)))
+        pairs.push({ a, b, shared });
+    }
+  return pairs;
+}

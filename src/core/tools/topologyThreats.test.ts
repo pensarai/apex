@@ -12,6 +12,7 @@ import {
   documentThreat,
   mergeRecords,
   retireRecord,
+  reviewTopology,
   reviewTopologyRecords,
   updateRecord,
 } from "./documentTopology";
@@ -272,8 +273,14 @@ describe("review_topology route coverage", () => {
     const flagged = () =>
       reviewTopologyRecords(ctx).filter((i) => i.check === "routes-left-off");
     expect(flagged()).toMatchObject([
-      { subject: "Legacy API: Read any account by id" },
+      { subject: "Legacy API: Read any account by id", blocking: false },
     ]);
+    const reviewed = await run(reviewTopology(ctx), {});
+    expect(reviewed.notes).toMatchObject([{ check: "routes-left-off" }]);
+    expect(reviewed.issues).not.toContainEqual(
+      expect.objectContaining({ check: "routes-left-off" }),
+    );
+    expect(reviewed.issueCount).toBe((reviewed.issues as unknown[]).length);
     expect(flagged()[0].fix).toContain("/v1/transfers");
     await run(updateRecord(ctx), {
       kind: "threat",
@@ -337,6 +344,63 @@ describe("threats in the change set", () => {
     ]);
     expect(change.changed.map((c) => [c.name, Object.keys(c.fields)])).toEqual([
       ["Legacy API: Read any account by id", ["likelihood"]],
+    ]);
+  });
+});
+
+describe("review_topology control linkage", () => {
+  const check = (ctx: ToolContext, name: string) =>
+    reviewTopologyRecords(ctx).filter((i) => i.check === name);
+
+  it("flags a threat that names no controls on a component that has them", async () => {
+    const ctx = makeCtx();
+    await seed(ctx);
+    await run(documentThreat(ctx), { ...idor, controls: [] });
+    const [issue] = check(ctx, "threat-without-controls");
+    expect(issue).toMatchObject({
+      subject: "Legacy API: Read any account by id",
+      blocking: true,
+    });
+    expect(issue.fix).toContain("Legacy auth");
+    await run(updateRecord(ctx), {
+      kind: "threat",
+      component: "Legacy API",
+      name: "Read any account by id",
+      changes: { controls: ["Legacy auth"] },
+      evidence,
+    });
+    expect(check(ctx, "threat-without-controls")).toEqual([]);
+  });
+
+  it("does not flag a threat on a component no control applies to", async () => {
+    const ctx = makeCtx();
+    await seed(ctx);
+    await run(documentComponent(ctx), component("Ledger"));
+    await run(documentThreat(ctx), {
+      ...idor,
+      component: "Ledger",
+      controls: [],
+    });
+    expect(check(ctx, "threat-without-controls")).toEqual([]);
+  });
+
+  it("flags two controls with one name's words on a layer they share", async () => {
+    const ctx = makeCtx();
+    await seed(ctx);
+    await run(documentComponent(ctx), component("Ledger"));
+    const control = (name: string, appliesTo: string[]) =>
+      run(documentControl(ctx), {
+        name,
+        kind: "authentication",
+        appliesTo,
+        protects: "Callers.",
+        evidence,
+      });
+    await control("Legacy API auth", ["Legacy API"]);
+    await control("Legacy auth gateway", ["Ledger"]);
+    await control("Ledger rate limit", ["Legacy API"]);
+    expect(check(ctx, "duplicate-control")).toMatchObject([
+      { subject: "Legacy auth / Legacy API auth", blocking: true },
     ]);
   });
 });

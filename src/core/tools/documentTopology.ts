@@ -2,6 +2,7 @@ import { tool } from "ai";
 import { z } from "zod";
 import { isSandboxed } from "./backends/resolve";
 import {
+  duplicateControls,
   duplicatePairs,
   likelyDuplicates,
   UNDISTINGUISHED_ACCOUNT,
@@ -1366,10 +1367,17 @@ export interface TopologyIssue {
     | "threat-untestable"
     | "routes-left-off"
     | "routes-unlisted"
+    | "threat-without-controls"
+    | "duplicate-control"
     | "unconnected";
   subject: string;
   fix: string;
+  /** False for a note the agent weighs but need not act on. */
+  blocking: boolean;
 }
+
+/** Checks whose match is a hint, because acting on every one rewards padding the record. */
+const NOTES: ReadonlySet<TopologyIssue["check"]> = new Set(["routes-left-off"]);
 
 /** Deterministic checks over the documented topology. */
 export function reviewTopologyRecords(ctx: ToolContext): TopologyIssue[] {
@@ -1397,7 +1405,7 @@ export function reviewTopologyRecords(ctx: ToolContext): TopologyIssue[] {
       .map((b) => lower(b.name)),
   );
   const flowEnds = new Set(flows.flatMap((f) => [lower(f.from), lower(f.to)]));
-  const issues: TopologyIssue[] = [];
+  const issues: Omit<TopologyIssue, "blocking">[] = [];
 
   for (const vpc of vpcs)
     if (!subnetParents.has(vpc))
@@ -1517,10 +1525,32 @@ export function reviewTopologyRecords(ctx: ToolContext): TopologyIssue[] {
         issues.push({
           check: "routes-left-off",
           subject: `${t.component}: ${t.title}`,
-          fix: `Other records on ${c.name} name ${missing.join(", ")}, which this threat's routes leave out, so the pentest will not check it there. update_record it to add the routes of each resource the weakness applies to.`,
+          fix: `Other records on ${c.name} name ${missing.join(", ")}, which this threat's routes leave out. If the weakness applies there, update_record it to add those routes; if it does not, leave it.`,
         });
     }
   }
+  for (const t of topology.threats) {
+    if (Array.isArray(t.controls) && t.controls.length) continue;
+    const onComponent = topology.controls
+      .filter(
+        (c) =>
+          Array.isArray(c.appliesTo) &&
+          c.appliesTo.some((n) => lower(n) === lower(t.component)),
+      )
+      .map((c) => String(c.name));
+    if (onComponent.length)
+      issues.push({
+        check: "threat-without-controls",
+        subject: `${t.component}: ${t.title}`,
+        fix: `It names no controls, but ${t.component} has ${onComponent.join(", ")}. update_record it with the controls that should stop it and whose gap it gets through. Leave it empty only when none of them stands in its way, and say why in likelihoodRationale.`,
+      });
+  }
+  for (const p of duplicateControls(topology.controls))
+    issues.push({
+      check: "duplicate-control",
+      subject: `${p.a.name} / ${p.b.name}`,
+      fix: `They look like one control on ${p.shared.join(", ")}. If they are, update_record one with what the other adds to protects and gaps, point the threats that name the other at it, and retire_record the other; if not, rename one with document_control renameFrom so the names say what differs.`,
+    });
   for (const kind of ["boundary", "component"] as const)
     for (const p of duplicatePairs(
       kind,
@@ -1531,21 +1561,27 @@ export function reviewTopologyRecords(ctx: ToolContext): TopologyIssue[] {
         subject: `${p.a.name} / ${p.b.name}`,
         fix: `They look like one ${kind} (${p.reason}). If they are, merge_records keeps one and folds the other into it; if not, document one again with distinctFrom naming the other.`,
       });
-  return issues;
+  return issues.map((issue) => ({
+    ...issue,
+    blocking: !NOTES.has(issue.check),
+  }));
 }
 
 export function reviewTopology(ctx: ToolContext) {
   return tool({
-    description: `Check the documented topology for structural problems before finalizing: VPCs without subnet tiers, components placed at the VPC level instead of a subnet, components whose name joins two parts, public entry points and applications without a concrete host, clients outside a user-device boundary (or other components inside one), components with no flows, route-listing threats that leave out resources other records on the component name, and threats whose entry point names several resources without listing their routes.
+    description: `Check the documented topology for structural problems before finalizing: VPCs without subnet tiers, components placed at the VPC level instead of a subnet, components whose name joins two parts, public entry points and applications without a concrete host, clients outside a user-device boundary (or other components inside one), components with no flows, threats whose entry point names several resources without listing their routes, threats that name no controls on a component that has them, and controls documented twice.
 
-Resolve every issue by documenting again with the same name (or splitting a component in two), then call review_topology again until it reports none or the remaining ones are explained in the component's description.`,
+Resolve every issue by documenting again with the same name (or splitting a component in two), then call review_topology again until it reports none or the remaining ones are explained in the component's description. Notes are hints, not work: a route-listing threat that leaves out resources other records on the component name is one. Act on a note only where the weakness really applies.`,
     inputSchema: z.object({ toolCallDescription }),
     execute: async () => {
-      const issues = reviewTopologyRecords(ctx);
+      const all = reviewTopologyRecords(ctx);
+      const issues = all.filter((i) => i.blocking);
+      const notes = all.filter((i) => !i.blocking);
       return {
         success: true,
         issueCount: issues.length,
         issues,
+        ...(notes.length ? { notes } : {}),
         message: issues.length
           ? `${issues.length} topology issue(s) to resolve`
           : "No topology issues found",
@@ -1641,7 +1677,7 @@ export function describeDocumentedTopology(
   const names = (kind: "boundary" | "component" | "control") =>
     [...documented(ctx, kind).values()].map((r) => String(r.name));
   const flows = loadTopology(sessionRoot).flows.length;
-  const issues = reviewTopologyRecords(ctx);
+  const issues = reviewTopologyRecords(ctx).filter((i) => i.blocking);
   const list = (items: string[]) => (items.length ? items.join("; ") : "none");
   return `## Continue (pass ${pass + 1})
 An earlier pass stopped before calling create_attack_surface_report. Everything it documented is kept; do not re-document it unless you are correcting it, and do not start over.
