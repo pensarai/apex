@@ -73,10 +73,11 @@ function observedLimitations(
   facts: RunFacts | undefined,
 ): string[] {
   const out: string[] = [];
+  // This tool refusing a report is the gate working, not a capability the run lacked.
   for (const [name, { total, failed }] of Object.entries(
     facts?.toolCalls() ?? {},
   ))
-    if (failed === total)
+    if (failed === total && name !== "create_attack_surface_report")
       out.push(
         `${name} failed on every call (${total}); nothing in the map rests on it.`,
       );

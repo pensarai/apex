@@ -300,6 +300,11 @@ describe("create_attack_surface_report", () => {
         result: { success: false, error: "no key" },
         subagentId: "w1",
       });
+    eventBus.emit("tool-result", {
+      toolCallId: "c",
+      toolName: "create_attack_surface_report",
+      result: { success: false, issues: [] },
+    });
     await boundaryBy(ctx, "lead", "Private");
     const result = await run(tool, withLimitations(ctx));
     expect(result.limitations).toEqual([
