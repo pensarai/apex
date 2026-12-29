@@ -158,6 +158,58 @@ export function isRepairFailClosedTool(toolName: string): boolean {
   return REPAIR_FAIL_CLOSED_TOOLS.has(toolName);
 }
 
+function schemaAllowsNull(schema: unknown): boolean {
+  if (typeof schema !== "object" || schema === null || Array.isArray(schema)) {
+    return false;
+  }
+  const s = schema as {
+    type?: unknown;
+    nullable?: unknown;
+    enum?: unknown;
+    anyOf?: unknown;
+    oneOf?: unknown;
+  };
+  if (s.type === "null") return true;
+  if (Array.isArray(s.type) && s.type.includes("null")) return true;
+  if (s.nullable === true) return true;
+  if (Array.isArray(s.enum) && s.enum.includes(null)) return true;
+  if (Array.isArray(s.anyOf) && s.anyOf.some(schemaAllowsNull)) return true;
+  if (Array.isArray(s.oneOf) && s.oneOf.some(schemaAllowsNull)) return true;
+  return false;
+}
+
+function matchesBranchLiteral(
+  record: Record<string, unknown>,
+  branch: unknown,
+): "matched" | "mismatched" | "none" {
+  if (typeof branch !== "object" || branch === null || Array.isArray(branch)) {
+    return "none";
+  }
+  const props = (branch as { properties?: Record<string, unknown> }).properties;
+  if (!props) return "none";
+  let sawLiteral = false;
+  for (const [key, propSchema] of Object.entries(props)) {
+    if (
+      typeof propSchema !== "object" ||
+      propSchema === null ||
+      Array.isArray(propSchema)
+    ) {
+      continue;
+    }
+    const p = propSchema as { const?: unknown; enum?: unknown };
+    const hasConst = "const" in p;
+    const hasSingleEnum = Array.isArray(p.enum) && p.enum.length === 1;
+    if (!hasConst && !hasSingleEnum) continue;
+    const expected = hasConst ? p.const : (p.enum as unknown[])[0];
+    if (!(key in record)) continue;
+    if (record[key] !== expected) {
+      return "mismatched";
+    }
+    sawLiteral = true;
+  }
+  return sawLiteral ? "matched" : "none";
+}
+
 function hasMissingRequiredFields(value: unknown, schema: unknown): boolean {
   if (typeof schema !== "object" || schema === null || Array.isArray(schema)) {
     return false;
@@ -167,7 +219,38 @@ function hasMissingRequiredFields(value: unknown, schema: unknown): boolean {
     required?: unknown;
     properties?: Record<string, unknown>;
     items?: unknown;
+    anyOf?: unknown;
+    oneOf?: unknown;
+    allOf?: unknown;
   };
+  if (value === null) {
+    return !schemaAllowsNull(s);
+  }
+  if (
+    Array.isArray(s.allOf) &&
+    s.allOf.some((branch) => hasMissingRequiredFields(value, branch))
+  ) {
+    return true;
+  }
+  const unionBranches = Array.isArray(s.anyOf)
+    ? s.anyOf
+    : Array.isArray(s.oneOf)
+      ? s.oneOf
+      : undefined;
+  if (unionBranches && unionBranches.length > 0) {
+    if (typeof value === "object" && !Array.isArray(value)) {
+      const rec = value as Record<string, unknown>;
+      const matched = unionBranches.filter(
+        (b) => matchesBranchLiteral(rec, b) === "matched",
+      );
+      if (matched.length > 0) {
+        return matched.every((b) => hasMissingRequiredFields(value, b));
+      }
+    }
+    return unionBranches.every((branch) =>
+      hasMissingRequiredFields(value, branch),
+    );
+  }
   if (Array.isArray(value)) {
     if (s.items !== undefined) {
       return value.some((item) => hasMissingRequiredFields(item, s.items));
@@ -178,15 +261,19 @@ function hasMissingRequiredFields(value: unknown, schema: unknown): boolean {
     ? s.required.filter((k): k is string => typeof k === "string")
     : [];
   if (required.length === 0) return false;
-  if (typeof value !== "object" || value === null) {
+  if (typeof value !== "object") {
     return true;
   }
   const record = value as Record<string, unknown>;
   for (const key of required) {
     if (!(key in record)) return true;
     const fieldVal = record[key];
-    if (fieldVal === undefined || fieldVal === null) return true;
     const propSchema = s.properties?.[key];
+    if (fieldVal === undefined) return true;
+    if (fieldVal === null) {
+      if (!schemaAllowsNull(propSchema)) return true;
+      continue;
+    }
     const propSchemaObj =
       typeof propSchema === "object" &&
       propSchema !== null &&
@@ -349,16 +436,16 @@ export function buildFinalStepNotice(
   if (hasReportError && completionTools.length > 0) {
     return (
       "This is your final step — all investigation tools are now unavailable. " +
-      `Call ${formattedCompletionTools} only if evidence already collected supports a conclusive result. ` +
-      `If you could not complete verification, call \`${REPORT_ERROR_TOOL_NAME}\` explaining what prevented completion. ` +
-      "Never fill fields with placeholder text, fabricate evidence, or guess a conclusion."
+      `Submit your final result using ${formattedCompletionTools} based strictly on evidence already collected, stating any gaps explicitly. ` +
+      `If an unrecoverable error prevented you from producing a valid result, call \`${REPORT_ERROR_TOOL_NAME}\` instead. ` +
+      "Never fill fields with placeholder text or fabricate evidence."
     );
   }
   if (hasReportError) {
     return (
       "This is your final step — all investigation tools are now unavailable. " +
       `Call \`${REPORT_ERROR_TOOL_NAME}\` explaining what prevented completion. ` +
-      "Never fill fields with placeholder text, fabricate evidence, or guess a conclusion."
+      "Never fill fields with placeholder text or fabricate evidence."
     );
   }
   if (completionTools.length > 0) {
@@ -3558,9 +3645,6 @@ function streamResponseWithinOperation(
         // dispatch so prefill-forbidding models (e.g. Claude 4.6+) and
         // recorded transcripts never see a blank tail.
         stepMessages = stripTrailingEmptyAssistantMessages(stepMessages);
-        if (finalStep && finalStepTools?.length) {
-          stepMessages = appendFinalStepNotice(stepMessages, finalStepTools);
-        }
         if (contextRecorder) {
           recorderBase = structuredClone(stepMessages);
           // Full logical context each turn — accepted step outputs must
@@ -3581,6 +3665,12 @@ function streamResponseWithinOperation(
           messages: stepMessages,
           responseMessageOffset: responseMessageLength,
         });
+        // Append the ephemeral final-step notice only to the messages
+        // dispatched to the SDK so resumed runs do not inherit it in history.
+        const dispatchedMessages =
+          finalStep && finalStepTools?.length
+            ? appendFinalStepNotice(stepMessages, finalStepTools)
+            : stepMessages;
         // Mark the last message so the growing conversation caches incrementally
         const finalTools = finalStep
           ? // A forced toolChoice is rejected alongside Anthropic extended thinking.
@@ -3588,13 +3678,16 @@ function streamResponseWithinOperation(
           : undefined;
         if (cacheBreakpoint) {
           return {
-            messages: withCachedLastMessage(stepMessages, cacheBreakpoint),
+            messages: withCachedLastMessage(
+              dispatchedMessages,
+              cacheBreakpoint,
+            ),
             ...finalTools,
           };
         }
-        return stepMessages === step.messages && !finalTools
+        return dispatchedMessages === step.messages && !finalTools
           ? undefined
-          : { messages: stepMessages, ...finalTools };
+          : { messages: dispatchedMessages, ...finalTools };
       },
       onError: async ({ error }: { error: unknown }) => {
         attemptFailed = true;

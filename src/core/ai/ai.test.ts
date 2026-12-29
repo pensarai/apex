@@ -349,6 +349,123 @@ describe("isEmptyResponseRepairInput", () => {
     ).toBe(false);
   });
 
+  it("allows valid null on nullable required fields and rejects null on non-nullable fields", () => {
+    const schema = {
+      type: "object",
+      required: ["result"],
+      properties: {
+        result: {
+          type: "object",
+          required: ["verdict", "cve", "notes"],
+          properties: {
+            verdict: { type: "string", enum: ["fixed", "vulnerable"] },
+            cve: { type: ["string", "null"] },
+            notes: { anyOf: [{ type: "string" }, { type: "null" }] },
+          },
+        },
+      },
+    };
+    expect(
+      isEmptyResponseRepairInput(
+        "response",
+        { result: { verdict: "FIXED", cve: null, notes: null } },
+        schema,
+      ),
+    ).toBe(false);
+    expect(
+      isEmptyResponseRepairInput(
+        "response",
+        { result: { verdict: null, cve: null, notes: null } },
+        schema,
+      ),
+    ).toBe(true);
+  });
+
+  it("checks required fields inside anyOf, oneOf, and allOf union schemas", () => {
+    const discriminatedSchema = {
+      type: "object",
+      required: ["result"],
+      properties: {
+        result: {
+          anyOf: [
+            {
+              type: "object",
+              required: ["kind", "summary"],
+              properties: {
+                kind: { const: "vulnerable" },
+                summary: { type: "string", minLength: 1 },
+              },
+            },
+            {
+              type: "object",
+              required: ["kind"],
+              properties: {
+                kind: { const: "inconclusive" },
+              },
+            },
+          ],
+        },
+      },
+    };
+    // Matches the "vulnerable" branch via discriminator, missing required "summary"
+    expect(
+      isEmptyResponseRepairInput(
+        "response",
+        { result: { kind: "vulnerable" } },
+        discriminatedSchema,
+      ),
+    ).toBe(true);
+    expect(
+      isEmptyResponseRepairInput(
+        "response",
+        { result: { kind: "vulnerable", summary: "Reproduced" } },
+        discriminatedSchema,
+      ),
+    ).toBe(false);
+    expect(
+      isEmptyResponseRepairInput(
+        "response",
+        { result: { kind: "inconclusive" } },
+        discriminatedSchema,
+      ),
+    ).toBe(false);
+
+    const allOfSchema = {
+      type: "object",
+      required: ["result"],
+      properties: {
+        result: {
+          allOf: [
+            {
+              type: "object",
+              required: ["summary"],
+              properties: { summary: { type: "string", minLength: 1 } },
+            },
+            {
+              type: "object",
+              required: ["evidence"],
+              properties: { evidence: { type: "string", minLength: 1 } },
+            },
+          ],
+        },
+      },
+    };
+    expect(
+      isEmptyResponseRepairInput(
+        "response",
+        { result: { summary: "Found issue" } },
+        allOfSchema,
+      ),
+    ).toBe(true);
+    expect(
+      isEmptyResponseRepairInput(
+        "response",
+        { result: { summary: "Found issue", evidence: "200 OK" } },
+        allOfSchema,
+      ),
+    ).toBe(false);
+  });
+
   it("does not block other tools", () => {
     expect(isEmptyResponseRepairInput("http_request", "{}")).toBe(false);
     expect(isEmptyResponseRepairInput("submit_results", "")).toBe(false);
@@ -392,11 +509,14 @@ describe("appendFinalStepNotice", () => {
 });
 
 describe("buildFinalStepNotice", () => {
-  it("directs models to report_error and forbids placeholders when report_error is available", () => {
+  it("keeps the notice neutral across agents while mentioning report_error and forbidding placeholders", () => {
     const notice = buildFinalStepNotice(["response", "report_error"]);
     expect(notice).toContain("final step");
+    expect(notice).toContain("`response`");
+    expect(notice).toContain("gaps explicitly");
     expect(notice).toContain("report_error");
     expect(notice).toContain("placeholder");
+    expect(notice).not.toContain("complete verification");
   });
 
   it("forbids placeholders and stays grounded when only response is available", () => {
