@@ -40,6 +40,12 @@ import type { ConnectorToolProvider } from "../connectors";
 import { AgentEventBus } from "../eventBus";
 import type { FindingsRegistry } from "../findings/registry";
 import {
+  createGoal,
+  GOAL_RULES,
+  type Goal,
+  type NativeGoalBinding,
+} from "../goals";
+import {
   type AgentRunContext,
   defineAgentConfig,
   type Names,
@@ -48,7 +54,12 @@ import {
 import { EMPTY_REGISTRIES, extendRegistries } from "../registry/registry";
 import type { SessionInfo } from "../session";
 import type { PlaywrightMcpSession } from "../tools";
-import { nativeAgentDefinition, resolveAgentSpawn } from "./agentSpawn";
+import { createAgentFromConfig } from "./agentRunner";
+import {
+  type NativeDefinitionOptions,
+  nativeAgentDefinition,
+  resolveAgentSpawn,
+} from "./agentSpawn";
 import type { AgentDefinition } from "./defineAgent";
 import {
   AgentSpawnError,
@@ -653,8 +664,14 @@ describe("native config capabilities", () => {
     overrides: Partial<NativeAgentConfig<Names>>,
     session: Partial<SessionInfo> = {},
     opts: Partial<SpecializedAgentInput> = {},
+    options: NativeDefinitionOptions = {},
   ) {
-    const definition = nativeAgentDefinition(config(overrides), INPUT, "Go.");
+    const definition = nativeAgentDefinition(
+      config(overrides),
+      INPUT,
+      "Go.",
+      options,
+    );
     const input = {
       session: { id: "ses_parent", ...session },
       model: "test-model",
@@ -673,6 +690,177 @@ describe("native config capabilities", () => {
   }
 
   const output = z.object({ verdict: z.string() });
+
+  const goalHost = (load: NativeGoalBinding["load"]): NativeGoalBinding => ({
+    load,
+    onTurnCandidate: vi.fn(async () => ({ action: "accept" as const })),
+  });
+
+  it("requires both the goals capability and an explicit trusted host", () => {
+    const host = goalHost(vi.fn(async () => null));
+    for (const built of [
+      definitionOf({ goals: true }),
+      definitionOf({}, {}, {}, { goalHost: host }),
+    ]) {
+      expect(built.activeTools).toEqual(["http_request"]);
+      expect(built.extraTools).toBeUndefined();
+      expect(built.definition.system?.(built.input, built.state)).toBe(
+        "You test.",
+      );
+      expect(
+        built.definition.onTurnCandidate?.(built.input, built.state),
+      ).toBeUndefined();
+    }
+    expect(host.load).not.toHaveBeenCalled();
+  });
+
+  it("keeps the goal prompt and tools stable and reads the goal only when a claim executes", async () => {
+    let current: Goal | null = null;
+    const host = goalHost(vi.fn(async () => current));
+    const built = definitionOf({ goals: true }, {}, {}, { goalHost: host });
+    const update = built.extraTools?.update_goal;
+    if (!update?.execute) throw new Error("Missing goal tool");
+    const claim = {
+      status: "blocked",
+      summary: "Missing access",
+      evidence: [],
+    };
+    const call = { toolCallId: "claim-1", messages: [] };
+    const system = built.definition.system?.(built.input, built.state);
+    expect(system).toBe(`You test.\n\n# Goals\n\n${GOAL_RULES}`);
+    expect(built.activeTools).toEqual(["http_request", "update_goal"]);
+    expect(host.load).not.toHaveBeenCalled();
+    await expect(update.execute(claim, call)).resolves.toEqual({
+      recorded: false,
+      note: "No goal is active, so there is nothing to update.",
+    });
+    current = createGoal({
+      sessionId: "ses_parent",
+      objective: "Inspect access",
+    });
+    const firstId = current.id;
+    const receipt = await update.execute(claim, call);
+    expect(receipt).toMatchObject({ recorded: true, goalId: firstId });
+    current = createGoal({
+      sessionId: "ses_parent",
+      objective: "Check a different target",
+    });
+    expect(receipt).toMatchObject({ goalId: firstId });
+    await expect(update.execute(claim, call)).resolves.toMatchObject({
+      recorded: true,
+      goalId: current.id,
+    });
+    expect(built.definition.system?.(built.input, built.state)).toBe(system);
+    expect(built.definition.activeTools(built.input, built.state)).toEqual(
+      built.activeTools,
+    );
+    expect(host.load).toHaveBeenCalledWith("ses_parent");
+    expect(host.onTurnCandidate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "complete",
+    "blocked",
+    "cancelled",
+  ] as const)("refuses a claim for a %s goal", async (status) => {
+    const host = goalHost(async () => ({
+      ...createGoal({ sessionId: "ses_parent", objective: "Inspect access" }),
+      status,
+    }));
+    const built = definitionOf({ goals: true }, {}, {}, { goalHost: host });
+    const update = built.extraTools?.update_goal;
+    if (!update?.execute) throw new Error("Missing goal tool");
+    await expect(
+      update.execute({}, { toolCallId: "claim", messages: [] }),
+    ).resolves.toMatchObject({ recorded: false });
+  });
+
+  it("uses the actual child session and rejects a goal returned for its parent", async () => {
+    const host = goalHost(
+      vi.fn(async () =>
+        createGoal({ sessionId: "ses_parent", objective: "Parent goal" }),
+      ),
+    );
+    const built = definitionOf(
+      { goals: true },
+      {},
+      { subagentId: "ses_child" },
+      { goalHost: host },
+    );
+    const update = built.extraTools?.update_goal;
+    if (!update?.execute) throw new Error("Missing goal tool");
+    await expect(
+      update.execute({}, { toolCallId: "claim", messages: [] }),
+    ).rejects.toThrow("expected ses_child");
+    expect(host.load).toHaveBeenCalledWith("ses_child");
+  });
+
+  it("honors a config's session identity override for a trusted child binding", async () => {
+    const goal = createGoal({
+      sessionId: "ses_override",
+      objective: "Inspect access",
+    });
+    const host = goalHost(vi.fn(async () => goal));
+    const built = definitionOf(
+      { goals: true, hooks: { subagentId: () => "ses_override" } },
+      {},
+      { subagentId: "ses_child" },
+      { goalHost: host },
+    );
+    const update = built.extraTools?.update_goal;
+    if (!update?.execute) throw new Error("Missing goal tool");
+    await expect(
+      update.execute({}, { toolCallId: "claim", messages: [] }),
+    ).resolves.toMatchObject({ recorded: true, goalId: goal.id });
+    expect(host.load).toHaveBeenCalledWith("ses_override");
+  });
+
+  it("keeps configured stops and ending tools and hands the host the shared candidate callback", () => {
+    const stop = () => false;
+    const host = goalHost(async () => null);
+    const built = definitionOf(
+      {
+        goals: true,
+        runEndingTools: ["http_request"],
+        hooks: { stopWhen: () => stop },
+      },
+      {},
+      {},
+      { goalHost: host },
+    );
+    expect(built.stops).toHaveLength(2);
+    expect(built.stops).toContain(stop);
+    expect(built.definition.runEndingTools?.(built.input, built.state)).toEqual(
+      ["http_request", "update_goal"],
+    );
+    expect(built.definition.onTurnCandidate?.(built.input, built.state)).toBe(
+      host.onTurnCandidate,
+    );
+    expect(built.state.run).not.toHaveProperty("goalHost");
+  });
+
+  it("extracts host authority before runtime options and never copies it to a spawned config", async () => {
+    const host = goalHost(vi.fn(async () => null));
+    const cfg = config({ goals: true, agents: ["worker"] });
+    createAgentFromConfig(cfg, INPUT, {
+      session: { id: "ses_parent" } as SessionInfo,
+      model: "test-model",
+      goalHost: host,
+    });
+    expect(agents[0]?.opts).not.toHaveProperty("goalHost");
+    expect(build(agents[0]).activeTools).toContain("update_goal");
+    await spawn(spawnerFor(cfg), {
+      runtime: Object.assign(
+        { toolProtocol: "direct" as const },
+        { goalHost: host, onTurnCandidate: host.onTurnCandidate },
+      ),
+    });
+    const child = build(agents[1]);
+    expect(child.activeTools).not.toContain("update_goal");
+    expect(agents[1]?.opts).not.toHaveProperty("goalHost");
+    expect(agents[1]?.opts.onTurnCandidate).toBeUndefined();
+    expect(host.load).not.toHaveBeenCalled();
+  });
 
   it("reportError false keeps the response tool but drops report_error and its stop", () => {
     const withIt = definitionOf({ output });

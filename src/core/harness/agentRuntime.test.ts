@@ -32,6 +32,8 @@ interface FakeOpts extends SpecializedAgentInput {
 
 function buildHooks() {
   return {
+    remainingPrimarySteps: vi.fn(() => 1),
+    onTurnCandidate: vi.fn(async () => ({ action: "accept" as const })),
     toolExecutionContext: { run: vi.fn() },
     backends: { fs: {}, command: {}, http: {}, browser: {}, inbox: {} },
     subagentSpawner: { spawnMany: vi.fn() },
@@ -65,6 +67,53 @@ function buildHooks() {
 }
 
 describe("AgentRuntime — hook forwarding", () => {
+  it.each([
+    false,
+    true,
+  ])("forwards a definition's candidate host with the same caller reference: %s", (alsoOnCaller) => {
+    constructorCalls.length = 0;
+    const onTurnCandidate = vi.fn(async () => ({ action: "accept" as const }));
+    const definition = defineAgent<FakeOpts>({
+      name: "test-agent",
+      role: "utility",
+      prompt: () => "Inspect",
+      activeTools: () => [],
+      onTurnCandidate: () => onTurnCandidate,
+    });
+    new AgentRuntime(definition, {
+      model: "test-model",
+      session: {} as never,
+      objective: "x",
+      ...(alsoOnCaller ? { onTurnCandidate } : {}),
+    });
+    expect(constructorCalls[0]?.onTurnCandidate).toBe(onTurnCandidate);
+  });
+
+  it("rejects competing candidate hosts before constructing the agent and disposes its state", () => {
+    constructorCalls.length = 0;
+    const dispose = vi.fn();
+    const definition = defineAgent<FakeOpts, void, { acquired: true }>({
+      name: "test-agent",
+      role: "utility",
+      prompt: () => "Inspect",
+      activeTools: () => [],
+      createState: () => ({ acquired: true }),
+      dispose,
+      onTurnCandidate: () => async () => ({ action: "accept" }),
+    });
+    expect(
+      () =>
+        new AgentRuntime(definition, {
+          model: "test-model",
+          session: {} as never,
+          objective: "x",
+          onTurnCandidate: async () => ({ action: "accept" }),
+        }),
+    ).toThrow("cannot bind two turn-candidate hosts");
+    expect(constructorCalls).toHaveLength(0);
+    expect(dispose).toHaveBeenCalledWith({ acquired: true });
+  });
+
   it("forwards semantic response validation without replacing it with schema repair", () => {
     constructorCalls.length = 0;
     const validate = () => "Investigate the missing impact.";
@@ -282,6 +331,8 @@ describe("assembleAgentHooks — compile-time completeness", () => {
         "nestedTools",
         "onCodeCellComplete",
         "taskStore",
+        "onTurnCandidate",
+        "remainingPrimarySteps",
         "sandbox",
         "findingPolicy",
         "callbacks",
@@ -314,6 +365,8 @@ describe("assembleAgentHooks — compile-time completeness", () => {
       nestedTools: undefined,
       onCodeCellComplete: undefined,
       taskStore: undefined,
+      onTurnCandidate: undefined,
+      remainingPrimarySteps: undefined,
     };
     expectTypeOf(complete).toEqualTypeOf<RequiredAgentHooks>();
 
@@ -339,6 +392,8 @@ describe("assembleAgentHooks — compile-time completeness", () => {
       nestedTools: undefined,
       onCodeCellComplete: undefined,
       taskStore: undefined,
+      onTurnCandidate: undefined,
+      remainingPrimarySteps: undefined,
     };
     expect(missingSandbox).toBeDefined();
   });

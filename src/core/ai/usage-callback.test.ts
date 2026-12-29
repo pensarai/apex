@@ -142,7 +142,9 @@ async function runRepairedSteps(valid: string[] = []): Promise<UsageCall[]> {
     type: "tool-call",
     toolCallId: id,
     toolName: "probe",
-    input: valid.includes(id) ? '{"n":0}' : '{"n":"not a number"}',
+    input: valid.includes(id)
+      ? '{"n":0}'
+      : JSON.stringify({ n: `not a number for ${id}` }),
   });
   let streamCalls = 0;
   let repairCalls = 0;
@@ -170,8 +172,11 @@ async function runRepairedSteps(valid: string[] = []): Promise<UsageCall[]> {
         }),
       };
     },
-    doGenerate: async () => {
+    doGenerate: async ({ prompt }) => {
       repairCalls += 1;
+      const callId = JSON.stringify(prompt).includes("for call-1")
+        ? "call-1"
+        : "call-2";
       return {
         content: [
           {
@@ -180,6 +185,7 @@ async function runRepairedSteps(valid: string[] = []): Promise<UsageCall[]> {
           },
         ],
         finishReason: { unified: "stop", raw: "stop" },
+        response: { id: `response-${callId}` },
         warnings: [],
         usage: {
           inputTokens: {
@@ -408,9 +414,9 @@ describe("usage callback cache breakdown (streamResponse)", () => {
         ])
         .sort(([a], [b]) => String(a).localeCompare(String(b))),
     ).toEqual([
+      ['ses_usage:0:["repair:call-1","response-call-1"]', 31, 3, 0],
+      ['ses_usage:0:["repair:call-2","response-call-2"]', 32, 3, 0],
       ["ses_usage:0:0", 100, 10, 0],
-      ["ses_usage:0:repair:call-1:0", 31, 3, 0],
-      ["ses_usage:0:repair:call-2:0", 32, 3, 0],
       ["ses_usage:1:0", 200, 5, 1],
     ]);
     for (const call of calls) {
@@ -438,6 +444,7 @@ describe("usage callback cache breakdown (streamResponse)", () => {
         stream: simulateReadableStream({
           chunks: [
             { type: "stream-start", warnings: [] },
+            { type: "response-metadata", id: "summary-response" },
             { type: "text-start", id: "t" },
             { type: "text-delta", id: "t", delta: "A compact summary" },
             { type: "text-end", id: "t" },
@@ -470,7 +477,7 @@ describe("usage callback cache breakdown (streamResponse)", () => {
         input,
       ]),
     ).toEqual([
-      ["ses_compact:0:summary:0", 700],
+      ['ses_compact:0:["summary","summary-response"]', 700],
       ["ses_compact:0:0", 90],
     ]);
     expect(
@@ -489,11 +496,17 @@ describe("usage callback cache breakdown (streamResponse)", () => {
   it("a replay that skips an earlier repair keeps the later repair's id", async () => {
     const ids = async (valid?: string[]) =>
       (await runRepairedSteps(valid)).map((c) => c.context.usageEventId);
-    expect(await ids()).toContain("ses_usage:0:repair:call-2:0");
+    expect(await ids()).toContain(
+      'ses_usage:0:["repair:call-2","response-call-2"]',
+    );
     onUsage(null);
     const replayed = await ids(["call-1"]);
-    expect(replayed).toContain("ses_usage:0:repair:call-2:0");
-    expect(replayed).not.toContain("ses_usage:0:repair:call-1:0");
+    expect(replayed).toContain(
+      'ses_usage:0:["repair:call-2","response-call-2"]',
+    );
+    expect(replayed).not.toContain(
+      'ses_usage:0:["repair:call-1","response-call-1"]',
+    );
   });
 
   it("dates a retried step by the provider attempt that produced its usage", async () => {

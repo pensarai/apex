@@ -27,6 +27,9 @@ describe("model reasoning capabilities", () => {
     "anthropic.claude-opus-5-5",
     "us.anthropic.claude-opus-5-5",
     "global.anthropic.claude-opus-5-5",
+    "anthropic.claude-sonnet-5-6",
+    "us.anthropic.claude-sonnet-5-6",
+    "global.anthropic.claude-sonnet-5-6",
   ])("uses always-on adaptive thinking for %s", (id) => {
     const capabilities = getReasoningCapabilities(id);
     expect(capabilities).toMatchObject({

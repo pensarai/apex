@@ -1,4 +1,5 @@
 import type {
+  FinishReason,
   LanguageModelMiddleware,
   ModelMessage,
   StopCondition,
@@ -161,8 +162,53 @@ export interface ToolExecutionContext {
   finish?(call: ToolExecutionCall): Promise<void>;
 }
 
+export interface TurnCandidateToolCall {
+  toolName: string;
+  toolCallId: string;
+  input: unknown;
+  outcome:
+    | { type: "result"; result: unknown }
+    | { type: "error"; error: { name: string; message: string } };
+}
+
+export type TurnCandidate = {
+  completedSteps: number;
+  canContinue: boolean;
+  /** Cumulative model tool calls, including failed calls, across this consume invocation. */
+  toolCallCounts: Record<string, number>;
+  batch: {
+    /** One-based cumulative model step within this consume invocation. */
+    step: number;
+    calls: TurnCandidateToolCall[];
+  };
+} & (
+  | (TurnCandidateToolCall & {
+      kind: "response" | "tool";
+      /** Validated structured data for response; the tool output otherwise. */
+      result: unknown;
+    })
+  | {
+      kind: "stop";
+      reason: "natural" | "limit";
+      finishReason: FinishReason;
+      text: string;
+    }
+);
+
+export type TurnCandidateDecision =
+  | { action: "accept"; responseToolCallId?: string }
+  | { action: "continue"; messages: ModelMessage[] };
+
 export interface AgentHooks {
   taskStore?: TaskStore;
+  /** Remaining original primary calls, including the upcoming call; auxiliary usage does not consume this budget. */
+  remainingPrimarySteps?: () => number;
+
+  /** Awaited after the candidate's model stream, tools and usage settle; never call the agent's drain from this hook. */
+  onTurnCandidate?: (
+    candidate: TurnCandidate,
+  ) => Promise<TurnCandidateDecision>;
+
   /** External grading omits Apex's finding tool and leaves acceptance to the caller. */
   findingPolicy?: FindingPolicy;
 

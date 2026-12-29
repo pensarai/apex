@@ -71,6 +71,26 @@ describe("runGeneralizedReconToReport", () => {
     );
   });
 
+  it("does not start another pass when the host owns continuation", async () => {
+    const { inputs, createAgent } = scripted([unreported, reported]);
+    await expect(
+      runGeneralizedReconToReport(makeInput(), createAgent, {
+        continueWithoutReport: false,
+      }),
+    ).rejects.toThrow("after 0 continuation passes");
+    expect(inputs).toHaveLength(1);
+  });
+
+  it("returns a report from the single host-controlled pass", async () => {
+    const { inputs, createAgent } = scripted([reported]);
+    await expect(
+      runGeneralizedReconToReport(makeInput(), createAgent, {
+        continueWithoutReport: false,
+      }),
+    ).resolves.toBe(reported);
+    expect(inputs).toHaveLength(1);
+  });
+
   it("fails loudly after the last continuation without a report", async () => {
     const { inputs, createAgent } = scripted([]);
     await expect(

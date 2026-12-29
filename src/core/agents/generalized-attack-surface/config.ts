@@ -40,6 +40,7 @@ export const generalizedAttackSurfaceConfig = defineAgentConfig<
   GeneralizedAttackSurfaceResult
 >({
   name: "generalized-attack-surface",
+  goals: true,
   description:
     "Builds an application-level threat model and pentest objectives from an origin and its repositories.",
   tools: [
