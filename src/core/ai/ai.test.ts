@@ -204,7 +204,10 @@ describe("isEmptyResponseRepairInput", () => {
           type: "object",
           required: ["verdict", "confidence", "summary", "evidence", "steps"],
           properties: {
-            verdict: { type: "string" },
+            verdict: {
+              type: "string",
+              enum: ["still_vulnerable", "verified_fixed", "inconclusive"],
+            },
             confidence: { type: "string" },
             summary: { type: "string", minLength: 1 },
             evidence: { type: "string" },
@@ -250,6 +253,21 @@ describe("isEmptyResponseRepairInput", () => {
       isEmptyResponseRepairInput(
         "response",
         '{"result": {"verdict": "still_vulnerable", "confidence": "HIGH"}}',
+        responseJsonSchema,
+      ),
+    ).toBe(true);
+    expect(
+      isEmptyResponseRepairInput(
+        "response",
+        {
+          result: {
+            verdict: "",
+            confidence: "HIGH",
+            summary: "IDOR reproduced",
+            evidence: "GET /api/patients/1 returned 200",
+            steps: [{ action: "GET", outcome: "200", result: "failed" }],
+          },
+        },
         responseJsonSchema,
       ),
     ).toBe(true);

@@ -187,17 +187,23 @@ function hasMissingRequiredFields(value: unknown, schema: unknown): boolean {
     const fieldVal = record[key];
     if (fieldVal === undefined || fieldVal === null) return true;
     const propSchema = s.properties?.[key];
-    const propMinLength =
+    const propSchemaObj =
       typeof propSchema === "object" &&
       propSchema !== null &&
-      !Array.isArray(propSchema) &&
-      typeof (propSchema as { minLength?: unknown }).minLength === "number"
-        ? (propSchema as { minLength: number }).minLength
+      !Array.isArray(propSchema)
+        ? (propSchema as { minLength?: unknown; enum?: unknown })
+        : undefined;
+    const propMinLength =
+      typeof propSchemaObj?.minLength === "number"
+        ? propSchemaObj.minLength
         : 0;
+    const enumDisallowsValue =
+      Array.isArray(propSchemaObj?.enum) &&
+      !propSchemaObj.enum.includes(fieldVal);
     if (
       typeof fieldVal === "string" &&
-      propMinLength > 0 &&
-      fieldVal.trim().length === 0
+      fieldVal.trim().length === 0 &&
+      (propMinLength > 0 || enumDisallowsValue)
     ) {
       return true;
     }
