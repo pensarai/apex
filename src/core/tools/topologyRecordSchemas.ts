@@ -73,12 +73,14 @@ export const evidenceSchema = z
       detail: z
         .string()
         .describe(
-          "State the result from this reference alone. For a live probe, record the host, protocol, ports actually tested and returned state. open|filtered is inconclusive. Put facts from config or inventory in separate source or cloud entries.",
+          "What this reference shows and why that supports the record: the exact setting, rule, check or response, with its value, and what it means for the claim. A reader should be able to judge the claim from this entry without reopening the reference; a summary of a file does not do that. State the result from this reference alone. For a live probe, record the host, protocol, ports actually tested and returned state. open|filtered is inconclusive. Put facts from config or inventory in separate source or cloud entries. For inferred, say what you deduced it from and what would confirm it.",
         ),
       ref: z
         .string()
         .optional()
-        .describe("File path, URL, or API call the evidence came from."),
+        .describe(
+          "Where the evidence came from, as narrowly as you can name it: the file path with the function, resource or config key; the URL; the cloud resource id or API call.",
+        ),
     }),
   )
   .min(1)
