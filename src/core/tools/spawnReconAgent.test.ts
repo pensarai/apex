@@ -217,6 +217,34 @@ describe("recon workers in the background", () => {
   });
 });
 
+describe("recon worker concurrency", () => {
+  const blocking = async (subagentConcurrency?: number) => {
+    const spawnBatch = vi.fn(async (_batch: unknown, _opts: unknown) => [
+      { status: "fulfilled", value: "ok" },
+    ]);
+    const tool = spawnReconAgent({
+      model: "test-model",
+      toolProtocol: "direct",
+      session: { id: "parent", rootPath: "/unused", targets: [] },
+      subagentSpawner: { spawnBatch },
+      subagentConcurrency,
+    } as unknown as ToolContext);
+    await tool.execute!(
+      { tasks: [{ name: "a", goal: "g" }], toolCallDescription: "d" },
+      { toolCallId: "call", messages: [] },
+    );
+    return spawnBatch.mock.calls[0]![1];
+  };
+
+  it("runs a waiting batch at the run's subagent concurrency", async () => {
+    expect(await blocking(12)).toMatchObject({ concurrency: 12 });
+  });
+
+  it("falls back to the harness default", async () => {
+    expect(await blocking()).toMatchObject({ concurrency: 4 });
+  });
+});
+
 describe("recon worker depth", () => {
   it("starts a recon worker at parent depth + 1", async () => {
     const spawnBatch = vi.fn(async (_batch: SpawnOptions<unknown>[]) => [
