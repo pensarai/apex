@@ -201,7 +201,7 @@ interface AgentConfigFields<
   approval?: "human" | "none";
   /** Allows a trusted host to bind goals for this run; never grants authority to spawned copies. */
   goals?: true;
-  /** Tools besides `response` whose call ends the run. The harness stops on an accepted call and refuses one while messages are queued or background children run. */
+  /** Tools besides `response` whose call ends the run. The harness stops on an accepted call and refuses one while messages are queued or background children run. A tool declines to end the run by returning `success: false`. */
   runEndingTools?: readonly N["tool"][];
   hooks?: AgentHooks<I, O, R>;
 }
