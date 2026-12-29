@@ -33,9 +33,9 @@ export function spawnReconAgent(ctx: ToolContext) {
   return tool({
     description: `Spawn one or more reconnaissance sub-agents to pursue scoped goals in parallel.
 
-Each worker gets the same tools you have — including clone_repository (connected repos only) and the documentation tools (document_boundary, document_component, document_flow, document_control) — but cannot spawn further workers or finalize the run.
+Each worker gets the same tools you have — including clone_repository (connected repos only) and the documentation tools (document_boundary, document_component, document_flow, document_control, document_threat) — but cannot spawn further workers or finalize the run.
 
-Use this to fan out attack-surface mapping — e.g. "enumerate and threat-model the admin service", "map the api.example.com service to its repository and analyze it", "investigate the storage buckets referenced in the JS bundle".
+Use this to hand out both mapping and threat modeling. Mapping goals — e.g. "map the api.example.com service to its repository and analyze it", "analyze network and IAM controls defined in infra/". Threat-modeling goals, one item each — e.g. "threat-model the job queue as a component", "threat-model the tenant boundary on report downloads", "find every route from the internet to the runtime's cloud credentials", "assume the worker is compromised: what does the attacker hold and where can they go next".
 
 Each task needs:
 - name: short human-readable label shown in the UI
@@ -56,7 +56,7 @@ Returns an array of results with each worker's text output. With wait: false the
             goal: z
               .string()
               .describe(
-                "Detailed description of what this worker should accomplish",
+                "What this worker should accomplish. The worker starts with none of your context: name the one item it works on, the map records and source paths to read first, the questions to answer, and what done means.",
               ),
             target: z
               .string()
