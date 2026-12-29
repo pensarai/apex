@@ -1652,7 +1652,7 @@ export function describeMapForWorker(sessionRoot: string): string {
     (e) => e.kind === "boundary" || e.kind === "component",
   );
   return `## Already documented
-These records exist. Reuse their exact names: document one again under the same name to add to it, and attach flows and controls to these names. Create a record only for something not listed — never a second record for one of these under another name.
+These records exist; read_records returns any of them in full, with the flows, controls and threats around it. Reuse their exact names: document one again under the same name to add to it, and attach flows and controls to these names. Create a record only for something not listed — never a second record for one of these under another name.
 Boundaries:
 ${topology.boundaries.map((b) => line(b, b.parent)).join("\n") || "- none"}
 Components:

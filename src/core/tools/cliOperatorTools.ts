@@ -31,6 +31,7 @@ export const CLI_OPERATOR_TOOL_NAMES: readonly string[] = [
   "document_component",
   "document_flow",
   "review_topology",
+  "read_records",
   "retire_record",
   "merge_records",
   "update_record",

@@ -275,6 +275,7 @@ import { profileCodebase } from "./profileCodebase";
 // import { generateReport } from "./generateReport";
 import { queryWhiteboxCatalog } from "./queryWhiteboxCatalog";
 import { readFile } from "./readFile";
+import { readRecords } from "./readRecords";
 import { readSkill } from "./readSkill";
 import { runAttackSurface } from "./runAttackSurface";
 import { runCodeQuery } from "./runCodeQuery";
@@ -532,6 +533,12 @@ export const TOOL_REGISTRY = [
   {
     name: "review_topology",
     factory: reviewTopology,
+    effect: "read",
+    toolset: "recon",
+  },
+  {
+    name: "read_records",
+    factory: readRecords,
     effect: "read",
     toolset: "recon",
   },
@@ -1162,6 +1169,7 @@ export const ALL_TOOL_NAMES: ToolName[] = [
   "document_component",
   "document_flow",
   "review_topology",
+  "read_records",
   "retire_record",
   "merge_records",
   "update_record",
