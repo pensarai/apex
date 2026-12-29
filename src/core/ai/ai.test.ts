@@ -384,8 +384,28 @@ describe("buildFinalStepNotice", () => {
   it("forbids placeholders and stays grounded when only response is available", () => {
     const notice = buildFinalStepNotice(["response"]);
     expect(notice).toContain("final step");
+    expect(notice).toContain("`response`");
     expect(notice).not.toContain("report_error");
     expect(notice).toContain("placeholder");
+  });
+
+  it("names only available custom completion tools instead of unavailable response", () => {
+    const withReportError = buildFinalStepNotice([
+      "submit_results",
+      "report_error",
+    ]);
+    expect(withReportError).toContain("`submit_results`");
+    expect(withReportError).toContain("`report_error`");
+    expect(withReportError).not.toContain("`response`");
+
+    const customOnly = buildFinalStepNotice(["submit_results"]);
+    expect(customOnly).toContain("`submit_results`");
+    expect(customOnly).not.toContain("`response`");
+    expect(customOnly).not.toContain("report_error");
+
+    const reportErrorOnly = buildFinalStepNotice(["report_error"]);
+    expect(reportErrorOnly).toContain("`report_error`");
+    expect(reportErrorOnly).not.toContain("`response`");
   });
 });
 

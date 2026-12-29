@@ -248,7 +248,9 @@ export function isEmptyResponseRepairInput(
         if (Array.isArray(parsedInner)) {
           if (parsedInner.length === 0) return true;
         } else if (typeof parsedInner === "object") {
-          if (Object.keys(parsedInner as Record<string, unknown>).length === 0) {
+          if (
+            Object.keys(parsedInner as Record<string, unknown>).length === 0
+          ) {
             return true;
           }
           schemaTarget = { result: parsedInner };
@@ -332,18 +334,38 @@ export function buildFinalStepNotice(
   finalStepTools: readonly string[],
 ): string {
   const hasReportError = finalStepTools.includes(REPORT_ERROR_TOOL_NAME);
-  if (hasReportError) {
+  const completionTools = finalStepTools.filter(
+    (name) => name !== REPORT_ERROR_TOOL_NAME,
+  );
+  const formattedCompletionTools = completionTools
+    .map((name) => `\`${name}\``)
+    .join(" or ");
+  if (hasReportError && completionTools.length > 0) {
     return (
       "This is your final step — all investigation tools are now unavailable. " +
-      `Call \`${RESPONSE_TOOL_NAME}\` only if evidence already collected supports a conclusive result. ` +
+      `Call ${formattedCompletionTools} only if evidence already collected supports a conclusive result. ` +
       `If you could not complete verification, call \`${REPORT_ERROR_TOOL_NAME}\` explaining what prevented completion. ` +
       "Never fill fields with placeholder text, fabricate evidence, or guess a conclusion."
     );
   }
+  if (hasReportError) {
+    return (
+      "This is your final step — all investigation tools are now unavailable. " +
+      `Call \`${REPORT_ERROR_TOOL_NAME}\` explaining what prevented completion. ` +
+      "Never fill fields with placeholder text, fabricate evidence, or guess a conclusion."
+    );
+  }
+  if (completionTools.length > 0) {
+    return (
+      "This is your final step — all investigation tools are now unavailable. " +
+      `Submit your final result using ${formattedCompletionTools} based strictly on evidence already collected. ` +
+      "State any gaps explicitly; never fill fields with placeholder text or fabricate evidence."
+    );
+  }
   return (
     "This is your final step — all investigation tools are now unavailable. " +
-    "Submit your final result using the available response tool based strictly on evidence already collected. " +
-    "State any gaps explicitly; never fill fields with placeholder text or fabricate evidence."
+    "State your findings and any gaps explicitly based strictly on evidence already collected; " +
+    "never fill fields with placeholder text or fabricate evidence."
   );
 }
 
