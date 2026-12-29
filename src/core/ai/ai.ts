@@ -166,12 +166,19 @@ function hasMissingRequiredFields(value: unknown, schema: unknown): boolean {
     type?: unknown;
     required?: unknown;
     properties?: Record<string, unknown>;
+    items?: unknown;
   };
+  if (Array.isArray(value)) {
+    if (s.items !== undefined) {
+      return value.some((item) => hasMissingRequiredFields(item, s.items));
+    }
+    return false;
+  }
   const required = Array.isArray(s.required)
     ? s.required.filter((k): k is string => typeof k === "string")
     : [];
   if (required.length === 0) return false;
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+  if (typeof value !== "object" || value === null) {
     return true;
   }
   const record = value as Record<string, unknown>;
@@ -217,18 +224,37 @@ export function isEmptyResponseRepairInput(
   const record = parsed as Record<string, unknown>;
   const entries = Object.entries(record);
   if (entries.length === 0) return true;
+  let schemaTarget: Record<string, unknown> = record;
   if (entries.length === 1 && entries[0]?.[0] === "result") {
     const inner = entries[0][1];
     if (inner === null || inner === undefined) return true;
-    if (typeof inner === "string") return inner.trim().length === 0;
-    if (typeof inner === "object" && !Array.isArray(inner)) {
+    if (typeof inner === "string") {
+      const trimmedInner = inner.trim();
+      if (trimmedInner.length === 0) return true;
+      try {
+        const parsedInner: unknown = JSON.parse(trimmedInner);
+        if (parsedInner === null || parsedInner === undefined) return true;
+        if (Array.isArray(parsedInner)) {
+          if (parsedInner.length === 0) return true;
+        } else if (typeof parsedInner === "object") {
+          if (Object.keys(parsedInner as Record<string, unknown>).length === 0) {
+            return true;
+          }
+          schemaTarget = { result: parsedInner };
+        }
+      } catch {
+        // Non-JSON string; let jsonSchema validation below decide if required fields are missing.
+      }
+    } else if (Array.isArray(inner)) {
+      if (inner.length === 0) return true;
+    } else if (typeof inner === "object") {
       if (Object.keys(inner as Record<string, unknown>).length === 0) {
         return true;
       }
     }
   }
   if (jsonSchema !== undefined) {
-    if (hasMissingRequiredFields(record, jsonSchema)) {
+    if (hasMissingRequiredFields(schemaTarget, jsonSchema)) {
       const s =
         typeof jsonSchema === "object" && jsonSchema !== null
           ? (jsonSchema as {
@@ -239,8 +265,8 @@ export function isEmptyResponseRepairInput(
       const resultSchema = s?.properties?.result;
       if (
         resultSchema &&
-        !("result" in record) &&
-        !hasMissingRequiredFields(record, resultSchema)
+        !("result" in schemaTarget) &&
+        !hasMissingRequiredFields(schemaTarget, resultSchema)
       ) {
         return false;
       }

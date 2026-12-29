@@ -167,6 +167,15 @@ describe("isEmptyResponseRepairInput", () => {
       true,
     );
     expect(isEmptyResponseRepairInput("response", '{"result": ""}')).toBe(true);
+    expect(isEmptyResponseRepairInput("response", '{"result": "{}"}')).toBe(
+      true,
+    );
+    expect(isEmptyResponseRepairInput("response", '{"result": "null"}')).toBe(
+      true,
+    );
+    expect(isEmptyResponseRepairInput("response", '{"result": "[]"}')).toBe(
+      true,
+    );
     expect(isEmptyResponseRepairInput("response", "not-json")).toBe(true);
     expect(isEmptyResponseRepairInput("response", {})).toBe(true);
     expect(isEmptyResponseRepairInput("response", { result: {} })).toBe(true);
@@ -199,11 +208,44 @@ describe("isEmptyResponseRepairInput", () => {
             confidence: { type: "string" },
             summary: { type: "string" },
             evidence: { type: "string" },
-            steps: { type: "array" },
+            steps: {
+              type: "array",
+              items: {
+                type: "object",
+                required: ["action", "outcome", "result"],
+                properties: {
+                  action: { type: "string" },
+                  outcome: { type: "string" },
+                  result: { type: "string" },
+                },
+              },
+            },
           },
         },
       },
     };
+    expect(
+      isEmptyResponseRepairInput(
+        "response",
+        {
+          result: {
+            verdict: "still_vulnerable",
+            confidence: "HIGH",
+            summary: "IDOR reproduced",
+            evidence: "GET /api/patients/1 returned 200",
+            steps: [{ action: "GET" }],
+          },
+        },
+        responseJsonSchema,
+      ),
+    ).toBe(true);
+    expect(
+      isEmptyResponseRepairInput(
+        "response",
+        '{"result": "{\\"verdict\\": \\"still_vulnerable\\"}"}',
+        responseJsonSchema,
+      ),
+    ).toBe(true);
     expect(
       isEmptyResponseRepairInput(
         "response",
