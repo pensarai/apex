@@ -11,6 +11,7 @@ import {
 import { topologyToMermaid } from "./topologyMermaid";
 import { loadTopology } from "./topologyRecords";
 import type { ToolContext } from "./types";
+import { foundationRecords } from "./verifyRecords";
 
 interface OpenWork {
   issue: string;
@@ -130,11 +131,11 @@ function observedLimitations(
     );
   const verdict = (r: Record<string, unknown>) =>
     (r.check as { verdict?: string } | undefined)?.verdict;
-  const foundations = [...topology.boundaries, ...topology.controls];
+  const foundations = foundationRecords(topology).map((e) => e.record);
   const unchecked = foundations.filter((r) => !verdict(r)).length;
   if (unchecked)
     out.push(
-      `${unchecked} of ${foundations.length} boundaries and controls were not checked by an independent verifier.`,
+      `${unchecked} of ${foundations.length} boundaries, controls and boundary-crossing flows were not checked by an independent verifier.`,
     );
   const unsettled = records.filter((r) => verdict(r) === "inconclusive");
   if (unsettled.length)

@@ -310,7 +310,7 @@ describe("create_attack_surface_report", () => {
     expect(result.limitations).toEqual([
       "web_search failed on every call (2); nothing in the map rests on it.",
       "No record cites cloud inventory; infrastructure facts rest on source and inference.",
-      "1 of 1 boundaries and controls were not checked by an independent verifier.",
+      "1 of 1 boundaries, controls and boundary-crossing flows were not checked by an independent verifier.",
       "No credentials were supplied; nothing was checked signed in.",
     ]);
   });

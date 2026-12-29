@@ -60,6 +60,33 @@ function claim({ kind, record }: Entry): string {
   ].join("\n");
 }
 
+type Topology = ReturnType<typeof loadTopology>;
+
+/**
+ * The records every threat rests on: each boundary, each control, and each flow whose two ends
+ * sit in different boundaries (an end that is not a documented component counts as outside).
+ */
+export function foundationRecords(topology: Topology): Entry[] {
+  const boundaryOf = new Map(
+    topology.components.map((c) => [String(c.name), c.boundary]),
+  );
+  return [
+    ...topology.boundaries.map((record) => ({
+      kind: "boundary" as const,
+      record,
+    })),
+    ...topology.controls.map((record) => ({
+      kind: "control" as const,
+      record,
+    })),
+    ...topology.flows
+      .filter(
+        (f) => boundaryOf.get(String(f.from)) !== boundaryOf.get(String(f.to)),
+      )
+      .map((record) => ({ kind: "flow" as const, record })),
+  ];
+}
+
 /**
  * Factory for the `verify_records` tool: has agents that never saw how a record was reached
  * check it against the sources it cites, and writes each verdict onto the record.
@@ -70,7 +97,7 @@ export function verifyRecords(ctx: ToolContext) {
 
 Each verifier starts fresh: it gets what a record states and the sources it cites, not how it was reached, and tries to refute it. Verdicts are confirmed, contradicted or inconclusive; a record no verifier answered for stays not checked.
 
-Use it once the map is documented, with no worker still running, and before threat modeling builds on it, on the records the rest of the model depends on: every boundary (above all accounts, networks and deployments, and who operates what), the controls that enforce tenant isolation and authentication, flows that cross a boundary, and components holding a crown jewel. Up to ${MAX_RECORDS} records a call, by id.
+Called with no ids it checks every boundary, every control and every flow that crosses a boundary that has no verdict yet. Call it that way once the map is documented, with no worker still running, before threat modeling builds on it, and again before the report: records changed since lose their verdict and only those are checked again. Pass ids to add other records the model depends on, such as a component holding a crown jewel, up to ${MAX_RECORDS} a call.
 
 A contradicted record must be corrected or retired; the report is refused while one stands. An inconclusive one stays, and the report lists it. Changing a record clears its verdict.`,
     inputSchema: z.object({
@@ -78,8 +105,9 @@ A contradicted record must be corrected or retired; the report is refused while 
         .array(z.string())
         .min(1)
         .max(MAX_RECORDS)
+        .optional()
         .describe(
-          "Ids of the boundaries, components, flows and controls to check, as read_records gives them.",
+          "Ids of boundaries, components, flows and controls to check, as read_records gives them. Omit to check every boundary, control and boundary-crossing flow not yet checked.",
         ),
       toolCallDescription: z
         .string()
@@ -107,8 +135,10 @@ A contradicted record must be corrected or retired; the report is refused while 
         records.map((record) => ({ kind, record })),
       );
       const wanted = new Set(ids);
-      const entries = all.filter((e) => wanted.has(String(e.record.id)));
-      const unknown = ids.filter(
+      const entries = ids
+        ? all.filter((e) => wanted.has(String(e.record.id)))
+        : foundationRecords(topology).filter((e) => !e.record.check);
+      const unknown = (ids ?? []).filter(
         (id) => !entries.some((e) => e.record.id === id),
       );
       if (unknown.length)

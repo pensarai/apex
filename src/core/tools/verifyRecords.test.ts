@@ -6,7 +6,12 @@ import { describe, expect, it } from "vitest";
 import type { SubagentSpawner } from "../harness/subagentSpawner";
 import type { SessionInfo } from "../session";
 import { createAttackSurfaceReport } from "./createAttackSurfaceReport";
-import { documentBoundary, updateRecord } from "./documentTopology";
+import {
+  documentBoundary,
+  documentComponent,
+  documentFlow,
+  updateRecord,
+} from "./documentTopology";
 import { loadTopology } from "./topologyRecords";
 import type { ToolContext } from "./types";
 import { verifyRecords } from "./verifyRecords";
@@ -61,6 +66,53 @@ const boundary = (ctx: ToolContext) =>
   });
 
 describe("verify_records", () => {
+  it("with no ids checks every boundary, control and boundary-crossing flow that has no verdict", async () => {
+    const tasks: string[] = [];
+    const ctx = makeCtx("confirmed", tasks);
+    for (const name of ["Edge", "Private"])
+      await run(documentBoundary(ctx), {
+        name,
+        kind: "network",
+        description: `${name} network.`,
+        evidence,
+      });
+    for (const [name, in_] of [
+      ["Web", "Edge"],
+      ["API", "Private"],
+      ["Worker", "Private"],
+    ])
+      await run(documentComponent(ctx), {
+        name,
+        kind: "service",
+        boundary: in_,
+        exposure: "private",
+        description: `${name} service.`,
+        evidence,
+      });
+    for (const [from, to] of [
+      ["Web", "API"],
+      ["API", "Worker"],
+    ])
+      await run(documentFlow(ctx), {
+        from,
+        to,
+        label: "calls",
+        protocol: "https",
+        carries: "requests",
+        authentication: "none",
+        evidence,
+      });
+    const first = await run(verifyRecords(ctx), {});
+    expect(first).toMatchObject({ confirmed: 3, notChecked: [] });
+    const claims = tasks.join("\n");
+    expect(claims).toContain('"Web → API"');
+    expect(claims).not.toContain('"API → Worker"');
+
+    tasks.length = 0;
+    await run(verifyRecords(ctx), {});
+    expect(tasks).toEqual([]);
+  });
+
   it("gives the verifier what the record states and cites, not the author's evidence detail, and saves the verdict", async () => {
     const tasks: string[] = [];
     const ctx = makeCtx("confirmed", tasks);
