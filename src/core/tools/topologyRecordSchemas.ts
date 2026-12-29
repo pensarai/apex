@@ -94,14 +94,6 @@ export const assertedBySchema = z.object({
   id: z.string(),
   name: z.string(),
   createdBy: z.string().optional(),
-  /** What an independent verifier found when it checked the record against its cited sources. Cleared when the record changes. */
-  check: z
-    .object({
-      verdict: z.enum(["confirmed", "contradicted", "inconclusive"]),
-      reason: z.string(),
-      checkedAt: z.string(),
-    })
-    .optional(),
 });
 export type AssertedBy = z.infer<typeof assertedBySchema>;
 
@@ -325,6 +317,14 @@ const recordBase = {
   sessionId: z.string().optional(),
   /** The session that first wrote the record; `sessionId` is the one that wrote this version. */
   createdBy: z.string().optional(),
+  /** What an independent verifier found when it checked the record against its cited sources. Cleared when the record changes. */
+  check: z
+    .object({
+      verdict: z.enum(["confirmed", "contradicted", "inconclusive"]),
+      reason: z.string(),
+      checkedAt: z.string(),
+    })
+    .optional(),
 };
 
 /** Stored shape of each record kind: the written fields, plus the ids its name references resolve to. */
