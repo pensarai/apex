@@ -315,6 +315,8 @@ const recordBase = {
   recordedAt: z.string().optional(),
   recordedSeq: z.number().int().nonnegative().optional(),
   sessionId: z.string().optional(),
+  /** The session that first wrote the record; `sessionId` is the one that wrote this version. */
+  createdBy: z.string().optional(),
 };
 
 /** Stored shape of each record kind: the written fields, plus the ids its name references resolve to. */

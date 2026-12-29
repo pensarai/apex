@@ -12,6 +12,7 @@ import {
   documentFlow,
   documentThreat,
   mergeRecords,
+  RecordRejection,
   retireRecord,
   reviewTopologyRecords,
   updateRecord,
@@ -37,10 +38,15 @@ async function run(
   t: Tool,
   input: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
-  return (await t.execute?.(
-    { toolCallDescription: "test", ...input },
-    { toolCallId: "tc", messages: [] },
-  )) as Record<string, unknown>;
+  try {
+    return (await t.execute?.(
+      { toolCallDescription: "test", ...input },
+      { toolCallId: "tc", messages: [] },
+    )) as Record<string, unknown>;
+  } catch (err) {
+    if (err instanceof RecordRejection) return err.rejection;
+    throw err;
+  }
 }
 
 function parses(t: Tool, input: Record<string, unknown>): boolean {

@@ -88,6 +88,33 @@ function keepAssertion(
   };
 }
 
+/** A record tool refused a write. `rejection` is what the tool returned: `error`, `message` and any detail. */
+export class RecordRejection extends Error {
+  constructor(readonly rejection: Record<string, unknown>) {
+    super(`${String(rejection.error)}: ${String(rejection.message)}`);
+    this.name = "RecordRejection";
+  }
+}
+
+/** Throws a `success: false` result, so the model, the transcript and the call log all see a failed call. */
+function failOnRejection<T extends { execute?: unknown }>(recordTool: T): T {
+  const execute = recordTool.execute as
+    | ((...args: unknown[]) => unknown)
+    | undefined;
+  if (!execute) return recordTool;
+  return {
+    ...recordTool,
+    execute: async (...args: unknown[]) => {
+      const result = (await execute(...args)) as Record<string, unknown>;
+      if (result?.success === false) throw new RecordRejection(result);
+      return result;
+    },
+  };
+}
+
+const recordTool = ((definition: Parameters<typeof tool>[0]) =>
+  failOnRejection(tool(definition))) as typeof tool;
+
 const excludedError = (what: string) => ({
   success: false,
   error: "excluded",
@@ -217,13 +244,10 @@ function save(
   record: TopologyRecord,
   previous?: TopologyRecord,
 ): string {
-  return writeRecord(
-    ctx.session.rootPath,
-    ctx.session.id,
-    kind,
-    key,
-    guardAsserted(previous, record),
-  );
+  return writeRecord(ctx.session.rootPath, ctx.session.id, kind, key, {
+    ...guardAsserted(previous, record),
+    createdBy: previous?.createdBy ?? previous?.sessionId ?? ctx.session.id,
+  });
 }
 
 /**
@@ -388,7 +412,7 @@ const toolCallDescription = z
   );
 
 export function documentBoundary(ctx: ToolContext) {
-  return tool({
+  return recordTool({
     description: `Document a boundary that contains components: an edge network (CDN, Cloudflare), a cloud account, a region, a VPC, a subnet tier, the set of third-party services the system relies on, or the user devices its distributed clients run on (user-device: whoever holds the device controls the client).
 
 Record the rules that govern it with document_control. Nest boundaries with \`parent\` — e.g. subnet → VPC → region → cloud account. Document a parent before its children.
@@ -436,6 +460,7 @@ Call again with the same name to update a boundary.`,
       );
       return {
         success: true,
+        id: identity.id,
         name: input.name,
         kind: input.kind,
         parent: input.parent,
@@ -467,7 +492,7 @@ function componentFieldsFor(ctx: ToolContext) {
 }
 
 export function documentComponent(ctx: ToolContext) {
-  return tool({
+  return recordTool({
     description: `Document a component of the system on an attack path: an application users or attackers reach, or anything applications are reached through or that attacker-influenced data flows into — entry points (CDN distributions, load balancers, API gateways, function URLs, MQTT endpoints), databases, caches, queues, object stores, brokers, shared workers, identity providers, LLM providers, SaaS. Supporting infrastructure nothing attacker-influenced flows into (secret stores, key management, deploy roles, alerting, log forwarding, housekeeping jobs) is not a component.
 
 A client is software the organization distributes that runs on users' devices — a mobile or desktop app, a browser extension, a CLI. Document it in a user-device boundary: anyone can obtain and inspect it, so what it ships (hosts, keys, flags) is public, and its own controls (transport security, exported components, deep-link handling, embedded secrets) belong on it. Its endpoints are the URL schemes and app links it handles; connect it with flows to the components it calls. A web frontend served by an application is part of that application, not a client.
@@ -542,6 +567,7 @@ Call again with the same name to update a component — never create a second re
       );
       return {
         success: true,
+        id: identity.id,
         name: input.name,
         kind: input.kind,
         boundary: input.boundary,
@@ -553,7 +579,7 @@ Call again with the same name to update a component — never create a second re
 }
 
 export function documentFlow(ctx: ToolContext) {
-  return tool({
+  return recordTool({
     description: `Document how traffic or data moves between two documented components: e.g. CDN → web app, web app → database, worker → queue, sandbox → egress proxy.
 
 \`from\` and \`to\` are exact component names. Call again with the same from/to/label to update a flow.`,
@@ -628,7 +654,7 @@ export function documentFlow(ctx: ToolContext) {
 }
 
 export function documentControl(ctx: ToolContext) {
-  return tool({
+  return recordTool({
     description: `Document a security control and the layer it protects: a WAF on a distribution, a security group on a subnet tier, an IP allowlist on a route, authentication on an application, tenant isolation in application code, an AUTH token on a cache, an IAM policy on a credential, encryption of stored secrets.
 
 Analyze every layer — edge, account, VPC, subnet, application, datastore, credential — and record what is enforced there. Be concrete about what the control protects and, critically, its gaps: where it does not apply, what an attacker could route around, or what it trusts. A control's gaps are the most valuable context a pentest agent receives.
@@ -675,6 +701,7 @@ Analyze every layer — edge, account, VPC, subnet, application, datastore, cred
       );
       return {
         success: true,
+        id: identity.id,
         name: input.name,
         kind: input.kind,
         appliesTo: input.appliesTo,
@@ -693,7 +720,7 @@ const UNTHREATENED_KINDS = new Set([
 ]);
 
 export function documentThreat(ctx: ToolContext) {
-  return tool({
+  return recordTool({
     description: `Document one threat to a component: a concrete way this system could be attacked through it. A component's threat model is the set of its threats, together with what is at stake, what it trusts, how it is reached, and its controls.
 
 Name the attacker's starting privilege, the control it should encounter, and the outcome beyond that privilege. A confirmation must distinguish the attack from normal authorized behavior. For example, an approved bump to a pinned dependency proves that the dependency runs; a supply-chain threat needs a path for an attacker to bypass that pin, review, or release authority. Keep expected access and deployment behavior in the component's trust assumptions when that is all the evidence shows.
@@ -746,6 +773,7 @@ Document the same title on the same component again to update it.`,
       if (excludedThreat)
         return excludedError(`threat "${input.title}" on "${component.name}"`);
       const { toolCallDescription: _, ...record } = input;
+      const id = String(existing?.id ?? newRecordId("threat"));
       const filepath = save(
         ctx,
         "threat",
@@ -753,7 +781,7 @@ Document the same title on the same component again to update it.`,
         {
           ...record,
           ...keepAssertion(existing, input.evidence),
-          id: existing?.id ?? newRecordId("threat"),
+          id,
           component: component.name,
           componentId: component.id,
           ...(input.controls
@@ -773,6 +801,7 @@ Document the same title on the same component again to update it.`,
       );
       return {
         success: true,
+        id,
         component: component.name,
         title: input.title,
         ...(isSandboxed(ctx) ? {} : { filepath }),
@@ -824,19 +853,30 @@ const UPDATABLE: Record<
 };
 
 export function updateRecord(ctx: ToolContext) {
-  return tool({
+  return recordTool({
     description: `Change specific fields of a documented boundary, component, control, or threat, leaving every other field exactly as it is. In an update run this is how a record changes: pass only what the change affects (e.g. a component's exposure and endpoints, a control's gaps), with evidence for the change.
 
 Do not use it to restate a record in new words, and do not touch a record whose facts did not change. Rename with document_* and renameFrom; remove with retire_record.`,
     inputSchema: z.object({
       kind: z.enum(["boundary", "component", "control", "threat"]),
+      id: z
+        .string()
+        .optional()
+        .describe(
+          "The record's id, as read_records and the call that documented it return it. Enough on its own.",
+        ),
       name: z
         .string()
-        .describe("Exact current name of the record; for a threat, its title."),
+        .optional()
+        .describe(
+          "Without id: exact current name of the record; for a threat, its title.",
+        ),
       component: z
         .string()
         .optional()
-        .describe("For a threat: the exact name of its component."),
+        .describe(
+          "For a threat given by title: the exact name of its component, needed only when two components have a threat with that title.",
+        ),
       changes: z
         .object({
           kind: z.string().optional(),
@@ -882,32 +922,55 @@ Do not use it to restate a record in new words, and do not touch a record whose 
     }),
     execute: async (input) => {
       let record: TopologyRecord | undefined;
+      const label = (t: TopologyRecord) =>
+        `${t.component}: ${t.title} (${t.id})`;
+      if (input.id === undefined && input.name === undefined)
+        return {
+          success: false,
+          error: "no_record_given",
+          message: "Pass the record's id, or its exact name.",
+        };
       if (input.kind === "threat") {
         const threats = loadTopology(ctx.session.rootPath).threats;
-        record = threats.find(
-          (t) =>
-            String(t.component).toLowerCase() ===
-              input.component?.toLowerCase() &&
-            String(t.title).toLowerCase() === input.name.toLowerCase(),
+        const same = (a: unknown, b: string | undefined) =>
+          String(a).toLowerCase() === b?.toLowerCase();
+        const matches = threats.filter((t) =>
+          input.id !== undefined
+            ? t.id === input.id
+            : same(t.title, input.name) &&
+              (input.component === undefined ||
+                same(t.component, input.component)),
         );
+        if (matches.length > 1)
+          return {
+            success: false,
+            error: "ambiguous_threat",
+            message: `${matches.length} threats are titled "${input.name}". Call again with the id of the one you mean: ${matches.map(label).join("; ")}.`,
+          };
+        record = matches[0];
         if (!record)
           return unknownReference(
             "threat",
-            `${input.component}: ${input.name}`,
-            threats.map((t) => `${t.component}: ${t.title}`),
-            "Give the threat's exact component and title.",
+            input.id ??
+              `${input.component ? `${input.component}: ` : ""}${input.name}`,
+            threats.map(label),
+            "Give the threat's id, or its exact title.",
           );
       } else {
         const known = documented(ctx, input.kind);
-        record = known.get(input.name.toLowerCase());
+        record =
+          input.id !== undefined
+            ? [...known.values()].find((r) => r.id === input.id)
+            : known.get(String(input.name).toLowerCase());
         if (!record)
           return unknownReference(
             input.kind,
-            input.name,
-            known.keys(),
-            "Give the exact current name.",
+            String(input.id ?? input.name),
+            [...known.values()].map((r) => `${r.name} (${r.id})`),
+            "Give the record's id, or its exact current name.",
           );
       }
+      const recordName = String(record.name ?? record.title);
       const changes = Object.fromEntries(
         Object.entries(input.changes).filter(([, v]) => v !== undefined),
       ) as Record<string, unknown>;
@@ -1023,12 +1086,24 @@ Do not use it to restate a record in new words, and do not touch a record whose 
         const refused = refuseExcludedLookalike(
           ctx,
           input.kind,
-          input.name,
+          recordName,
           { ...record, ...changes, ...resolved },
           record,
         );
         if (refused) return refused;
       }
+      const unchanged = fields.every(
+        (f) => JSON.stringify(record[f]) === JSON.stringify(changes[f]),
+      );
+      if (unchanged)
+        return {
+          success: true,
+          kind: input.kind,
+          id: record.id,
+          name: recordName,
+          changed: [],
+          message: `Already applied: ${input.kind} '${recordName}' has these values for ${fields.join(", ")}. Nothing was written.`,
+        };
       const prior = Array.isArray(record.evidence) ? record.evidence : [];
       const key =
         input.kind === "threat"
@@ -1050,6 +1125,7 @@ Do not use it to restate a record in new words, and do not touch a record whose 
       return {
         success: true,
         kind: input.kind,
+        id: record.id,
         name: displayName,
         changed: fields,
         ...(isSandboxed(ctx) ? {} : { filepath }),
@@ -1060,7 +1136,7 @@ Do not use it to restate a record in new words, and do not touch a record whose 
 }
 
 export function retireRecord(ctx: ToolContext) {
-  return tool({
+  return recordTool({
     description: `Retire a boundary, component, flow, control, or threat that no longer exists or no longer applies — the only way to remove something from the map. Use it in an update run when evidence shows the thing is gone: a host that no longer resolves or answers, a resource removed from IaC or absent from the cloud inventory, a route deleted from code.
 
 Never retire something only because you did not look at it again, or to replace it with a renamed record (rename with renameFrom instead). Retiring a component does not retire its flows or controls; review_topology lists the ones left pointing at it.`,
@@ -1160,7 +1236,7 @@ Never retire something only because you did not look at it again, or to replace 
 }
 
 export function mergeRecords(ctx: ToolContext) {
-  return tool({
+  return recordTool({
     description: `Fold a duplicate boundary, component or control into the record that should remain — for two records documented under different names for one thing (review_topology reports likely pairs as possible-duplicate or duplicate-control).
 
 Everything that pointed at the duplicate moves to the kept record: flows (a flow that becomes a copy of one the kept record already has is retired), controls, the applications that use it, and — for a boundary — the components and boundaries inside it. For a control, the threats that named the duplicate name the kept control, which also takes on what the duplicate applied to. The duplicate is then retired. Document the kept record again afterwards if the duplicate held details it lacks.`,

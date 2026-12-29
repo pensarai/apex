@@ -13,6 +13,7 @@ import {
   documentFlow,
   documentThreat,
   mergeRecords,
+  RecordRejection,
   readDocumentedTopology,
   retireRecord,
   reviewTopologyRecords,
@@ -48,10 +49,15 @@ function makeCtx(id = "ses_base"): ToolContext {
 }
 
 async function run(t: Tool, input: Record<string, unknown>) {
-  return (await t.execute?.(
-    { toolCallDescription: "test", ...input },
-    { toolCallId: "tc", messages: [] },
-  )) as Record<string, unknown>;
+  try {
+    return (await t.execute?.(
+      { toolCallDescription: "test", ...input },
+      { toolCallId: "tc", messages: [] },
+    )) as Record<string, unknown>;
+  } catch (err) {
+    if (err instanceof RecordRejection) return err.rejection;
+    throw err;
+  }
 }
 
 const evidence = [

@@ -13,6 +13,7 @@ import {
   documentThreat,
 } from "./documentTopology";
 import { readRecords } from "./readRecords";
+import { loadTopology } from "./topologyRecords";
 import type { ToolContext } from "./types";
 
 function makeCtx(): ToolContext {
@@ -105,13 +106,17 @@ describe("read_records", () => {
       control: 1,
       threat: 1,
     });
+    const id = (kind: "components" | "controls", name: string) =>
+      loadTopology(ctx.session.rootPath)[kind].find((r) => r.name === name)?.id;
     expect(out.index).toMatchObject({
       components: [
-        "Console Web (application, in Private subnets, public)",
-        "Job Queue (queue, in Private subnets, private)",
+        `Console Web (application, in Private subnets, public) [${id("components", "Console Web")}]`,
+        `Job Queue (queue, in Private subnets, private) [${id("components", "Job Queue")}]`,
       ],
       flows: ["Console Web → Job Queue: enqueue scan"],
-      controls: ["Queue send policy (iam-policy, on Job Queue)"],
+      controls: [
+        `Queue send policy (iam-policy, on Job Queue) [${id("controls", "Queue send policy")}]`,
+      ],
     });
   });
 

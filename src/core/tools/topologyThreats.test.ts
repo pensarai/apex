@@ -11,6 +11,7 @@ import {
   documentControl,
   documentThreat,
   mergeRecords,
+  RecordRejection,
   retireRecord,
   reviewTopology,
   reviewTopologyRecords,
@@ -38,10 +39,15 @@ function makeCtx(id = "ses_base"): ToolContext {
 }
 
 async function run(t: Tool, input: Record<string, unknown>) {
-  return (await t.execute?.(
-    { toolCallDescription: "test", ...input },
-    { toolCallId: "tc", messages: [] },
-  )) as Record<string, unknown>;
+  try {
+    return (await t.execute?.(
+      { toolCallDescription: "test", ...input },
+      { toolCallId: "tc", messages: [] },
+    )) as Record<string, unknown>;
+  } catch (err) {
+    if (err instanceof RecordRejection) return err.rejection;
+    throw err;
+  }
 }
 
 const evidence = [
@@ -174,6 +180,74 @@ describe("threats in update_record, retire_record, and merge_records", () => {
     expect(threat).toMatchObject({
       likelihood: "low",
       scenario: idor.scenario,
+    });
+  });
+
+  it("finds a threat by id or by title alone, and says so when a retry changes nothing", async () => {
+    const ctx = makeCtx();
+    await seed(ctx);
+    const { id } = await run(documentThreat(ctx), idor);
+    const changes = { likelihood: "low" };
+    expect(
+      await run(updateRecord(ctx), { kind: "threat", id, changes, evidence }),
+    ).toMatchObject({ success: true, id, changed: ["likelihood"] });
+    const before = loadTopology(ctx.session.rootPath).threats[0];
+    const retry = await run(updateRecord(ctx), {
+      kind: "threat",
+      name: "Read any account by id",
+      changes,
+      evidence,
+    });
+    expect(retry).toMatchObject({ success: true, id, changed: [] });
+    expect(retry.message).toContain("Already applied");
+    expect(loadTopology(ctx.session.rootPath).threats[0]).toEqual(before);
+  });
+
+  it("lists each threat with its id when the one asked for is unknown", async () => {
+    const ctx = makeCtx();
+    await seed(ctx);
+    const { id } = await run(documentThreat(ctx), idor);
+    const miss = await run(updateRecord(ctx), {
+      kind: "threat",
+      name: "Read any account",
+      changes: { likelihood: "low" },
+      evidence,
+    });
+    expect(miss.error).toBe("unknown_threat");
+    expect(miss.message).toContain(`Read any account by id (${id})`);
+  });
+
+  it("fails the call when a write is refused", async () => {
+    const ctx = makeCtx();
+    await seed(ctx);
+    await expect(
+      (updateRecord(ctx) as Tool).execute?.(
+        {
+          kind: "threat",
+          id: "thr_missing",
+          changes: { likelihood: "low" },
+          evidence,
+          toolCallDescription: "test",
+        },
+        { toolCallId: "tc", messages: [] },
+      ),
+    ).rejects.toThrow(/^unknown_threat: /);
+  });
+
+  it("keeps the session that first wrote a record when another edits it", async () => {
+    const ctx = makeCtx("ses_author");
+    await seed(ctx);
+    const { id } = await run(documentThreat(ctx), idor);
+    const editor = { ...ctx, session: { ...ctx.session, id: "ses_editor" } };
+    await run(updateRecord(editor), {
+      kind: "threat",
+      id,
+      changes: { likelihood: "low" },
+      evidence,
+    });
+    expect(loadTopology(ctx.session.rootPath).threats[0]).toMatchObject({
+      createdBy: "ses_author",
+      sessionId: "ses_editor",
     });
   });
 
