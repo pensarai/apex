@@ -860,6 +860,7 @@ async function documentFindingWithSecrets(
       targetIdentity;
 
   let pocEnv: Record<string, string> | undefined;
+  let pocCookieOrigin: string | undefined;
   if (input.useBrowserSession) {
     const browserSession = await readPocBrowserSession(ctx, input.endpoint);
     if (!browserSession.ok) {
@@ -870,6 +871,7 @@ async function documentFindingWithSecrets(
       };
     }
     pocEnv = browserSession.env;
+    pocCookieOrigin = browserSession.cookieOrigin;
     knownSecrets.push(...browserSession.secrets);
   }
 
@@ -1200,6 +1202,7 @@ async function documentFindingWithSecrets(
       pocPath,
       target: ctx.target ?? ctx.session.targets[0],
       ...(pocEnv ? { pocEnvironment: Object.keys(pocEnv) } : {}),
+      ...(pocCookieOrigin ? { pocCookieOrigin } : {}),
       pocOutput: {
         stdout: stdout || "",
         stderr: stderr || "",

@@ -10,6 +10,8 @@ import {
   defineAgentConfig,
 } from "../../registry/agentConfig";
 import type { SessionInfo } from "../../session";
+import { WORKER_RECON_TOOLS } from "../pentest/tools";
+import { pentestBrowserEngine } from "../pentest-worker/config";
 import {
   groundJudgeDecision,
   type JudgeAnswer,
@@ -106,6 +108,7 @@ const FindingJudgeConfigInputSchema = z.object({
     pocPath: z.string().optional(),
     target: z.string().optional(),
     pocEnvironment: z.array(z.string()).optional(),
+    pocCookieOrigin: z.string().optional(),
     pocOutput: z.object({
       stdout: z.string(),
       stderr: z.string(),
@@ -123,6 +126,14 @@ const FindingJudgeConfigInputSchema = z.object({
   target: z.string().optional(),
 });
 
+const JUDGE_EMAIL_SMS_READ_TOOLS = [
+  "email_list_inboxes",
+  "email_list_messages",
+  "email_search_messages",
+  "email_get_message",
+  "sms_list_messages",
+] as const;
+
 export const findingJudgeConfig = defineAgentConfig<
   ApexNames,
   FindingJudgeConfigInput,
@@ -134,13 +145,13 @@ export const findingJudgeConfig = defineAgentConfig<
     "Independently re-checks a claimed vulnerability and its proof of concept before it is filed.",
   input: FindingJudgeConfigInputSchema,
   tools: [
-    "execute_command",
-    "http_request",
+    ...WORKER_RECON_TOOLS,
     "read_file",
     "list_files",
     "grep",
     "web_search",
     "get_page",
+    ...JUDGE_EMAIL_SMS_READ_TOOLS,
   ],
   skills: [],
   connectors: "none",
@@ -153,11 +164,17 @@ export const findingJudgeConfig = defineAgentConfig<
       if (!run) throw new Error("finding-judge needs its run context");
       return {
         system: findingJudgeSystemPrompt(run.callbackDomains),
-        task: buildFindingJudgePrompt({
-          ...input.finding,
-          target:
-            input.finding.target ?? input.target ?? run.session.targets[0],
-        }),
+        task: buildFindingJudgePrompt(
+          {
+            ...input.finding,
+            target:
+              input.finding.target ?? input.target ?? run.session.targets[0],
+          },
+          {
+            credentialsText: run.credentialsText,
+            availableEnvironmentVariables: run.environmentVariableNames,
+          },
+        ),
       };
     },
   },
@@ -202,6 +219,7 @@ export const findingJudgeConfig = defineAgentConfig<
       ),
     target: (input, run) =>
       input.finding.target ?? input.target ?? run?.session.targets[0],
+    browserEngine: (_input, run) => pentestBrowserEngine(run),
     subagentId: (_input, run) => run.subagentId ?? "finding-judge",
     subagentName: (_input, run) => run.subagentName ?? "Finding Judge",
   },

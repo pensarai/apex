@@ -127,6 +127,7 @@ async function replay(fixture: Fixture, interrupt = false) {
         abortSignal: abort.signal,
         backends: {
           fs: { read },
+          browser: {},
           command: {
             async *run() {
               yield { type: "end", exitCode: 1, timedOut: false };

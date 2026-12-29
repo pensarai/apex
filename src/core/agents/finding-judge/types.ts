@@ -24,6 +24,8 @@ export interface FindingJudgeInput {
   target?: string;
   /** Names of the environment variables the POC ran with, also set for the judge's commands */
   pocEnvironment?: string[];
+  /** Origin (scheme + host) whose browser cookies the POC ran with, when useBrowserSession was true */
+  pocCookieOrigin?: string;
   /** POC execution output */
   pocOutput: {
     stdout: string;
