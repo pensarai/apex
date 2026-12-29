@@ -70,7 +70,7 @@ export function verifyRecords(ctx: ToolContext) {
 
 Each verifier starts fresh: it gets what a record states and the sources it cites, not how it was reached, and tries to refute it. Verdicts are confirmed, contradicted or inconclusive; a record no verifier answered for stays not checked.
 
-Use it once the map is documented and before threat modeling builds on it, on the records the rest of the model depends on: every boundary (above all accounts, networks and deployments, and who operates what), the controls that enforce tenant isolation and authentication, flows that cross a boundary, and components holding a crown jewel. Up to ${MAX_RECORDS} records a call, by id.
+Use it once the map is documented, with no worker still running, and before threat modeling builds on it, on the records the rest of the model depends on: every boundary (above all accounts, networks and deployments, and who operates what), the controls that enforce tenant isolation and authentication, flows that cross a boundary, and components holding a crown jewel. Up to ${MAX_RECORDS} records a call, by id.
 
 A contradicted record must be corrected or retired; the report is refused while one stands. An inconclusive one stays, and the report lists it. Changing a record clears its verdict.`,
     inputSchema: z.object({
@@ -88,6 +88,13 @@ A contradicted record must be corrected or retired; the report is refused while 
         ),
     }),
     execute: async ({ ids }, { toolCallId }) => {
+      const running =
+        ctx.subagentSpawner?.liveChildren?.(ctx.subagentId ?? ctx.session.id) ??
+        [];
+      if (running.length)
+        throw new Error(
+          `${running.length} worker(s) are still running and may change these records: ${running.map((c) => c.name ?? c.childId).join(", ")}. Wait for them to finish, then verify.`,
+        );
       const topology = loadTopology(ctx.session.rootPath);
       const all: Entry[] = (
         [

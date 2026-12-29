@@ -110,6 +110,19 @@ describe("verify_records", () => {
     ).not.toContain("contradicted");
   });
 
+  it("waits for the workers still documenting the map", async () => {
+    const tasks: string[] = [];
+    const ctx = makeCtx("confirmed", tasks);
+    const { id } = await boundary(ctx);
+    (ctx.subagentSpawner as { liveChildren?: unknown }).liveChildren = () => [
+      { childId: "ses_w", name: "Infrastructure controls" },
+    ];
+    await expect(run(verifyRecords(ctx), { ids: [id] })).rejects.toThrow(
+      /Infrastructure controls/,
+    );
+    expect(tasks).toHaveLength(0);
+  });
+
   it("fails on an id that is not a documented record", async () => {
     const ctx = makeCtx("confirmed");
     await expect(
