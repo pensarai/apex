@@ -206,7 +206,7 @@ describe("isEmptyResponseRepairInput", () => {
           properties: {
             verdict: { type: "string" },
             confidence: { type: "string" },
-            summary: { type: "string" },
+            summary: { type: "string", minLength: 1 },
             evidence: { type: "string" },
             steps: {
               type: "array",
@@ -294,6 +294,39 @@ describe("isEmptyResponseRepairInput", () => {
           steps: [{ action: "GET", outcome: "200", result: "failed" }],
         },
         responseJsonSchema,
+      ),
+    ).toBe(false);
+  });
+
+  it("allows empty strings when the schema permits them (e.g. FindingJudge inconclusive observation)", () => {
+    const judgeJsonSchema = {
+      type: "object",
+      required: ["result"],
+      properties: {
+        result: {
+          type: "object",
+          required: ["decision", "observation", "evidenceIds", "valid"],
+          properties: {
+            decision: { type: "string" },
+            observation: { type: "string" },
+            evidenceIds: { type: "array", items: { type: "string" } },
+            valid: { type: "boolean" },
+          },
+        },
+      },
+    };
+    expect(
+      isEmptyResponseRepairInput(
+        "response",
+        {
+          result: {
+            decision: "inconclusive",
+            observation: "",
+            evidenceIds: [],
+            valid: "false",
+          },
+        },
+        judgeJsonSchema,
       ),
     ).toBe(false);
   });

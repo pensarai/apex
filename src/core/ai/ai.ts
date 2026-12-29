@@ -186,10 +186,21 @@ function hasMissingRequiredFields(value: unknown, schema: unknown): boolean {
     if (!(key in record)) return true;
     const fieldVal = record[key];
     if (fieldVal === undefined || fieldVal === null) return true;
-    if (typeof fieldVal === "string" && fieldVal.trim().length === 0) {
+    const propSchema = s.properties?.[key];
+    const propMinLength =
+      typeof propSchema === "object" &&
+      propSchema !== null &&
+      !Array.isArray(propSchema) &&
+      typeof (propSchema as { minLength?: unknown }).minLength === "number"
+        ? (propSchema as { minLength: number }).minLength
+        : 0;
+    if (
+      typeof fieldVal === "string" &&
+      propMinLength > 0 &&
+      fieldVal.trim().length === 0
+    ) {
       return true;
     }
-    const propSchema = s.properties?.[key];
     if (propSchema && hasMissingRequiredFields(fieldVal, propSchema)) {
       return true;
     }
