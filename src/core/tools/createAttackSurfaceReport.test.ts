@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Tool } from "ai";
 import { describe, expect, it } from "vitest";
+import { AgentEventBus } from "../eventBus";
 import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
 import type { SessionInfo } from "../session";
 import { createAttackSurfaceReport } from "./createAttackSurfaceReport";
@@ -40,6 +41,7 @@ const report = {
   discoveredAssets: ["console.example"],
   targets: [],
   keyFindings: [],
+  outcome: "complete",
 };
 const evidence = [{ source: "source", detail: "IaC", ref: "infra/vpc.ts" }];
 const component = {
@@ -203,5 +205,99 @@ describe("create_attack_surface_report", () => {
         sent.limitations,
       );
     });
+  });
+
+  const spawned = (bus: AgentEventBus, subagentId: string, ok = true) =>
+    bus.emit("tool-result", {
+      toolCallId: `tc_${subagentId}`,
+      toolName: "spawn_agent",
+      result: { success: ok, agent: "recon-worker", subagentId },
+    });
+  const boundaryBy = (ctx: ToolContext, subagentId: string, name: string) =>
+    run(documentBoundary({ ...ctx, subagentId }), {
+      name,
+      kind: "subnet",
+      evidence,
+    });
+
+  it("refuses complete while the last wave of workers was still adding records, and accepts it after a wave that adds none", async () => {
+    const eventBus = new AgentEventBus();
+    const ctx = { ...makeCtx(), eventBus };
+    const tool = createAttackSurfaceReport(ctx);
+    spawned(eventBus, "w1");
+    await boundaryBy(ctx, "w1", "Private");
+    eventBus.emit("step-finish", { messages: [] });
+
+    const refused = await run(tool, withLimitations(ctx));
+    expect(refused).toMatchObject({
+      success: false,
+      issues: [{ issue: "last wave added records: 1" }],
+    });
+    const left = {
+      ...withLimitations(ctx),
+      limitations: [
+        ...withLimitations(ctx).limitations,
+        { issue: "last wave added records: 1", reason: "Out of budget." },
+      ],
+    };
+    expect((await run(tool, left)).success).toBe(false);
+    expect(await run(tool, { ...left, outcome: "incomplete" })).toMatchObject({
+      success: true,
+      outcome: "incomplete",
+    });
+    const saved = JSON.parse(
+      readFileSync(
+        join(ctx.session.rootPath, "attack-surface-results.json"),
+        "utf-8",
+      ),
+    );
+    expect(saved.summary.analysisComplete).toBe(false);
+
+    spawned(eventBus, "w2");
+    eventBus.emit("step-finish", { messages: [] });
+    expect(await run(tool, withLimitations(ctx))).toMatchObject({
+      success: true,
+      outcome: "complete",
+    });
+  });
+
+  it("refuses the report over a failed worker until it is named as a limitation", async () => {
+    const eventBus = new AgentEventBus();
+    const ctx = { ...makeCtx(), eventBus };
+    const tool = createAttackSurfaceReport(ctx);
+    spawned(eventBus, "w1", false);
+    expect(await run(tool, report)).toMatchObject({
+      success: false,
+      issues: [{ issue: "worker failed: recon-worker w1" }],
+    });
+    expect(
+      await run(tool, {
+        ...report,
+        outcome: "incomplete",
+        limitations: [
+          { issue: "worker failed: recon-worker w1", reason: "Timed out." },
+        ],
+      }),
+    ).toMatchObject({ success: true });
+  });
+
+  it("records tools that failed on every call and evidence that was never available", async () => {
+    const eventBus = new AgentEventBus();
+    const ctx = { ...makeCtx(), eventBus };
+    const tool = createAttackSurfaceReport(ctx);
+    for (const id of ["a", "b"])
+      eventBus.emit("tool-result", {
+        toolCallId: id,
+        toolName: "web_search",
+        result: { success: false, error: "no key" },
+        subagentId: "w1",
+      });
+    await boundaryBy(ctx, "lead", "Private");
+    const result = await run(tool, withLimitations(ctx));
+    expect(result.limitations).toEqual([
+      "web_search failed on every call (2); nothing in the map rests on it.",
+      "No record cites cloud inventory; infrastructure facts rest on source and inference.",
+      "No credentials were supplied; nothing was checked signed in.",
+    ]);
   });
 });
