@@ -37,6 +37,7 @@ export {
   componentRecordSchema,
   controlFields,
   controlRecordSchema,
+  controlStateSchema,
   EVIDENCE_SOURCES,
   type EvidenceSource,
   evidenceSchema,
