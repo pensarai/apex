@@ -26,6 +26,7 @@ import {
 import { usesBasetenEndpoint } from "../config/baseten";
 import { buildConnectorTools, type ConnectorTools } from "../connectors";
 import { AgentEventBus, type StreamIdContext } from "../eventBus";
+import { outputSucceeded } from "../goals";
 import { newMessageId, newPartId } from "../id/id";
 import { createLogger } from "../logger/structured";
 import {
@@ -912,8 +913,12 @@ export class OffensiveSecurityAgent<TResult = void> {
         execute: async (args, options) => {
           const refusal = await this.refuseRunEnd(name);
           if (refusal) return refusal;
-          if (name !== RESPONSE_TOOL_NAME) this._runEndingToolFired = true;
-          return accept(args, options);
+          if (name === RESPONSE_TOOL_NAME) return accept(args, options);
+          this._runEndingToolFired = true;
+          const result = await accept(args, options);
+          // A tool that reports its own failure has declined to end the run; the model reads why and goes on.
+          if (!outputSucceeded(result)) this._runEndingToolFired = false;
+          return result;
         },
       };
     }

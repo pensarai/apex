@@ -495,7 +495,7 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
   recoverIncompleteResponse?: boolean;
   /** Show each tool result's toolCallId to the model so the response can cite calls; tools run directly. */
   citesToolCalls?: boolean;
-  /** Tools besides `response` whose accepted call ends the run; refused like `response` while messages are queued or background children run. */
+  /** Tools besides `response` whose accepted call ends the run; refused like `response` while messages are queued or background children run. A call whose result reports failure (`success: false`) does not end the run. */
   runEndingTools?: readonly string[];
 
   /**

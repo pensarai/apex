@@ -578,6 +578,26 @@ describe("inbox delivery", () => {
       expect(executed).toHaveBeenCalledTimes(1);
     });
 
+    it("goes on when the tool declines, and ends once it accepts", async () => {
+      let calls = 0;
+      const { agent, live, executed } = setup();
+      live.current = [];
+      executed.mockResolvedValueOnce({
+        success: false,
+        message: "two issues are open",
+      } as never);
+      state.model = new MockLanguageModelV3({
+        doStream: async ({ prompt }) => {
+          if (++calls === 1) return call("declined", "write_report");
+          expect(JSON.stringify(prompt)).toContain("two issues are open");
+          return call("accepted", "write_report");
+        },
+      });
+      await agent.consume();
+      expect(calls).toBe(2);
+      expect(executed).toHaveBeenCalledTimes(2);
+    });
+
     it("does not hold back a tool the run did not declare as ending it", async () => {
       let calls = 0;
       const { agent, executed, spawner } = setup({
