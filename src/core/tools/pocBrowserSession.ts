@@ -71,9 +71,15 @@ function buildCookieSession(
   };
 }
 
+function normalizeCookieTarget(parsed: URL): string {
+  return parsed.pathname && parsed.pathname !== "/"
+    ? `${parsed.origin}${parsed.pathname}`
+    : parsed.origin;
+}
+
 /**
- * Read browser cookies for a previously resolved PoC origin using a caller-supplied
- * reader (e.g. a non-journaled host read), re-checking that the origin is in scope.
+ * Read browser cookies for a previously resolved PoC origin (and optional path) using a caller-supplied
+ * reader (e.g. a non-journaled host read), re-checking that the target is in scope.
  */
 export async function readPocBrowserSessionForOrigin(
   origin: string,
@@ -97,7 +103,7 @@ export async function readPocBrowserSessionForOrigin(
       message: `Unsupported PoC browser session scheme: ${parsed.protocol}`,
     };
   }
-  const normalizedOrigin = parsed.origin;
+  const normalizedOrigin = normalizeCookieTarget(parsed);
   const checked = inScopeUrl(normalizedOrigin, ctx);
   if (!checked) {
     return {
@@ -153,7 +159,7 @@ export async function readPocBrowserSession(
       message: `useBrowserSession could not read the browser's cookies: ${result.error ?? "unknown error"}`,
     };
   }
-  const cookieOrigin = new URL(urls[0]).origin;
+  const cookieOrigin = normalizeCookieTarget(new URL(urls[0]));
   const built = buildCookieSession(result.cookies ?? [], cookieOrigin);
   if (!built.ok) {
     return {

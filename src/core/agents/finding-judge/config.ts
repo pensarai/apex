@@ -10,7 +10,6 @@ import {
   defineAgentConfig,
 } from "../../registry/agentConfig";
 import type { SessionInfo } from "../../session";
-import { WORKER_RECON_TOOLS } from "../pentest/tools";
 import { pentestBrowserEngine } from "../pentest-worker/config";
 import {
   groundJudgeDecision,
@@ -145,7 +144,17 @@ export const findingJudgeConfig = defineAgentConfig<
     "Independently re-checks a claimed vulnerability and its proof of concept before it is filed.",
   input: FindingJudgeConfigInputSchema,
   tools: [
-    ...WORKER_RECON_TOOLS,
+    "execute_command",
+    "command_job",
+    "http_request",
+    "browser_navigate",
+    "browser_snapshot",
+    "browser_screenshot",
+    "browser_click",
+    "browser_fill",
+    "browser_evaluate",
+    "browser_get_cookies",
+    "computer_use",
     "read_file",
     "list_files",
     "grep",

@@ -43,23 +43,58 @@ describe("pocBrowserSession", () => {
 
     const result = await readPocBrowserSession(
       ctx,
-      "https://app.example.com/api/me",
+      "https://app.example.com/api/me?token=1#frag",
     );
     expect(result).toEqual({
       ok: true,
-      cookieOrigin: "https://app.example.com",
+      cookieOrigin: "https://app.example.com/api/me",
       env: { [BROWSER_COOKIE_ENV]: "sid=tok-1; csrf=tok-2" },
       secrets: ["sid=tok-1; csrf=tok-2", "tok-1", "tok-2"],
     });
   });
 
-  it("readPocBrowserSessionForOrigin reads cookies for an in-scope origin", async () => {
+  it("readPocBrowserSessionForOrigin preserves validated path while stripping userinfo, query, and fragment", async () => {
+    const readCookies = vi.fn(async ({ urls }: { urls: string[] }) => ({
+      success: true,
+      cookies: urls.some((u) => new URL(u).pathname === "/account")
+        ? [
+            {
+              name: "session",
+              value: "path-secret-val",
+              domain: "app.example.com",
+              path: "/account",
+              httpOnly: true,
+              secure: true,
+            },
+          ]
+        : [],
+    }));
+    const result = await readPocBrowserSessionForOrigin(
+      "https://user:pass@app.example.com/account?x=1#frag",
+      {
+        session: makeSession(["https://app.example.com"], ["app.example.com"]),
+        target: "https://app.example.com",
+      },
+      readCookies,
+    );
+    expect(readCookies).toHaveBeenCalledWith({
+      urls: ["https://app.example.com/account"],
+    });
+    expect(result).toEqual({
+      ok: true,
+      cookieOrigin: "https://app.example.com/account",
+      env: { [BROWSER_COOKIE_ENV]: "session=path-secret-val" },
+      secrets: ["session=path-secret-val", "path-secret-val"],
+    });
+  });
+
+  it("readPocBrowserSessionForOrigin continues to support origin-only inputs", async () => {
     const readCookies = vi.fn(async () => ({
       success: true,
       cookies: [
         {
           name: "session",
-          value: "secret-val",
+          value: "root-secret-val",
           domain: "app.example.com",
           path: "/",
           httpOnly: true,
@@ -68,7 +103,7 @@ describe("pocBrowserSession", () => {
       ],
     }));
     const result = await readPocBrowserSessionForOrigin(
-      "https://app.example.com/ignored-path?x=1",
+      "https://app.example.com",
       {
         session: makeSession(["https://app.example.com"], ["app.example.com"]),
         target: "https://app.example.com",
@@ -81,8 +116,8 @@ describe("pocBrowserSession", () => {
     expect(result).toEqual({
       ok: true,
       cookieOrigin: "https://app.example.com",
-      env: { [BROWSER_COOKIE_ENV]: "session=secret-val" },
-      secrets: ["session=secret-val", "secret-val"],
+      env: { [BROWSER_COOKIE_ENV]: "session=root-secret-val" },
+      secrets: ["session=root-secret-val", "root-secret-val"],
     });
   });
 
