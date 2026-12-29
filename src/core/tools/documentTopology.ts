@@ -1510,7 +1510,7 @@ export function reviewTopologyRecords(ctx: ToolContext): TopologyIssue[] {
         issues.push({
           check: "routes-unlisted",
           subject: `${t.component}: ${t.title}`,
-          fix: `Its entry point names ${unlisted.join(", ")} but it lists no routes, so the pentest plans one objective for all of them. update_record it with routes: each route of every resource the weakness applies to.`,
+          fix: `It names ${unlisted.join(", ")} but lists no routes, so the pentest plans one objective for all of them. update_record it with routes: each route of every resource the weakness applies to.`,
         });
       const missing = routesLeftOff(t, mentioned);
       if (missing.length)
