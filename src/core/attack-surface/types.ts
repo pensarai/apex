@@ -10,6 +10,8 @@ export interface AttackSurfaceAnalysisResults {
   discoveredAssets: string[];
   targets: PentestTarget[];
   keyFindings: string[];
+  /** review_topology issues the agent left open, each with its reason. */
+  limitations?: { issue: string; reason: string }[];
 }
 
 export interface AttackSurfaceSummary {
