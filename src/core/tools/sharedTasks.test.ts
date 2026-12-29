@@ -384,4 +384,47 @@ describe("shared task tools", () => {
     expect(page2.tasks.map((t) => t.id)).toEqual([2]);
     expect(page2.nextCursor).toBeNull();
   });
+  it("tells the parent when a worker marks a task blocked", async () => {
+    const send = vi.fn(async () => ({ messageId: "m1" }));
+    const ctx = {
+      ...context(store()),
+      backends: { sessions: { send } },
+    } as unknown as ToolContext;
+    const result = await execute(updateTask(ctx), {
+      taskId: 1,
+      status: "blocked",
+      expectedRevision: 1,
+    });
+    expect(send).toHaveBeenCalledWith(
+      { sessionId: "parent" },
+      "Task #1 (Review documentation) is blocked: Waiting for reviewer",
+    );
+    expect(result.parentNotified).toBe(true);
+  });
+  it("tells no one for other statuses, for a delegating agent, or when the send is refused", async () => {
+    const send = vi.fn(async () => ({ refused: "no parent" }));
+    const backends = { sessions: { send } };
+    const worker = { ...context(store()), backends } as unknown as ToolContext;
+    const completed = await execute(updateTask(worker), {
+      taskId: 1,
+      status: "completed",
+      expectedRevision: 1,
+    });
+    expect(send).not.toHaveBeenCalled();
+    expect(completed.parentNotified).toBeUndefined();
+
+    const lead = {
+      ...context(store()),
+      backends,
+      spawnableAgents: [{ name: "worker" }],
+    } as unknown as ToolContext;
+    const input = { taskId: 1, status: "blocked", expectedRevision: 1 };
+    expect((await execute(updateTask(lead), input)).parentNotified).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+
+    const refused = await execute(updateTask(worker), input);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(refused.success).toBe(true);
+    expect(refused.parentNotified).toBe(false);
+  });
 });

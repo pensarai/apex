@@ -1,6 +1,11 @@
 import { tool } from "ai";
 import { z } from "zod";
-import { updateTask as coreUpdateTask, type UpdateTaskInput } from "../tasks";
+import {
+  updateTask as coreUpdateTask,
+  type SharedTask,
+  type UpdateTaskInput,
+} from "../tasks";
+import { resolveBackends } from "./backends/resolve";
 import type { ToolContext } from "./types";
 
 const updateTaskInputSchema = z.object({
@@ -35,6 +40,9 @@ const updateTaskInputSchema = z.object({
 type UpdateTaskResult = {
   success: boolean;
   error?: string;
+  /** Set when the task became blocked: whether the agent that started this one was told. */
+  parentNotified?: boolean;
+  message?: string;
   task?: {
     id: number;
     subject: string;
@@ -49,6 +57,26 @@ type UpdateTaskResult = {
   };
 };
 
+/** Tells the agent that started this one about a blocked task; an agent that delegates decides for its own board. */
+async function notifyParentOfBlockedTask(
+  ctx: ToolContext,
+  task: SharedTask,
+): Promise<boolean> {
+  if (ctx.spawnableAgents?.length) return false;
+  const sessions = resolveBackends(ctx).sessions;
+  if (!sessions) return false;
+  const reason = task.observation ?? task.result ?? "no reason recorded";
+  try {
+    const sent = await sessions.send(
+      { sessionId: "parent" },
+      `Task #${task.id} (${task.subject}) is blocked: ${reason}`.slice(0, 4000),
+    );
+    return !("refused" in sent);
+  } catch {
+    return false;
+  }
+}
+
 export function updateTask(ctx: ToolContext) {
   const completedGuidance =
     ctx.findingPolicy === "external"
@@ -61,7 +89,7 @@ export function updateTask(ctx: ToolContext) {
   const sessionPrefix = sessionId ? `Your session ID is ${sessionId}. ` : "";
   return tool<UpdateTaskInput & { taskId: number }, UpdateTaskResult>({
     description: ctx.taskStore
-      ? `${sessionPrefix}Update shared task progress or ownership using its latest expectedRevision from list_tasks. Claim unassigned work by assigning your session before starting it. Only the owner or run owner may update work. Set blocked and explain the blocker in observation or result when progress needs a decision. Record completion honestly. On a conflict, read list_tasks again before deciding what to change.`
+      ? `${sessionPrefix}Update shared task progress or ownership using its latest expectedRevision from list_tasks. Claim unassigned work by assigning your session before starting it. Only the owner or run owner may update work. Set blocked and explain the blocker in observation or result when you cannot make progress; the agent that started you is told and can help, so keep working on anything else you can. Record completion honestly. On a conflict, read list_tasks again before deciding what to change.`
       : `Update a task's status and record results.
 
 Status transitions:
@@ -134,8 +162,21 @@ Always include a result or observation explaining the outcome.`,
           },
         });
 
+        const blocked = ctx.taskStore !== undefined && status === "blocked";
+        const parentNotified = blocked
+          ? await notifyParentOfBlockedTask(ctx, task as SharedTask)
+          : undefined;
+
         return {
           success: true,
+          ...(parentNotified !== undefined
+            ? {
+                parentNotified,
+                message: parentNotified
+                  ? "The agent that started you was told this task is blocked. Continue with other work; its reply arrives as a message."
+                  : "No agent was told this task is blocked.",
+              }
+            : {}),
           task: {
             id: task.id,
             subject: task.subject,

@@ -12,7 +12,7 @@ import { buildCredentialsBlock } from "../generalized-attack-surface/prompts";
 import { buildReconWorkerPrompt, RECON_WORKER_SYSTEM_PROMPT } from "./prompts";
 
 const RECON_SHARED_TASKS_RULE =
-  "Use list_tasks, create_task, and update_task on the shared task board to track recon leads, avoid duplicating work already claimed or completed by sibling workers, and record outcomes or blockers. If your prompt references an unassigned taskId from the lead, claim it with update_task (setting ownerId to your session ID and status to in_progress) and update that task as you work instead of creating a duplicate.";
+  "Use list_tasks, create_task, and update_task on the shared task board to track recon leads, avoid duplicating work already claimed or completed by sibling workers, and record outcomes or blockers. If your prompt references an unassigned taskId from the lead, claim it with update_task (setting ownerId to your session ID and status to in_progress) and update that task as you work instead of creating a duplicate. If you cannot make progress on a task, set it to blocked with the blocker: the lead is told and can help, so carry on with what you can still test rather than ending your run.";
 
 export interface ReconWorkerInput extends SpecializedAgentInput {
   /** The scoped goal this worker was spawned to pursue. */
