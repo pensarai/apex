@@ -30,5 +30,11 @@
     "noPropertyAccessFromIndexSignature": false
   },
   "include": ["src", "scripts", "*.ts", "*.tsx"],
-  "exclude": ["build", "dist", "node_modules", "coverage"]
+  "exclude": [
+    "build",
+    "dist",
+    "node_modules",
+    "coverage",
+    "scripts/fixtures/recon-fidelity/system"
+  ]
 }

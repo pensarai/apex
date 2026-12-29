@@ -13,6 +13,7 @@
       "!bin",
       "!node_modules",
       "!sst-env.d.ts",
+      "!scripts/fixtures/recon-fidelity/system",
       "!*.tgz"
     ]
   },
