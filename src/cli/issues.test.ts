@@ -421,11 +421,13 @@ describe("pensar issues CLI", () => {
     expect(request.body).toEqual({ body: "- Patch deployed" });
   });
 
-  it("says posting needs a user login, not just an API key", async () => {
+  it("documents API key comment scopes and attribution in --help", async () => {
     const { status, stdout } = await runIssues(["--help"]);
 
     expect(status).toBe(0);
-    expect(stdout).toContain("Posting requires a user login");
+    expect(stdout).toContain("issues:readComments");
+    expect(stdout).toContain("issues:writeComments");
+    expect(stdout).toContain("sentViaApi: true");
   });
 });
 
