@@ -32,7 +32,7 @@ function openWork(ctx: ToolContext, facts: RunFacts | undefined): OpenWork[] {
   const waves = facts?.waves() ?? [];
   for (const worker of waves.flat().filter((w) => w.failed))
     open.push({
-      issue: `worker failed: ${worker.agent} ${worker.subagentId}`.trim(),
+      issue: `worker failed: ${worker.subagentId}`,
       fix: "Hand its goal to a new worker, or name it in limitations with what was left undone.",
       unfinished: true,
     });
@@ -48,13 +48,15 @@ function openWork(ctx: ToolContext, facts: RunFacts | undefined): OpenWork[] {
     .map((r) => String(r.createdBy ?? ""));
   const added = (wave: readonly { subagentId: string }[]) =>
     authors.filter((a) => a && wave.some((w) => w.subagentId === a)).length;
-  // A wave of agents that never write records (a verifier) says nothing about whether the search is exhausted.
+  // Workers from a tool whose workers never write records (a verifier) say nothing about whether the search is exhausted.
   const writers = new Set(
     waves.flatMap((wave) =>
-      wave.filter((w) => added([w]) > 0).map((w) => w.agent),
+      wave.filter((w) => added([w]) > 0).map((w) => w.spawnedBy),
     ),
   );
-  const last = waves.findLast((wave) => wave.some((w) => writers.has(w.agent)));
+  const last = waves.findLast((wave) =>
+    wave.some((w) => writers.has(w.spawnedBy)),
+  );
   const count = last ? added(last) : 0;
   if (count)
     open.push({

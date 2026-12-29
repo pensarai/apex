@@ -207,12 +207,22 @@ describe("create_attack_surface_report", () => {
     });
   });
 
-  const spawned = (bus: AgentEventBus, subagentId: string, ok = true) =>
+  const spawned = (bus: AgentEventBus, subagentId: string, ok = true) => {
+    bus.emit("subagent-spawn", {
+      subagentId,
+      input: {},
+      parentToolCallId: `tc_${subagentId}`,
+    });
+    bus.emit("subagent-complete", {
+      subagentId,
+      status: ok ? "completed" : "failed",
+    });
     bus.emit("tool-result", {
       toolCallId: `tc_${subagentId}`,
-      toolName: "spawn_agent",
-      result: { success: ok, agent: "recon-worker", subagentId },
+      toolName: "spawn_recon_agent",
+      result: { success: ok },
     });
+  };
   const boundaryBy = (ctx: ToolContext, subagentId: string, name: string) =>
     run(documentBoundary({ ...ctx, subagentId }), {
       name,
@@ -268,15 +278,13 @@ describe("create_attack_surface_report", () => {
     spawned(eventBus, "w1", false);
     expect(await run(tool, report)).toMatchObject({
       success: false,
-      issues: [{ issue: "worker failed: recon-worker w1" }],
+      issues: [{ issue: "worker failed: w1" }],
     });
     expect(
       await run(tool, {
         ...report,
         outcome: "incomplete",
-        limitations: [
-          { issue: "worker failed: recon-worker w1", reason: "Timed out." },
-        ],
+        limitations: [{ issue: "worker failed: w1", reason: "Timed out." }],
       }),
     ).toMatchObject({ success: true });
   });

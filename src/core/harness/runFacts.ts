@@ -1,8 +1,9 @@
 import type { AgentEventBus, AgentEventMap } from "../eventBus";
 
 export interface SpawnedWorker {
-  agent: string;
   subagentId: string;
+  /** The tool whose call started it, once that call has returned. */
+  spawnedBy?: string;
   failed: boolean;
 }
 
@@ -12,18 +13,21 @@ export interface RunFacts {
    * `failed` counts calls that threw or whose result says `success: false`.
    */
   toolCalls(): Record<string, { total: number; failed: number }>;
-  /** The agent's `spawn_agent` calls, grouped by the model step that made them, oldest first. */
+  /** The workers the agent started, grouped by the model step that started them, oldest first. */
   waves(): readonly (readonly SpawnedWorker[])[];
 }
 
-/** Counts a run's tool calls and groups the workers `agentId` spawned into waves, from its event bus. */
+/** Counts a run's tool calls and groups the workers `agentId` started into waves, from its event bus. */
 export function trackRunFacts(bus: AgentEventBus, agentId?: string): RunFacts {
   const tools = new Map<string, { total: number; failed: number }>();
-  const waves: SpawnedWorker[][] = [];
-  let open: SpawnedWorker[] | undefined;
+  const toolOfCall = new Map<string, string>();
+  const callOfWorker = new Map<string, string>();
+  const failed = new Set<string>();
+  const waves: string[][] = [];
+  let open: string[] | undefined;
   const own = (id?: string) => !id || id === agentId;
 
-  const onResult = (event: AgentEventMap["tool-result"]) => {
+  bus.on("tool-result", (event: AgentEventMap["tool-result"]) => {
     const result =
       typeof event.result === "object" && event.result !== null
         ? (event.result as Record<string, unknown>)
@@ -33,24 +37,34 @@ export function trackRunFacts(bus: AgentEventBus, agentId?: string): RunFacts {
     tally.total++;
     if (threw || result.success === false) tally.failed++;
     tools.set(event.toolName, tally);
-    if (event.toolName !== "spawn_agent" || !own(event.subagentId)) return;
+    toolOfCall.set(event.toolCallId, event.toolName);
+  });
+  bus.on("subagent-spawn", (event: AgentEventMap["subagent-spawn"]) => {
+    if (!own(event.parentSubagentId)) return;
     if (!open) {
       open = [];
       waves.push(open);
     }
-    open.push({
-      agent: String(result.agent ?? ""),
-      subagentId: String(result.subagentId ?? ""),
-      failed: threw || result.success === false,
-    });
-  };
-  const onStep = (event: AgentEventMap["step-finish"]) => {
+    open.push(event.subagentId);
+    if (event.parentToolCallId)
+      callOfWorker.set(event.subagentId, event.parentToolCallId);
+  });
+  bus.on("subagent-complete", (event: AgentEventMap["subagent-complete"]) => {
+    if (event.status === "failed") failed.add(event.subagentId);
+    else failed.delete(event.subagentId);
+  });
+  bus.on("step-finish", (event: AgentEventMap["step-finish"]) => {
     if (own(event.subagentId)) open = undefined;
-  };
-  bus.on("tool-result", onResult);
-  bus.on("step-finish", onStep);
+  });
   return {
     toolCalls: () => Object.fromEntries(tools),
-    waves: () => waves,
+    waves: () =>
+      waves.map((wave) =>
+        wave.map((subagentId) => ({
+          subagentId,
+          spawnedBy: toolOfCall.get(callOfWorker.get(subagentId) ?? ""),
+          failed: failed.has(subagentId),
+        })),
+      ),
   };
 }
