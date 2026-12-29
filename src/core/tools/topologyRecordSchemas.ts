@@ -94,6 +94,14 @@ export const assertedBySchema = z.object({
   id: z.string(),
   name: z.string(),
   createdBy: z.string().optional(),
+  /** What an independent verifier found when it checked the record against its cited sources. Cleared when the record changes. */
+  check: z
+    .object({
+      verdict: z.enum(["confirmed", "contradicted", "inconclusive"]),
+      reason: z.string(),
+      checkedAt: z.string(),
+    })
+    .optional(),
 });
 export type AssertedBy = z.infer<typeof assertedBySchema>;
 

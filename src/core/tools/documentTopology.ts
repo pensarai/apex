@@ -246,6 +246,8 @@ function save(
 ): string {
   return writeRecord(ctx.session.rootPath, ctx.session.id, kind, key, {
     ...guardAsserted(previous, record),
+    // A verdict is about the record as it was checked.
+    check: undefined,
     createdBy:
       previous?.createdBy ??
       previous?.sessionId ??

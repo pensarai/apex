@@ -53,6 +53,7 @@ export const GENERALIZED_ATTACK_SURFACE_TOOLS: ToolName[] = [
   "retire_record",
   "merge_records",
   "spawn_recon_agent",
+  "verify_records",
   "send_message",
   "stop_agent",
   "list_sessions",
