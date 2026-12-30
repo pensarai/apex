@@ -690,6 +690,26 @@ describe.each(HARNESSES)("operator correction across compaction ($label)", ({
 });
 
 describe("summary request (stock)", () => {
+  it("sends a dashboard follow-up that fits only once in the resumed context", async () => {
+    const t = setup();
+    const followUp = "Preserve these details. ".repeat(1_000);
+    await t.drive(
+      t.model({ main: ["ok"] }),
+      [
+        user,
+        { role: "assistant", content: PADDING },
+        { role: "user", content: followUp },
+      ],
+      { contextLength: SMALL, extra: { prompt: followUp } },
+    );
+    expect(t.prepared[0]).toEqual([
+      {
+        role: "user",
+        content: `${followUp}\n\nThe previous agent has summarized the conversation to pass to you to continue the task. Here is the summary: sum`,
+      },
+    ]);
+  });
+
   it("is the agent's own history followed by the pre-#1256 instruction, with no transcript", async () => {
     const t = setup();
     await t.drive(t.model({ main: ["context-error", "ok"] }), conversation, {
@@ -711,7 +731,7 @@ describe("summary request (stock)", () => {
     expect(JSON.stringify(summary.prompt)).not.toContain("<transcript>");
   });
 
-  it("resumes under the hand-off framing of the original prompt, then replays the correction", async () => {
+  it("resumes under the hand-off framing without replaying the same prompt", async () => {
     const t = setup();
     await t.drive(t.model({ main: ["context-error", "ok"] }), conversation, {
       extra: { prompt: "Reply with just OK" },
@@ -722,7 +742,6 @@ describe("summary request (stock)", () => {
         content:
           "Reply with just OK\n\nThe previous agent has summarized the conversation to pass to you to continue the task. Here is the summary: sum",
       },
-      conversation.at(-1),
     ]);
   });
 });
