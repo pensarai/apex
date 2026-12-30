@@ -71,6 +71,7 @@ import {
   estimateToolsOverheadTokens,
   type FitContextResult,
   fitMessagesToContext,
+  harnessUserMessage,
   prepareToolResults,
   splitResumeHistory,
   toolResultMaxBytes,
@@ -1120,7 +1121,7 @@ export function normalizeResumeMessages(
   const trimmed = stripTrailingEmptyAssistantMessages(messages);
   const last = trimmed.at(-1);
   if (last?.role === "assistant" && !hasAssistantToolCall(last)) {
-    return [...trimmed, { role: "user", content: "Continue." }];
+    return [...trimmed, harnessUserMessage("Continue.")];
   }
   return trimmed;
 }

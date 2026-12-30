@@ -36,6 +36,7 @@ export {
   streamResponse,
 } from "./ai";
 export { compactedHistoryNotice } from "./compactionPrompts";
+export { harnessUserMessage, isOperatorMessage } from "./contextManagement";
 export { IncompleteModelStreamError } from "./incompleteModelStream";
 export type {
   InferenceAttempt,

@@ -294,12 +294,10 @@ describe.each(
     expect(resumed[0]).toMatchObject({ role: "user" });
     expect(String(resumed[0].content)).toContain("sum");
     expect(String(resumed[0].content)).not.toContain(PADDING);
-    expect(resumed.slice(1, 1 + latest(padded[2]).length)).toEqual(
-      latest(padded[2]),
-    );
-    expect(resumed.filter((m) => m.content === "continue")).toEqual(
-      latest(padded[2]),
-    );
+    expect(resumed[1]).toEqual(padded[2]);
+    expect(resumed.filter((m) => m.content === "continue")).toEqual([
+      padded[2],
+    ]);
     expect(hasApprovalResponse(resumed)).toBe(true);
     expect(JSON.stringify(t.mainPrompts[0])).not.toContain(PADDING);
   });
@@ -335,9 +333,9 @@ describe.each(
     expectApprovedOnce(t);
     const resumed = t.prepared[0];
     expect(String(resumed[0].content)).toContain("Continue the previous task");
-    expect(resumed.filter((m) => m.content === "continue")).toEqual(
-      latest(padded[2]),
-    );
+    expect(resumed.filter((m) => m.content === "continue")).toEqual([
+      padded[2],
+    ]);
     expect(hasApprovalResponse(resumed)).toBe(true);
   });
 
@@ -418,7 +416,7 @@ describe("latest user message across compaction", () => {
   it.each([
     ["a summary", "ok"],
     ["a minimal restart", "context-error"],
-  ] as const)("stock: does not replay it after %s", async (_label, summary) => {
+  ] as const)("stock: replays a later correction after %s", async (_label, summary) => {
     const t = setup();
     await t.drive(
       t.model({ main: ["ok"], summary }),
@@ -426,8 +424,9 @@ describe("latest user message across compaction", () => {
       { contextLength: SMALL },
     );
     const resumed = t.prepared[0];
-    expect(resumed).toHaveLength(1);
-    expect(JSON.stringify(resumed)).not.toContain("Keep b exactly");
+    expect(resumed).toHaveLength(2);
+    expect(resumed[1]).toEqual(request);
+    expect(JSON.stringify(resumed)).not.toContain(PADDING);
   });
 
   it("stock: resumes a summary under the hand-off framing", async () => {
@@ -443,6 +442,7 @@ describe("latest user message across compaction", () => {
         content:
           "do it\n\nThe previous agent has summarized the conversation to pass to you to continue the task. Here is the summary: sum",
       },
+      request,
     ]);
   });
 
@@ -481,9 +481,9 @@ describe("latest user message across compaction", () => {
     expect(t.mainPrompts).toEqual([]);
   });
 
-  it("stock: an oversized latest user message is summarized, not rejected", async () => {
+  it("stock: rejects an oversized correction instead of paraphrasing it", async () => {
     const t = setup();
-    await t.drive(
+    const result = t.drive(
       t.model({ main: ["ok"] }),
       [
         user,
@@ -492,8 +492,10 @@ describe("latest user message across compaction", () => {
       ],
       { contextLength: SMALL },
     );
-    expect(t.prepared[0]).toHaveLength(1);
-    expect(String(t.prepared[0][0].content)).toContain("sum");
+    await expect(result).rejects.toBeInstanceOf(
+      LatestUserMessageExceedsContextError,
+    );
+    expect(t.mainPrompts).toEqual([]);
   });
 
   it("is replayed after the summary even when the resume prompt already carries it", async () => {
@@ -585,10 +587,7 @@ const withoutBreakpoint = ({
 const lastOf = (request: LanguageModelV3CallOptions, offset = 1) =>
   request.prompt[request.prompt.length - offset];
 
-describe.each(HARNESSES)("summary request ($label)", ({
-  extra,
-  replaysLatestUser,
-}) => {
+describe.each(HARNESSES)("summary request ($label)", ({ extra }) => {
   const overflow = async (summary: SummaryBehavior = "ok", modelId = MODEL) => {
     const t = setup();
     await t.drive(
@@ -616,8 +615,8 @@ describe.each(HARNESSES)("summary request ($label)", ({
     expect(promptText(main.prompt[0])).toBe("AGENT-SYSTEM-PROMPT");
     expect(Boolean(main.prompt[0].providerOptions)).toBe(cached);
     expect(summary.prompt[0]).toEqual(main.prompt[0]);
-    // The general harness stands in for the latest user message, which is replayed after the summary.
-    const shared = main.prompt.length - (replaysLatestUser ? 1 : 0);
+    // Both harnesses stand in for a correction, then replay it after the summary.
+    const shared = main.prompt.length - 1;
     expect(summary.prompt).toHaveLength(main.prompt.length + 1);
     expect(summary.prompt.slice(0, shared).map(withoutBreakpoint)).toEqual(
       main.prompt.slice(0, shared).map(withoutBreakpoint),
@@ -654,6 +653,42 @@ describe.each(HARNESSES)("summary request ($label)", ({
   });
 });
 
+describe.each(HARNESSES)("operator correction across compaction ($label)", ({
+  extra,
+}) => {
+  const correction: ModelMessage = {
+    role: "user",
+    content: "Correction: use the second document, not the first.",
+  };
+  const notice: ModelMessage = {
+    role: "user",
+    content: "[Background job completed.] The first document was downloaded.",
+    providerOptions: { apex: { origin: "harness" } },
+  };
+
+  it.each([
+    ["a summary", "ok"],
+    ["a minimal restart", "context-error"],
+  ] as const)("replays the correction rather than the newer notice after %s", async (_label, summary) => {
+    const t = setup();
+    await t.drive(
+      t.model({ main: ["ok"], summary }),
+      [
+        { role: "user", content: "Summarize the first document." },
+        { role: "assistant", content: PADDING },
+        correction,
+        notice,
+      ],
+      { contextLength: SMALL, extra },
+    );
+    expect(t.prepared[0].slice(1)).toEqual([correction]);
+    const transcript = t.summaryRequests[0].prompt.map(promptText).join("\n");
+    expect(transcript).toContain(notice.content);
+    expect(transcript).toContain(LATEST_USER_MESSAGE_STAND_IN);
+    expect(transcript).not.toContain(correction.content);
+  });
+});
+
 describe("summary request (stock)", () => {
   it("is the agent's own history followed by the pre-#1256 instruction, with no transcript", async () => {
     const t = setup();
@@ -671,11 +706,12 @@ describe("summary request (stock)", () => {
       "user",
     ]);
     expect(promptText(summary.prompt[1])).toContain("PELICAN-7319");
+    expect(promptText(lastOf(summary, 2))).toBe(LATEST_USER_MESSAGE_STAND_IN);
     expect(promptText(lastOf(summary))).toBe(STOCK_SUMMARY_INSTRUCTION);
     expect(JSON.stringify(summary.prompt)).not.toContain("<transcript>");
   });
 
-  it("resumes under the pre-#1256 hand-off framing of the original prompt", async () => {
+  it("resumes under the hand-off framing of the original prompt, then replays the correction", async () => {
     const t = setup();
     await t.drive(t.model({ main: ["context-error", "ok"] }), conversation, {
       extra: { prompt: "Reply with just OK" },
@@ -686,6 +722,7 @@ describe("summary request (stock)", () => {
         content:
           "Reply with just OK\n\nThe previous agent has summarized the conversation to pass to you to continue the task. Here is the summary: sum",
       },
+      conversation.at(-1),
     ]);
   });
 });
