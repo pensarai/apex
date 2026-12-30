@@ -753,7 +753,7 @@ export class OffensiveSecurityAgent<TResult = void> {
         input.session.config?.promptInjectionLibrarySource,
       traceWriter,
       tasksDir,
-      taskStore: input.taskStore ?? getTaskStore(this.busSessionId),
+      taskStore: getTaskStore(this.busSessionId),
       enableThinking: input.enableThinking,
       thinkingEffort: input.thinkingEffort,
       openAIReasoningEffort: input.openAIReasoningEffort,

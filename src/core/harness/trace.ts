@@ -246,8 +246,6 @@ export interface TaskRecord {
   data: {
     subject: string;
     status: TaskStatus;
-    objective: string;
-    technique: string;
     result?: string;
     observation?: string;
   };

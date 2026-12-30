@@ -47,8 +47,6 @@ type UpdateTaskResult = {
     id: number;
     subject: string;
     status: string;
-    objective: string;
-    technique: string;
     result?: string;
     ownerId?: string | null;
     revision?: number;
@@ -155,8 +153,6 @@ Always include a result or observation explaining the outcome.`,
           data: {
             subject: task.subject,
             status: task.status,
-            objective: task.objective,
-            technique: task.technique,
             result: task.result,
             observation: task.observation,
           },
@@ -181,8 +177,6 @@ Always include a result or observation explaining the outcome.`,
             id: task.id,
             subject: task.subject,
             status: task.status,
-            objective: task.objective,
-            technique: task.technique,
             result: task.result,
             ...(ctx.taskStore
               ? {
