@@ -9,6 +9,7 @@ import { CredentialManager } from "../credentials";
 import { inheritRuntime } from "../harness/inheritRuntime";
 import { createLogger } from "../logger/structured";
 import { scopedLogger } from "../util/lazyLogger";
+import { isSandboxed } from "./backends/resolve";
 import { assertUrlInScope } from "./scopeGuard";
 import type { ToolContext } from "./types";
 
@@ -364,6 +365,7 @@ IMPORTANT: Pass protectedEndpoints in authHints when you've discovered 401/403 e
           }
         }
 
+        const sandboxed = isSandboxed(ctx);
         return {
           success: result.success,
           authenticated: result.success,
@@ -371,11 +373,11 @@ IMPORTANT: Pass protectedEndpoints in authHints when you've discovered 401/403 e
           sessionCookie: result.exportedCookies || "",
           headers: result.exportedHeaders || {},
           authBarrier: result.authBarrier,
-          authDataPath: result.authDataPath || "",
+          ...(sandboxed ? {} : { authDataPath: result.authDataPath || "" }),
           summary: result.summary,
           message: result.success
             ? `Authentication subagent succeeded. Strategy: ${result.strategy}. ${result.summary}${usageInstructions}${
-                result.authDataPath
+                !sandboxed && result.authDataPath
                   ? `\nAuth data saved to: ${result.authDataPath}`
                   : ""
               }`

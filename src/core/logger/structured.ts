@@ -71,6 +71,22 @@ export function setLogSink(next: LogSink | null): void {
   sink = next ?? stderrSink;
 }
 
+export interface LogTelemetryRecord {
+  readonly level: "WARN" | "ERROR";
+  readonly scope: string | undefined;
+  readonly message: string;
+  readonly fields: Readonly<Fields> | undefined;
+}
+
+type LogTelemetryObserver = (record: LogTelemetryRecord) => void;
+let telemetryObserver: LogTelemetryObserver | null = null;
+
+export function setLogTelemetryObserver(
+  next: LogTelemetryObserver | null,
+): void {
+  telemetryObserver = next;
+}
+
 class Logger {
   private level: LogLevel;
   private explicit = false;
@@ -146,6 +162,14 @@ class Logger {
         : this.formatPretty(ts, level, msg, fields);
 
     sink(line);
+
+    if (level === "WARN" || level === "ERROR") {
+      try {
+        telemetryObserver?.({ level, scope: this.scope, message: msg, fields });
+      } catch {
+        // Telemetry failures must not interrupt the caller or error-log persistence.
+      }
+    }
   }
 
   private formatJson(

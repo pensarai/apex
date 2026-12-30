@@ -49,15 +49,32 @@ export function recordObservedRequests(
 ): void {
   const known = readObservedHosts(ctx);
   const hosts = new Set(known);
-  for (const { url, pageUrl } of requests) {
+  for (const { url, pageUrl, isRedirect } of requests) {
     if (hosts.size >= MAX_OBSERVED_HOSTS) break;
     if (!isUrlInSessionScope(pageUrl, scope)) continue;
     const parsed = parseTargetUrl(url);
-    if (parsed) hosts.add(normalizeHost(parsed.hostname));
+    if (!parsed) continue;
+    if (isRedirect && !sharesTargetDomain(parsed.hostname, scope)) continue;
+    hosts.add(normalizeHost(parsed.hostname));
   }
   if (hosts.size === known.length) return;
   mkdirSync(ctx.session.rootPath, { recursive: true });
   writeFileSync(storePath(ctx), JSON.stringify([...hosts]));
+}
+
+/** Records a redirect destination when `fromUrl` is in scope and `toUrl` shares a target's registrable domain. */
+export function recordObservedRedirect(
+  fromUrl: string,
+  toUrl: string,
+  ctx: ToolContext,
+  scope: TargetScope,
+): void {
+  if (!observedHostsEnabled(ctx)) return;
+  recordObservedRequests(
+    [{ url: toUrl, pageUrl: fromUrl, isRedirect: true }],
+    ctx,
+    scope,
+  );
 }
 
 // Private suffixes count, so two tenants of one hosting domain stay separate.

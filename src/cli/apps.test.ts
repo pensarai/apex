@@ -63,7 +63,10 @@ describe("pensar apps CLI", () => {
   });
 
   it("warns that apps endpoints is deprecated", () => {
-    const { stderr } = runApps(["endpoints", "app-1"]);
+    const { status, stderr } = runApps(["endpoints"]);
+
+    expect(status).toBe(1);
     expect(stderr).toContain('"pensar apps endpoints" is deprecated');
+    expect(stderr).toContain("Error: app ID is required");
   });
 });

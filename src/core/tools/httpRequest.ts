@@ -11,7 +11,7 @@ import {
   resolvePromptInjectionRefs,
 } from "../prompt-injections";
 import { agentLogsDir } from "./agentScratch";
-import { resolveBackends } from "./backends/resolve";
+import { isSandboxed, resolveBackends } from "./backends/resolve";
 import type { HttpResponse } from "./backends/types";
 import { assertHttpActionAllowed } from "./destructiveGuard";
 import {
@@ -19,6 +19,7 @@ import {
   resolverSessionFromCtx,
   ScopeViolationError,
 } from "./scopeGuard";
+import { persistToolOutput, readReferenceHint } from "./toolOutput";
 import type { ToolContext } from "./types";
 
 const MAX_INLINE_BODY = 5_000;
@@ -193,13 +194,44 @@ function containsPromptInjectionRef(value: unknown): boolean {
 function maybeSaveBody(
   body: string,
   ctx: ToolContext,
-  opts?: { incompleteNote?: string },
+  opts?: { incompleteNote?: string; toolCallId?: string },
 ): { text: string; file?: string } {
   const incomplete = opts?.incompleteNote;
 
   if (body.length <= MAX_INLINE_BODY) {
     return {
       text: incomplete ? `${body}\n\n(INCOMPLETE — ${incomplete})` : body,
+    };
+  }
+
+  if (isSandboxed(ctx)) {
+    if (opts?.toolCallId) {
+      try {
+        const reference = persistToolOutput(
+          agentLogsDir(ctx),
+          opts.toolCallId,
+          body,
+        );
+        const savedNote = incomplete
+          ? `INCOMPLETE — ${incomplete}; partial response saved as ${reference}`
+          : `full response saved as ${reference}`;
+        return {
+          text: `${body.substring(0, MAX_INLINE_BODY)}...\n\n(truncated — ${savedNote}). ${readReferenceHint(reference)}`,
+        };
+      } catch {
+        const failedNote = incomplete
+          ? `INCOMPLETE — ${incomplete}; failed to save partial response`
+          : "failed to save full response";
+        return {
+          text: `${body.substring(0, MAX_INLINE_BODY)}...\n\n(truncated — ${failedNote}). To inspect the full response inside your workspace, fetch it with execute_command (e.g. curl -o).`,
+        };
+      }
+    }
+    const truncatedNote = incomplete
+      ? `INCOMPLETE — ${incomplete}; partial response exceeds inline limit`
+      : "full response exceeds inline limit";
+    return {
+      text: `${body.substring(0, MAX_INLINE_BODY)}...\n\n(truncated — ${truncatedNote}). To inspect the full response inside your workspace, fetch it with execute_command (e.g. curl -o).`,
     };
   }
 
@@ -226,11 +258,9 @@ function maybeSaveBody(
   const savedNote = incomplete
     ? `INCOMPLETE — ${incomplete}; partial response saved to ${filePath}`
     : `full response saved to ${filePath}`;
-  const inspection = ctx.sandbox
-    ? "This retained artifact is on the Apex host. For evidence readable by sandbox file tools, save it with execute_command inside your file workspace."
-    : ctx.fileWorkspaceRoot
-      ? "This retained artifact is outside your native file workspace. Use execute_command to inspect it, or save subsequent evidence inside your file workspace."
-      : "Use read_file or grep to analyze.";
+  const inspection = ctx.fileWorkspaceRoot
+    ? "This retained artifact is outside your native file workspace. Use execute_command to inspect it, or save subsequent evidence inside your file workspace."
+    : "Use read_file or grep to analyze.";
   return {
     text: `${body.substring(0, MAX_INLINE_BODY)}...\n\n(truncated — ${savedNote}). ${inspection}`,
     file: filePath,
@@ -258,22 +288,25 @@ What the harness does: the URL is checked against the configured scope; configur
 
 A request that creates something persistent on the target (webhook, job, pipeline, account, key, file, setting) leaves it running after the run. Note its identifier from the response, remove it with the same credentials once the proof is captured, and report anything you could not remove in your final response
 
-Bodies over 5 MiB are cut and marked INCOMPLETE; the saved partial file holds only the captured prefix. For larger responses, fetch with execute_command into your file workspace (curl -o) and read parts of the file. Saved HTTP artifacts live on the Apex host, not in a sandbox.
+Bodies over 5 MiB are cut and marked INCOMPLETE; the saved partial file holds only the captured prefix. For larger responses, fetch with execute_command into your file workspace (curl -o) and read parts of the file.${isSandboxed(ctx) ? " Oversized responses are saved as opaque tool-output: references readable with read_file or grep." : " Saved HTTP artifacts live on the Apex host, not in a sandbox."}
 
 CORS: test by sending "Origin: https://evil.example.com" and checking whether Access-Control-Allow-Origin echoes it.
 - Reflected origin with Access-Control-Allow-Credentials: true on an authenticated endpoint is the real finding: high. "null" with credentials is medium to high (reachable from sandboxed iframes).
 - A wildcard origin is low; wildcard with credentials is a misconfiguration browsers refuse, also low.
 - On an endpoint with no authentication, CORS changes nothing: do not file it.`,
     inputSchema: httpRequestInputSchema,
-    execute: async ({
-      url,
-      method,
-      headers: rawHeaders,
-      body,
-      followRedirects,
-      timeoutMs,
-      timeout,
-    }): Promise<HttpResponse> => {
+    execute: async (
+      {
+        url,
+        method,
+        headers: rawHeaders,
+        body,
+        followRedirects,
+        timeoutMs,
+        timeout,
+      },
+      { toolCallId },
+    ): Promise<HttpResponse> => {
       let headers = parseHeaders(rawHeaders);
 
       // Pre-dispatch failures: nothing was requested, so nothing was captured.
@@ -380,7 +413,7 @@ CORS: test by sending "Origin: https://evil.example.com" and checking whether Ac
           { url, method, headers, body: resolvedBody, followRedirects },
           { timeoutMs: effectiveTimeoutMs, abortSignal: ctx.abortSignal },
         );
-        return formatHttpResponse(response, ctx, library);
+        return formatHttpResponse(response, ctx, library, toolCallId);
       }
     },
   });
@@ -390,6 +423,7 @@ function formatHttpResponse<T extends HttpResponse>(
   response: T,
   ctx: ToolContext,
   library: PromptInjectionLibrary,
+  toolCallId?: string,
 ): T {
   const body = redactPromptInjectionPayloads(response.body, library);
   const capture = response.capture;
@@ -399,7 +433,7 @@ function formatHttpResponse<T extends HttpResponse>(
       : undefined;
   return {
     ...response,
-    body: maybeSaveBody(body, ctx, { incompleteNote }).text,
+    body: maybeSaveBody(body, ctx, { incompleteNote, toolCallId }).text,
     headers: Object.fromEntries(
       Object.entries(response.headers).map(([key, value]) => [
         key,

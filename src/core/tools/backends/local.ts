@@ -31,7 +31,10 @@ import {
 import { globImpl } from "../globImpl";
 import { grepImpl } from "../grepImpl";
 import { listFilesImpl } from "../listFilesImpl";
-import { isObservedUrlReachable } from "../observedHosts";
+import {
+  isObservedUrlReachable,
+  recordObservedRedirect,
+} from "../observedHosts";
 import { createPlaywrightBrowserBackend } from "../playwrightMcp";
 import { readFileImpl } from "../readFileImpl";
 import { SandboxBrowserBackend } from "../sandboxPlaywright";
@@ -182,6 +185,9 @@ export function LocalBackends(
           error: errMessage(err),
           content: "",
           path: resolved,
+          ...((err as NodeJS.ErrnoException)?.code === "ENOENT"
+            ? { notFound: true }
+            : {}),
         };
       }
     },
@@ -235,15 +241,18 @@ export function LocalBackends(
 
     async delete(path: string, o?: DeleteOpts): Promise<void> {
       await checkPolicy("fs", "delete", { path });
-      const resolved = await resolveFilePath(ctx, path, {
+      const deletionContext =
+        o?.cleanupAfterAbort && o.expected !== undefined
+          ? { ...ctx, abortSignal: undefined }
+          : ctx;
+      const resolved = await resolveFilePath(deletionContext, path, {
         confineToCwd: o?.confineToCwd ?? true,
         followFinal: false,
       });
-      await deleteWorkspaceFile(
-        ctx,
-        resolved,
-        o?.expected !== undefined ? { expected: o.expected } : undefined,
-      );
+      await deleteWorkspaceFile(deletionContext, resolved, {
+        expected: o?.expected,
+        maxBytes: fileOptions.maxTextFileBytes,
+      });
     },
 
     async applyPatch(diff: string): Promise<ApplyPatchResult> {
@@ -703,6 +712,7 @@ async function fetchTargetWithRedirects(
       response.status,
       new URL(location, request.url).toString(),
     );
+    recordObservedRedirect(request.url, next.url, ctx, scope);
     await authorize(next);
     request = next;
     redirected = true;
@@ -757,6 +767,12 @@ async function fetchSandboxWithRedirects(
       request,
       response.status,
       new URL(location, request.url).toString(),
+    );
+    recordObservedRedirect(
+      request.url,
+      next.url,
+      ctx,
+      resolverSessionFromCtx(ctx),
     );
     await authorize(next);
     request = next;

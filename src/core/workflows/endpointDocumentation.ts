@@ -33,6 +33,7 @@ import type { SessionInfo } from "../session";
 import { scopedLogger } from "../util/lazyLogger";
 
 const log = scopedLogger(() => createLogger("endpoint-documentation-agent"));
+const DRAIN_GRACE_MS = 30_000;
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -287,6 +288,8 @@ function endpointDocumentationSpawnOptions(
       method: displayMethod,
       path: endpoint.path,
     },
+    // The child's history writes must land before the workflow returns.
+    drainGraceMs: DRAIN_GRACE_MS,
   };
 }
 

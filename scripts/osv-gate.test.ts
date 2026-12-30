@@ -376,6 +376,27 @@ describe("scanAndCompare", () => {
     expect(result.blocking.map((f) => f.version)).toEqual(["2.0.0"]);
   });
 
+  it("does not count an advisory in a moved lockfile's old base copy as introduced", () => {
+    const lockfile = "src/core/tools/offsec-sandbox/package-lock.json";
+    const oldPath =
+      "src/core/agents/offSecAgent/tools/offsec-sandbox/package-lock.json";
+    const lock = JSON.stringify({
+      packages: { "node_modules/qs": { version: "2.0.0" } },
+    });
+    const baseText = baseLockfileText(lockfile, (path) =>
+      path === oldPath ? lock : null,
+    );
+    const base = "/base/package-lock.json";
+    const head = `/head/${lockfile}`;
+    const [{ result }] = scanAndCompare(
+      [pairOf(baseText === null ? null : base, head, baseText, lock)],
+      "osv-scanner.toml",
+      fakeScanner([], { [base]: [qs("2.0.0")], [head]: [qs("2.0.0")] }),
+    );
+    expect(result.blocking).toEqual([]);
+    expect(result.existing.map((f) => f.pkg)).toEqual(["qs"]);
+  });
+
   it("blocks an advisory in an ecosystem only the head lockfile uses", () => {
     const requests = pkg("requests", "2.0.0", [
       { id: "GHSA-req", score: "9.1" },

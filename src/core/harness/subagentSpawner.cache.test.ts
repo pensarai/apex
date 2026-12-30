@@ -21,6 +21,7 @@ vi.mock("../ai/utils", async () => ({
   getProviderModel: () => state.model,
 }));
 
+import { AgentEventBus, type AgentEventMap } from "../eventBus";
 import type { SessionInfo } from "../session";
 import type { ToolBackends } from "../tools/backends/types";
 import { InProcessInbox, registerInbox } from "./inProcessInbox";
@@ -134,6 +135,7 @@ const systemOf = (request: Request) =>
 
 async function runAndContinue(beforeContinue?: () => void) {
   const spawner = createInProcessSubagentSpawner();
+  const parentBus = new AgentEventBus();
   const original: Request[] = [];
   state.model = recording(original, [
     () => command("c1", "printf one"),
@@ -161,6 +163,7 @@ async function runAndContinue(beforeContinue?: () => void) {
     },
     parentSessionId: PARENT,
     subagentId: CHILD,
+    parentBus,
   });
 
   beforeContinue?.();
@@ -168,7 +171,9 @@ async function runAndContinue(beforeContinue?: () => void) {
   commands.length = 0;
   const continued: Request[] = [];
   state.model = recording(continued, [() => text("Mapped /api.")]);
-  await spawner.continue(
+  const completed = Promise.withResolvers<AgentEventMap["subagent-complete"]>();
+  parentBus.once("subagent-complete", completed.resolve);
+  const outcome = await spawner.continue(
     PARENT,
     CHILD,
     {
@@ -180,7 +185,13 @@ async function runAndContinue(beforeContinue?: () => void) {
     },
     { concurrency: 4 },
   );
-  await vi.waitFor(() => expect(continued).toHaveLength(1));
+  expect(outcome).toEqual({ continued: true, generation: 1 });
+  // This text-only child reports completion after its transcript writes drain.
+  expect(await completed.promise).toMatchObject({
+    subagentId: CHILD,
+    status: "completed",
+  });
+  expect(continued).toHaveLength(1);
   return { last: original.at(-1) as Request, first: continued[0] as Request };
 }
 
@@ -213,5 +224,39 @@ it("sends a continued child the system prompt it was first sent, without probing
 it("rebuilds the system prompt for a child saved before it was kept", async () => {
   const { last, first } = await runAndContinue(() => rmSync(systemFile()));
   expect(systemOf(first)).toBe(systemOf(last));
+  expect(probed()).toBe(true);
+});
+
+it("traces a continued child with the base prompt its first run traced, saved beside its messages", async () => {
+  await runAndContinue();
+  const inits = readFileSync(
+    join(rootPath, "subagents", `${CHILD}.trace.jsonl`),
+    "utf8",
+  )
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line))
+    .filter((record) => record.type === "init");
+  expect(inits).toHaveLength(2);
+  expect(
+    readFileSync(
+      join(rootPath, "subagents", CHILD, "trace-system.txt"),
+      "utf8",
+    ),
+  ).toBe(inits[0].systemPrompt);
+  expect(inits[1].systemPrompt).toBe(inits[0].systemPrompt);
+  expect(inits[1].systemPromptHash).toBe(inits[0].systemPromptHash);
+  expect(inits[1].systemPrompt).not.toBe(readFileSync(systemFile(), "utf8"));
+});
+
+it("rebuilds the model's prompt, not the saved trace prompt, for a child whose system prompt is missing", async () => {
+  const { first } = await runAndContinue(() => {
+    rmSync(systemFile());
+    writeFileSync(
+      join(rootPath, "subagents", CHILD, "trace-system.txt"),
+      "STALE-TRACE-PROMPT",
+    );
+  });
+  expect(systemOf(first)).not.toContain("STALE-TRACE-PROMPT");
   expect(probed()).toBe(true);
 });

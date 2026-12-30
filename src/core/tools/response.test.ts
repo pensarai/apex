@@ -26,9 +26,12 @@ describe("response semantic validation", () => {
       ),
     ).resolves.toMatchObject({ success: true });
     expect(capture).toHaveBeenCalledOnce();
-    expect(capture).toHaveBeenCalledWith({
-      impact: "Checkout connections will end.",
-    });
+    expect(capture).toHaveBeenCalledWith(
+      {
+        impact: "Checkout connections will end.",
+      },
+      context,
+    );
   });
   it("preserves response behavior for agents without semantic validation", async () => {
     const capture = vi.fn();
@@ -40,6 +43,9 @@ describe("response semantic validation", () => {
       { result: { answer: "Done" } },
       { toolCallId: "response", messages: [] },
     );
-    expect(capture).toHaveBeenCalledWith({ answer: "Done" });
+    expect(capture).toHaveBeenCalledWith(
+      { answer: "Done" },
+      { toolCallId: "response", messages: [] },
+    );
   });
 });

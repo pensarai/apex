@@ -1,5 +1,6 @@
 import { tool } from "ai";
 import { z } from "zod";
+import { isSandboxed } from "./backends/resolve";
 import {
   duplicatePairs,
   likelyDuplicates,
@@ -25,6 +26,7 @@ import {
   threatFields,
   writeRecord,
 } from "./topologyRecords";
+import { resourcesIn, routesLeftOff, routesUnlisted } from "./topologyRoutes";
 import type { ToolContext } from "./types";
 
 /**
@@ -101,6 +103,7 @@ const UNPROTECTED = new Set([
   "conflicts",
   "agentFields",
   "recordedAt",
+  "recordedSeq",
   "sessionId",
   "distinctFrom",
 ]);
@@ -434,7 +437,7 @@ Call again with the same name to update a boundary.`,
         name: input.name,
         kind: input.kind,
         parent: input.parent,
-        filepath,
+        ...(isSandboxed(ctx) ? {} : { filepath }),
         message: `Boundary '${input.name}' documented`,
       };
     },
@@ -540,7 +543,7 @@ Call again with the same name to update a component — never create a second re
         name: input.name,
         kind: input.kind,
         boundary: input.boundary,
-        filepath,
+        ...(isSandboxed(ctx) ? {} : { filepath }),
         message: `Component '${input.name}' documented`,
       };
     },
@@ -613,7 +616,7 @@ export function documentFlow(ctx: ToolContext) {
         success: true,
         from: input.from,
         to: input.to,
-        filepath,
+        ...(isSandboxed(ctx) ? {} : { filepath }),
         message: `Flow '${input.from}' → '${input.to}' documented`,
       };
     },
@@ -668,7 +671,7 @@ Analyze every layer — edge, account, VPC, subnet, application, datastore, cred
         name: input.name,
         kind: input.kind,
         appliesTo: input.appliesTo,
-        filepath,
+        ...(isSandboxed(ctx) ? {} : { filepath }),
         message: `Control '${input.name}' documented`,
       };
     },
@@ -759,7 +762,7 @@ Document the same title on the same component again to update it.`,
         success: true,
         component: component.name,
         title: input.title,
-        filepath,
+        ...(isSandboxed(ctx) ? {} : { filepath }),
         message: `Threat '${input.title}' documented on '${component.name}'`,
       };
     },
@@ -791,6 +794,8 @@ const UPDATABLE: Record<
   threat: [
     "category",
     "entryPoint",
+    "routes",
+    "volumetric",
     "scenario",
     "attackSteps",
     "preconditions",
@@ -839,6 +844,8 @@ Do not use it to restate a record in new words, and do not touch a record whose 
           gaps: z.string().optional(),
           category: z.enum(THREAT_CATEGORIES).optional(),
           entryPoint: z.string().optional(),
+          routes: z.array(z.string()).optional(),
+          volumetric: z.boolean().optional(),
           scenario: z.string().optional(),
           attackSteps: z.array(z.string()).optional(),
           preconditions: z.array(z.string()).optional(),
@@ -1031,7 +1038,7 @@ Do not use it to restate a record in new words, and do not touch a record whose 
         kind: input.kind,
         name: displayName,
         changed: fields,
-        filepath,
+        ...(isSandboxed(ctx) ? {} : { filepath }),
         message: `Updated ${input.kind} '${displayName}': ${fields.join(", ")}`,
       };
     },
@@ -1131,7 +1138,7 @@ Never retire something only because you did not look at it again, or to replace 
         success: true,
         kind: input.kind,
         id: record.id,
-        filepath,
+        ...(isSandboxed(ctx) ? {} : { filepath }),
         message: `Retired ${input.kind} '${name.replace(/__/g, " → ")}'`,
       };
     },
@@ -1357,6 +1364,8 @@ export interface TopologyIssue {
     | "possible-duplicate"
     | "no-threats"
     | "threat-untestable"
+    | "routes-left-off"
+    | "routes-unlisted"
     | "unconnected";
   subject: string;
   fix: string;
@@ -1490,6 +1499,28 @@ export function reviewTopologyRecords(ctx: ToolContext): TopologyIssue[] {
         fix: `A pentest cannot act on it yet. update_record it with its ${missing.join(", ")}.`,
       });
   }
+  for (const c of components) {
+    const own = topology.threats.filter(
+      (t) => lower(t.component) === lower(c.name),
+    );
+    const mentioned = resourcesIn(JSON.stringify([c, ...own]));
+    for (const t of own) {
+      const unlisted = routesUnlisted(t);
+      if (unlisted.length)
+        issues.push({
+          check: "routes-unlisted",
+          subject: `${t.component}: ${t.title}`,
+          fix: `It names ${unlisted.join(", ")} but lists no routes, so the pentest plans one objective for all of them. update_record it with routes: each route of every resource the weakness applies to.`,
+        });
+      const missing = routesLeftOff(t, mentioned);
+      if (missing.length)
+        issues.push({
+          check: "routes-left-off",
+          subject: `${t.component}: ${t.title}`,
+          fix: `Other records on ${c.name} name ${missing.join(", ")}, which this threat's routes leave out, so the pentest will not check it there. update_record it to add the routes of each resource the weakness applies to.`,
+        });
+    }
+  }
   for (const kind of ["boundary", "component"] as const)
     for (const p of duplicatePairs(
       kind,
@@ -1505,7 +1536,7 @@ export function reviewTopologyRecords(ctx: ToolContext): TopologyIssue[] {
 
 export function reviewTopology(ctx: ToolContext) {
   return tool({
-    description: `Check the documented topology for structural problems before finalizing: VPCs without subnet tiers, components placed at the VPC level instead of a subnet, components whose name joins two parts, public entry points and applications without a concrete host, clients outside a user-device boundary (or other components inside one), and components with no flows.
+    description: `Check the documented topology for structural problems before finalizing: VPCs without subnet tiers, components placed at the VPC level instead of a subnet, components whose name joins two parts, public entry points and applications without a concrete host, clients outside a user-device boundary (or other components inside one), components with no flows, route-listing threats that leave out resources other records on the component name, and threats whose entry point names several resources without listing their routes.
 
 Resolve every issue by documenting again with the same name (or splitting a component in two), then call review_topology again until it reports none or the remaining ones are explained in the component's description.`,
     inputSchema: z.object({ toolCallDescription }),

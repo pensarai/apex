@@ -433,6 +433,27 @@ describe("collect", () => {
 });
 
 describe("latestJobs", () => {
+  it("reads the original artifact for a job carried into a partial rerun", () => {
+    newDir();
+    write("security-scan-osv-attempt-2/osv.json", { ...osv, findings: [] });
+    write("security-scan-zizmor-attempt-1/zizmor.json", []);
+    const zizmor = {
+      name: "security-scan / zizmor",
+      conclusion: "success",
+      started_at: "2026-12-18T19:58:55Z",
+      completed_at: "2026-12-18T19:59:17Z",
+    };
+    const jobs = latestJobs([
+      { ...zizmor, run_attempt: 2 },
+      { name: "security-scan / osv", conclusion: "success", run_attempt: 2 },
+      { ...zizmor, run_attempt: 1 },
+    ]);
+
+    expect(
+      collect(dir, { scan: "success", images: "", imagesProblem: "", jobs }),
+    ).toEqual({ findings: [], problems: [], stale: [] });
+  });
+
   it("keeps each job's newest attempt, including jobs a partial rerun left alone", () => {
     expect(
       latestJobs([

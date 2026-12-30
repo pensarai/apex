@@ -2,7 +2,7 @@
  * Theme Module
  *
  * Centralized theming for TUI components.
- * Re-exports the theme system API and legacy colors for backwards compatibility.
+ * Re-exports the theme system API.
  */
 
 export { resolveThemeColors, ThemeProvider, useTheme } from "./context";

@@ -44,7 +44,7 @@ tabs:
   blog:
     display-name: Blog
     icon: fa-regular fa-newspaper
-    href: https://pensarai.com/blog
+    href: https://pensar.dev/blog
   apex:
     display-name: Apex
     icon: fa-regular fa-laptop
@@ -117,6 +117,8 @@ navigation:
             path: ./docs/cli/apps.mdx
           - page: pensar fixes
             path: ./docs/cli/fixes.mdx
+          - page: pensar remediations
+            path: ./docs/cli/remediations.mdx
           - page: pensar knowledge
             path: ./docs/cli/knowledge.mdx
           - page: pensar logs
@@ -183,7 +185,7 @@ navigation:
 navbar-links:
   - type: secondary
     text: Support
-    url: mailto:team@pensarai.com
+    url: mailto:team@pensar.dev
   - type: filled
     rightIcon: arrow-right
     text: Console

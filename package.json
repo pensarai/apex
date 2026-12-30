@@ -339,6 +339,11 @@
       "import": "./build/lib/core/id/id.js",
       "types": "./build/lib/core/id/id.d.ts"
     },
+    "./core/logger/structured": {
+      "default": "./build/lib/core/logger/structured.js",
+      "import": "./build/lib/core/logger/structured.js",
+      "types": "./build/lib/core/logger/structured.d.ts"
+    },
     "./core/memory": {
       "default": "./build/lib/core/memory/index.js",
       "import": "./build/lib/core/memory/index.js",
@@ -418,6 +423,11 @@
       "default": "./build/lib/core/harness/subagentSpawner.js",
       "import": "./build/lib/core/harness/subagentSpawner.js",
       "types": "./build/lib/core/harness/subagentSpawner.d.ts"
+    },
+    "./harness/suppliedContext": {
+      "default": "./build/lib/core/harness/suppliedContext.js",
+      "import": "./build/lib/core/harness/suppliedContext.js",
+      "types": "./build/lib/core/harness/suppliedContext.d.ts"
     },
     "./harness/toolExecutionContext": {
       "default": "./build/lib/core/harness/toolExecutionContext.js",
@@ -548,8 +558,10 @@
     "body-parser": "2.4.0",
     "browserslist": "4.28.7",
     "cross-spawn": "7.1.2",
+    "domutils": "4.1.2",
     "follow-redirects": "1.16.3",
     "form-data": "4.0.6",
+    "htmlparser2": "11.0.0",
     "tar": "8.0.2",
     "vite": "8.3.7",
     "ws": "8.23.0"

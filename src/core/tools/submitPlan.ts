@@ -3,6 +3,7 @@ import { z } from "zod";
 import { createLogger } from "../logger/structured";
 import { planFilePath, readPlan } from "../plan";
 import { scopedLogger } from "../util/lazyLogger";
+import { isSandboxed } from "./backends/resolve";
 import type { ToolContext } from "./types";
 
 const log = scopedLogger(() => createLogger("submit_plan"));
@@ -18,7 +19,7 @@ const submitPlanInputSchema = z.object({
 type SubmitPlanResult = {
   success: boolean;
   error: string;
-  path: string;
+  path?: string;
 };
 
 export function submitPlan(ctx: ToolContext & { subagentId?: string }) {
@@ -41,11 +42,15 @@ Only call this when the plan is complete and ready for review.`,
           success: false,
           error:
             "Plan file not found or empty. Write the plan first using write_plan.",
-          path: planPath,
+          ...(isSandboxed(ctx) ? {} : { path: planPath }),
         };
       }
       log.debug(`done: planLen=${plan.length}`);
-      return { success: true, error: "", path: planPath };
+      return {
+        success: true,
+        error: "",
+        ...(isSandboxed(ctx) ? {} : { path: planPath }),
+      };
     },
   });
 }

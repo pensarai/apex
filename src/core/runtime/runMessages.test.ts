@@ -53,6 +53,25 @@ const makeInbox = (hasLiveChildren = () => false) =>
   });
 
 describe("run messages", () => {
+  it("delivers the report of a child that finishes between the queue read and the liveness check", async () => {
+    let live = true;
+    const inbox = makeInbox(() => {
+      if (live) {
+        live = false;
+        inbox.push?.({
+          id: "child-done",
+          origin: "system",
+          text: "worker finished",
+          createdAt: new Date().toISOString(),
+        });
+      }
+      return live;
+    });
+    expect((await inbox.drain({ wait: true })).map((m) => m.id)).toEqual([
+      "child-done",
+    ]);
+  });
+
   it("holds a queued message until the turn ends, and delivers it once", async () => {
     const queued = await store.sendMessage(RUN_ID, {
       text: "later",

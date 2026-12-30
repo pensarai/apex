@@ -5,6 +5,7 @@ import {
   MEMORY_CATEGORIES,
   type MemoryCategory,
 } from "../memory";
+import { isSandboxed } from "./backends/resolve";
 import type { ToolContext } from "./types";
 
 const addMemoryInputSchema = z.object({
@@ -43,8 +44,7 @@ export function addMemory(ctx: ToolContext) {
   return tool({
     description: `Save a piece of knowledge to persistent memory.
 
-Memories are stored across sessions by the configured memory backend.
-Standalone runs use ~/.pensar/memories/.
+Memories are stored across sessions by the configured memory backend.${isSandboxed(ctx) ? "" : "\nStandalone runs use ~/.pensar/memories/."}
 They are organised into categories:
   - "app"       — application-specific notes (e.g. target quirks, endpoints)
   - "framework" — framework-specific notes (e.g. Rails tricks, Django patterns)

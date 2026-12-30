@@ -821,6 +821,27 @@ export const BEDROCK_MODELS: ModelInfo[] = [
     inputModalities: ["text", "image"],
   },
   {
+    id: "anthropic.claude-sonnet-5-6",
+    name: "Claude Sonnet 5.6 (Bedrock)",
+    provider: "bedrock",
+    contextLength: 1000000,
+    inputModalities: ["text", "image"],
+  },
+  {
+    id: "us.anthropic.claude-sonnet-5-6",
+    name: "Claude Sonnet 5.6 (US)",
+    provider: "bedrock",
+    contextLength: 1000000,
+    inputModalities: ["text", "image"],
+  },
+  {
+    id: "global.anthropic.claude-sonnet-5-6",
+    name: "Claude Sonnet 5.6 (Global)",
+    provider: "bedrock",
+    contextLength: 1000000,
+    inputModalities: ["text", "image"],
+  },
+  {
     id: "us.openai.gpt-6.3-astra",
     name: "GPT-6.3-astra (US)",
     provider: "bedrock",

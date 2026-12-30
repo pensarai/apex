@@ -139,6 +139,31 @@ describe("withIdleTimeout", () => {
     expect(collected).toEqual(["open", "close"]);
   });
 
+  it("re-arms through a pause that starts after the timer, and releases it when the source fails", async () => {
+    vi.useFakeTimers();
+    try {
+      let active = true;
+      async function* pausedThenFails(): AsyncGenerator<string> {
+        active = false;
+        await new Promise((r) => setTimeout(r, 150));
+        throw new Error("inbox closed");
+      }
+      const settled = (async () => {
+        for await (const _ of withIdleTimeout(
+          pausedThenFails(),
+          50,
+          () => active,
+        ));
+      })().catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(150);
+
+      expect(await settled).toMatchObject({ message: "inbox closed" });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("calls iterator.return on timeout to clean up the source", async () => {
     const returnSpy = vi
       .fn()

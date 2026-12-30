@@ -628,14 +628,15 @@ describe.each(HARNESSES)("summary request ($label)", ({
   it.each([
     "tool-call",
     "empty",
-  ] as const)("asks again with tool choice none only after the model returned %s", async (behavior) => {
+  ] as const)("retries without tools only after the model returned %s", async (behavior) => {
     const { t, main } = await overflow(behavior);
     expect(t.summaryRequests).toHaveLength(2);
     const [first, retry] = t.summaryRequests;
     expect(first.toolChoice).toEqual(main.toolChoice);
-    expect(retry.toolChoice).toEqual({ type: "none" });
-    expect(retry.tools).toEqual(main.tools);
-    expect(retry.prompt).toEqual(first.prompt);
+    expect(retry.tools).toBeUndefined();
+    expect(retry.prompt[0]).toEqual(first.prompt[0]);
+    expect(retry.prompt.map(({ role }) => role)).toEqual(["system", "user"]);
+    expect(promptText(lastOf(retry))).toContain("Result read (r1, text): ok");
   });
 
   it("summarizes only the head and still replays pending approvals", async () => {
@@ -1077,5 +1078,60 @@ describe("a stock summary round trip", () => {
       vi.restoreAllMocks();
       rmSync(home, { recursive: true, force: true });
     }
+  });
+});
+
+describe("host settlement through compaction", () => {
+  it("acknowledges a proactively compacted terminal stream only once", async () => {
+    const t = setup();
+    const getTurnContinuation = vi.fn(async () => undefined);
+    await t.drive(
+      t.model({ main: ["ok"] }),
+      [
+        user,
+        { role: "assistant", content: PADDING },
+        { role: "user", content: "finish" },
+      ],
+      { contextLength: SMALL, extra: { getTurnContinuation } },
+    );
+    expect(t.summaryRequests).toHaveLength(1);
+    expect(getTurnContinuation).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    "proactive",
+    "reactive",
+  ] as const)("propagates host rejection through %s compaction without inference retries", async (mode) => {
+    const t = setup();
+    const failure =
+      mode === "proactive"
+        ? Object.assign(new Error("host rate limit"), { statusCode: 429 })
+        : new Error("host context length rejected");
+    let calls = 0;
+    const getTurnContinuation = vi.fn(async () => {
+      if (++calls === 1) throw failure;
+      return undefined;
+    });
+    await expect(
+      t.drive(
+        t.model({
+          main: mode === "proactive" ? ["ok"] : ["context-error", "ok"],
+        }),
+        [
+          user,
+          {
+            role: "assistant",
+            content: mode === "proactive" ? PADDING : "prior",
+          },
+          { role: "user", content: "finish" },
+        ],
+        {
+          contextLength: mode === "proactive" ? SMALL : LARGE,
+          extra: { getTurnContinuation },
+        },
+      ),
+    ).rejects.toBe(failure);
+    expect(t.mainRequests).toHaveLength(mode === "proactive" ? 1 : 2);
+    expect(getTurnContinuation).toHaveBeenCalledTimes(1);
   });
 });

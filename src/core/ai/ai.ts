@@ -1,17 +1,24 @@
 import { AsyncLocalStorage, AsyncResource } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
+import { ReadableStream as NodeReadableStream } from "node:stream/web";
 import { setTimeout as delay } from "node:timers/promises";
 import type { AnthropicMessagesModelId } from "@ai-sdk/anthropic/internal";
 import type { OpenAIChatModelId } from "@ai-sdk/openai/internal";
-import type { LanguageModelV3StreamPart } from "@ai-sdk/provider";
+import type {
+  LanguageModelV3,
+  LanguageModelV3StreamPart,
+  LanguageModelV3Usage,
+} from "@ai-sdk/provider";
 import {
   APICallError,
+  type FinishReason,
   generateText,
-  type LanguageModel,
   type LanguageModelMiddleware,
   type LanguageModelUsage,
   type ModelMessage,
   NoOutputGeneratedError,
   Output,
+  type ProviderMetadata,
   RetryError,
   type StepResult,
   type StopCondition,
@@ -32,6 +39,7 @@ import {
   resolveCustomModel,
 } from "../config/customProviders";
 import { type HoonifyModel, resolveHoonifyModel } from "../hoonify";
+import { newAttemptId } from "../id/id";
 import { createLogger } from "../logger/structured";
 import {
   type AiTelemetryOperation,
@@ -69,7 +77,10 @@ import {
   truncateWithMarker,
 } from "./contextManagement";
 import { projectFailedToolCalls } from "./failedToolCallHistory";
-import { isIncompleteModelStreamError } from "./incompleteModelStream";
+import {
+  IncompleteModelStreamError,
+  isIncompleteModelStreamError,
+} from "./incompleteModelStream";
 import {
   getInferenceRecorder,
   type InferenceRecorder,
@@ -83,6 +94,7 @@ import {
   prefersSequentialToolCalls,
 } from "./models";
 import {
+  currentNativeRolloutOperationKind,
   runWithNativeRolloutOperation,
   withNativeRolloutEvidenceModel,
 } from "./native-rollout-evidence";
@@ -172,6 +184,8 @@ export type ThinkingEffort = ClaudeThinkingEffort;
 
 /** Per-step billing context attached to a usage report, attributing cost to a specific `(sessionId, stepSeq)`. */
 export interface UsageStepContext {
+  /** Auxiliary calls are accounted separately and do not consume a primary step. */
+  usageKind?: "repair" | "summary";
   sessionId?: string;
   stepSeq?: number;
 }
@@ -185,6 +199,12 @@ export interface UsageStepContext {
 export interface UsageCallbackContext extends UsageStepContext {
   cacheReadTokens: number;
   cacheWriteTokens: number;
+  /** Unique per physical model call; one report never merges several calls. */
+  usageEventId?: string;
+  /** Stable auxiliary identity within a step; hosts must include it in their ledger key. */
+  usageKey?: string;
+  /** ISO 8601 time the physical call started. */
+  occurredAt?: string;
 }
 
 /** Callback for reporting token usage from AI operations. */
@@ -282,6 +302,8 @@ interface StepContext {
   sessionId?: string;
   /** Next step index to hand out; mutated in place as steps finish. */
   next: number;
+  /** Calls already claimed inside step `next` besides its generation, by call key. */
+  callsInStep: Map<string, number>;
   /** Per-run usage sink; wins over the ambient {@link onUsage} callback. */
   usageSink?: UsageCallback;
 }
@@ -302,6 +324,7 @@ export function runWithStepContext<T>(
     {
       sessionId: opts.sessionId,
       next: opts.seedStepSeq ?? 0,
+      callsInStep: new Map(),
       usageSink: opts.usageSink ?? parent?.usageSink,
     },
     fn,
@@ -314,40 +337,265 @@ export function takeStepContext(): UsageStepContext | undefined {
   if (!store) return undefined;
   const stepSeq = store.next;
   store.next += 1;
+  store.callsInStep = new Map();
   return { sessionId: store.sessionId, stepSeq };
 }
 
+/** Where one physical call's usage lands: a step and the call's ordinal inside it. */
+export interface UsageSlot {
+  step: UsageStepContext | undefined;
+  /** Stable auxiliary identity reported as `usageKey`; absent for the step's own generation. */
+  usageKey?: string;
+  /**
+   * `0` for the step's own generation; any other call is its key plus the
+   * attempt under that key, so a call a replay skips never shifts another's id.
+   */
+  call: string;
+}
+
 /**
- * Report one finished model call to a usage sink. Advances `stepSeq` whenever
- * a sink is present (including zero-token steps) so the index stays aligned
- * with the AI SDK. Skips the callback itself when both token counts are 0.
+ * Claims a slot inside the step in progress, without advancing `stepSeq`, for
+ * a call that shares it: `key` names the call stably across replay, such as
+ * `repair:<toolCallId>` or `summary`.
+ */
+export function claimCallInStep(
+  key: string,
+  response?: {
+    id: string;
+    kind: "repair" | "summary";
+    step?: UsageStepContext;
+    usageKey?: string;
+  },
+): UsageSlot {
+  const store = stepContextStore.getStore();
+  if (response)
+    return {
+      step: {
+        ...(response.step ??
+          (store && { sessionId: store.sessionId, stepSeq: store.next })),
+        usageKind: response.kind,
+      },
+      call: JSON.stringify([key, response.id]),
+      ...(response.usageKey && { usageKey: response.usageKey }),
+    };
+  if (!store) return { step: undefined, call: key };
+  const attempt = store.callsInStep.get(key) ?? 0;
+  store.callsInStep.set(key, attempt + 1);
+  return {
+    step: { sessionId: store.sessionId, stepSeq: store.next },
+    call: `${key}:${attempt}`,
+  };
+}
+
+/** Stable across durable replay inside a session; random only where nothing stable exists. */
+function usageEventId({ step, call }: UsageSlot): string {
+  if (step?.sessionId === undefined || step.stepSeq === undefined) {
+    return randomUUID();
+  }
+  return `${step.sessionId}:${step.stepSeq}:${call}`;
+}
+
+/**
+ * Wraps `model` to record when its latest provider attempt started, SDK
+ * retries included, so usage is dated by the attempt that produced it.
+ */
+export function trackAttemptStart(model: LanguageModelV3): {
+  model: LanguageModelV3;
+  startedAt: () => Date | undefined;
+} {
+  let startedAt: Date | undefined;
+  return {
+    model: wrapLanguageModel({
+      model,
+      middleware: {
+        specificationVersion: "v3",
+        wrapGenerate: ({ doGenerate }) => {
+          startedAt = new Date();
+          return doGenerate();
+        },
+        wrapStream: ({ doStream }) => {
+          startedAt = new Date();
+          return doStream();
+        },
+      },
+    }),
+    startedAt: () => startedAt,
+  };
+}
+
+function withSummaryResponseIds(model: LanguageModelV3): LanguageModelV3 {
+  return {
+    specificationVersion: model.specificationVersion,
+    provider: model.provider,
+    modelId: model.modelId,
+    supportedUrls: model.supportedUrls,
+    doGenerate: (opts) => model.doGenerate(opts),
+    async doStream(opts) {
+      const isSummary =
+        currentNativeRolloutOperationKind() === "context.summarize";
+      const source = await model.doStream(opts);
+      if (!isSummary) return source;
+
+      const reader = source.stream.getReader();
+      let fallbackId: string | undefined;
+      return {
+        ...source,
+        stream: new ReadableStream(
+          {
+            async pull(controller) {
+              try {
+                const next = await reader.read();
+                if (next.done) {
+                  reader.releaseLock();
+                  controller.close();
+                } else {
+                  const part = next.value;
+                  if (part.type === "response-metadata" && part.id === "") {
+                    fallbackId ??= newAttemptId();
+                    controller.enqueue({ ...part, id: fallbackId });
+                  } else {
+                    controller.enqueue(part);
+                  }
+                }
+              } catch (error) {
+                reader.releaseLock();
+                throw error;
+              }
+            },
+            async cancel(reason) {
+              try {
+                await reader.cancel(reason);
+              } finally {
+                reader.releaseLock();
+              }
+            },
+          },
+          { highWaterMark: 0 },
+        ),
+      };
+    },
+  };
+}
+
+/**
+ * Report one physical model call to a usage sink. Unless the call brings the
+ * `slot` it claimed inside a step, it takes the next `stepSeq` whenever a sink
+ * is present (including zero-token steps) so the index stays aligned with the
+ * AI SDK. Skips the callback itself when both token counts are 0.
  */
 async function emitUsage(
   model: string,
   stepUsage: NormalizedStepUsage,
   sink: UsageRecorder | UsageCallback | null | undefined,
-): Promise<void> {
+  call: {
+    startedAt: Date | undefined;
+    slot?: UsageSlot;
+    includeEmpty?: boolean;
+  },
+): Promise<UsageStepContext | undefined> {
   if (!sink) return;
-  const stepCtx = takeStepContext();
-  if (stepUsage.inputTokens <= 0 && stepUsage.outputTokens <= 0) return;
+  const slot = call.slot ?? { step: takeStepContext(), call: "0" };
+  if (
+    !call.includeEmpty &&
+    stepUsage.inputTokens <= 0 &&
+    stepUsage.outputTokens <= 0
+  )
+    return slot.step;
   await sink(model, stepUsage.inputTokens, stepUsage.outputTokens, {
-    ...stepCtx,
+    ...slot.step,
     cacheReadTokens: stepUsage.cacheReadTokens,
     cacheWriteTokens: stepUsage.cacheWriteTokens,
+    usageEventId: usageEventId(slot),
+    ...(slot.usageKey && { usageKey: slot.usageKey }),
+    ...(call.startedAt && { occurredAt: call.startedAt.toISOString() }),
+  });
+  return slot.step;
+}
+
+function normalizeProviderUsage(input: {
+  usage: LanguageModelV3Usage;
+  providerMetadata?: ProviderMetadata;
+}): NormalizedStepUsage {
+  return normalizeStepUsage({
+    usage: {
+      inputTokens: input.usage.inputTokens.total ?? 0,
+      outputTokens: input.usage.outputTokens.total ?? 0,
+      inputTokenDetails: {
+        cacheReadTokens: input.usage.inputTokens.cacheRead ?? 0,
+        cacheWriteTokens: input.usage.inputTokens.cacheWrite ?? 0,
+      },
+    },
+    providerMetadata: input.providerMetadata,
   });
 }
 
-function addStepUsage(
-  a: NormalizedStepUsage | undefined,
-  b: NormalizedStepUsage,
-): NormalizedStepUsage {
-  if (!a) return b;
-  return {
-    inputTokens: a.inputTokens + b.inputTokens,
-    outputTokens: a.outputTokens + b.outputTokens,
-    cacheReadTokens: a.cacheReadTokens + b.cacheReadTokens,
-    cacheWriteTokens: a.cacheWriteTokens + b.cacheWriteTokens,
+/** Reports a call made inside the step in progress, under the slot it claimed when it started. */
+export async function reportCallInStep(
+  model: string,
+  call: {
+    usage: LanguageModelUsage;
+    providerMetadata?: ProviderMetadata;
+    startedAt: Date | undefined;
+    slot: UsageSlot;
+  },
+  usageRecorder: UsageRecorder | undefined,
+): Promise<void> {
+  await emitUsage(
+    model,
+    normalizeStepUsage(call),
+    resolveUsageSink(usageRecorder),
+    call,
+  );
+}
+
+/** @internal */
+export async function reportStreamCallInStep(
+  opts: StreamResponseOpts,
+  call: Parameters<typeof reportCallInStep>[1],
+): Promise<void> {
+  try {
+    await reportCallInStep(opts.model, call, opts.usageRecorder);
+  } catch (error) {
+    const internal = opts as InternalStreamResponseOpts;
+    internal[STREAM_SETTLEMENT] ??= {};
+    internal[STREAM_SETTLEMENT].failure ??= { error };
+    throw error;
+  }
+}
+
+/**
+ * Runs one single-step `generateText` and reports its usage through `report`,
+ * also when its output fails schema validation and the call throws.
+ */
+async function withCallUsage<T>(
+  run: (
+    onStepFinish: (step: {
+      usage: LanguageModelUsage;
+      providerMetadata?: ProviderMetadata;
+      response?: { id: string };
+    }) => void,
+  ) => Promise<T>,
+  report: (call: {
+    usage: LanguageModelUsage;
+    providerMetadata?: ProviderMetadata;
+    response?: { id: string };
+  }) => Promise<void>,
+): Promise<T> {
+  let finished: Parameters<typeof report>[0] | undefined;
+  const reportFinished = async () => {
+    if (finished) await report(finished);
   };
+  let result: T;
+  try {
+    result = await run(({ usage, providerMetadata, response }) => {
+      finished = { usage, providerMetadata, response };
+    });
+  } catch (error) {
+    await reportFinished();
+    throw error;
+  }
+  await reportFinished();
+  return result;
 }
 
 /** explicit recorder > ALS run sink > ambient {@link onUsage}. */
@@ -622,6 +870,12 @@ class StreamIdleTimeoutError extends Error {
   }
 }
 
+type UpstreamProgress = {
+  resetIdleTimer?: () => void;
+  receipt?: Promise<unknown>;
+  providerFinished: boolean;
+};
+
 /**
  * Wraps an async iterable with a per-chunk idle timeout. If no chunk arrives
  * within `idleMs`, throws a {@link StreamIdleTimeoutError} so the caller can
@@ -637,6 +891,7 @@ async function* withIdleTimeout<T>(
   stream: AsyncIterable<T>,
   idleMs: number,
   isIdleTimerActive?: () => boolean,
+  upstream?: UpstreamProgress,
 ): AsyncGenerator<T> {
   const iterator = stream[Symbol.asyncIterator]();
   try {
@@ -645,17 +900,30 @@ async function* withIdleTimeout<T>(
       let result: IteratorResult<T>;
       if (timerActive) {
         let timer: ReturnType<typeof setTimeout> | undefined;
-        result = await Promise.race([
-          iterator.next(),
-          new Promise<never>((_, reject) => {
-            timer = setTimeout(
-              () => reject(new StreamIdleTimeoutError(idleMs)),
-              idleMs,
-            );
-            if (typeof timer === "object" && "unref" in timer) timer.unref();
-          }),
-        ]);
-        clearTimeout(timer);
+        try {
+          result = await Promise.race([
+            iterator.next(),
+            new Promise<never>((_, reject) => {
+              // A pause that began after the timer was armed restarts it rather than failing the stream.
+              const reset = () => {
+                clearTimeout(timer);
+                if (upstream?.receipt) return;
+                timer = setTimeout(() => {
+                  if (isIdleTimerActive?.() ?? true)
+                    reject(new StreamIdleTimeoutError(idleMs));
+                  else reset();
+                }, idleMs);
+                if (typeof timer === "object" && "unref" in timer)
+                  timer.unref();
+              };
+              if (upstream) upstream.resetIdleTimer = reset;
+              reset();
+            }),
+          ]);
+        } finally {
+          if (upstream) upstream.resetIdleTimer = undefined;
+          clearTimeout(timer);
+        }
       } else {
         result = await iterator.next();
       }
@@ -940,13 +1208,28 @@ function wrapStreamWithErrorHandler(
   originalStream: StreamTextResult<ToolSet, never>,
   messagesContainer: { current: ModelMessage[]; completed?: ModelMessage[] },
   opts: StreamResponseOpts,
-  model: LanguageModel,
+  model: LanguageModelV3,
   silent?: boolean,
+  delegated = false,
   generationSpans?: GenerationSpanTracker,
   drainIdleStream?: (reason: unknown) => Promise<void>,
   settleAttempt?: () => Promise<void>,
+  settleStepEffects?: () => Promise<void>,
+  upstream?: UpstreamProgress,
 ): StreamTextResult<ToolSet, never> {
   const budget = retryBudgetOf(opts);
+  const settlement = (opts as InternalStreamResponseOpts)[STREAM_SETTLEMENT];
+  if (!settlement) throw new Error("Stream settlement state missing");
+  const checkSettlement = () => {
+    if (settlement.failure) throw settlement.failure.error;
+  };
+  const settleConsumption = async () => {
+    try {
+      await settleAttempt?.();
+    } finally {
+      checkSettlement();
+    }
+  };
   // Create a lazy getter for fullStream that wraps it with error handling
   let wrappedStream: AsyncIterable<TextStreamPart<ToolSet>> | null = null;
   // Result fields must describe the attempt that produced the consumed
@@ -978,6 +1261,7 @@ function wrapStreamWithErrorHandler(
           wrappedStream = (async function* () {
             consumptionStarted = true;
             let streamError: unknown;
+            let settlingTurn = false;
             const errorTail: TextStreamPart<ToolSet>[] = [];
             const currentStepToolCalls = new Set<string>();
             const pendingToolInputs = new Map<string, string>();
@@ -985,11 +1269,17 @@ function wrapStreamWithErrorHandler(
               | Extract<TextStreamPart<ToolSet>, { type: "finish" }>
               | undefined;
             try {
-              for await (const chunk of withIdleTimeout(
-                originalStream.fullStream,
-                getStreamIdleTimeoutMs(opts.model),
-                toolGate.shouldEnforceIdleTimeout,
-              )) {
+              const chunks = delegated
+                ? originalStream.fullStream
+                : withIdleTimeout(
+                    originalStream.fullStream,
+                    getStreamIdleTimeoutMs(opts.model),
+                    () =>
+                      toolGate.shouldEnforceIdleTimeout() &&
+                      !isWaitingForPendingMessages(opts),
+                    upstream,
+                  );
+              for await (const chunk of chunks) {
                 toolGate.observe(chunk);
                 if (chunk.type === "tool-input-start")
                   pendingToolInputs.set(chunk.id, chunk.toolName);
@@ -1039,6 +1329,22 @@ function wrapStreamWithErrorHandler(
                   generationSpans?.markFailed(streamError);
                   continue;
                 }
+                // A provider stream that closes before its stop event reports
+                // "other" with no raw reason: the turn was cut off, not ended.
+                // Once resumes are spent, the turn ends with what it has.
+                const isCutOffStep =
+                  chunk.type === "finish-step" &&
+                  chunk.finishReason === "other" &&
+                  chunk.rawFinishReason === undefined &&
+                  currentStepToolCalls.size === 0;
+                if (
+                  streamError === undefined &&
+                  isCutOffStep &&
+                  budget.idleResume < MAX_IDLE_RESUME_RETRIES
+                ) {
+                  streamError = new IncompleteModelStreamError();
+                  generationSpans?.markFailed(streamError);
+                }
                 // Keep tool outcomes visible while draining; defer step closure until recovery decides its outcome.
                 if (streamError !== undefined) {
                   if (
@@ -1053,17 +1359,22 @@ function wrapStreamWithErrorHandler(
 
                 // Retry caps bound consecutive failures; a completed step is
                 // progress, so a long run is not charged for old recoveries.
+                // A spent cut-off step is not progress, so it does not refill
+                // the resume budget for subsequent corrections.
                 if (chunk.type === "finish-step") {
                   currentStepToolCalls.clear();
                   pendingToolInputs.clear();
                   budget.rateLimit = 0;
-                  budget.idleResume = 0;
+                  if (!isCutOffStep) budget.idleResume = 0;
                   if (!hasNoUsage(chunk.usage)) budget.emptyFinish = 0;
                 }
 
                 if (
                   chunk.type === "finish" &&
-                  (opts.getPendingMessages || opts.getFinalResponseMessages)
+                  !delegated &&
+                  (opts.getPendingMessages ||
+                    opts.getFinalResponseMessages ||
+                    opts.getTurnContinuation)
                 )
                   finish = chunk;
                 else yield chunk;
@@ -1075,19 +1386,32 @@ function wrapStreamWithErrorHandler(
                 await Promise.resolve(originalStream.response).catch(() => {});
                 throw streamError;
               }
+              settlingTurn = true;
+              await settleStepEffects?.();
+              settlingTurn = false;
               if (finish) {
                 const conditions = opts.stopWhen
                   ? Array.isArray(opts.stopWhen)
                     ? opts.stopWhen
                     : [opts.stopWhen]
                   : [];
+                if (opts.getTurnContinuation) {
+                  settlingTurn = true;
+                  await originalStream.response;
+                }
                 const steps =
                   (opts as InternalStreamResponseOpts)[STREAM_STEPS] ?? [];
-                const stopped = (
-                  await Promise.all(
-                    conditions.map((condition) => condition({ steps })),
-                  )
-                ).some(Boolean);
+                const approvalHeld = steps
+                  .at(-1)
+                  ?.content.some(
+                    (part) => part.type === "tool-approval-request",
+                  );
+                const stopped =
+                  (
+                    await Promise.all(
+                      conditions.map((condition) => condition({ steps })),
+                    )
+                  ).some(Boolean) || primaryBudgetExhausted(opts);
                 opts.abortSignal?.throwIfAborted();
                 const lastStep = steps.at(-1);
                 if (
@@ -1099,13 +1423,46 @@ function wrapStreamWithErrorHandler(
                   throw new EmptyProviderFinishError(
                     finishDiagnostics(lastStep, opts.model),
                   );
-                const notifications =
+                const pendingBeforeCandidate =
+                  opts.getTurnContinuation &&
+                  !approvalHeld &&
                   !stopped &&
                   (finish.finishReason === "stop" ||
                     finish.finishReason === "length")
                     ? ((await opts.getPendingMessages?.(true)) ?? [])
-                    : [];
+                    : undefined;
+                opts.abortSignal?.throwIfAborted();
+                const continuation = pendingBeforeCandidate?.length
+                  ? {
+                      action: "continue" as const,
+                      messages: pendingBeforeCandidate,
+                    }
+                  : await opts.getTurnContinuation?.(
+                      steps,
+                      finish.finishReason,
+                    );
+                opts.abortSignal?.throwIfAborted();
+                settlingTurn = false;
                 if (
+                  !approvalHeld &&
+                  continuation?.action === "continue" &&
+                  primaryBudgetExhausted(opts)
+                )
+                  throw new RunLimitError("Primary model call limit exhausted");
+                const notifications =
+                  approvalHeld || continuation?.action === "accept"
+                    ? []
+                    : continuation?.action === "continue"
+                      ? continuation.messages
+                      : (pendingBeforeCandidate ??
+                        (!stopped &&
+                        (finish.finishReason === "stop" ||
+                          finish.finishReason === "length")
+                          ? ((await opts.getPendingMessages?.(true)) ?? [])
+                          : []));
+                if (
+                  continuation === undefined &&
+                  !approvalHeld &&
                   !stopped &&
                   notifications.length === 0 &&
                   (finish.finishReason === "stop" ||
@@ -1147,6 +1504,14 @@ function wrapStreamWithErrorHandler(
                 } else yield finish;
               }
             } catch (caughtError) {
+              // Shared across recursive compaction/recovery wrappers; preserve the original host error.
+              if (
+                settlingTurn ||
+                (continuedAfterSuccess && opts.getTurnContinuation)
+              )
+                settlement.failure ??= { error: caughtError };
+              const { failure } = settlement;
+              if (failure) throw failure.error;
               // A tail-drain failure must not replace the provider error that
               // put the wrapper into drain mode.
               const error =
@@ -1239,7 +1604,19 @@ function wrapStreamWithErrorHandler(
                 isStreamIdleTimeoutError(error) ||
                 incomplete ||
                 connectionReset;
-              if (transportInterruption) await drainIdleStream?.(error);
+              if (transportInterruption && delegated) throw error;
+              try {
+                if (transportInterruption) await drainIdleStream?.(error);
+              } finally {
+                if (opts.getTurnContinuation) await settleConsumption();
+                checkSettlement();
+              }
+              if (
+                transportInterruption &&
+                !incomplete &&
+                upstream?.providerFinished
+              )
+                throw error;
               if (
                 opts.abortSignal?.aborted ||
                 (incomplete && currentStepToolCalls.size > 0)
@@ -1526,6 +1903,10 @@ function wrapStreamWithErrorHandler(
                     }
                     return;
                   } catch (retryError) {
+                    const failure = (opts as InternalStreamResponseOpts)[
+                      STREAM_SETTLEMENT
+                    ]?.failure;
+                    if (failure) throw failure.error;
                     // Always propagate the typed terminal error and
                     // cancellations — these MUST escape the cascade
                     // immediately. Currently `ContextLengthExhaustedError`
@@ -1585,6 +1966,10 @@ function wrapStreamWithErrorHandler(
                     yield chunk;
                   }
                 } catch (summarizeError) {
+                  const failure = (opts as InternalStreamResponseOpts)[
+                    STREAM_SETTLEMENT
+                  ]?.failure;
+                  if (failure) throw failure.error;
                   // Fall through to minimal restart for context or rejected-summary
                   // errors. For everything else — auth failures, network
                   // errors, abort signals, the typed terminal
@@ -1694,7 +2079,7 @@ function wrapStreamWithErrorHandler(
               }
             } finally {
               try {
-                await settleAttempt?.();
+                await settleConsumption();
               } finally {
                 settleAttempts();
               }
@@ -1704,6 +2089,17 @@ function wrapStreamWithErrorHandler(
         return wrappedStream;
       }
 
+      if (prop === "textStream" && !delegated) {
+        return NodeReadableStream.from(
+          (async function* () {
+            try {
+              yield* originalStream.textStream;
+            } finally {
+              await settleConsumption();
+            }
+          })(),
+        );
+      }
       const value = (
         originalStream as unknown as Record<string | symbol, unknown>
       )[prop];
@@ -1745,10 +2141,16 @@ function wrapStreamWithErrorHandler(
                   ];
             })
           : original();
-      return Promise.resolve(value).then(
+      const result = Promise.resolve(value).then(
         (resolved) => fromFinalAttempt(() => resolved),
         (rejected) => fromFinalAttempt(() => Promise.reject(rejected)),
       );
+      return prop === "text"
+        ? result.finally(async () => {
+            if (consumptionStarted) checkSettlement();
+            else await settleConsumption();
+          })
+        : result;
     },
   };
 
@@ -1998,6 +2400,15 @@ export interface StreamResponseOpts {
     wait: boolean,
     finalStep?: boolean,
   ) => Promise<ModelMessage[]>;
+  /** An awaited host boundary after the provider stream settles, including explicit stop conditions. */
+  getTurnContinuation?: (
+    steps: readonly StepResult<ToolSet>[],
+    finishReason: FinishReason,
+  ) => Promise<
+    | { action: "accept" }
+    | { action: "continue"; messages: ModelMessage[] }
+    | undefined
+  >;
   /** Bounded structured-output correction after a natural or truncated ending. */
   getFinalResponseMessages?: (
     finishReason: "stop" | "length" | "other",
@@ -2006,6 +2417,7 @@ export interface StreamResponseOpts {
   messages?: Array<ModelMessage>;
   /** Tools the model may call on the step the stop conditions make its last. */
   finalStepTools?: string[];
+  remainingPrimarySteps?: () => number;
   stopWhen?:
     | StopCondition<NoInfer<ToolSet>>
     | StopCondition<NoInfer<ToolSet>>[];
@@ -2037,6 +2449,8 @@ export interface StreamResponseOpts {
   onSummarized?: (compaction: ContextCompaction) => void;
   /** Told each tool result cleared to free context and the text sent in its place, once, when it is decided. */
   onResultsCleared?: (cleared: ClearedToolResult[]) => void;
+  /** Effective system prompt after model policy, before provider cache formatting; re-entry may report it again. */
+  onSystemPromptPrepared?: (system: string) => void;
   /** The fitted context and prior generated-message count for transcript writers. */
   onContextPrepared?: (context: {
     messages: ModelMessage[];
@@ -2115,12 +2529,27 @@ interface StreamRetryBudget {
 
 /** Steps completed by every re-entry of one logical stream, so stop conditions span restarts. */
 const STREAM_STEPS = Symbol("stream-steps");
+const STREAM_SETTLEMENT = Symbol("stream-settlement");
 const TRANSPORT_RETRY_STEPS = Symbol("transport-retry-steps");
 
+function primaryBudgetExhausted(opts: StreamResponseOpts): boolean {
+  return (opts.remainingPrimarySteps?.() ?? Infinity) <= 0;
+}
+
+function assertPrimaryBudget(opts: StreamResponseOpts): void {
+  if (primaryBudgetExhausted(opts))
+    throw new RunLimitError("Primary model call limit exhausted");
+}
+
+/** Open `getPendingMessages(true)` waits across every re-entry of one logical stream. */
+const PENDING_MESSAGE_WAITS = Symbol("pending-message-waits");
+
 type InternalStreamResponseOpts = StreamResponseOpts & {
+  [PENDING_MESSAGE_WAITS]?: { open: number };
   [NATIVE_STREAM_RECOVERY]?: NativeStreamRecovery;
   [STREAM_RETRY_BUDGET]?: StreamRetryBudget;
   [STREAM_STEPS]?: StepResult<ToolSet>[];
+  [STREAM_SETTLEMENT]?: { failure?: { error: unknown } };
   [TRANSPORT_RETRY_STEPS]?: StepResult<ToolSet>[];
 };
 
@@ -2145,8 +2574,10 @@ async function isFinalStep(
   stopWhen: StreamResponseOpts["stopWhen"],
   priorSteps: StepResult<ToolSet>[],
   steps: StepResult<ToolSet>[],
+  hostContinuation: boolean,
 ): Promise<boolean> {
-  const last = steps.at(-1);
+  const last =
+    steps.at(-1) ?? (hostContinuation ? priorSteps.at(-1) : undefined);
   if (stopWhen === undefined || !last) return false;
   const probe = [...steps, last];
   const results = await Promise.all(
@@ -2165,10 +2596,46 @@ function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
   );
 }
 
+/**
+ * A summarized or continued turn runs inside its parent stream, so its idle
+ * inbox wait is a silence every wrapper above it would misread as a stall.
+ * Counting open waits on the shared opts lets each wrapper pause its idle timer.
+ */
+function trackPendingMessageWaits(
+  opts: StreamResponseOpts,
+): StreamResponseOpts {
+  const internal = opts as InternalStreamResponseOpts;
+  const getPendingMessages = opts.getPendingMessages;
+  if (!getPendingMessages || internal[PENDING_MESSAGE_WAITS]) return opts;
+  const waits = { open: 0 };
+  return {
+    ...opts,
+    [PENDING_MESSAGE_WAITS]: waits,
+    getPendingMessages: async (wait, finalStep) => {
+      if (!wait) return getPendingMessages(wait, finalStep);
+      waits.open++;
+      try {
+        return await getPendingMessages(wait, finalStep);
+      } finally {
+        waits.open--;
+      }
+    },
+  } as InternalStreamResponseOpts;
+}
+
+function isWaitingForPendingMessages(opts: StreamResponseOpts): boolean {
+  return (
+    ((opts as InternalStreamResponseOpts)[PENDING_MESSAGE_WAITS]?.open ?? 0) > 0
+  );
+}
+
 export function streamResponse(
   opts: StreamResponseOpts,
 ): StreamTextResult<ToolSet, never> {
-  opts = { ...opts, inferenceRecorder: getInferenceRecorder(opts) };
+  opts = trackPendingMessageWaits({
+    ...opts,
+    inferenceRecorder: getInferenceRecorder(opts),
+  });
   return runWithInferenceRecorder(opts.inferenceRecorder, () => {
     const recovery = (opts as InternalStreamResponseOpts)[
       NATIVE_STREAM_RECOVERY
@@ -2199,6 +2666,11 @@ function streamResponseWithinOperation(
     // structured-output tool is included when listed and inert when omitted.
     ...resolveEffectiveTools(opts.tools, opts.activeTools),
   };
+  const internalOpts = opts as InternalStreamResponseOpts;
+  internalOpts[STREAM_SETTLEMENT] ??= {};
+  const settlement = internalOpts[STREAM_SETTLEMENT];
+  if (settlement.failure) throw settlement.failure.error;
+  assertPrimaryBudget(opts);
   (opts as InternalStreamResponseOpts)[STREAM_RETRY_BUDGET] ??= {
     rateLimit: 0,
     idleResume: 0,
@@ -2261,14 +2733,11 @@ function streamResponseWithinOperation(
   let preparedInputEstimateTokens = 0;
   let inputSafetyMarginTokens = 10_000;
 
-  // Wrap onStepFinish to fire cache metrics and the usage callback for every
-  // step. Must be async so that callers returning a Promise (persistence,
-  // issue queuing, or the usage callback itself) are fully awaited before
-  // the AI SDK starts the next step. One normalization feeds both sinks —
-  // provider metadata is never parsed twice.
-  // Repair fires only on some replays, so its usage rides on the enclosing step's journaled record instead of taking its own stepSeq.
-  let pendingRepairUsage: NormalizedStepUsage | undefined;
-  const onStepFinish: typeof userOnStepFinish = async (step) => {
+  let primaryUsageContext: UsageStepContext | undefined;
+  let stepFailure: { error: unknown } | undefined;
+  const finishStep = async (
+    step: Parameters<NonNullable<typeof userOnStepFinish>>[0],
+  ) => {
     const stepUsage = normalizeStepUsage(step);
     if (
       step.finishReason === "other" &&
@@ -2324,7 +2793,8 @@ function streamResponseWithinOperation(
       if (
         opts.harness === "general" ||
         opts.getPendingMessages ||
-        opts.getFinalResponseMessages
+        opts.getFinalResponseMessages ||
+        opts.getTurnContinuation
       )
         streamSteps.push(step);
       if (step.response?.messages) {
@@ -2347,28 +2817,35 @@ function streamResponseWithinOperation(
     }
     // Preserve the SDK step's prototype getters (text, toolCalls, etc.).
     await userOnStepFinish?.(Object.assign(step, { contextWindow }));
-    if (step.response?.id === "tool-repair") {
-      pendingRepairUsage = addStepUsage(pendingRepairUsage, stepUsage);
-      return;
+  };
+  const pendingStepWrites = new Set<Promise<void>>();
+  const onStepFinish: typeof userOnStepFinish = async (step) => {
+    const write = finishStep(step).catch((error: unknown) => {
+      // SDK notify() swallows callback failures; a host must never accept uncommitted work.
+      if (opts.getTurnContinuation) settlement.failure ??= { error };
+      if (step.response?.id !== "tool-repair" || opts.getTurnContinuation)
+        stepFailure ??= { error };
+      throw error;
+    });
+    pendingStepWrites.add(write);
+    try {
+      await write;
+    } finally {
+      pendingStepWrites.delete(write);
     }
-    const carried = pendingRepairUsage;
-    pendingRepairUsage = undefined;
-    await emitUsage(
-      model,
-      addStepUsage(carried, stepUsage),
-      resolveUsageSink(usageRecorder),
-    );
   };
   const providerModel =
     nativeRecovery?.model ??
     (() => {
-      const baseProviderModel = withNativeRolloutEvidenceModel(
-        withModelCallDiagnostics(getProviderModel(model, authConfig)),
-        {
-          requestedModelId: model,
-          operationKind: "agent.stream",
-          sessionId,
-        },
+      const baseProviderModel = withSummaryResponseIds(
+        withNativeRolloutEvidenceModel(
+          withModelCallDiagnostics(getProviderModel(model, authConfig)),
+          {
+            requestedModelId: model,
+            operationKind: "agent.stream",
+            sessionId,
+          },
+        ),
       );
       return languageModelMiddleware
         ? wrapLanguageModel({
@@ -2392,6 +2869,8 @@ function streamResponseWithinOperation(
     tools,
     model,
   );
+  if (systemWithToolPolicy !== undefined)
+    opts.onSystemPromptPrepared?.(systemWithToolPolicy);
 
   const contextWindow = getContextWindow(
     model,
@@ -2462,6 +2941,7 @@ function streamResponseWithinOperation(
       opts,
       providerModel,
       silent,
+      true,
     );
   }
 
@@ -2549,6 +3029,7 @@ function streamResponseWithinOperation(
       opts,
       providerModel,
       silent,
+      true,
     );
   }
 
@@ -2626,7 +3107,15 @@ function streamResponseWithinOperation(
     const attemptSignal = abortSignal
       ? AbortSignal.any([abortSignal, attemptAbort.signal])
       : attemptAbort.signal;
+    const repairAbort = new AbortController();
+    const repairSignal = AbortSignal.any([attemptSignal, repairAbort.signal]);
     let cancelModelStream: ((reason: unknown) => Promise<void>) | undefined;
+    const upstream: UpstreamProgress = { providerFinished: false };
+    const abortAttemptWork = (reason: unknown) => {
+      // Aborting the SDK here can make it return a previous completed step instead of the receipt error.
+      if (settlement.failure) repairAbort.abort(reason);
+      else attemptAbort.abort(reason);
+    };
     const repairs = new Set<Promise<unknown>>();
     let repairDrainFailure: unknown;
     const isDrainFailure = (error: unknown): boolean => {
@@ -2651,6 +3140,11 @@ function streamResponseWithinOperation(
             ? { ...params, maxOutputTokens: stepOutputTokens }
             : params,
         wrapStream: async ({ doStream }) => {
+          assertPrimaryBudget(opts);
+          upstream.providerFinished = false;
+          primaryUsageContext = undefined;
+          // Per provider attempt, so a retried step is dated by the attempt that produced its usage.
+          const startedAt = new Date();
           const pending = doStream();
           let reader:
             | ReadableStreamDefaultReader<LanguageModelV3StreamPart>
@@ -2693,16 +3187,86 @@ function streamResponseWithinOperation(
             },
           );
           const ownedReader = reader;
+          const deferredParts: LanguageModelV3StreamPart[] = [];
+          const usageSink = resolveUsageSink(usageRecorder);
           return {
             ...source,
             stream: new ReadableStream({
               async pull(controller) {
                 try {
-                  const next = await ownedReader.read();
-                  if (next.done) controller.close();
-                  else controller.enqueue(next.value);
+                  for (;;) {
+                    const next = await ownedReader.read();
+                    if (next.done) {
+                      if (deferredParts.length)
+                        throw new Error(
+                          "Model stream ended before reporting tool-call usage",
+                        );
+                      controller.close();
+                      return;
+                    }
+                    const part = next.value;
+                    upstream.resetIdleTimer?.();
+                    if (part.type === "finish") {
+                      const usage = normalizeProviderUsage(part);
+                      const errorFinish = part.finishReason.unified === "error";
+                      const hasUsage =
+                        usage.inputTokens > 0 ||
+                        usage.outputTokens > 0 ||
+                        usage.cacheReadTokens > 0 ||
+                        usage.cacheWriteTokens > 0;
+                      upstream.providerFinished = !errorFinish || hasUsage;
+                      try {
+                        if (upstream.providerFinished) {
+                          const receipt = emitUsage(model, usage, usageSink, {
+                            startedAt,
+                            includeEmpty:
+                              !!(
+                                usageRecorder ??
+                                stepContextStore.getStore()?.usageSink
+                              ) || errorFinish,
+                          });
+                          upstream.receipt = receipt;
+                          upstream.resetIdleTimer?.();
+                          primaryUsageContext = await receipt;
+                        }
+                      } catch (error) {
+                        settlement.failure ??= { error };
+                        stepFailure ??= { error };
+                        await drainIdleStream(error).catch(() => {
+                          // Cleanup must not replace the receipt rejection.
+                        });
+                        throw error;
+                      } finally {
+                        upstream.receipt = undefined;
+                        upstream.resetIdleTimer?.();
+                      }
+                      attemptSignal.throwIfAborted();
+                      for (const deferred of deferredParts)
+                        controller.enqueue(deferred);
+                      deferredParts.length = 0;
+                      controller.enqueue(part);
+                      return;
+                    }
+                    if (part.type === "error") {
+                      deferredParts.length = 0;
+                      controller.enqueue(part);
+                      continue;
+                    }
+                    if (
+                      usageSink &&
+                      (deferredParts.length > 0 || part.type === "tool-call")
+                    ) {
+                      deferredParts.push(part);
+                      continue;
+                    }
+                    controller.enqueue(part);
+                    return;
+                  }
                 } catch (error) {
-                  if (!isStreamTransportError(error)) throw error;
+                  if (stepFailure || !isStreamTransportError(error)) {
+                    stepFailure ??= { error };
+                    throw error;
+                  }
                   // Let the SDK finalize tool results before recovery reads its transcript.
                   controller.enqueue({ type: "error", error });
                   controller.close();
@@ -2720,19 +3284,26 @@ function streamResponseWithinOperation(
       const firstReason = attemptSignal.aborted ? attemptSignal.reason : reason;
       const cancellation = cancelModelStream?.(firstReason);
       const pendingRepairs = [...repairs];
-      attemptAbort.abort(firstReason);
+      const receipt = upstream.receipt;
+      abortAttemptWork(firstReason);
       attemptDrain = (async () => {
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
           await Promise.race([
-            Promise.all([
+            Promise.allSettled([
               cancellation,
+              Promise.allSettled(pendingStepWrites),
+              receipt,
               ...pendingRepairs.map((repair) =>
                 repair.catch((error: unknown) => {
                   if (isDrainFailure(error)) throw error;
                 }),
               ),
-            ]),
+            ]).then((results) => {
+              for (const result of results) {
+                if (result.status === "rejected") throw result.reason;
+              }
+            }),
             new Promise<never>((_, reject) => {
               timer = setTimeout(
                 () =>
@@ -2756,11 +3327,23 @@ function streamResponseWithinOperation(
       return attemptDrain;
     };
     const settleAttempt = async () => {
-      if (attemptSignal.aborted || repairs.size > 0) {
+      const { failure } = settlement;
+      if (
+        failure ||
+        attemptSignal.aborted ||
+        repairs.size > 0 ||
+        upstream.receipt ||
+        pendingStepWrites.size > 0
+      ) {
         await drainIdleStream(
-          attemptSignal.aborted
-            ? attemptSignal.reason
-            : new DOMException("Model stream consumption ended", "AbortError"),
+          failure
+            ? failure.error
+            : attemptSignal.aborted
+              ? attemptSignal.reason
+              : new DOMException(
+                  "Model stream consumption ended",
+                  "AbortError",
+                ),
         );
       }
       if (repairDrainFailure !== undefined) throw repairDrainFailure;
@@ -2773,7 +3356,7 @@ function streamResponseWithinOperation(
       allowSystemInMessages: true,
       stopWhen: [
         ...spanningPriorSteps(stopWhen, priorSteps),
-        () => attemptFailed,
+        () => attemptFailed || !!stepFailure || primaryBudgetExhausted(opts),
       ],
       toolChoice,
       tools: effectiveTools,
@@ -2808,13 +3391,23 @@ function streamResponseWithinOperation(
       // SDK awaits it before provider dispatch, so every turn and every
       // recovery re-entry commits before use.
       prepareStep: async (step) => {
+        assertPrimaryBudget(opts);
         let stepMessages = projectFailedToolCalls(
           step.messages,
-          step.steps.flatMap((previous) => previous.toolCalls),
+          [...priorSteps, ...step.steps].flatMap(
+            (previous) => previous.toolCalls,
+          ),
         );
         const finalStep =
           !!finalStepTools?.length &&
-          (await isFinalStep(stopWhen, priorSteps, step.steps));
+          ((opts.remainingPrimarySteps !== undefined &&
+            opts.remainingPrimarySteps() <= 1) ||
+            (await isFinalStep(
+              stopWhen,
+              priorSteps,
+              step.steps,
+              !!opts.getTurnContinuation,
+            )));
         if (opts.getPendingMessages) {
           const notifications = await opts.getPendingMessages(false, finalStep);
           if (notifications.length)
@@ -3049,106 +3642,135 @@ function streamResponseWithinOperation(
               "schema",
             );
 
-            const {
-              output: repairedArgs,
-              usage: repairUsage,
-              providerMetadata: repairProviderMetadata,
-            } = await runWithNativeRolloutOperation(
-              { operationKind: "tool.repair", sessionId },
-              () =>
-                generateText({
-                  model: providerModel,
-                  maxOutputTokens: stepOutputTokens,
-                  providerOptions: {
-                    ...repairProviderOptions,
-                    // Durable runtime: tool-call repair fires only when a
-                    // replayed tool call fails validation — nondeterministically
-                    // vs the first run — so it must stay off the checkpoint
-                    // journal. The agent-runtime middleware reads this namespace
-                    // and runs the call without a durable step; the underlying
-                    // provider ignores it.
-                    pensarRuntime: { ephemeral: true },
-                  },
-                  output: Output.object({
-                    schema: tool.inputSchema, // Use the actual Zod schema from the tool
-                  }),
-                  prompt: [
-                    `The model tried to call the tool "${toolCall.toolName}"` +
-                      ` with the following inputs:`,
-                    boundedInput,
-                    `The tool accepts the following schema:`,
-                    boundedSchema,
-                    `Error encountered: ${error}`,
-                    "Please fix the inputs to match the schema.",
-                    "",
-                    "IMPORTANT: For enum fields like 'severity' or 'riskLevel', use ONLY the exact values from the enum (e.g., 'HIGH', 'CRITICAL', 'MEDIUM', 'LOW').",
-                    "Do not add prefixes, suffixes, or formatting characters like '>', '-', '!', etc.",
-                  ].join("\n"),
-                  abortSignal: attemptSignal,
-                  experimental_telemetry: createAiTelemetrySettings({
-                    operation: "apex.tool.repair",
-                    sessionId,
-                    reasoning: {
-                      requested: disableRepairThinking
-                        ? "disabled"
-                        : (reasoning ?? "legacy-default"),
-                      parameters: JSON.stringify(repairReasoningOptions ?? {}),
-                    },
-                  }),
-                }),
+            // Repair fires only on some replays, so it shares the enclosing step's stepSeq.
+            const repairStep = primaryUsageContext;
+            const repairAttempts = trackAttemptStart(providerModel);
+            const { output: repairedArgs } = await withCallUsage(
+              (onRepairStepFinish) =>
+                runWithNativeRolloutOperation(
+                  { operationKind: "tool.repair", sessionId },
+                  () =>
+                    generateText({
+                      onStepFinish: onRepairStepFinish,
+                      model: repairAttempts.model,
+                      maxOutputTokens: stepOutputTokens,
+                      providerOptions: {
+                        ...repairProviderOptions,
+                        // Durable runtime: tool-call repair fires only when a
+                        // replayed tool call fails validation — nondeterministically
+                        // vs the first run — so it must stay off the checkpoint
+                        // journal. The agent-runtime middleware reads this namespace
+                        // and runs the call without a durable step; the underlying
+                        // provider ignores it.
+                        pensarRuntime: { ephemeral: true },
+                      },
+                      output: Output.object({
+                        schema: tool.inputSchema, // Use the actual Zod schema from the tool
+                      }),
+                      prompt: [
+                        `The model tried to call the tool "${toolCall.toolName}"` +
+                          ` with the following inputs:`,
+                        boundedInput,
+                        `The tool accepts the following schema:`,
+                        boundedSchema,
+                        `Error encountered: ${error}`,
+                        "Please fix the inputs to match the schema.",
+                        "",
+                        "IMPORTANT: For enum fields like 'severity' or 'riskLevel', use ONLY the exact values from the enum (e.g., 'HIGH', 'CRITICAL', 'MEDIUM', 'LOW').",
+                        "Do not add prefixes, suffixes, or formatting characters like '>', '-', '!', etc.",
+                      ].join("\n"),
+                      abortSignal: repairSignal,
+                      experimental_telemetry: createAiTelemetrySettings({
+                        operation: "apex.tool.repair",
+                        sessionId,
+                        reasoning: {
+                          requested: disableRepairThinking
+                            ? "disabled"
+                            : (reasoning ?? "legacy-default"),
+                          parameters: JSON.stringify(
+                            repairReasoningOptions ?? {},
+                          ),
+                        },
+                      }),
+                    }),
+                ),
+              // Awaited: the callback persists messages and records usage — a
+              // detached invocation would leak unhandled rejections into the
+              // tool loop. Provider metadata and cache details flow through so
+              // repair usage stays attributable.
+              async ({
+                usage: repairUsage,
+                providerMetadata: repairProviderMetadata,
+                response,
+              }) => {
+                const startedAt = repairAttempts.startedAt();
+                const repairResponseId = response?.id || newAttemptId();
+                try {
+                  await reportStreamCallInStep(opts, {
+                    usage: repairUsage,
+                    providerMetadata: repairProviderMetadata,
+                    startedAt,
+                    slot: claimCallInStep(`repair:${toolCall.toolCallId}`, {
+                      id: repairResponseId,
+                      kind: "repair",
+                      step: repairStep,
+                      usageKey: `repair:${JSON.stringify([toolCall.toolCallId, repairResponseId])}`,
+                    }),
+                  });
+                } catch (error) {
+                  stepFailure ??= { error };
+                  throw error;
+                }
+                try {
+                  // An abandoned attempt's repair was still billed: record its
+                  // usage, but none of the step's late effects.
+                  if (!repairSignal.aborted) {
+                    await onStepFinish({
+                      text: "",
+                      reasoning: undefined,
+                      reasoningDetails: [],
+                      files: [],
+                      sources: [],
+                      toolCalls: [],
+                      toolResults: [],
+                      finishReason: "stop",
+                      usage: {
+                        inputTokens: repairUsage.inputTokens ?? 0,
+                        outputTokens: repairUsage.outputTokens ?? 0,
+                        totalTokens: repairUsage.totalTokens ?? 0,
+                        ...(repairUsage.inputTokenDetails
+                          ? { inputTokenDetails: repairUsage.inputTokenDetails }
+                          : {}),
+                      },
+                      warnings: [],
+                      request: {},
+                      response: {
+                        id: "tool-repair",
+                        timestamp: startedAt,
+                        modelId: "",
+                        messages: messagesContainer.current,
+                      },
+                      providerMetadata: repairProviderMetadata,
+                      stepType: "initial",
+                      isContinued: false,
+                    } as unknown as Parameters<
+                      StreamTextOnStepFinishCallback<ToolSet>
+                    >[0]);
+                  }
+                } catch (callbackError) {
+                  if (stepFailure) throw stepFailure.error;
+                  if (isDrainFailure(callbackError)) throw callbackError;
+                  if (!silent) {
+                    log.warn("Error reporting tool repair usage", {
+                      error: String(callbackError),
+                    });
+                  }
+                }
+              },
             );
 
-            attemptSignal.throwIfAborted();
-
-            // Report tool repair token usage if onStepFinish callback is
-            // provided. Awaited: the callback persists messages and records
-            // usage — a detached invocation would leak unhandled rejections
-            // into the tool loop. Provider metadata and cache details flow
-            // through so repair usage stays attributable.
-            if (onStepFinish && repairUsage) {
-              try {
-                await onStepFinish({
-                  text: "",
-                  reasoning: undefined,
-                  reasoningDetails: [],
-                  files: [],
-                  sources: [],
-                  toolCalls: [],
-                  toolResults: [],
-                  finishReason: "stop",
-                  usage: {
-                    inputTokens: repairUsage.inputTokens ?? 0,
-                    outputTokens: repairUsage.outputTokens ?? 0,
-                    totalTokens: repairUsage.totalTokens ?? 0,
-                    ...(repairUsage.inputTokenDetails
-                      ? { inputTokenDetails: repairUsage.inputTokenDetails }
-                      : {}),
-                  },
-                  warnings: [],
-                  request: {},
-                  response: {
-                    id: "tool-repair",
-                    timestamp: new Date(),
-                    modelId: "",
-                    messages: messagesContainer.current,
-                  },
-                  providerMetadata: repairProviderMetadata,
-                  stepType: "initial",
-                  isContinued: false,
-                } as unknown as Parameters<
-                  StreamTextOnStepFinishCallback<ToolSet>
-                >[0]);
-              } catch (callbackError) {
-                if (isDrainFailure(callbackError)) throw callbackError;
-                if (!silent) {
-                  log.warn("Error reporting tool repair usage", {
-                    error: String(callbackError),
-                  });
-                }
-              }
-            }
-
-            attemptSignal.throwIfAborted();
+            if (stepFailure) throw stepFailure.error;
+            repairSignal.throwIfAborted();
             if (repairedArgs === undefined || repairedArgs === null) {
               if (!silent) {
                 log.warn(
@@ -3159,8 +3781,9 @@ function streamResponseWithinOperation(
             }
             return { ...toolCall, input: JSON.stringify(repairedArgs) };
           } catch (repairError) {
+            if (stepFailure) throw stepFailure.error;
             if (isDrainFailure(repairError)) throw repairError;
-            attemptSignal.throwIfAborted();
+            repairSignal.throwIfAborted();
             if (!silent) {
               log.warn("Error repairing tool call", {
                 error: String(repairError),
@@ -3177,7 +3800,7 @@ function streamResponseWithinOperation(
           (error: unknown) => {
             if (isDrainFailure(error)) {
               repairDrainFailure = error;
-              attemptAbort.abort(error);
+              abortAttemptWork(error);
             }
             repairs.delete(repair);
           },
@@ -3211,9 +3834,18 @@ function streamResponseWithinOperation(
       recoveryOpts,
       providerModel,
       silent,
+      false,
       generationSpans,
       drainIdleStream,
       settleAttempt,
+      async () => {
+        if (stepFailure) throw stepFailure.error;
+        if (opts.getTurnContinuation) {
+          await contextRecorder?.flush();
+          await getInferenceRecorder(opts)?.flush();
+        }
+      },
+      upstream,
     );
   } catch (error) {
     // Check if the error is related to context length
@@ -3253,6 +3885,7 @@ function streamResponseWithinOperation(
         opts,
         providerModel,
         silent,
+        true,
       );
     }
     if (!silent) {
@@ -3358,41 +3991,47 @@ async function generateObjectResponseWithinRecorder<T extends z.ZodType>(
         attempt++
       ) {
         try {
-          const { output, usage, providerMetadata } = await generateText({
-            model: providerModel,
-            output: Output.object({
-              schema,
-            }),
-            prompt,
-            system,
-            maxOutputTokens: maxTokens,
-            temperature,
-            providerOptions: mergeProviderOptions(
-              reasoningProviderOptions,
-              openRouterProviderOptions,
-            ),
-            maxRetries: 0,
-            abortSignal,
-            experimental_telemetry: createAiTelemetrySettings({
-              operation: opts.operation ?? "apex.structured.generate",
-              sessionId,
-              reasoning: {
-                requested: reasoning ?? "legacy-default",
-                parameters: JSON.stringify(reasoningProviderOptions ?? {}),
-              },
-            }),
-          });
+          // maxRetries: 0 makes this call its only provider attempt.
+          const startedAt = new Date();
+          const { output, usage } = await withCallUsage(
+            (onStepFinish) =>
+              generateText({
+                onStepFinish,
+                model: providerModel,
+                output: Output.object({
+                  schema,
+                }),
+                prompt,
+                system,
+                maxOutputTokens: maxTokens,
+                temperature,
+                providerOptions: mergeProviderOptions(
+                  reasoningProviderOptions,
+                  openRouterProviderOptions,
+                ),
+                maxRetries: 0,
+                abortSignal,
+                experimental_telemetry: createAiTelemetrySettings({
+                  operation: opts.operation ?? "apex.structured.generate",
+                  sessionId,
+                  reasoning: {
+                    requested: reasoning ?? "legacy-default",
+                    parameters: JSON.stringify(reasoningProviderOptions ?? {}),
+                  },
+                }),
+              }),
+            async (call) => {
+              await emitUsage(
+                model,
+                normalizeStepUsage(call),
+                resolveUsageSink(usageRecorder),
+                { startedAt },
+              );
+            },
+          );
 
           if (onTokenUsage && usage) {
             onTokenUsage(usage.inputTokens ?? 0, usage.outputTokens ?? 0);
-          }
-
-          if (usage) {
-            await emitUsage(
-              model,
-              normalizeStepUsage({ usage, providerMetadata }),
-              resolveUsageSink(usageRecorder),
-            );
           }
 
           // zod v4: the AI SDK's `Output.object` no longer carries the schema's

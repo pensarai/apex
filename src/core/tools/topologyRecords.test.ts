@@ -1388,4 +1388,28 @@ describe("diffTopology", () => {
       readdirSync(join(next.session.rootPath, "topology")).length,
     ).toBeGreaterThan(0);
   });
+
+  it("preserves write order for same-millisecond updates regardless of filename sort order", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+      const ctx = makeCtx();
+      await run(documentBoundary(ctx), {
+        name: "Public",
+        kind: "subnet",
+        evidence,
+      });
+      await run(documentBoundary(ctx), {
+        name: "DMZ",
+        kind: "subnet",
+        renameFrom: "Public",
+        evidence,
+      });
+      const topo = loadTopology(ctx.session.rootPath);
+      expect(topo.boundaries).toHaveLength(1);
+      expect(topo.boundaries[0]?.name).toBe("DMZ");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -259,15 +259,17 @@ describe("streamResponse SDK request-body retention", () => {
           stepSeq: i,
           cacheReadTokens: 0,
           cacheWriteTokens: 0,
+          usageEventId: expect.any(String),
+          occurredAt: expect.any(String),
         },
       });
     }
     expect(events).toEqual([
       ...Array.from({ length: TOTAL_STEPS }, (_, i) => [
         `fetch:${i}`,
+        `usage:${i}`,
         `stepBegin:${i}`,
         `stepEnd:${i}`,
-        `usage:${i}`,
       ]).flat(),
       "finish",
     ]);

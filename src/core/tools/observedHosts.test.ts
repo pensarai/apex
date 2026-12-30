@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
 import { targetFetch } from "../http/targetHeaders";
 import type { SessionInfo } from "../session";
+import { defaultPolicy } from "./backends/policy";
 import type {
   ObservedRequest,
   ObservingBrowserBackend,
@@ -14,6 +15,7 @@ import { buildHttpPocScript } from "./httpPoc";
 import {
   isObservedUrlReachable,
   readObservedHosts,
+  recordObservedRedirect,
   recordObservedRequests,
 } from "./observedHosts";
 import { parseObservedRequestsResult } from "./playwrightMcp";
@@ -323,5 +325,89 @@ describe("parseObservedRequestsResult", () => {
     expect(parseObservedRequestsResult("### Result\nundefined")).toEqual([]);
     expect(parseObservedRequestsResult([{ url: 1 }, null])).toEqual([]);
     expect(parseObservedRequestsResult(undefined)).toEqual([]);
+  });
+});
+
+describe("browser navigation and redirect observed hosts", () => {
+  it("records same-registrable-domain redirects from in-scope pages, ignoring third-party or out-of-scope redirects", () => {
+    const ctx = makeCtx();
+    observe(ctx, [
+      {
+        url: "https://auth.example.com/login",
+        pageUrl: TARGET,
+        isRedirect: true,
+      },
+      {
+        url: "https://idp.thirdparty.org/authorize",
+        pageUrl: TARGET,
+        isRedirect: true,
+      },
+      {
+        url: "https://other.example.com/callback",
+        pageUrl: "https://untrusted.example.org/",
+        isRedirect: true,
+      },
+    ]);
+    expect(readObservedHosts(ctx)).toEqual(["auth.example.com"]);
+  });
+
+  it("allows browser.navigate to observed same-registrable-domain hosts when opted in, but denies third-party or opt-out", async () => {
+    const ctx = makeCtx({ allowObservedHosts: true });
+    observe(ctx, [
+      { url: "https://auth.example.com/login", pageUrl: PAGE },
+      { url: "https://cdn.thirdparty.org/app.js", pageUrl: PAGE },
+    ]);
+
+    expect(
+      await defaultPolicy.beforeCall({
+        backend: "browser",
+        op: "navigate",
+        args: { url: "https://auth.example.com/login" },
+        ctx,
+      }),
+    ).toEqual({ allow: true });
+
+    const thirdParty = await defaultPolicy.beforeCall({
+      backend: "browser",
+      op: "navigate",
+      args: { url: "https://cdn.thirdparty.org/app.js" },
+      ctx,
+    });
+    expect(thirdParty.allow).toBe(false);
+
+    const optOut = await defaultPolicy.beforeCall({
+      backend: "browser",
+      op: "navigate",
+      args: { url: "https://auth.example.com/login" },
+      ctx: makeCtx({ allowObservedHosts: false, root: rootPath }),
+    });
+    expect(optOut.allow).toBe(false);
+  });
+
+  it("recordObservedRedirect records same-registrable-domain redirects only when opted in", () => {
+    const optedOut = makeCtx({ allowObservedHosts: false });
+    recordObservedRedirect(
+      TARGET,
+      "https://auth.example.com/login",
+      optedOut,
+      resolverSessionFromCtx(optedOut),
+    );
+    expect(readObservedHosts(optedOut)).toEqual([]);
+
+    const optedIn = makeCtx({ allowObservedHosts: true });
+    const scope = resolverSessionFromCtx(optedIn);
+    recordObservedRedirect(
+      TARGET,
+      "https://auth.example.com/login",
+      optedIn,
+      scope,
+    );
+    recordObservedRedirect(
+      TARGET,
+      "https://idp.thirdparty.org/authorize",
+      optedIn,
+      scope,
+    );
+    expect(readObservedHosts(optedIn)).toEqual(["auth.example.com"]);
   });
 });

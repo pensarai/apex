@@ -254,19 +254,37 @@ export interface ApiJob {
   name: string;
   conclusion: string | null;
   run_attempt: number;
+  started_at?: string | null;
+  completed_at?: string | null;
 }
 
 /** Each job's newest attempt, from the jobs of every attempt. */
 export function latestJobs(jobs: ApiJob[]): ScanJob[] {
-  const latest = new Map<string, ScanJob>();
-  for (const j of jobs)
-    if ((latest.get(j.name)?.attempt ?? 0) < j.run_attempt)
-      latest.set(j.name, {
-        name: j.name,
-        conclusion: j.conclusion,
-        attempt: j.run_attempt,
-      });
-  return [...latest.values()];
+  const latest = new Map<string, ApiJob>();
+  const firstAttempt = new Map<string, number>();
+  // GitHub can copy completed jobs into a partial rerun with new IDs but unchanged timestamps.
+  const executionKey = (job: ApiJob) =>
+    job.started_at && job.completed_at
+      ? JSON.stringify([job.name, job.started_at, job.completed_at])
+      : null;
+  for (const job of jobs) {
+    if ((latest.get(job.name)?.run_attempt ?? 0) < job.run_attempt)
+      latest.set(job.name, job);
+    const key = executionKey(job);
+    if (key)
+      firstAttempt.set(
+        key,
+        Math.min(firstAttempt.get(key) ?? job.run_attempt, job.run_attempt),
+      );
+  }
+  return [...latest.values()].map((job) => {
+    const key = executionKey(job);
+    return {
+      name: job.name,
+      conclusion: job.conclusion,
+      attempt: (key ? firstAttempt.get(key) : undefined) ?? job.run_attempt,
+    };
+  });
 }
 
 const readJson = (path: string): unknown =>

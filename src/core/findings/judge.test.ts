@@ -85,7 +85,7 @@ describe("judgeFinding", () => {
 
     const result = await judgeFinding(makeInput(), makeContext());
 
-    expect(result.valid).toBe(true);
+    expect(result.decision).toBe("confirmed");
     expect(result.confidence).toBe(0.92);
     expect(result.verificationSteps).toEqual(["Reran the POC."]);
     expect(result.impactAssessment).toMatchObject({
@@ -145,15 +145,19 @@ describe("judgeFinding", () => {
       expect(args?.[key], key).toBe(value);
   });
 
-  it("rejects the finding as unverified when the judge agent fails", async () => {
+  it("leaves the claim inconclusive, not contradicted, when the judge agent fails", async () => {
     mocks.consume.mockRejectedValue(new Error("provider overloaded"));
 
     const result = await judgeFinding(makeInput(), makeContext());
 
-    expect(result.valid).toBe(false);
+    expect(result).toMatchObject({
+      decision: "inconclusive",
+      unavailableReason: "judge-unavailable",
+    });
+    expect(result.observation).toBeUndefined();
     expect(result.findingType).toBe("informational");
     expect(result.confidence).toBe(0.4);
-    expect(result.reasoning).toContain("Rejecting");
+    expect(result.reasoning).toContain("nothing contradicted it");
     expect(result.concerns).toEqual(
       expect.arrayContaining([
         expect.stringContaining("infrastructure failed"),
@@ -162,13 +166,26 @@ describe("judgeFinding", () => {
     expect(result.error?.message).toBe("provider overloaded");
   });
 
+  it.each([
+    Object.assign(new Error("The operation was aborted"), {
+      name: "AbortError",
+    }),
+    Object.assign(new Error("signal timed out"), { name: "TimeoutError" }),
+    new Error("Judge step timed out after 120s"),
+  ])("records a judge timeout as inconclusive: $message", (error) => {
+    expect(createJudgeFailureResult(error, "test-model")).toMatchObject({
+      decision: "inconclusive",
+      unavailableReason: "judge-timeout",
+    });
+  });
+
   it("creates explicit unverified rejection diagnostics", () => {
     const result = createJudgeFailureResult(
       Object.assign(new Error("rate limited"), { status: 429 }),
       "test-model",
     );
 
-    expect(result.valid).toBe(false);
+    expect(result.decision).toBe("inconclusive");
     expect(result.confidence).toBeLessThan(0.5);
     expect(result.error?.message).toContain("[status=429]");
     expect(result.limitations?.[0]).toContain("No independent judge");

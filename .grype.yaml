@@ -96,7 +96,7 @@ ignore:
     package:
       name: tar
       location: /usr/local/lib/node_modules/npm/**
-    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 7.5.24, arrives with the first npm release that bundles it; revisit by 2026-12-21."
+    reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 7.5.24, arrives with the first npm release that bundles it; revisit by 2027-01-21."
   - vulnerability: GHSA-343g-5v7x-x325
     package:
       name: tar
@@ -202,165 +202,100 @@ ignore:
       name: tar
       location: /usr/local/lib/node_modules/npm/**
     reason: "no-upstream-fix: npm 10.9.9 and 11 bundle tar 7.5.22; fixed in tar 8.0.0, arrives with the first npm release that bundles it; revisit by 2027-01-07."
+  - vulnerability: GHSA-f27v-pv5m-c5g6
+    package:
+      name: http-cache-semantics
+      location: /usr/local/lib/node_modules/npm/**
+    reason: "no-upstream-fix: npm 10.9.9 (bundled with Node 22.24.0) ships http-cache-semantics 4.2.0; fixed in http-cache-semantics 4.3.0, arrives with the first npm release that bundles it; revisit by 2027-01-21."
 
   # ── Kali packages behind Debian testing (scanned as debian:14) ──
-  - vulnerability: GHSA-q339-8rmv-2mhv
-    package:
-      name: erb
-      type: gem
-    reason: "no-upstream-fix: Kali ruby3.3 ships the erb 4.0.3 default gem; fixed in erb 4.0.3.1, arrives with a Kali ruby3.3 update; revisit by 2026-12-21."
-  - vulnerability: GHSA-vcgp-9326-pqcp
-    package:
-      name: net-imap
-      type: gem
-    reason: "no-upstream-fix: Kali ruby3.3 ships net-imap 0.4.19; fixed in net-imap 0.4.24, arrives with a Kali ruby3.3 update; revisit by 2026-12-21."
-  - vulnerability: CVE-2026-107696
+  - vulnerability: CVE-2026-92292
     package:
       location: /var/lib/dpkg/status
-      version: "7:9.0.2-6+b1"
-    reason: "no-upstream-fix: Kali rolling ships ffmpeg 7:9.0.2-6+b1; fixed in ffmpeg 7:9.1-3, already in Debian testing, arrives with Kali rolling importing it; revisit by 2026-12-29."
-  - vulnerability: CVE-2026-125181
+      version: "1.96-2+b1"
+    reason: "no-upstream-fix: Kali rolling ships libnet-ssleay-perl 1.96-2+b1; fixed in libnet-ssleay-perl 2.00-1, already in Debian testing, arrives with Kali rolling importing it; revisit by 2027-01-10."
+  - vulnerability: CVE-2026-149763
     package:
       location: /var/lib/dpkg/status
-      version: "7:9.0.2-6+b1"
-    reason: "no-upstream-fix: Kali rolling ships ffmpeg 7:9.0.2-6+b1; fixed in ffmpeg 7:9.1-3, already in Debian testing, arrives with Kali rolling importing it; revisit by 2026-12-29."
-  - vulnerability: CVE-2026-125204
+      version: "1.9.17p2-12"
+    reason: "no-upstream-fix: Kali rolling ships sudo 1.9.17p2-12; fixed in sudo 1.9.17p2-13, already in Debian testing, arrives with Kali rolling importing it; revisit by 2027-01-10."
+  - vulnerability: CVE-2026-150135
     package:
       location: /var/lib/dpkg/status
-      version: "7:9.0.2-6+b1"
-    reason: "no-upstream-fix: Kali rolling ships ffmpeg 7:9.0.2-6+b1; fixed in ffmpeg 7:9.1-3, already in Debian testing, arrives with Kali rolling importing it; revisit by 2026-12-29."
-  - vulnerability: CVE-2026-125229
+      version: "1.9.17p2-12"
+    reason: "no-upstream-fix: Kali rolling ships sudo 1.9.17p2-12; fixed in sudo 1.9.17p2-13, already in Debian testing, arrives with Kali rolling importing it; revisit by 2027-01-10."
+  - vulnerability: CVE-2026-119586
     package:
       location: /var/lib/dpkg/status
-      version: "7:9.0.2-6+b1"
-    reason: "no-upstream-fix: Kali rolling ships ffmpeg 7:9.0.2-6+b1; fixed in ffmpeg 7:9.1-3, already in Debian testing, arrives with Kali rolling importing it; revisit by 2026-12-29."
-  - vulnerability: CVE-2026-125233
+      version: "3.54.1-2"
+    reason: "no-upstream-fix: Kali rolling ships sqlite3 3.54.1-2; fixed in sqlite3 3.55.0-1, already in Debian testing, arrives with Kali rolling importing it; revisit by 2027-01-10."
+  - vulnerability: CVE-2026-159452
     package:
       location: /var/lib/dpkg/status
-      version: "7:9.0.2-6+b1"
-    reason: "no-upstream-fix: Kali rolling ships ffmpeg 7:9.0.2-6+b1; fixed in ffmpeg 7:9.1-3, already in Debian testing, arrives with Kali rolling importing it; revisit by 2026-12-29."
-  - vulnerability: CVE-2026-125250
+      version: "3.54.1-2"
+    reason: "no-upstream-fix: Kali rolling ships sqlite3 3.54.1-2; fixed in sqlite3 3.55.0-1, already in Debian testing, arrives with Kali rolling importing it; revisit by 2027-01-10."
+  - vulnerability: CVE-2026-125700
     package:
       location: /var/lib/dpkg/status
-      version: "7:9.0.2-6+b1"
-    reason: "no-upstream-fix: Kali rolling ships ffmpeg 7:9.0.2-6+b1; fixed in ffmpeg 7:9.1-3, already in Debian testing, arrives with Kali rolling importing it; revisit by 2026-12-29."
-  - vulnerability: CVE-2026-125269
+      version: "8.24.0~rc2-1"
+    reason: "no-upstream-fix: Kali rolling ships curl 8.24.0~rc2-1; fixed in curl 8.24.0~rc3-1, already in Debian testing, arrives with Kali rolling importing it; revisit by 2027-01-10."
+  - vulnerability: CVE-2026-101679
     package:
       location: /var/lib/dpkg/status
-      version: "7:9.0.2-6+b1"
-    reason: "no-upstream-fix: Kali rolling ships ffmpeg 7:9.0.2-6+b1; fixed in ffmpeg 7:9.1-3, already in Debian testing, arrives with Kali rolling importing it; revisit by 2026-12-29."
-  - vulnerability: CVE-2026-135706
+      version: "1:11.8.9+ds-4"
+    reason: "no-upstream-fix: Kali rolling ships mariadb 1:11.8.9+ds-4; fixed in mariadb 1:11.8.10+ds-1, already in Debian testing, arrives with Kali rolling importing it; revisit by 2027-01-10."
+  - vulnerability: CVE-2026-101775
     package:
       location: /var/lib/dpkg/status
-      version: "7:9.0.2-6+b1"
-    reason: "no-upstream-fix: Kali rolling ships ffmpeg 7:9.0.2-6+b1; fixed in ffmpeg 7:9.1-3, already in Debian testing, arrives with Kali rolling importing it; revisit by 2026-12-29."
-  - vulnerability: CVE-2026-135709
+      version: "1:11.8.9+ds-4"
+    reason: "no-upstream-fix: Kali rolling ships mariadb 1:11.8.9+ds-4; fixed in mariadb 1:11.8.10+ds-1, already in Debian testing, arrives with Kali rolling importing it; revisit by 2027-01-10."
+  - vulnerability: CVE-2026-101796
     package:
       location: /var/lib/dpkg/status
-      version: "7:9.0.2-6+b1"
-    reason: "no-upstream-fix: Kali rolling ships ffmpeg 7:9.0.2-6+b1; fixed in ffmpeg 7:9.1-3, already in Debian testing, arrives with Kali rolling importing it; revisit by 2026-12-29."
-  - vulnerability: CVE-2026-135722
+      version: "1:11.8.9+ds-4"
+    reason: "no-upstream-fix: Kali rolling ships mariadb 1:11.8.9+ds-4; fixed in mariadb 1:11.8.10+ds-1, already in Debian testing, arrives with Kali rolling importing it; revisit by 2027-01-10."
+  - vulnerability: CVE-2026-146838
     package:
       location: /var/lib/dpkg/status
-      version: "7:9.0.2-6+b1"
-    reason: "no-upstream-fix: Kali rolling ships ffmpeg 7:9.0.2-6+b1; fixed in ffmpeg 7:9.1-3, already in Debian testing, arrives with Kali rolling importing it; revisit by 2026-12-29."
-  - vulnerability: CVE-2026-135723
-    package:
-      location: /var/lib/dpkg/status
-      version: "7:9.0.2-6+b1"
-    reason: "no-upstream-fix: Kali rolling ships ffmpeg 7:9.0.2-6+b1; fixed in ffmpeg 7:9.1-3, already in Debian testing, arrives with Kali rolling importing it; revisit by 2026-12-29."
-  - vulnerability: CVE-2026-135725
-    package:
-      location: /var/lib/dpkg/status
-      version: "7:9.0.2-6+b1"
-    reason: "no-upstream-fix: Kali rolling ships ffmpeg 7:9.0.2-6+b1; fixed in ffmpeg 7:9.1-3, already in Debian testing, arrives with Kali rolling importing it; revisit by 2026-12-29."
-  - vulnerability: CVE-2026-135734
-    package:
-      location: /var/lib/dpkg/status
-      version: "7:9.0.2-6+b1"
-    reason: "no-upstream-fix: Kali rolling ships ffmpeg 7:9.0.2-6+b1; fixed in ffmpeg 7:9.1-3, already in Debian testing, arrives with Kali rolling importing it; revisit by 2026-12-29."
-  - vulnerability: CVE-2026-135736
-    package:
-      location: /var/lib/dpkg/status
-      version: "7:9.0.2-6+b1"
-    reason: "no-upstream-fix: Kali rolling ships ffmpeg 7:9.0.2-6+b1; fixed in ffmpeg 7:9.1-3, already in Debian testing, arrives with Kali rolling importing it; revisit by 2026-12-29."
-  - vulnerability: CVE-2026-135737
-    package:
-      location: /var/lib/dpkg/status
-      version: "7:9.0.2-6+b1"
-    reason: "no-upstream-fix: Kali rolling ships ffmpeg 7:9.0.2-6+b1; fixed in ffmpeg 7:9.1-3, already in Debian testing, arrives with Kali rolling importing it; revisit by 2026-12-29."
-  - vulnerability: CVE-2026-135738
-    package:
-      location: /var/lib/dpkg/status
-      version: "7:9.0.2-6+b1"
-    reason: "no-upstream-fix: Kali rolling ships ffmpeg 7:9.0.2-6+b1; fixed in ffmpeg 7:9.1-3, already in Debian testing, arrives with Kali rolling importing it; revisit by 2026-12-29."
-  - vulnerability: CVE-2026-135739
-    package:
-      location: /var/lib/dpkg/status
-      version: "7:9.0.2-6+b1"
-    reason: "no-upstream-fix: Kali rolling ships ffmpeg 7:9.0.2-6+b1; fixed in ffmpeg 7:9.1-3, already in Debian testing, arrives with Kali rolling importing it; revisit by 2026-12-29."
-  - vulnerability: CVE-2026-135740
-    package:
-      location: /var/lib/dpkg/status
-      version: "7:9.0.2-6+b1"
-    reason: "no-upstream-fix: Kali rolling ships ffmpeg 7:9.0.2-6+b1; fixed in ffmpeg 7:9.1-3, already in Debian testing, arrives with Kali rolling importing it; revisit by 2026-12-29."
-  - vulnerability: CVE-2026-135742
-    package:
-      location: /var/lib/dpkg/status
-      version: "7:9.0.2-6+b1"
-    reason: "no-upstream-fix: Kali rolling ships ffmpeg 7:9.0.2-6+b1; fixed in ffmpeg 7:9.1-3, already in Debian testing, arrives with Kali rolling importing it; revisit by 2026-12-29."
-  - vulnerability: CVE-2026-135743
-    package:
-      location: /var/lib/dpkg/status
-      version: "7:9.0.2-6+b1"
-    reason: "no-upstream-fix: Kali rolling ships ffmpeg 7:9.0.2-6+b1; fixed in ffmpeg 7:9.1-3, already in Debian testing, arrives with Kali rolling importing it; revisit by 2026-12-29."
-  - vulnerability: CVE-2026-145314
-    package:
-      location: /var/lib/dpkg/status
-      version: "7:9.0.2-6+b1"
-    reason: "no-upstream-fix: Kali rolling ships ffmpeg 7:9.0.2-6+b1; fixed in ffmpeg 7:9.1-3, already in Debian testing, arrives with Kali rolling importing it; revisit by 2026-12-29."
+      version: "2.43-9"
+    reason: "no-upstream-fix: Kali rolling ships glibc 2.43-9; fixed in glibc 2.43-10, already in Debian testing, arrives with Kali rolling importing it; revisit by 2027-01-10."
 
   # ── @pensar/apex 2.7.0, installed globally in Kali ──
   - vulnerability: GHSA-2x7j-588g-ccc2
     package:
       name: nodemailer
       location: /usr/local/install/global/**
-    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs nodemailer 8.0.11; fixed in nodemailer 9.1.0, arrives with @pensar/apex 2.8.0; revisit by 2026-12-21."
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs nodemailer 8.0.11; fixed in nodemailer 9.1.0, arrives with @pensar/apex 2.8.0; revisit by 2027-01-21."
   - vulnerability: GHSA-p6gq-j5cr-w38f
     package:
       name: nodemailer
       location: /usr/local/install/global/**
-    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs nodemailer 8.0.11; fixed in nodemailer 9.0.1, arrives with @pensar/apex 2.8.0; revisit by 2026-12-21."
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs nodemailer 8.0.11; fixed in nodemailer 9.0.1, arrives with @pensar/apex 2.8.0; revisit by 2027-01-21."
   - vulnerability: GHSA-v53p-9fqp-m79j
     package:
       name: nodemailer
       location: /usr/local/install/global/**
-    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs nodemailer 8.0.11; fixed in nodemailer 10.0.6, arrives with @pensar/apex 2.8.0; revisit by 2026-12-21."
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs nodemailer 8.0.11; fixed in nodemailer 10.0.6, arrives with @pensar/apex 2.8.0; revisit by 2027-01-21."
   - vulnerability: GHSA-f88m-g3jw-g9cj
     package:
       name: sharp
       location: /usr/local/install/global/**
-    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs sharp 0.34.5; fixed in sharp 0.35.0, arrives with @pensar/apex 2.8.0; revisit by 2026-12-21."
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs sharp 0.34.5; fixed in sharp 0.35.0, arrives with @pensar/apex 2.8.0; revisit by 2027-01-21."
   - vulnerability: GHSA-rgj7-g3m4-5g8c
     package:
       name: sharp
       location: /usr/local/install/global/**
-    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs sharp 0.34.5; fixed in sharp 0.35.4, arrives with @pensar/apex 2.8.0; revisit by 2026-12-21."
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs sharp 0.34.5; fixed in sharp 0.35.4, arrives with @pensar/apex 2.8.0; revisit by 2027-01-21."
   - vulnerability: GHSA-wq5f-xc86-pv6w
     package:
       name: sharp
       location: /usr/local/install/global/**
-    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs sharp 0.34.5; fixed in sharp 0.35.5, arrives with @pensar/apex 2.8.0; revisit by 2026-12-21."
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs sharp 0.34.5; fixed in sharp 0.35.5, arrives with @pensar/apex 2.8.0; revisit by 2027-01-21."
   - vulnerability: GHSA-mrhx-c7xc-m3w5
     package:
       name: zod
       location: /usr/local/install/global/**
-    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs zod 3.25.76 through jimp; fixed in zod 4.6.6, arrives with @pensar/apex 2.8.0, which no longer pulls jimp; revisit by 2026-12-21."
-  - vulnerability: GHSA-37g9-w4hg-h9qr
-    package:
-      name: ws
-      location: /usr/local/install/global/**
-    reason: "no-upstream-fix: engine.io-client 6.6.8, the newest, requires ws ~8.21.0; fixed in ws 8.23.0, arrives with the first engine.io-client release that allows it; revisit by 2027-01-07."
+    reason: "no-upstream-fix: @pensar/apex 2.7.0 installs zod 3.25.76 through jimp; fixed in zod 4.6.6, arrives with @pensar/apex 2.8.0, which no longer pulls jimp; revisit by 2027-01-21."
   - vulnerability: GHSA-25mm-r35j-6hgm
     package:
       name: tar

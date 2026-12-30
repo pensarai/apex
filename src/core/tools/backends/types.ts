@@ -124,6 +124,7 @@ export interface WriteOpts {
 export interface DeleteOpts {
   confineToCwd?: boolean;
   expected?: string;
+  cleanupAfterAbort?: boolean;
 }
 
 /**
@@ -133,6 +134,7 @@ export interface DeleteOpts {
  */
 export interface RawReadResult {
   success: boolean;
+  notFound?: boolean;
   error: string;
   content: string;
   path: string;
@@ -287,6 +289,7 @@ export interface ObservingBrowserBackend extends BrowserBackend {
 export interface ObservedRequest {
   url: string;
   pageUrl: string;
+  isRedirect?: boolean;
 }
 
 /** One request a session test domain received. */

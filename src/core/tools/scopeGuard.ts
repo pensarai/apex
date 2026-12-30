@@ -154,6 +154,22 @@ function assertUrlHostInScope(
 }
 
 /**
+ * {@link assertUrlInScope} for a browser navigation. Permits `about:blank`
+ * (no network request) and observed hosts on a target's registrable domain
+ * when `allowObservedHosts` is enabled.
+ */
+export function assertBrowserNavigateInScope(
+  url: string,
+  ctx: ToolContext,
+): void {
+  if (url.trim().toLowerCase() === "about:blank") return;
+  const scope = resolverSessionFromCtx(ctx);
+  assertUrlHostInScope(url, ctx, (host) =>
+    isObservedHostReachable(host, ctx, scope, "request"),
+  );
+}
+
+/**
  * {@link assertUrlInScope} for a plain request destination, which may also be
  * one of the session's test domains. Never use it where the URL becomes a
  * target (findings, subagent targets, auth flows): test domains are not.

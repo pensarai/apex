@@ -177,4 +177,7 @@ export {
   type OffensiveSecurityAgentInput,
   type SpecializedAgentInput,
   type SystemPentestScope,
+  type TurnCandidate,
+  type TurnCandidateDecision,
+  type TurnCandidateToolCall,
 } from "./types";
