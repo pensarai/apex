@@ -59,11 +59,13 @@ type UpdateTaskResult = {
 async function notifyParentOfBlockedTask(
   ctx: ToolContext,
   task: SharedTask,
+  given: string | undefined,
 ): Promise<boolean> {
   if (ctx.spawnableAgents?.length) return false;
   const sessions = resolveBackends(ctx).sessions;
   if (!sessions) return false;
-  const reason = task.observation ?? task.result ?? "no reason recorded";
+  const reason =
+    given ?? task.observation ?? task.result ?? "no reason recorded";
   try {
     const sent = await sessions.send(
       { sessionId: "parent" },
@@ -160,7 +162,11 @@ Always include a result or observation explaining the outcome.`,
 
         const blocked = ctx.taskStore !== undefined && status === "blocked";
         const parentNotified = blocked
-          ? await notifyParentOfBlockedTask(ctx, task as SharedTask)
+          ? await notifyParentOfBlockedTask(
+              ctx,
+              task as SharedTask,
+              observation ?? result,
+            )
           : undefined;
 
         return {
