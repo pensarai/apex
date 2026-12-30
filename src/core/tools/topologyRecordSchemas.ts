@@ -161,6 +161,12 @@ export const componentFields = {
     .describe(
       "What this component holds or does that is worth attacking — the data, credentials, privileges, money, or trust an attacker gains by compromising it. Concrete, not generic.",
     ),
+  crownJewel: z
+    .string()
+    .optional()
+    .describe(
+      "Set when this component holds or guards a crown jewel: the name of that crown jewel, the same on every component that holds or guards it, e.g. 'Customer tenant data', 'Cloud account credentials', 'Deploy authority'. The threat model is checked for a hypothesis from every attacker profile toward each one.",
+    ),
   trustAssumptions: z
     .array(z.string())
     .describe(
@@ -232,6 +238,20 @@ export const controlStateSchema = z
   .describe(
     "What the evidence shows about the controls that should stop it. holds = you read the check and it covers this path, so the threat is a test that the control holds; gap = you saw the control missing, bypassable or not applied on this path; unknown = you could not tell from what you read.",
   );
+/** Who the attacker is and where they start. */
+export const THREAT_ACTORS = [
+  "external-unauthenticated",
+  "authenticated-user",
+  "other-tenant",
+  "privileged-insider",
+  "compromised-component",
+  "third-party",
+] as const;
+export const threatActorSchema = z
+  .enum(THREAT_ACTORS)
+  .describe(
+    "The attacker profile the threat starts from. external-unauthenticated = the internet, no account; authenticated-user = an ordinary signed-in user acting inside their own tenant, beyond their role; other-tenant = a user of one tenant reaching another's; privileged-insider = an admin, operator, employee or support user misusing or having lost what they hold; compromised-component = an attacker already in control of an interior component, workload, sandbox or its credentials; third-party = a vendor, integration, dependency or content the system ingests from outside.",
+  );
 export const threatFields = {
   component: z
     .string()
@@ -259,10 +279,17 @@ export const threatFields = {
     .describe(
       "True when testing it needs high request volume: brute force, credential stuffing, flooding, or getting past a rate limit.",
     ),
+  actor: threatActorSchema.optional(),
+  assumption: z
+    .string()
+    .optional()
+    .describe(
+      "The assumption the system relies on that this threat puts to the test, in one sentence: the boundary that is assumed to hold, or the trust nobody wrote down, e.g. 'Only the API can write to the jobs queue' or 'Every preview stage is isolated from the others' network'.",
+    ),
   scenario: z
     .string()
     .describe(
-      "Who does what, through which entry point and flow, exploiting which trust assumption or control gap, with what result — concrete to this system. Name the trust boundaries the flow crosses.",
+      "The hypothesis: who does what, through which entry point and flow, relying on which trust assumption or control gap, to get what — in terms of this system. Name the trust boundaries the flow crosses. It is a risk to be tested, not a finding: it does not have to be proven, and where a step is a guess, say so.",
     ),
   attackSteps: z
     .array(z.string())
@@ -322,6 +349,8 @@ const recordBase = {
     .object({
       verdict: z.enum(["confirmed", "contradicted", "inconclusive"]),
       reason: z.string(),
+      /** A detail of the wording the verifier would correct; it does not change the verdict. */
+      note: z.string().optional(),
       checkedAt: z.string(),
     })
     .optional(),

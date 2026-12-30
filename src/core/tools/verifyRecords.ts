@@ -95,11 +95,11 @@ export function verifyRecords(ctx: ToolContext) {
   return tool({
     description: `Have independent verifiers check documented records against the sources they cite, and save each verdict on its record.
 
-Each verifier starts fresh: it gets what a record states and the sources it cites, not how it was reached, and tries to refute it. Verdicts are confirmed, contradicted or inconclusive; a record no verifier answered for stays not checked.
+Each verifier starts fresh: it gets what a record states and the sources it cites, not how it was reached. It checks structure, not wording: that the thing exists, sits where the record puts it, connects the components it names, and that a control runs where it is said to apply. Verdicts are confirmed, contradicted or inconclusive; a record no verifier answered for stays not checked. A confirmed record may carry a note on a detail of its wording; a note is a hint, not a verdict.
 
-Called with no ids (omitted or an empty list) it checks every boundary, every control and every flow that crosses a boundary that has no verdict yet. Call it that way once the map is documented, with no worker still running, before threat modeling builds on it, and again before the report: records changed since lose their verdict and only those are checked again. Pass ids to add other records the model depends on, such as a component holding a crown jewel, up to ${MAX_RECORDS} a call.
+Called with no ids (omitted or an empty list) it checks every boundary, every control and every flow that crosses a boundary that has no verdict yet. Call it that way once, when the map is documented and no worker is still running, before threat modeling builds on it. Pass ids to add other records the model depends on, such as a component holding a crown jewel, up to ${MAX_RECORDS} a call.
 
-A contradicted record must be corrected or retired; the report is refused while one stands. An inconclusive one stays, and the report lists it. Changing a record clears its verdict.`,
+A contradicted record must be corrected or retired; the report is refused while one stands. An inconclusive one stays, and the report lists it. Changing a record clears its verdict, and the report says how many were not checked; a corrected record does not need checking again.`,
     inputSchema: z.object({
       ids: z
         .array(z.string())
@@ -215,7 +215,14 @@ A contradicted record must be corrected or retired; the report is refused while 
               : name,
             {
               ...entry.record,
-              check: { verdict: v.verdict, reason: v.reason, checkedAt },
+              check: {
+                verdict: v.verdict,
+                reason: v.reason,
+                ...(v.verdict === "confirmed" && v.note
+                  ? { note: v.note }
+                  : {}),
+                checkedAt,
+              },
             },
           );
           results.push({
@@ -224,6 +231,7 @@ A contradicted record must be corrected or retired; the report is refused while 
             name,
             verdict: v.verdict,
             reason: v.reason,
+            ...(v.verdict === "confirmed" && v.note ? { note: v.note } : {}),
           });
         }
       }
@@ -239,7 +247,10 @@ A contradicted record must be corrected or retired; the report is refused while 
         inconclusive: count("inconclusive"),
         notChecked,
         verdicts: results.filter((r) => r.verdict !== "confirmed"),
-        message: `${count("confirmed")} confirmed, ${count("contradicted")} contradicted, ${count("inconclusive")} inconclusive, ${notChecked.length} not checked. Correct or retire each contradicted record from what its reason says is true, and re-read anything that was built on it.`,
+        notes: results
+          .filter((r) => r.note)
+          .map(({ id, name, note }) => ({ id, name, note })),
+        message: `${count("confirmed")} confirmed, ${count("contradicted")} contradicted, ${count("inconclusive")} inconclusive, ${notChecked.length} not checked. Correct or retire each contradicted record from what its reason says is true, once, and do not check the corrections again. Notes are wording: apply one where it would change a threat, and leave the rest.`,
       };
     },
   });

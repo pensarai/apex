@@ -17,7 +17,7 @@ import {
   reviewTopologyRecords,
   updateRecord,
 } from "./documentTopology";
-import { loadTopology } from "./topologyRecords";
+import { loadTopology, THREAT_ACTORS } from "./topologyRecords";
 import type { ToolContext } from "./types";
 
 function makeCtx(): ToolContext {
@@ -254,6 +254,71 @@ async function threaten(ctx: ToolContext, component: string) {
   });
 }
 
+describe("threat-model coverage", () => {
+  const jewel = { ...web, crownJewel: "Tenant data" };
+  const control = {
+    name: "Tenant isolation on orders",
+    kind: "tenant-isolation",
+    appliesTo: [web.name],
+    protects: "Orders are read only by their tenant.",
+    evidence: fromSource,
+  };
+  const checks = (ctx: ToolContext, check: string) =>
+    reviewTopologyRecords(ctx).filter((i) => i.check === check);
+
+  it("names the actors with no threat toward a crown jewel, until each has one", async () => {
+    const ctx = makeCtx();
+    await seed(ctx);
+    await run(documentComponent(ctx), jewel);
+    await run(documentThreat(ctx), {
+      ...untestableThreat(web.name),
+      actor: "other-tenant",
+    });
+    expect(checks(ctx, "no-crown-jewels")).toEqual([]);
+    expect(checks(ctx, "crown-jewel-uncovered")).toMatchObject([
+      {
+        subject:
+          "Tenant data: external-unauthenticated, authenticated-user, privileged-insider, compromised-component, third-party",
+        blocking: true,
+      },
+    ]);
+    for (const actor of THREAT_ACTORS)
+      await run(documentThreat(ctx), {
+        ...untestableThreat(web.name),
+        title: `Orders: ${actor}`,
+        actor,
+      });
+    expect(checks(ctx, "crown-jewel-uncovered")).toEqual([]);
+  });
+
+  it("reports a control no threat puts to the test, once threat modeling has started", async () => {
+    const ctx = makeCtx();
+    await seed(ctx);
+    await run(documentControl(ctx), control);
+    expect(checks(ctx, "boundary-untested")).toEqual([]);
+    await threaten(ctx, web.name);
+    expect(checks(ctx, "boundary-untested")).toMatchObject([
+      { subject: control.name, blocking: true },
+    ]);
+    await run(updateRecord(ctx), {
+      kind: "threat",
+      name: `Abuse ${web.name}`,
+      component: web.name,
+      changes: { controls: [control.name] },
+      evidence: fromSource,
+    });
+    expect(checks(ctx, "boundary-untested")).toEqual([]);
+  });
+
+  it("makes a component no threat ends on a note, not an issue", async () => {
+    const ctx = makeCtx();
+    await seed(ctx);
+    expect(checks(ctx, "no-threats")).toMatchObject([
+      { subject: web.name, blocking: false },
+    ]);
+  });
+});
+
 describe("route-listed threats", () => {
   it("keeps the routes and volume need a threat records, and lets update_record change them", async () => {
     const ctx = makeCtx();
@@ -332,6 +397,7 @@ describe("review_topology", () => {
       .sort();
     expect(checks).toEqual([
       "names-two-parts",
+      "no-crown-jewels",
       "no-threats",
       "placed-at-vpc-level",
       "public-without-host",
@@ -374,7 +440,9 @@ describe("review_topology", () => {
     });
     await threaten(ctx, "Console Web");
     await threaten(ctx, "Aurora PostgreSQL");
-    expect(reviewTopologyRecords(ctx)).toEqual([]);
+    expect(reviewTopologyRecords(ctx).map((i) => i.check)).toEqual([
+      "no-crown-jewels",
+    ]);
   });
 
   const androidApp = {
@@ -439,7 +507,9 @@ describe("review_topology", () => {
     });
     await threaten(ctx, "Console Web");
     await threaten(ctx, "Android app");
-    expect(reviewTopologyRecords(ctx)).toEqual([]);
+    expect(reviewTopologyRecords(ctx).map((i) => i.check)).toEqual([
+      "no-crown-jewels",
+    ]);
   });
 });
 
@@ -521,6 +591,7 @@ describe("references stay resolvable", () => {
     severity: "critical",
     likelihood: "low",
     likelihoodRationale: "The handler checks workspace membership.",
+    actor: "other-tenant",
     controlState: "holds",
     controls: [],
     verification: "The request returns 404.",

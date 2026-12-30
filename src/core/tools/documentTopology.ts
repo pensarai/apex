@@ -23,8 +23,10 @@ import {
   newRecordId,
   type RecordKind,
   readClientArtifacts,
+  THREAT_ACTORS,
   THREAT_CATEGORIES,
   type TopologyRecord,
+  threatActorSchema,
   threatFields,
   writeRecord,
 } from "./topologyRecords";
@@ -727,17 +729,18 @@ const UNTHREATENED_KINDS = new Set([
 
 export function documentThreat(ctx: ToolContext) {
   return recordTool({
-    description: `Document one threat to a component: a concrete way this system could be attacked through it. A component's threat model is the set of its threats, together with what is at stake, what it trusts, how it is reached, and its controls.
+    description: `Document one threat to a component: a way this system could be attacked through it. A threat is a hypothesis for the pentest to test, not a finding: record it when it is plausible from the map and the source, without having proven it, and say what it assumes. A component's threat model is the set of its threats, together with what is at stake, what it trusts, how it is reached, and its controls.
 
 Name the attacker's starting privilege, the control it should encounter, and the outcome beyond that privilege. A confirmation must distinguish the attack from normal authorized behavior. For example, an approved bump to a pinned dependency proves that the dependency runs; a supply-chain threat needs a path for an attacker to bypass that pin, review, or release authority. Keep expected access and deployment behavior in the component's trust assumptions when that is all the evidence shows.
 
-Model each component in depth. Work through every STRIDE category against what the map shows — its trust assumptions, the gaps in the controls on it and on the layers around it, the flows that reach it and the ones it makes, and what it holds — and document each threat that plausibly applies. Most components on an attack path have several. Write each one for this system specifically: who acts, through which entry point and flow, using which trust assumption or control gap, and what they get. A generic threat ("SQL injection is possible") is not a threat model.
+Work from who the attacker is and what they are after: for the actor you name, the path from where they start to the component, through the boundaries on the way, and the assumption each boundary rests on. Use what the map shows — trust assumptions, the gaps in the controls on the component and on the layers around it, the flows that reach it and the ones it makes, and what it holds — and document each threat that plausibly applies. A boundary that looks sound is still a threat to record, with controlState holds: the assumption that it holds is what gets tested. Write each one for this system specifically: who acts, through which entry point and flow, using which trust assumption or control gap, and what they get. A generic threat ("SQL injection is possible") is not a threat model.
 
 A pentest agent takes each threat as an objective and tests it live, so make it testable: the exact place the attack starts, the steps, and how to confirm it. A threat a tester cannot act on is not finished.
 
 Document the same title on the same component again to update it.`,
     inputSchema: z.object({
       ...threatFields,
+      actor: threatActorSchema,
       controlState: controlStateSchema,
       evidence: evidenceSchema,
       toolCallDescription,
@@ -833,6 +836,7 @@ const UPDATABLE: Record<
     "repository",
     "description",
     "atStake",
+    "crownJewel",
     "trustAssumptions",
     "businessLogic",
     "members",
@@ -844,6 +848,8 @@ const UPDATABLE: Record<
     "entryPoint",
     "routes",
     "volumetric",
+    "actor",
+    "assumption",
     "scenario",
     "attackSteps",
     "preconditions",
@@ -896,6 +902,7 @@ Do not use it to restate a record in new words, and do not touch a record whose 
           repository: z.string().optional(),
           description: z.string().optional(),
           atStake: z.string().optional(),
+          crownJewel: z.string().optional(),
           trustAssumptions: z.array(z.string()).optional(),
           businessLogic: z.string().optional(),
           members: z.array(z.string()).optional(),
@@ -906,6 +913,8 @@ Do not use it to restate a record in new words, and do not touch a record whose 
           entryPoint: z.string().optional(),
           routes: z.array(z.string()).optional(),
           volumetric: z.boolean().optional(),
+          actor: threatActorSchema.optional(),
+          assumption: z.string().optional(),
           scenario: z.string().optional(),
           attackSteps: z.array(z.string()).optional(),
           preconditions: z.array(z.string()).optional(),
@@ -1493,6 +1502,9 @@ export interface TopologyIssue {
     | "references-retired"
     | "possible-duplicate"
     | "no-threats"
+    | "no-crown-jewels"
+    | "crown-jewel-uncovered"
+    | "boundary-untested"
     | "threat-untestable"
     | "routes-left-off"
     | "routes-unlisted"
@@ -1507,7 +1519,10 @@ export interface TopologyIssue {
 }
 
 /** Checks whose match is a hint, because acting on every one rewards padding the record. */
-const NOTES: ReadonlySet<TopologyIssue["check"]> = new Set(["routes-left-off"]);
+const NOTES: ReadonlySet<TopologyIssue["check"]> = new Set([
+  "routes-left-off",
+  "no-threats",
+]);
 
 /** Deterministic checks over the documented topology. */
 export function reviewTopologyRecords(ctx: ToolContext): TopologyIssue[] {
@@ -1642,8 +1657,51 @@ export function reviewTopologyRecords(ctx: ToolContext): TopologyIssue[] {
       issues.push({
         check: "no-threats",
         subject: String(c.name),
-        fix: "Threat-model it with document_threat: work through each STRIDE category against its trust assumptions, its controls' gaps, and its flows.",
+        fix: "No threat ends on it. That is fine when the paths to the crown jewels pass through it and are recorded where they end; give it its own threats when it is a foothold or an entry point nothing else covers.",
       });
+  // Coverage is counted where the threat model is planned from: each crown jewel against each attacker profile, and each control assumed to hold.
+  const jewels = new Map<string, { name: string; holders: Set<string> }>();
+  for (const c of components) {
+    const name = String(c.crownJewel ?? "").trim();
+    if (!name) continue;
+    const jewel = jewels.get(lower(name)) ?? { name, holders: new Set() };
+    jewel.holders.add(lower(c.name));
+    jewels.set(lower(name), jewel);
+  }
+  if (components.length && !jewels.size)
+    issues.push({
+      check: "no-crown-jewels",
+      subject: "the map",
+      fix: "No component names a crown jewel. Decide what an attacker wants from this system, and update_record each component that holds or guards one with crownJewel, the same name on each.",
+    });
+  for (const { name, holders } of jewels.values()) {
+    const seen = new Set(
+      topology.threats
+        .filter((t) => holders.has(lower(t.component)))
+        .map((t) => String(t.actor)),
+    );
+    const missing = THREAT_ACTORS.filter((a) => !seen.has(a));
+    if (missing.length)
+      issues.push({
+        check: "crown-jewel-uncovered",
+        subject: `${name}: ${missing.join(", ")}`,
+        fix: `No threat with ${missing.length > 1 ? "these actors" : "this actor"} ends on a component holding ${name}. For each, document the path that actor would try, as a hypothesis; where a boundary should stop them, document that as the threat with controlState holds, so the pentest tests the boundary. A profile that does not exist for this system goes in the report's limitations with the reason.`,
+      });
+  }
+  if (topology.threats.length) {
+    const tested = new Set(
+      topology.threats.flatMap((t) =>
+        Array.isArray(t.controls) ? t.controls.map(lower) : [],
+      ),
+    );
+    for (const c of topology.controls)
+      if (!tested.has(lower(c.name)))
+        issues.push({
+          check: "boundary-untested",
+          subject: String(c.name),
+          fix: "The system assumes this control holds and no threat names it. Document what an attacker would try in order to get past it, from the actor it is meant to stop, or add it to the controls of a threat that already does.",
+        });
+  }
   const has = (v: unknown) => typeof v === "string" && v.trim().length > 0;
   for (const t of topology.threats) {
     const missing = [

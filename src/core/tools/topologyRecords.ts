@@ -45,7 +45,9 @@ export {
   flowRecordSchema,
   type RecordStatus,
   recordStatusSchema,
+  THREAT_ACTORS,
   THREAT_CATEGORIES,
+  threatActorSchema,
   threatFields,
   threatRecordSchema,
 } from "./topologyRecordSchemas";
