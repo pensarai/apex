@@ -97,17 +97,16 @@ export function verifyRecords(ctx: ToolContext) {
 
 Each verifier starts fresh: it gets what a record states and the sources it cites, not how it was reached, and tries to refute it. Verdicts are confirmed, contradicted or inconclusive; a record no verifier answered for stays not checked.
 
-Called with no ids it checks every boundary, every control and every flow that crosses a boundary that has no verdict yet. Call it that way once the map is documented, with no worker still running, before threat modeling builds on it, and again before the report: records changed since lose their verdict and only those are checked again. Pass ids to add other records the model depends on, such as a component holding a crown jewel, up to ${MAX_RECORDS} a call.
+Called with no ids (omitted or an empty list) it checks every boundary, every control and every flow that crosses a boundary that has no verdict yet. Call it that way once the map is documented, with no worker still running, before threat modeling builds on it, and again before the report: records changed since lose their verdict and only those are checked again. Pass ids to add other records the model depends on, such as a component holding a crown jewel, up to ${MAX_RECORDS} a call.
 
 A contradicted record must be corrected or retired; the report is refused while one stands. An inconclusive one stays, and the report lists it. Changing a record clears its verdict.`,
     inputSchema: z.object({
       ids: z
         .array(z.string())
-        .min(1)
         .max(MAX_RECORDS)
         .optional()
         .describe(
-          "Ids of boundaries, components, flows and controls to check, as read_records gives them. Omit to check every boundary, control and boundary-crossing flow not yet checked.",
+          "Ids of boundaries, components, flows and controls to check, as read_records gives them. Omit, or pass an empty list, to check every boundary, control and boundary-crossing flow not yet checked.",
         ),
       toolCallDescription: z
         .string()
@@ -115,7 +114,10 @@ A contradicted record must be corrected or retired; the report is refused while 
           "A concise, human-readable description of what this tool call is doing",
         ),
     }),
-    execute: async ({ ids }, { toolCallId }) => {
+    execute: async ({ ids: given }, { toolCallId }) => {
+      // Some providers require every parameter, so "no ids" can arrive as [] or [""].
+      const named = given?.filter((id) => id.trim());
+      const ids = named?.length ? named : undefined;
       const running =
         ctx.subagentSpawner?.liveChildren?.(ctx.subagentId ?? ctx.session.id) ??
         [];

@@ -113,6 +113,19 @@ describe("verify_records", () => {
     expect(tasks).toEqual([]);
   });
 
+  it.each([
+    [[]],
+    [[""]],
+  ])("treats ids %j as no ids, for providers that require every parameter", async (ids) => {
+    const tasks: string[] = [];
+    const ctx = makeCtx("confirmed", tasks);
+    await boundary(ctx);
+    expect(await run(verifyRecords(ctx), { ids })).toMatchObject({
+      confirmed: 1,
+      notChecked: [],
+    });
+  });
+
   it("gives the verifier what the record states and cites, not the author's evidence detail, and saves the verdict", async () => {
     const tasks: string[] = [];
     const ctx = makeCtx("confirmed", tasks);
