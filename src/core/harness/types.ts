@@ -39,7 +39,6 @@ import type { RunContextRecorder } from "../runtime/runContext";
 import type { ToolExecutionRecorder } from "../runtime/runToolStore";
 import type { SessionConfig, SessionInfo } from "../session";
 import type { SkillsRegistry } from "../skills/registry";
-import type { TaskStore } from "../tasks";
 import type {
   BrowserEngine,
   PlaywrightMcpSession,
@@ -200,7 +199,6 @@ export type TurnCandidateDecision =
   | { action: "continue"; messages: ModelMessage[] };
 
 export interface AgentHooks {
-  taskStore?: TaskStore;
   /** Remaining original primary calls, including the upcoming call; auxiliary usage does not consume this budget. */
   remainingPrimarySteps?: () => number;
 

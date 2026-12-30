@@ -26,7 +26,6 @@ import type { FindingPolicy, StreamIdFactory } from "./types";
  * "dropping a hook is a type error".
  */
 export interface RequiredAgentHooks {
-  taskStore: AgentHooks["taskStore"];
   remainingPrimarySteps: AgentHooks["remainingPrimarySteps"];
   onTurnCandidate: AgentHooks["onTurnCandidate"];
   findingPolicy: FindingPolicy | undefined;
@@ -65,7 +64,6 @@ export interface RequiredAgentHooks {
  */
 export function assembleAgentHooks(opts: AgentHooks): RequiredAgentHooks {
   return {
-    taskStore: opts.taskStore,
     remainingPrimarySteps: opts.remainingPrimarySteps,
     onTurnCandidate: opts.onTurnCandidate,
     findingPolicy: opts.findingPolicy,

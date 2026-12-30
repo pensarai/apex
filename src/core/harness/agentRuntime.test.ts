@@ -330,7 +330,6 @@ describe("assembleAgentHooks — compile-time completeness", () => {
         "directTools",
         "nestedTools",
         "onCodeCellComplete",
-        "taskStore",
         "onTurnCandidate",
         "remainingPrimarySteps",
         "sandbox",
@@ -364,7 +363,6 @@ describe("assembleAgentHooks — compile-time completeness", () => {
       directTools: undefined,
       nestedTools: undefined,
       onCodeCellComplete: undefined,
-      taskStore: undefined,
       onTurnCandidate: undefined,
       remainingPrimarySteps: undefined,
     };
@@ -391,7 +389,6 @@ describe("assembleAgentHooks — compile-time completeness", () => {
       directTools: undefined,
       nestedTools: undefined,
       onCodeCellComplete: undefined,
-      taskStore: undefined,
       onTurnCandidate: undefined,
       remainingPrimarySteps: undefined,
     };
