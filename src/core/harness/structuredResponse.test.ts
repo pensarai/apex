@@ -238,6 +238,21 @@ describe("structured response through the SDK loop", () => {
     expect(f.calls()).toBe(4);
   });
 
+  it("does not reset the cut-off resume budget across structured corrections", async () => {
+    const f = fixture(
+      Array.from({ length: 20 }, () => "finish-truncated"),
+      undefined,
+      true,
+    );
+    observed.useRecovery = true;
+    await expect(f.agent.consume()).rejects.toThrow(
+      "Structured agent ended without a validated response",
+    );
+    await f.agent.drained;
+    // 1 initial + 3 cut-off resumes + 2 structured corrections (no fresh resumes)
+    expect(f.calls()).toBe(6);
+  });
+
   it("bounds unsuccessful corrections and still fails loudly", async () => {
     const f = fixture(["finish", "finish", "finish"], undefined, true);
     observed.useRecovery = true;

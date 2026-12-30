@@ -1306,13 +1306,15 @@ function wrapStreamWithErrorHandler(
                 // A provider stream that closes before its stop event reports
                 // "other" with no raw reason: the turn was cut off, not ended.
                 // Once resumes are spent, the turn ends with what it has.
-                if (
-                  streamError === undefined &&
-                  budget.idleResume < MAX_IDLE_RESUME_RETRIES &&
+                const isCutOffStep =
                   chunk.type === "finish-step" &&
                   chunk.finishReason === "other" &&
                   chunk.rawFinishReason === undefined &&
-                  currentStepToolCalls.size === 0
+                  currentStepToolCalls.size === 0;
+                if (
+                  streamError === undefined &&
+                  isCutOffStep &&
+                  budget.idleResume < MAX_IDLE_RESUME_RETRIES
                 ) {
                   streamError = new IncompleteModelStreamError();
                   generationSpans?.markFailed(streamError);
@@ -1331,11 +1333,13 @@ function wrapStreamWithErrorHandler(
 
                 // Retry caps bound consecutive failures; a completed step is
                 // progress, so a long run is not charged for old recoveries.
+                // A spent cut-off step is not progress, so it does not refill
+                // the resume budget for subsequent corrections.
                 if (chunk.type === "finish-step") {
                   currentStepToolCalls.clear();
                   pendingToolInputs.clear();
                   budget.rateLimit = 0;
-                  budget.idleResume = 0;
+                  if (!isCutOffStep) budget.idleResume = 0;
                 }
 
                 if (
