@@ -390,6 +390,30 @@ describe("shared task tools", () => {
     );
     expect(result.parentNotified).toBe(true);
   });
+  it("sends the parent the reason given in the blocking update, not an earlier note", async () => {
+    const send = vi.fn(async () => ({ messageId: "m1" }));
+    const saved = { ...task, observation: "Checking references" };
+    const ctx = {
+      ...context({
+        ...store(),
+        update: vi.fn(async () => ({
+          ...saved,
+          result: "Need the source document",
+        })),
+      }),
+      backends: { sessions: { send } },
+    } as unknown as ToolContext;
+    await execute(updateTask(ctx), {
+      taskId: 1,
+      status: "blocked",
+      result: "Need the source document",
+      expectedRevision: 1,
+    });
+    expect(send).toHaveBeenCalledWith(
+      { sessionId: "parent" },
+      "Task #1 (Review documentation) is blocked: Need the source document",
+    );
+  });
   it("tells no one for other statuses, for a delegating agent, or when the send is refused", async () => {
     const send = vi.fn(async () => ({ refused: "no parent" }));
     const backends = { sessions: { send } };
