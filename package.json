@@ -562,7 +562,6 @@
     "follow-redirects": "1.16.3",
     "form-data": "4.0.6",
     "htmlparser2": "11.0.0",
-    "tar": "8.0.2",
     "vite": "8.3.7",
     "ws": "8.23.0"
   },
