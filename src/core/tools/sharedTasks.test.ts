@@ -32,8 +32,6 @@ const task: SharedTask = {
   id: 1,
   subject: "Review documentation",
   description: "Verify the setup guide",
-  objective: "Documentation",
-  technique: "review",
   status: "blocked",
   ownerId: "worker-one",
   revision: 2,
@@ -77,10 +75,7 @@ describe("shared task tools", () => {
       {
         subject: task.subject,
         description: task.description,
-        objective: task.subject,
-        technique: "general",
         ownerId: "worker-one",
-        metadata: undefined,
       },
       "test",
     );
@@ -319,8 +314,6 @@ describe("shared task tools", () => {
       {
         subject: "Test authz on /api/users",
         description: "Verify IDOR protection across tenants",
-        objective: "Check authorization",
-        technique: "IDOR",
       },
       "req-1",
     );
@@ -331,8 +324,6 @@ describe("shared task tools", () => {
         {
           subject: "Test authz on /api/users",
           description: "Verify IDOR protection across tenants",
-          objective: "Check authorization",
-          technique: "IDOR",
         },
         "req-1",
       ),
@@ -364,8 +355,6 @@ describe("shared task tools", () => {
       {
         subject: "Check /api/admin fallback",
         description: "Follow-up endpoint discovered during testing",
-        objective: "Check authorization",
-        technique: "Forced browsing",
       },
       "req-5",
     );

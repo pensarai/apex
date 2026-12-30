@@ -14,18 +14,6 @@ const createTaskInputSchema = z.object({
     .describe(
       "Detailed description of the work — for coding: what to change and how to verify; for testing: payloads, encoding strategies, or bypass techniques",
     ),
-  objective: z
-    .string()
-    .optional()
-    .describe(
-      "Optional higher-level objective this task addresses (e.g. a pentest objective or 'Fix SQL injection in auth'). Defaults to the subject when omitted.",
-    ),
-  technique: z
-    .string()
-    .optional()
-    .describe(
-      "Optional technique or approach label (e.g. 'parameterized queries', 'UNION-based SQL injection'). Defaults to 'general' when omitted.",
-    ),
   ownerId: z
     .string()
     .min(1)
@@ -33,12 +21,6 @@ const createTaskInputSchema = z.object({
     .optional()
     .describe(
       "Session assigned to this task. Omit or pass null when creating work for a spawned worker to claim.",
-    ),
-  metadata: z
-    .record(z.string(), z.unknown())
-    .optional()
-    .describe(
-      "Optional metadata (e.g. { priority: 'high', file: 'src/auth.ts', endpoint: '/api/users' })",
     ),
 });
 
@@ -49,8 +31,6 @@ type CreateTaskResult = {
     id: number;
     subject: string;
     status: string;
-    objective: string;
-    technique: string;
     ownerId?: string | null;
     revision?: number;
     description?: string;
@@ -87,22 +67,10 @@ Examples of good tasks:
             .string()
             .min(1)
             .describe("Work to do and how to verify completion"),
-          objective: z
-            .string()
-            .optional()
-            .describe("Higher-level objective, defaults to subject"),
-          technique: z
-            .string()
-            .optional()
-            .describe("Approach label, defaults to general"),
-          metadata: z
-            .record(z.string(), z.unknown())
-            .optional()
-            .describe("Additional task metadata"),
         })
       : createTaskInputSchema.omit({ ownerId: true }),
     execute: async (
-      { subject, description, objective, technique, metadata, ...ownership },
+      { subject, description, ...ownership },
       { toolCallId },
     ): Promise<CreateTaskResult> => {
       if (!ctx.taskStore && !ctx.tasksDir) {
@@ -116,9 +84,6 @@ Examples of good tasks:
         const input = {
           subject,
           description,
-          objective: objective ?? subject,
-          technique: technique ?? "general",
-          metadata,
           ...(ctx.taskStore ? ownership : {}),
         };
         const task = ctx.taskStore
@@ -132,8 +97,6 @@ Examples of good tasks:
           data: {
             subject: task.subject,
             status: task.status,
-            objective: task.objective,
-            technique: task.technique,
           },
         });
 
@@ -143,8 +106,6 @@ Examples of good tasks:
             id: task.id,
             subject: task.subject,
             status: task.status,
-            objective: task.objective,
-            technique: task.technique,
             ...(ctx.taskStore
               ? {
                   ownerId: task.ownerId,

@@ -18,16 +18,10 @@ export interface Task {
   description: string;
   /** Current status */
   status: TaskStatus;
-  /** Links back to the SwarmTarget objective this task addresses */
-  objective: string;
-  /** Specific attack technique: "UNION-based SQL injection", "reflected XSS" */
-  technique: string;
   /** Outcome description on completion/failure */
   result?: string;
   /** Intermediate observations or notes */
   observation?: string;
-  /** Arbitrary extensible metadata */
-  metadata?: Record<string, unknown>;
   /** ISO 8601 creation timestamp */
   createdAt: string;
   /** ISO 8601 last update timestamp */
@@ -45,9 +39,6 @@ export interface CreateTaskInput {
   ownerId?: string | null;
   subject: string;
   description: string;
-  objective: string;
-  technique: string;
-  metadata?: Record<string, unknown>;
 }
 
 export interface UpdateTaskInput {
@@ -56,7 +47,6 @@ export interface UpdateTaskInput {
   status?: TaskStatus;
   result?: string;
   observation?: string;
-  metadata?: Record<string, unknown>;
 }
 
 export interface SharedTask extends Task {
@@ -177,9 +167,6 @@ export function createTask(tasksDir: string, input: CreateTaskInput): Task {
     subject: input.subject,
     description: input.description,
     status: "pending",
-    objective: input.objective,
-    technique: input.technique,
-    metadata: input.metadata,
     createdAt: now,
     updatedAt: now,
   };
@@ -222,9 +209,6 @@ export function updateTask(
     ...(update.result !== undefined && { result: update.result }),
     ...(update.observation !== undefined && {
       observation: update.observation,
-    }),
-    ...(update.metadata !== undefined && {
-      metadata: { ...existing.metadata, ...update.metadata },
     }),
     updatedAt: new Date().toISOString(),
   };
@@ -376,9 +360,6 @@ export function createLocalTaskStore(
         subject: input.subject,
         description: input.description,
         status: "pending",
-        objective: input.objective,
-        technique: input.technique,
-        ...(input.metadata !== undefined && { metadata: input.metadata }),
         createdAt: now,
         updatedAt: now,
       };
@@ -445,9 +426,6 @@ export function createLocalTaskStore(
         ...(input.result !== undefined && { result: input.result }),
         ...(input.observation !== undefined && {
           observation: input.observation,
-        }),
-        ...(input.metadata !== undefined && {
-          metadata: { ...existing.metadata, ...input.metadata },
         }),
         revision: existing.revision + 1,
         updatedAt: new Date().toISOString(),

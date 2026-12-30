@@ -22,8 +22,6 @@ type ListTasksResult = {
     id: number;
     subject: string;
     status: string;
-    objective: string;
-    technique: string;
     result?: string;
     ownerId?: string | null;
     revision?: number;
@@ -98,8 +96,6 @@ Returns tasks sorted by ID with per-status counts.`,
               id: task.id,
               subject: task.subject,
               status: task.status,
-              objective: task.objective,
-              technique: task.technique,
               result: task.result,
               ownerId: task.ownerId,
               revision: task.revision,
@@ -122,8 +118,6 @@ Returns tasks sorted by ID with per-status counts.`,
             id: t.id,
             subject: t.subject,
             status: t.status,
-            objective: t.objective,
-            technique: t.technique,
             result: t.result,
           })),
           summary,
