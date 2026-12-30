@@ -1196,7 +1196,11 @@ function combineUsage(
 // Helper function to wrap a stream with error handling for async errors
 function wrapStreamWithErrorHandler(
   originalStream: StreamTextResult<ToolSet, never>,
-  messagesContainer: { current: ModelMessage[]; completed?: ModelMessage[] },
+  messagesContainer: {
+    current: ModelMessage[];
+    completed?: ModelMessage[];
+    completedSteps?: StepResult<ToolSet>[];
+  },
   opts: StreamResponseOpts,
   model: LanguageModelV3,
   silent?: boolean,
@@ -1229,8 +1233,6 @@ function wrapStreamWithErrorHandler(
   let continuedAfterTransportFailure = false;
   let recoveredAttemptSteps: StepResult<ToolSet>[] = [];
   let recoveredAttemptUsage: LanguageModelUsage | undefined;
-  const priorStepCount =
-    (opts as InternalStreamResponseOpts)[STREAM_STEPS]?.length ?? 0;
   let consumptionStarted = false;
   let settleAttempts!: () => void;
   const attemptsSettled = new Promise<void>((resolve) => {
@@ -1542,11 +1544,8 @@ function wrapStreamWithErrorHandler(
                     !NoOutputGeneratedError.isInstance(stepsError)
                   )
                     throw stepsError;
-                  const recordedSteps = (opts as InternalStreamResponseOpts)[
-                    STREAM_STEPS
-                  ];
-                  if (recordedSteps && recordedSteps.length > priorStepCount) {
-                    attemptSteps = recordedSteps.slice(priorStepCount);
+                  if (messagesContainer.completedSteps?.length) {
+                    attemptSteps = [...messagesContainer.completedSteps];
                   }
                 }
                 const history =
@@ -2806,13 +2805,13 @@ function streamResponseWithinOperation(
       step.response?.id !== "tool-repair"
     ) {
       if (
-        !opts.primaryModelOnly ||
         opts.harness === "general" ||
         opts.getPendingMessages ||
         opts.getFinalResponseMessages ||
         opts.getTurnContinuation
       )
         streamSteps.push(step);
+      messagesContainer.completedSteps?.push(step);
       if (step.response?.messages) {
         messagesContainer.completed = [
           ...messagesContainer.current,
@@ -3007,7 +3006,8 @@ function streamResponseWithinOperation(
   const messagesContainer: {
     current: ModelMessage[];
     completed?: ModelMessage[];
-  } = { current: fittedMessages || [] };
+    completedSteps?: StepResult<ToolSet>[];
+  } = { current: fittedMessages || [], completedSteps: [] };
 
   // Clearing old results alone can't fit — escalate before sending a doomed request.
   // Wrap with the same error handler the streamText path uses, otherwise
