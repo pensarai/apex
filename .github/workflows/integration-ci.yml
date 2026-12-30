@@ -29,10 +29,43 @@ jobs:
       - name: Checkout apex (this repo)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          fetch-depth: 2
           persist-credentials: false
           path: apex
 
+      - name: Detect Console-relevant changes
+        id: gate
+        shell: bash
+        working-directory: apex
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          base=
+          case "$GITHUB_EVENT_NAME" in
+            pull_request)
+              base=HEAD^1
+              ;;
+            push)
+              if [[ -n "$BEFORE_SHA" && "$BEFORE_SHA" != 0000000000000000000000000000000000000000 ]] &&
+                git cat-file -e "${BEFORE_SHA}^{commit}"; then
+                base=$BEFORE_SHA
+              fi
+              ;;
+          esac
+
+          should_run=true
+          if [[ -n "$base" ]] &&
+            decision=$(git diff --no-renames --name-only "$base" HEAD -- | scripts/should-run-console-typecheck.sh) &&
+            [[ "$decision" == should_run=false ]]; then
+            should_run=false
+            echo "Skipping Console typecheck: only Console-independent files changed."
+          fi
+          echo "should_run=$should_run" >> "$GITHUB_OUTPUT"
+
       - name: Checkout pensarai/console
+        if: steps.gate.outputs.should_run == 'true'
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
@@ -42,6 +75,7 @@ jobs:
           path: console
 
       - name: Update apex submodule to current ref
+        if: steps.gate.outputs.should_run == 'true'
         working-directory: console
         run: |
           # Find the apex submodule path inside console
@@ -62,26 +96,31 @@ jobs:
           git checkout "$GITHUB_SHA"
 
       - name: Setup Node.js
+        if: steps.gate.outputs.should_run == 'true'
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
 
       - name: Setup Bun
+        if: steps.gate.outputs.should_run == 'true'
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.5
 
       - name: Install console dependencies
+        if: steps.gate.outputs.should_run == 'true'
         # Not --frozen-lockfile: in-flight apex dep changes won't be in downstream lockfiles yet.
         working-directory: console
         run: bun install
 
       - name: Install SST providers
+        if: steps.gate.outputs.should_run == 'true'
         working-directory: console
         run: |
           bun sst version
           bun sst install
 
       - name: Typecheck console
+        if: steps.gate.outputs.should_run == 'true'
         working-directory: console
         run: bun run tsc
