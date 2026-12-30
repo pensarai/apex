@@ -26,6 +26,8 @@ export interface Task {
   createdAt: string;
   /** ISO 8601 last update timestamp */
   updatedAt: string;
+  /** Session that created the task; it may reassign the task like the root can. */
+  createdBy?: string;
 }
 
 export type TaskStatus =
@@ -362,6 +364,7 @@ export function createLocalTaskStore(
         status: "pending",
         createdAt: now,
         updatedAt: now,
+        createdBy: sessionId,
       };
       writeHighWaterMark(tasksDir, { nextId: id + 1 });
       writeFileSync(
@@ -399,7 +402,9 @@ export function createLocalTaskStore(
         );
       }
 
-      if (sessionId !== rootSessionId) {
+      const manages =
+        sessionId === rootSessionId || existing.createdBy === sessionId;
+      if (!manages) {
         if (
           existing.ownerId !== sessionId &&
           !(existing.ownerId === null && input.ownerId === sessionId)
@@ -414,7 +419,7 @@ export function createLocalTaskStore(
           input.ownerId !== sessionId
         ) {
           throw new Error(
-            "Only the root session may assign tasks to another worker",
+            "Only the task creator or the root session may assign tasks to another worker",
           );
         }
       }

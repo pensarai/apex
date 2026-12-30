@@ -373,6 +373,42 @@ describe("shared task tools", () => {
     expect(page2.tasks.map((t) => t.id)).toEqual([2]);
     expect(page2.nextCursor).toBeNull();
   });
+  it("lets the agent that created a task take it back from a worker that exited", async () => {
+    const root = mkdtempSync(join(tmpdir(), "apex-local-shared-tasks-"));
+    roots.push(root);
+    const factory = createLocalTaskStore(join(root, "tasks"), "root-1");
+    const lead = factory("lead-1");
+    const worker = factory("worker-a");
+    const replacement = factory("worker-b");
+
+    await lead.create(
+      { subject: "Test authz", description: "Check tenant isolation" },
+      "req-1",
+    );
+    await worker.update(
+      1,
+      { ownerId: "worker-a", status: "in_progress", expectedRevision: 1 },
+      "req-2",
+    );
+
+    // The worker exits; a sibling still cannot take its task.
+    await expect(
+      replacement.update(
+        1,
+        { ownerId: "worker-b", expectedRevision: 2 },
+        "req-3",
+      ),
+    ).rejects.toThrow("Claim an unowned task before updating it");
+
+    // The lead that created it can hand the work on, though it is not the root.
+    expect(
+      await lead.update(
+        1,
+        { ownerId: "worker-b", status: "pending", expectedRevision: 2 },
+        "req-4",
+      ),
+    ).toMatchObject({ ownerId: "worker-b", status: "pending", revision: 3 });
+  });
   it("tells the parent when a worker marks a task blocked", async () => {
     const send = vi.fn(async () => ({ messageId: "m1" }));
     const ctx = {
