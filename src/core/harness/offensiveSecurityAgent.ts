@@ -1428,7 +1428,7 @@ export class OffensiveSecurityAgent<TResult = void> {
           : undefined,
         getFinalResponseMessages:
           input.recoverIncompleteResponse && input.responseSchema
-            ? (finishReason) => {
+            ? (finishReason, diagnostics) => {
                 if (
                   this._responseToolFired ||
                   this.responseCorrections >= MAX_RESPONSE_CORRECTIONS
@@ -1439,6 +1439,7 @@ export class OffensiveSecurityAgent<TResult = void> {
                   sessionId: this.busSessionId,
                   finishReason,
                   attempt: this.responseCorrections,
+                  ...diagnostics,
                 });
                 return [
                   {
