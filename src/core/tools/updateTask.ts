@@ -89,7 +89,7 @@ export function updateTask(ctx: ToolContext) {
   const sessionPrefix = sessionId ? `Your session ID is ${sessionId}. ` : "";
   return tool<UpdateTaskInput & { taskId: number }, UpdateTaskResult>({
     description: ctx.taskStore
-      ? `${sessionPrefix}Update shared task progress or ownership using its latest expectedRevision from list_tasks. Claim unassigned work by assigning your session before starting it. Only the owner or run owner may update work. Set blocked and explain the blocker in observation or result when you cannot make progress; the agent that started you is told and can help, so keep working on anything else you can. Record completion honestly. On a conflict, read list_tasks again before deciding what to change.`
+      ? `${sessionPrefix}Update shared task progress or ownership using its latest expectedRevision from list_tasks. Claim unassigned work by assigning your session before starting it. Only the owner or run owner may update work. Set blocked when you cannot make progress, and say in observation or result what blocks you and the specific input you need; the agent that started you is told and can help, so keep working on anything else you can. Record completion honestly. On a conflict, read list_tasks again before deciding what to change.`
       : `Update a task's status and record results.
 
 Status transitions:

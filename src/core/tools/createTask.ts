@@ -46,7 +46,7 @@ export function createTask(ctx: ToolContext) {
   const sessionPrefix = sessionId ? `Your session ID is ${sessionId}. ` : "";
   return tool({
     description: ctx.taskStore
-      ? `${sessionPrefix}Create a shared task for this run. Read list_tasks first to avoid duplicate work. The host binds the caller and checks assignments. When delegating work to a worker you are about to spawn, leave ownerId unset (null) and pass the returned task ID to the worker so it can claim and update the task; only set ownerId to your own session for work you will execute yourself. Record concrete work and how completion will be checked.`
+      ? `${sessionPrefix}Create a shared task for this run. Read list_tasks first to avoid duplicate work. The host binds the caller and checks assignments. When delegating work to a worker you are about to spawn, leave ownerId unset (null) and pass the returned task ID to the worker so it can claim and update the task; set ownerId to your own session for work you will execute yourself, including the steps you break your own assignment into, so no one else picks them up. Leave a task unowned only for work someone else should take. Record concrete work and how completion will be checked.`
       : `Create a task to track your work.
 
 Use tasks as a lightweight todo list: decompose the job into concrete, atomic steps, create them early, and update status as you go.
