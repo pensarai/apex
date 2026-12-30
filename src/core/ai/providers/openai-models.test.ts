@@ -43,7 +43,7 @@ const models = [
     efforts: ["none", "low", "medium", "high", "xhigh", "max"],
   },
   {
-    ids: ["gpt-6-astra"],
+    ids: ["gpt-6.3-astra", "gpt-6-astra"],
     context: 1050000,
     efforts: ["low", "medium", "high", "xhigh", "max"],
   },
