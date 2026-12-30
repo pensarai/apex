@@ -6,7 +6,12 @@
  */
 
 import { join } from "node:path";
-import { asSchema, type ModelMessage, type ToolSet } from "ai";
+import {
+  asSchema,
+  type ModelMessage,
+  type ToolSet,
+  type UserModelMessage,
+} from "ai";
 import {
   boundedOutputPreview,
   fitsToolOutputLimits,
@@ -705,7 +710,9 @@ export function splitPendingApprovals(messages: ModelMessage[]): {
   };
 }
 
-export function harnessUserMessage(content: string): ModelMessage {
+export function harnessUserMessage(
+  content: UserModelMessage["content"],
+): UserModelMessage {
   return {
     role: "user",
     content,

@@ -12,6 +12,7 @@ import type {
 import { InvalidToolInputError } from "ai";
 import {
   type ContextCompaction,
+  harnessUserMessage,
   normalizeStepUsage,
   resolveModelRuntimeProfile,
   streamResponse,
@@ -1441,11 +1442,9 @@ export class OffensiveSecurityAgent<TResult = void> {
                   attempt: this.responseCorrections,
                 });
                 return [
-                  {
-                    role: "user",
-                    content:
-                      "Your run ended without an accepted response tool result. Continue from the evidence already collected; do not restart the investigation. Submit the required response tool with concise results and every required coverage entry. If a previous response was rejected, correct its validation feedback. Keep limitations explicit; never invent evidence or claim untested work is complete.",
-                  },
+                  harnessUserMessage(
+                    "Your run ended without an accepted response tool result. Continue from the evidence already collected; do not restart the investigation. Submit the required response tool with concise results and every required coverage entry. If a previous response was rejected, correct its validation feedback. Keep limitations explicit; never invent evidence or claim untested work is complete.",
+                  ),
                 ];
               }
             : undefined,

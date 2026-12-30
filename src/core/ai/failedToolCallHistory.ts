@@ -4,6 +4,7 @@ import {
   type ToolCallPart,
   type ToolResultPart,
 } from "ai";
+import { harnessUserMessage } from "./contextManagement";
 
 type FailedCall = { toolCallId: string; toolName: string; error?: unknown };
 
@@ -91,11 +92,10 @@ export function projectFailedToolCalls(
     // Keep a trailing native approval response discoverable by the SDK and pinning.
     return kept.length
       ? { ...message, content: kept }
-      : {
-          role: "user",
-          content: message.content.flatMap((part) =>
+      : harnessUserMessage(
+          message.content.flatMap((part) =>
             part.type === "tool-result" ? [evidence(part.toolCallId)] : [],
           ),
-        };
+        );
   });
 }

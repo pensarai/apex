@@ -8,6 +8,7 @@ import {
 import { MockLanguageModelV3 } from "ai/test";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { splitResumeHistory } from "./contextManagement";
 import { projectFailedToolCalls } from "./failedToolCallHistory";
 
 const usage = {
@@ -103,6 +104,21 @@ describe("failed tool-call provider view", () => {
     expect(JSON.stringify(projected)).toContain("synthetic");
     expect(JSON.stringify(projected)).toContain(errorOutput.value);
     expect(projectFailedToolCalls(projected, rejected)).toBe(projected);
+  });
+  it("replays the operator correction rather than newer rejected-tool evidence", () => {
+    const correction: ModelMessage = {
+      role: "user",
+      content: "Use the existing document instead.",
+    };
+    const projected = projectFailedToolCalls(
+      [
+        { role: "user", content: "Find the document." },
+        correction,
+        ...history(),
+      ],
+      rejected,
+    );
+    expect(splitResumeHistory(projected).latestUser).toBe(correction);
   });
   it("fails an inconsistent approval of a confirmed failed unknown call rather than dropping it", () => {
     const messages = history();
