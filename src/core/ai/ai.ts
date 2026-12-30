@@ -1523,7 +1523,11 @@ function wrapStreamWithErrorHandler(
                 if (opts.getTurnContinuation) await settleConsumption();
                 checkSettlement();
               }
-              if (transportInterruption && upstream?.providerFinished)
+              if (
+                transportInterruption &&
+                !incomplete &&
+                upstream?.providerFinished
+              )
                 throw error;
               if (
                 opts.abortSignal?.aborted ||
