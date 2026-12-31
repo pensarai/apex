@@ -86,7 +86,9 @@ Bias to caution over speed on non-trivial work. Use judgment on trivial tasks.
 
 **Separate refactoring from feature work.** A change is either "make existing code better" or "add new behavior" — not both. If you need to refactor to land a feature cleanly, ship the refactor first.
 
-**Fix the root cause.** If the full fix needs several PRs, name what each step resolves and what remains.
+**Fix the root cause.** Before adding safeguards, ask whether to change or remove the mechanism causing the failure. Check what the underlying library already guarantees. For changes to core agent behavior, compare established implementations and explain material differences. If the full fix needs several PRs, name what each step resolves and what remains.
+
+**Preserve what the caller needs.** Could omitted or altered information change the result? A preview can offer details on demand. If every item matters, process the full set in pages or as a stream. If evidence is missing, give the caller or agent with the relevant context a chance to supply it. Otherwise report what remains unknown. Never guess or present a partial result as complete.
 
 **Test first, then prove it end to end.** Before changing code, reproduce the failure and write a test that fails without the fix. Before a fix is pushed for review, run the affected flow end to end: the CLI against a real test target, and, for code the console runs, a personal console dev stage with its `packages/apex` submodule on your branch. Put the results in the PR's Test Plan (run or job IDs, the logs that show the outcome). A small fix may skip deployed-stage E2E when focused regression tests fully cover the changed behavior and no live integration is needed to verify it (for example, adding a log field or accepting an optional field in a parser). The PR's Test Plan must state why the deploy was skipped. If nothing can exercise another change end to end, explain that limitation in the Test Plan.
 
