@@ -1199,8 +1199,10 @@ function wrapStreamWithErrorHandler(
   };
   // Steps a connection reset ended after their tools ran: recovery resumes from their results.
   let keptSteps: StepResult<ToolSet>[] = [];
+  let discardedCutOff = false;
   const isStreamStep = (step: StepResult<ToolSet>) =>
-    isCompletedStep(step) || keptSteps.includes(step);
+    (isCompletedStep(step) && !(discardedCutOff && isCutOffStepResult(step))) ||
+    keptSteps.includes(step);
   let consumptionStarted = false;
   let settleAttempts!: () => void;
   const attemptsSettled = new Promise<void>((resolve) => {
@@ -1540,6 +1542,7 @@ function wrapStreamWithErrorHandler(
               }
 
               const incomplete = isIncompleteModelStreamError(error);
+              if (incomplete) discardedCutOff = true;
               const connectionReset = isStreamTransportError(error);
               const transportInterruption =
                 isStreamIdleTimeoutError(error) ||
@@ -2473,15 +2476,20 @@ function isCompletedStep(step: StepResult<ToolSet>): boolean {
   return step.finishReason !== "error";
 }
 
+function isCutOffStepResult(step: StepResult<ToolSet>): boolean {
+  return (
+    step.finishReason === "other" &&
+    step.rawFinishReason === undefined &&
+    step.toolCalls.length === 0
+  );
+}
+
 function isRetriedCutOffStep(
   step: StepResult<ToolSet>,
   budget: StreamRetryBudget,
 ): boolean {
   return (
-    step.finishReason === "other" &&
-    step.rawFinishReason === undefined &&
-    step.toolCalls.length === 0 &&
-    budget.idleResume < MAX_IDLE_RESUME_RETRIES
+    isCutOffStepResult(step) && budget.idleResume < MAX_IDLE_RESUME_RETRIES
   );
 }
 

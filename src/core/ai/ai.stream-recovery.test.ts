@@ -2064,4 +2064,7 @@ it("retries a cut-off step on the last allowed step of a restart-spanning stream
   await drain(stream);
   expect(doStream).toHaveBeenCalledTimes(2);
   expect(await stream.text).toBe("finished");
+  const steps = await stream.steps;
+  expect(steps).toHaveLength(1);
+  expect(steps[0]?.text).toBe("finished");
 });
