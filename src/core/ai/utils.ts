@@ -449,7 +449,7 @@ export function getProviderModel(
           "Set INFERENCE_API_KEY or connect Inference.net in /providers.",
         );
       const maxOutputTokens = getMaxOutputTokens(model);
-      providerModel = createOpenAICompatible({
+      const inferenceModel = createOpenAICompatible({
         name: "inference",
         apiKey,
         baseURL: "https://api.inference.net/v1",
@@ -464,6 +464,24 @@ export function getProviderModel(
           ),
         }),
       }).chatModel(model.slice("inference:".length));
+      // OpenAI-compatible chat completions stringify tool-result content blocks,
+      // so hoist image tool results into a trailing user message with image_url.
+      const hoistInferenceImages =
+        modelSupportsImages(model) && !modelSupportsToolResultImages(model);
+      providerModel = hoistInferenceImages
+        ? wrapLanguageModel({
+            model: inferenceModel,
+            middleware: {
+              specificationVersion: "v3",
+              transformParams: async ({ params }) => {
+                const prompt = hoistBedrockToolResultImages(params.prompt);
+                return prompt === params.prompt
+                  ? params
+                  : { ...params, prompt };
+              },
+            },
+          })
+        : inferenceModel;
       break;
     }
 

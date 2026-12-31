@@ -92,7 +92,7 @@ async function runScenario(scenario: string) {
         assert.ok(initial.includes("Inference.net"), initial);
         await act(async () => setup.mockInput.typeText("inference.net cyber"));
         const search = await frame();
-        assert.ok(search.includes("Results (1)"), search);
+        assert.ok(search.includes("Results (3)"), search);
         assert.ok(search.includes(selected.name), search);
         await act(async () => setup.mockInput.pressKey("RETURN"));
         await frame();

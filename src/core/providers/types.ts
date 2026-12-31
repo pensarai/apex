@@ -58,7 +58,7 @@ export const AVAILABLE_PROVIDERS: Provider[] = [
   {
     id: "inference",
     name: "Inference.net",
-    description: "DeepSeek V4.1 Flash 1017 Cyber (approved access required)",
+    description: "Inference.net Cyber models (approved access required)",
     requiresAPIKey: true,
   },
   {
