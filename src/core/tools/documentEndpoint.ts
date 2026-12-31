@@ -11,7 +11,6 @@ import {
   ENDPOINT_TYPE_GUIDE,
   EndpointTypeEnum,
 } from "../attack-surface/schemas";
-import { generateAssetFingerprint } from "../findings/attackSurfaceRegistry";
 import { isSandboxed, resolveArtifactFs } from "./backends/resolve";
 import {
   endpointAssetFileName,
@@ -154,8 +153,8 @@ Each endpoint creates a JSON file in the assets directory for tracking and analy
         description: input.description,
         details: { url: input.routePath },
       };
-      const fingerprint = generateAssetFingerprint(assetRecord);
-      const endpointKey = fingerprint.urlKey ?? fingerprint.nameKey;
+      // Exact identity: routes that differ only by case are distinct endpoints, which the registry dedups.
+      const endpointKey = JSON.stringify([input.appName, input.routePath]);
       const previousFilename = documented.get(endpointKey);
       const registered = !previousFilename && !!ctx.attackSurfaceRegistry;
       if (registered && ctx.attackSurfaceRegistry) {

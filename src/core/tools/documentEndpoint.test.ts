@@ -62,6 +62,19 @@ describe("document_endpoint", () => {
     expect(registry.size).toBe(1);
   });
 
+  it("skips a route that differs only by case as a duplicate, leaving the first route's file untouched", async () => {
+    const tool = agentTool();
+    const first = await call(tool, { routePath: "/Users", line: 3 });
+    const second = await call(tool, { routePath: "/users", line: 9 });
+
+    expect(second).toMatchObject({ success: false, duplicate: true });
+    expect(artifacts()).toHaveLength(1);
+    expect(record(first.artifact!)).toMatchObject({
+      routePath: "/Users",
+      line: 3,
+    });
+  });
+
   it("still skips an endpoint a sibling agent documented, leaving its file untouched", async () => {
     const own = await call(agentTool(), { line: 3 });
     const sibling = await call(agentTool(), { line: 9 });
