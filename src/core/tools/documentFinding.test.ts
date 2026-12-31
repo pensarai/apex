@@ -31,7 +31,7 @@ import { setLogSink } from "../logger/structured";
 import { buildPentestReport, renderJson, renderMarkdown } from "../report";
 import { LocalBackends } from "./backends/local";
 import * as artifactBackends from "./backends/resolve";
-import type { ToolBackends } from "./backends/types";
+import type { CommandEvent, ToolBackends } from "./backends/types";
 import { BackgroundJobs } from "./backgroundJobs";
 import {
   documentVulnerability,
@@ -4090,6 +4090,148 @@ echo "execution succeeded"`,
     expect(readFileSync(copyPath, "utf8")).toBe(bytes);
     expect(readdirSync(ctx.session.pocsPath).sort()).toEqual(pocs);
     expect(mockedJudgeFinding).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    "none",
+    "script",
+    "sidecar",
+    "corrupt sidecar",
+    "missing script",
+  ])("replays the same failed-report cleanup operations after the clock changes (%s)", async (edit) => {
+    const base = makeToolContext(rootPath);
+    const local = LocalBackends(base);
+    mockedJudgeFinding.mockResolvedValue(makeAcceptedJudgeResult());
+
+    const journal: {
+      descriptor: string;
+      outcome: { result: unknown } | { error: unknown };
+    }[] = [];
+    const replayed: string[] = [];
+    let replay = false;
+    async function step<T>(descriptor: string, run: () => Promise<T>) {
+      if (replay) {
+        const recorded = journal[replayed.length];
+        replayed.push(descriptor);
+        expect(descriptor).toBe(recorded?.descriptor);
+        if (!recorded) throw new Error(`Missing recorded step: ${descriptor}`);
+        if ("error" in recorded.outcome) throw recorded.outcome.error;
+        return recorded.outcome.result as T;
+      }
+      try {
+        const result = await run();
+        journal.push({ descriptor, outcome: { result } });
+        return result;
+      } catch (error) {
+        journal.push({ descriptor, outcome: { error } });
+        throw error;
+      }
+    }
+
+    let script = "";
+    let sidecar = "";
+    let editedContent: string | undefined;
+    const ctx = {
+      ...base,
+      backends: {
+        ...local,
+        command: {
+          ...local.command,
+          async *run(...args: Parameters<typeof local.command.run>) {
+            yield* await step(`command:${args[0]}`, async () => {
+              const events: CommandEvent[] = [];
+              for await (const event of local.command.run(...args))
+                events.push(event);
+              return events;
+            });
+          },
+        },
+        fs: {
+          ...local.fs,
+          write: (...args: Parameters<typeof local.fs.write>) =>
+            step(`write:${args[0]}`, async () => {
+              const [path] = args;
+              if (path.endsWith(".sh")) script = path;
+              if (path.endsWith(".output.json")) sidecar = path;
+              if (path === join(rootPath, "findings-summary.md")) {
+                if (edit === "script") {
+                  editedContent = `${readFileSync(script, "utf8")}\n# external edit\n`;
+                  writeFileSync(script, editedContent);
+                } else if (edit === "sidecar" || edit === "corrupt sidecar") {
+                  editedContent =
+                    edit === "sidecar"
+                      ? JSON.stringify({
+                          ...JSON.parse(readFileSync(sidecar, "utf8")),
+                          stdout: "external edit",
+                        })
+                      : "{ corrupted JSON";
+                  writeFileSync(sidecar, editedContent);
+                } else if (edit === "missing script") {
+                  rmSync(script);
+                }
+                throw new Error("report unavailable");
+              }
+              return local.fs.write(...args);
+            }),
+          readRaw: (path: string) =>
+            step(`readRaw:${path}`, () => local.fs.readRaw(path)),
+          delete: (...args: Parameters<typeof local.fs.delete>) =>
+            step(`delete:${args[0]}`, () => local.fs.delete(...args)),
+        },
+      },
+    };
+    const now = vi.spyOn(Date.prototype, "toISOString");
+    try {
+      now.mockReturnValue("2026-12-31T10:09:00.000Z");
+      const first = await document(ctx);
+      expect(first).toMatchObject({
+        success: false,
+        error: "report unavailable",
+      });
+      const recorded = journal.map(({ descriptor }) => descriptor);
+      const preserveScript = edit === "script";
+      const preserveSidecar = edit === "sidecar" || edit === "corrupt sidecar";
+      const reportJson = recorded
+        .find(
+          (entry) =>
+            entry.startsWith(`write:${base.session.findingsPath}`) &&
+            entry.endsWith(".json"),
+        )
+        ?.slice("write:".length);
+      const reportMd = reportJson?.replace(/\.json$/, ".md");
+      expect(reportJson).toBeDefined();
+      expect(
+        recorded.slice(
+          recorded.indexOf(`write:${join(rootPath, "findings-summary.md")}`) +
+            1,
+        ),
+      ).toEqual([
+        `readRaw:${script}`,
+        ...(preserveScript || edit === "missing script"
+          ? []
+          : [`delete:${script}`]),
+        `readRaw:${sidecar}`,
+        ...(preserveSidecar ? [] : [`delete:${sidecar}`]),
+        `readRaw:${reportJson}`,
+        `delete:${reportJson}`,
+        `readRaw:${reportMd}`,
+        `delete:${reportMd}`,
+      ]);
+      expect(existsSync(script)).toBe(preserveScript);
+      expect(existsSync(sidecar)).toBe(preserveSidecar);
+      if (preserveScript || preserveSidecar)
+        expect(readFileSync(preserveScript ? script : sidecar, "utf8")).toBe(
+          editedContent,
+        );
+      expect(readdirSync(base.session.findingsPath)).toEqual([]);
+
+      now.mockReturnValue("2026-12-31T10:19:00.000Z");
+      replay = true;
+      expect(await document(ctx)).toEqual(first);
+      expect(replayed).toEqual(recorded);
+    } finally {
+      now.mockRestore();
+    }
   });
 
   it("removes large foreground evidence after a report write fails", async () => {
