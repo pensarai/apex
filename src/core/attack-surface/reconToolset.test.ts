@@ -145,7 +145,12 @@ describe("generalized attack-surface agent definition", () => {
       target: "https://app.example",
     });
     expect(definition.name).toBe("generalized-attack-surface");
-    expect(tools).toEqual(GENERALIZED_ATTACK_SURFACE_TOOLS);
+    expect(tools).toEqual([
+      ...GENERALIZED_ATTACK_SURFACE_TOOLS,
+      "create_task",
+      "update_task",
+      "list_tasks",
+    ]);
   });
 
   it("drops excluded tools (host without durable clone/fan-out)", () => {
@@ -185,7 +190,13 @@ describe("recon worker definition", () => {
   it("is a worker that cannot spawn or finalize", () => {
     const { definition, tools } = rosterOf(reconWorkerConfig, { goal: "g" });
     expect(definition.role).toBe("worker");
-    expect(tools).toEqual([...RECON_WORKER_TOOLS, "send_message"]);
+    expect(tools).toEqual([
+      ...RECON_WORKER_TOOLS,
+      "create_task",
+      "update_task",
+      "list_tasks",
+      "send_message",
+    ]);
     expect(tools).not.toContain("spawn_recon_agent");
     expect(tools).not.toContain("stop_agent");
   });

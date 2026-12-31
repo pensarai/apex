@@ -1,18 +1,6 @@
-/**
- * Task Decomposition System
- *
- * Per-agent, file-based task tracking for pentest agents.
- * Each agent decomposes objectives into concrete tasks (one per technique × endpoint),
- * tracks execution status, and uses task coverage as a gate before finishing.
- *
- * Storage: `{session.rootPath}/subagents/{subagentId}-tasks/{id}.json`
- *
- * Design decisions:
- * - Synchronous filesystem ops (matching trace.ts and persistence.ts patterns)
- * - Per-agent directories (no cross-agent contention, no file locking needed)
- * - High water mark for ID generation (prevents reuse after deletion)
- */
+/** Local task files and the host contract for shared task storage. */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -22,43 +10,98 @@ import { join } from "node:path";
 
 export interface Task {
   id: number;
+  ownerId?: string | null;
+  revision?: number;
   /** Short subject: "Test /api/users id param for UNION-based SQLi" */
   subject: string;
   /** Detailed test plan */
   description: string;
   /** Current status */
   status: TaskStatus;
-  /** Links back to the SwarmTarget objective this task addresses */
-  objective: string;
-  /** Specific attack technique: "UNION-based SQL injection", "reflected XSS" */
-  technique: string;
   /** Outcome description on completion/failure */
   result?: string;
   /** Intermediate observations or notes */
   observation?: string;
-  /** Arbitrary extensible metadata */
-  metadata?: Record<string, unknown>;
   /** ISO 8601 creation timestamp */
   createdAt: string;
   /** ISO 8601 last update timestamp */
   updatedAt: string;
 }
 
-export type TaskStatus = "pending" | "in_progress" | "completed" | "failed";
+export type TaskStatus =
+  | "pending"
+  | "in_progress"
+  | "completed"
+  | "failed"
+  | "blocked";
 
 export interface CreateTaskInput {
+  ownerId?: string | null;
   subject: string;
   description: string;
-  objective: string;
-  technique: string;
-  metadata?: Record<string, unknown>;
 }
 
 export interface UpdateTaskInput {
+  expectedRevision?: number;
+  ownerId?: string | null;
   status?: TaskStatus;
   result?: string;
   observation?: string;
-  metadata?: Record<string, unknown>;
+}
+
+export interface SharedTask extends Task {
+  ownerId: string | null;
+  revision: number;
+}
+
+export interface TaskListOptions {
+  status?: TaskStatus;
+  ownerId?: string | null;
+  afterId?: number;
+  limit?: number;
+}
+
+export interface TaskSummary {
+  total: number;
+  pending: number;
+  in_progress: number;
+  completed: number;
+  failed: number;
+  blocked: number;
+}
+
+export interface TaskPage {
+  tasks: SharedTask[];
+  /** Counts all authorized tasks in the run, before filters and pagination. */
+  summary: TaskSummary;
+  nextCursor: number | null;
+}
+
+/** A host binds each store to the calling session and enforces ownership and revisions. */
+export interface TaskStore {
+  /** Canonical session ID when known synchronously; null when deferred to async resolution. */
+  readonly sessionId?: string | null;
+  create(input: CreateTaskInput, requestId: string): Promise<SharedTask>;
+  update(
+    id: number,
+    input: UpdateTaskInput,
+    requestId: string,
+  ): Promise<SharedTask | null>;
+  list(options?: TaskListOptions): Promise<TaskPage>;
+}
+
+const taskStores = new AsyncLocalStorage<(sessionId: string) => TaskStore>();
+
+/** Each agent resolves its own store so children never inherit their parent's authority. */
+export function withTaskStore<T>(
+  factory: (sessionId: string) => TaskStore,
+  run: () => T,
+): T {
+  return taskStores.run(factory, run);
+}
+
+export function getTaskStore(sessionId: string): TaskStore | undefined {
+  return taskStores.getStore()?.(sessionId);
 }
 
 // ---------------------------------------------------------------------------
@@ -124,9 +167,6 @@ export function createTask(tasksDir: string, input: CreateTaskInput): Task {
     subject: input.subject,
     description: input.description,
     status: "pending",
-    objective: input.objective,
-    technique: input.technique,
-    metadata: input.metadata,
     createdAt: now,
     updatedAt: now,
   };
@@ -169,9 +209,6 @@ export function updateTask(
     ...(update.result !== undefined && { result: update.result }),
     ...(update.observation !== undefined && {
       observation: update.observation,
-    }),
-    ...(update.metadata !== undefined && {
-      metadata: { ...existing.metadata, ...update.metadata },
     }),
     updatedAt: new Date().toISOString(),
   };
@@ -225,18 +262,209 @@ export function listTasks(
 export function getTaskSummary(
   tasksDir: string,
   preloaded?: Task[],
-): {
-  total: number;
-  pending: number;
-  in_progress: number;
-  completed: number;
-  failed: number;
-} {
+): TaskSummary {
   const tasks = preloaded ?? listTasks(tasksDir);
-  const counts = { pending: 0, in_progress: 0, completed: 0, failed: 0 };
+  return summarizeTasks(tasks);
+}
+
+export function summarizeTasks(tasks: readonly Task[]): TaskSummary {
+  const counts = {
+    pending: 0,
+    in_progress: 0,
+    completed: 0,
+    failed: 0,
+    blocked: 0,
+  };
   for (const t of tasks) counts[t.status]++;
   return {
     total: tasks.length,
     ...counts,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Local shared TaskStore (file-backed for standalone multi-agent runs)
+// ---------------------------------------------------------------------------
+
+const DEFAULT_LIST_LIMIT = 50;
+const MAX_LIST_LIMIT = 100;
+
+function toSharedTask(task: Task): SharedTask {
+  return {
+    ...task,
+    ownerId: task.ownerId ?? null,
+    revision: task.revision ?? 1,
+  };
+}
+
+function requestFingerprint(value: unknown): string {
+  return JSON.stringify(value, (_key, v) => {
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      return Object.fromEntries(
+        Object.keys(v as Record<string, unknown>)
+          .sort()
+          .map((k) => [k, (v as Record<string, unknown>)[k]]),
+      );
+    }
+    return v;
+  });
+}
+
+/**
+ * File-backed {@link TaskStore} factory for standalone multi-agent runs.
+ * Lead and workers share one `tasksDir` with the same ownership, revision,
+ * and pagination contract as a hosted store.
+ */
+export function createLocalTaskStore(
+  tasksDir: string,
+  rootSessionId: string,
+): (sessionId: string) => TaskStore {
+  const seenCreates = new Map<string, { digest: string; taskId: number }>();
+  const seenUpdates = new Map<string, { digest: string; taskId: number }>();
+
+  return (sessionId: string): TaskStore => ({
+    sessionId,
+    async create(input, requestId) {
+      if (
+        sessionId !== rootSessionId &&
+        input.ownerId !== undefined &&
+        input.ownerId !== null &&
+        input.ownerId !== sessionId
+      ) {
+        throw new Error(
+          "Only the root session may assign tasks to another worker",
+        );
+      }
+
+      const key = `${sessionId}\0${requestId}`;
+      const digest = requestFingerprint(input);
+      const prior = seenCreates.get(key);
+      if (prior) {
+        if (prior.digest !== digest) {
+          throw new Error(
+            "Task request ID was already used for a different change",
+          );
+        }
+        const existing = getTask(tasksDir, prior.taskId);
+        if (existing) return toSharedTask(existing);
+      }
+
+      ensureDir(tasksDir);
+      const hwm = readHighWaterMark(tasksDir);
+      const id = hwm.nextId;
+      const now = new Date().toISOString();
+      const task: SharedTask = {
+        id,
+        ownerId: input.ownerId ?? null,
+        revision: 1,
+        subject: input.subject,
+        description: input.description,
+        status: "pending",
+        createdAt: now,
+        updatedAt: now,
+      };
+      writeHighWaterMark(tasksDir, { nextId: id + 1 });
+      writeFileSync(
+        taskPath(tasksDir, id),
+        JSON.stringify(task, null, 2),
+        "utf-8",
+      );
+      seenCreates.set(key, { digest, taskId: id });
+      return task;
+    },
+
+    async update(id, input, requestId) {
+      const existingRaw = getTask(tasksDir, id);
+      if (!existingRaw) return null;
+      const existing = toSharedTask(existingRaw);
+
+      const key = `${sessionId}\0${id}\0${requestId}`;
+      const digest = requestFingerprint({ id, ...input });
+      const prior = seenUpdates.get(key);
+      if (prior) {
+        if (prior.digest !== digest) {
+          throw new Error(
+            "Task request ID was already used for a different change",
+          );
+        }
+        return existing;
+      }
+
+      if (
+        input.expectedRevision !== undefined &&
+        existing.revision !== input.expectedRevision
+      ) {
+        throw new Error(
+          "Task changed since it was read. List tasks and retry with the current revision",
+        );
+      }
+
+      if (sessionId !== rootSessionId) {
+        if (
+          existing.ownerId !== sessionId &&
+          !(existing.ownerId === null && input.ownerId === sessionId)
+        ) {
+          throw new Error(
+            "Claim an unowned task before updating it, or update a task you own",
+          );
+        }
+        if (
+          input.ownerId !== undefined &&
+          input.ownerId !== null &&
+          input.ownerId !== sessionId
+        ) {
+          throw new Error(
+            "Only the root session may assign tasks to another worker",
+          );
+        }
+      }
+
+      const updated: SharedTask = {
+        ...existing,
+        ...(input.ownerId !== undefined && { ownerId: input.ownerId }),
+        ...(input.status !== undefined && { status: input.status }),
+        ...(input.result !== undefined && { result: input.result }),
+        ...(input.observation !== undefined && {
+          observation: input.observation,
+        }),
+        revision: existing.revision + 1,
+        updatedAt: new Date().toISOString(),
+      };
+      writeFileSync(
+        taskPath(tasksDir, id),
+        JSON.stringify(updated, null, 2),
+        "utf-8",
+      );
+      seenUpdates.set(key, { digest, taskId: id });
+      return updated;
+    },
+
+    async list(options) {
+      const all = listTasks(tasksDir).map(toSharedTask);
+      const summary = summarizeTasks(all);
+      const filtered = all.filter((task) => {
+        if (options?.status !== undefined && task.status !== options.status) {
+          return false;
+        }
+        if (
+          options?.ownerId !== undefined &&
+          task.ownerId !== options.ownerId
+        ) {
+          return false;
+        }
+        if (options?.afterId !== undefined && task.id <= options.afterId) {
+          return false;
+        }
+        return true;
+      });
+      const limit = Math.min(
+        Math.max(1, options?.limit ?? DEFAULT_LIST_LIMIT),
+        MAX_LIST_LIMIT,
+      );
+      const page = filtered.slice(0, limit);
+      const nextCursor =
+        filtered.length > limit ? (page[page.length - 1]?.id ?? null) : null;
+      return { tasks: page, summary, nextCursor };
+    },
+  });
 }

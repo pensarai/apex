@@ -40,6 +40,7 @@ import type { ApprovalGate } from "../operator";
 import { ApprovalDeniedError } from "../operator";
 import type { RunContextRecorder } from "../runtime/runContext";
 import { create as createSession, type SessionInfo } from "../session";
+import { getTaskStore } from "../tasks";
 import {
   ASK_USER_QUESTIONS_TOOL_NAME,
   BackgroundJobs,
@@ -752,6 +753,7 @@ export class OffensiveSecurityAgent<TResult = void> {
         input.session.config?.promptInjectionLibrarySource,
       traceWriter,
       tasksDir,
+      taskStore: getTaskStore(this.busSessionId),
       enableThinking: input.enableThinking,
       thinkingEffort: input.thinkingEffort,
       openAIReasoningEffort: input.openAIReasoningEffort,

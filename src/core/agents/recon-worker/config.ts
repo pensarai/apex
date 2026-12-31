@@ -7,8 +7,12 @@ import {
   defineAgentConfig,
   requireRun,
 } from "../../registry/agentConfig";
+import { getTaskStore } from "../../tasks";
 import { buildCredentialsBlock } from "../generalized-attack-surface/prompts";
 import { buildReconWorkerPrompt, RECON_WORKER_SYSTEM_PROMPT } from "./prompts";
+
+const RECON_SHARED_TASKS_RULE =
+  "Use list_tasks, create_task, and update_task on the shared task board to track recon leads, avoid duplicating work already claimed or completed by sibling workers, and record outcomes or blockers. If your prompt references an unassigned taskId from the lead, claim it with update_task (setting ownerId to your session ID and status to in_progress) and update that task as you work instead of creating a duplicate. That task is your goal: break it into steps yourself, revise them as you learn more, and check the outcome against the goal before you mark it completed. Create a step you want to track with yourself as ownerId so no one else picks it up, and leave a new task unowned only for work outside your assignment that someone else should take. If you cannot make progress on a task, set it to blocked and say what blocks you and the specific input you need: the lead is told and can help, so carry on with what you can still test rather than ending your run.";
 
 export interface ReconWorkerInput extends SpecializedAgentInput {
   /** The scoped goal this worker was spawned to pursue. */
@@ -37,7 +41,13 @@ export const reconWorkerConfig = defineAgentConfig<
   name: "recon-worker",
   description:
     "Pursues one scoped reconnaissance goal for the attack-surface orchestrator.",
-  tools: [...RECON_WORKER_TOOLS, "send_message"],
+  tools: [
+    ...RECON_WORKER_TOOLS,
+    "create_task",
+    "update_task",
+    "list_tasks",
+    "send_message",
+  ],
   skills: [],
   connectors: "inherit",
   input: z.object({
@@ -52,9 +62,13 @@ export const reconWorkerConfig = defineAgentConfig<
   prompt: {
     build: (input, run) => {
       if (input.goal === undefined) throw new Error("recon-worker has no goal");
-      const { session, credentialReferences } = requireRun(run);
+      const ctx = requireRun(run);
+      const { session, credentialReferences } = ctx;
+      const system = getTaskStore(ctx.subagentId ?? session.id)
+        ? `${RECON_WORKER_SYSTEM_PROMPT}\n\n${RECON_SHARED_TASKS_RULE}`
+        : RECON_WORKER_SYSTEM_PROMPT;
       return {
-        system: RECON_WORKER_SYSTEM_PROMPT,
+        system,
         task: buildReconWorkerPrompt(
           input.goal,
           input.target,

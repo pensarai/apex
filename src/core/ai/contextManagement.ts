@@ -314,11 +314,13 @@ export function extractTaskSummaryFromMessages(
             failed: number;
             pending: number;
             in_progress: number;
+            blocked?: number;
           };
         };
         if (parsed.summary) {
           const s = parsed.summary;
-          return `Tasks: ${s.total} total (${s.completed} completed, ${s.failed} failed, ${s.pending} pending, ${s.in_progress} in progress)`;
+          const blocked = s.blocked ? `, ${s.blocked} blocked` : "";
+          return `Tasks: ${s.total} total (${s.completed} completed, ${s.failed} failed, ${s.pending} pending, ${s.in_progress} in progress${blocked})`;
         }
       } catch {
         // Not valid JSON

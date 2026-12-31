@@ -10,6 +10,7 @@ import type {
 } from "../../attack-surface/types";
 import type { SpecializedAgentInput } from "../../harness";
 import { createAgentFromConfig } from "../../harness/agentRunner";
+import { createLocalTaskStore, getTaskStore, withTaskStore } from "../../tasks";
 import { describeDocumentedTopology } from "../../tools/documentTopology";
 import type { TopologyChangeSet } from "../../tools/topologyRecords";
 import { generalizedAttackSurfaceConfig } from "./config";
@@ -109,18 +110,26 @@ export async function runGeneralizedReconToReport(
       };
     first = { ...input, updateBrief: start.brief };
   }
-  let result = await createAgent(first).consume();
-  for (let pass = 1; !result.results && pass <= maxContinuations; pass++) {
-    result = await createAgent({
-      ...first,
-      continuation: describeDocumentedTopology(root, pass),
-    }).consume();
-  }
-  if (!result.results)
-    throw new Error(
-      `Generalized recon for ${input.target} stopped before create_attack_surface_report after ${maxContinuations} continuation passes (session ${input.session.id})`,
-    );
-  return input.update
-    ? { ...result, ...finishUpdate(input.update, root, input.session.id) }
-    : result;
+  const executePasses = async (): Promise<GeneralizedAttackSurfaceResult> => {
+    let result = await createAgent(first).consume();
+    for (let pass = 1; !result.results && pass <= maxContinuations; pass++) {
+      result = await createAgent({
+        ...first,
+        continuation: describeDocumentedTopology(root, pass),
+      }).consume();
+    }
+    if (!result.results)
+      throw new Error(
+        `Generalized recon for ${input.target} stopped before create_attack_surface_report after ${maxContinuations} continuation passes (session ${input.session.id})`,
+      );
+    return input.update
+      ? { ...result, ...finishUpdate(input.update, root, input.session.id) }
+      : result;
+  };
+
+  if (getTaskStore(input.session.id)) return executePasses();
+  return withTaskStore(
+    createLocalTaskStore(join(root, "tasks"), input.session.id),
+    executePasses,
+  );
 }
