@@ -2034,3 +2034,34 @@ it("does not retry a failed host continuation from its parent's earlier history"
   expect(effect).toHaveBeenCalledTimes(1);
   expect(getTurnContinuation).toHaveBeenCalledTimes(1);
 });
+
+it("retries a cut-off step on the last allowed step of a restart-spanning stream", async () => {
+  const doStream = vi
+    .fn()
+    .mockResolvedValueOnce(
+      streamOf([
+        { type: "text-start", id: "t0" },
+        { type: "text-delta", id: "t0", delta: "partial" },
+        { type: "text-end", id: "t0" },
+        {
+          type: "finish",
+          finishReason: { unified: "other", raw: undefined },
+          usage,
+        },
+      ]),
+    )
+    .mockResolvedValueOnce(textStream("finished"));
+  state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+
+  const stream = streamResponse({
+    prompt: "p",
+    model: MODEL,
+    harness: "general",
+    stopWhen: stepCountIs(1),
+    silent: true,
+  });
+
+  await drain(stream);
+  expect(doStream).toHaveBeenCalledTimes(2);
+  expect(await stream.text).toBe("finished");
+});

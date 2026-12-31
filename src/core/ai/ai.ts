@@ -2473,6 +2473,18 @@ function isCompletedStep(step: StepResult<ToolSet>): boolean {
   return step.finishReason !== "error";
 }
 
+function isRetriedCutOffStep(
+  step: StepResult<ToolSet>,
+  budget: StreamRetryBudget,
+): boolean {
+  return (
+    step.finishReason === "other" &&
+    step.rawFinishReason === undefined &&
+    step.toolCalls.length === 0 &&
+    budget.idleResume < MAX_IDLE_RESUME_RETRIES
+  );
+}
+
 /** Whether the stream's step budget spans every restart, not only transport resumes. */
 function spansRestarts(opts: StreamResponseOpts): boolean {
   return (
@@ -2646,11 +2658,12 @@ function streamResponseWithinOperation(
   const settlement = internalOpts[STREAM_SETTLEMENT];
   if (settlement.failure) throw settlement.failure.error;
   assertPrimaryBudget(opts);
-  (opts as InternalStreamResponseOpts)[STREAM_RETRY_BUDGET] ??= {
+  internalOpts[STREAM_RETRY_BUDGET] ??= {
     rateLimit: 0,
     idleResume: 0,
     emptyFinish: 0,
   };
+  const retryBudget = internalOpts[STREAM_RETRY_BUDGET];
   const streamSteps: StepResult<ToolSet>[] =
     (opts as InternalStreamResponseOpts)[STREAM_STEPS] ?? [];
   (opts as InternalStreamResponseOpts)[STREAM_STEPS] = streamSteps;
@@ -2768,7 +2781,12 @@ function streamResponseWithinOperation(
       step.response?.id !== "tool-repair"
     ) {
       attemptSteps.push(step);
-      if (spansRestarts(opts) && isCompletedStep(step)) streamSteps.push(step);
+      if (
+        spansRestarts(opts) &&
+        isCompletedStep(step) &&
+        !isRetriedCutOffStep(step, retryBudget)
+      )
+        streamSteps.push(step);
       messagesContainer.completedSteps?.push(step);
       if (step.response?.messages) {
         messagesContainer.completed = [
