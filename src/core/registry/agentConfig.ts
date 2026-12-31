@@ -144,7 +144,11 @@ export interface AgentHooks<I, O, R extends AgentRunContext = AgentRunContext> {
   /** Folds a spawn's task into the input, for a prompt that places the task itself; the task is then not appended. */
   withTask?(input: I, task: string): I;
   /** Returns an error message for the model, or undefined when the answer is acceptable. */
-  validateResponse?(input: I, answer: O, run?: R): string | undefined;
+  validateResponse?(
+    input: I,
+    answer: O,
+    run?: R,
+  ): string | undefined | Promise<string | undefined>;
   /** False: this run installs no response validator (the response tool describes itself differently with one). */
   validatesResponse?(input: I, run: R): boolean;
   /** Runs once per run, after the host's `extendRun` and before the prompt; may have side effects. */

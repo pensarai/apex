@@ -198,7 +198,11 @@ export interface WhiteboxAttackSurfaceWorkflowInput {
   seams?: WorkflowSeams;
 }
 
-type ReconArtifactIssue = Pick<z.core.$ZodIssue, "path" | "code">;
+type ReconArtifactIssue = {
+  path: PropertyKey[];
+  code: string;
+  message: string;
+};
 
 type InvalidReconArtifact = {
   path: string;
@@ -210,11 +214,77 @@ export class WhiteboxReconIncompleteError extends Error {
 
   constructor(
     readonly artifacts: [InvalidReconArtifact, ...InvalidReconArtifact[]],
+    options?: ErrorOptions,
   ) {
-    super("Recon artifact failed validation");
+    super("Recon artifact failed validation", options);
     this.name = "WhiteboxReconIncompleteError";
     this.path = artifacts[0].path;
   }
+}
+
+class ReconArtifactJsonError extends Error {
+  constructor(readonly path: string) {
+    super("Recon artifact is not valid JSON");
+  }
+}
+
+/**
+ * Refuses an agent's response while the artifacts it owns fail validation, so
+ * the agent corrects them in the same run; the workflow's final inventory
+ * check still decides whether the run may advance the baseline.
+ */
+function ownedReconArtifacts(validateOwned: () => unknown) {
+  let refused = false;
+  const invalidArtifacts = async () => {
+    try {
+      await validateOwned();
+    } catch (error) {
+      if (error instanceof WhiteboxReconIncompleteError) return error.artifacts;
+      if (error instanceof ReconArtifactJsonError)
+        return [
+          {
+            path: error.path,
+            issues: [
+              {
+                path: [],
+                code: "invalid_json",
+                message: "File is not valid JSON",
+              },
+            ],
+          },
+        ] satisfies [InvalidReconArtifact];
+      // Read and listing failures are not the agent's to correct; the final inventory check reports them.
+    }
+  };
+  return {
+    validateResponse: async () => {
+      const artifacts = await invalidArtifacts();
+      refused ||= artifacts !== undefined;
+      return artifacts && reconArtifactFeedback(artifacts);
+    },
+    /** The run's error, named as the invalid artifacts when the agent ended without correcting them. */
+    failure: async (error: unknown, abortSignal?: AbortSignal) => {
+      if (!refused || abortSignal?.aborted) return error;
+      const artifacts = await invalidArtifacts();
+      return artifacts
+        ? new WhiteboxReconIncompleteError(artifacts, { cause: error })
+        : error;
+    },
+  };
+}
+
+function reconArtifactFeedback(artifacts: InvalidReconArtifact[]): string {
+  const problems = artifacts.flatMap(({ path, issues }) =>
+    issues.map(
+      (issue) =>
+        `- ${path}: ${issue.path.length ? `\`${issue.path.map(String).join(".")}\`` : "the whole file"}: ${issue.message} (${issue.code})`,
+    ),
+  );
+  return [
+    "Your response was not accepted: these recon artifacts you own fail validation.",
+    ...problems,
+    "Rewrite each file above in place, at the same path, with corrected JSON, or delete it if it does not describe a real application or endpoint. A corrected copy at another path leaves the invalid file behind, and the response will be refused again. Then submit your response again.",
+  ].join("\n");
 }
 
 interface IncrementalWhiteboxInput extends WhiteboxAttackSurfaceWorkflowInput {
@@ -308,6 +378,14 @@ export async function runWhiteboxAttackSurfaceApp(
   // endpoint documented under it) different hooks than its siblings;
   // otherwise it inherits sharedHooks as-is.
   const hooksForApp = resolveItemHooks(sharedHooks, seams, app, appIndex);
+  const appArtifacts = ownedReconArtifacts(() => {
+    const invalidArtifacts: InvalidReconArtifact[] = [];
+    readLocalAppArtifacts(
+      join(session.rootPath, "assets", sanitizeName(app.name)),
+      invalidArtifacts,
+    );
+    assertValidReconArtifacts(invalidArtifacts);
+  });
   let failed = false;
 
   const discoveryRequest = (
@@ -330,6 +408,7 @@ export async function runWhiteboxAttackSurfaceApp(
           system: WHITEBOX_DISCOVERY_SYSTEM_PROMPT,
           excludeTools: ["document_app"],
           responseSchema: DiscoverySummarySchema,
+          validateResponse: appArtifacts.validateResponse,
         },
       },
       runtime: {
@@ -545,6 +624,19 @@ export async function runWhiteboxAttackSurfaceWorkflow(
 
   if (input.incremental && !hooks?.backends)
     throw new Error("Incremental recon requires owned artifact backends");
+  const { incremental } = input;
+  const backends = hooks?.backends;
+  const ownedArtifacts =
+    incremental && backends
+      ? ownedReconArtifacts(() =>
+          readIncrementalReconAssets(
+            backends,
+            incremental.assetsPath,
+            incremental.existingResult,
+            abortSignal,
+          ),
+        )
+      : undefined;
 
   const appsAgent = codeAgent<AppsDiscoveryResult>({
     codebasePath,
@@ -595,6 +687,7 @@ export async function runWhiteboxAttackSurfaceWorkflow(
     ...(input.incremental
       ? { attackSurfaceArtifactsPath: input.incremental.assetsPath }
       : {}),
+    validateResponse: ownedArtifacts?.validateResponse,
     abortSignal,
   });
   input.registerOwnedAgentDrain?.(() => appsAgent.abortAndDrain());
@@ -611,7 +704,13 @@ export async function runWhiteboxAttackSurfaceWorkflow(
 
   let appsResult: AppsDiscoveryResult;
   try {
-    appsResult = await agentLimiter(() => appsAgent.consume());
+    appsResult = await agentLimiter(() => appsAgent.consume()).catch(
+      async (error: unknown) => {
+        throw ownedArtifacts
+          ? await ownedArtifacts.failure(error, abortSignal)
+          : error;
+      },
+    );
   } catch (error) {
     eventBus?.emit("subagent-complete", {
       subagentId: WORKFLOW_UMBRELLA_ID,
@@ -897,63 +996,65 @@ function readAppsFromAssetsDirectory(
       log.debug(`readAssets: skipping non-directory: ${entry}`);
       continue;
     }
-
-    const appJsonPath = join(entryPath, "app.json");
-    if (!existsSync(appJsonPath)) {
-      log.debug(`readAssets: skipping folder without app.json: ${entry}`);
-      continue;
-    }
-    const metadata = validateReconArtifact(
-      AppInfoSchema.safeParse(readLocalReconArtifact(appJsonPath)),
-      appJsonPath,
-      invalidArtifacts,
-    );
-    if (!metadata) continue;
-
-    const pages: Endpoint[] = [];
-    const apiEndpoints: Endpoint[] = [];
-
-    const assetFiles = readdirSync(entryPath).filter(
-      (f) => f.endsWith(".json") && f !== "app.json",
-    );
-
-    log.debug(
-      `readAssets: app "${metadata.name}" (${entry}): ${assetFiles.length} asset files`,
-    );
-
-    for (const file of assetFiles) {
-      const path = join(entryPath, file);
-      const artifact = readReconEndpoint(
-        readLocalReconArtifact(path),
-        path,
-        invalidArtifacts,
-      );
-      if (artifact)
-        (artifact.page ? pages : apiEndpoints).push(artifact.endpoint);
-    }
-
-    log.debug(
-      `readAssets: app "${metadata.name}": ${pages.length} pages, ${apiEndpoints.length} API endpoints`,
-    );
-
-    apps.push({
-      ...metadata,
-      pages,
-      apiEndpoints,
-    });
+    const app = readLocalAppArtifacts(entryPath, invalidArtifacts);
+    if (app) apps.push(app);
   }
 
   assertValidReconArtifacts(invalidArtifacts);
   return { apps, repoType, packageManager };
 }
 
+/** One app folder: its app.json and the endpoint assets beside it. */
+function readLocalAppArtifacts(
+  appPath: string,
+  invalidArtifacts: InvalidReconArtifact[],
+): App | undefined {
+  const appJsonPath = join(appPath, "app.json");
+  if (!existsSync(appJsonPath)) {
+    log.debug(`readAssets: skipping folder without app.json: ${appPath}`);
+    return;
+  }
+  const metadata = validateReconArtifact(
+    AppInfoSchema.safeParse(readLocalReconArtifact(appJsonPath)),
+    appJsonPath,
+    invalidArtifacts,
+  );
+  if (!metadata) return;
+
+  const pages: Endpoint[] = [];
+  const apiEndpoints: Endpoint[] = [];
+
+  const assetFiles = readdirSync(appPath).filter(
+    (f) => f.endsWith(".json") && f !== "app.json",
+  );
+
+  log.debug(
+    `readAssets: app "${metadata.name}" (${appPath}): ${assetFiles.length} asset files`,
+  );
+
+  for (const file of assetFiles) {
+    const path = join(appPath, file);
+    const artifact = readReconEndpoint(
+      readLocalReconArtifact(path),
+      path,
+      invalidArtifacts,
+    );
+    if (artifact)
+      (artifact.page ? pages : apiEndpoints).push(artifact.endpoint);
+  }
+
+  log.debug(
+    `readAssets: app "${metadata.name}": ${pages.length} pages, ${apiEndpoints.length} API endpoints`,
+  );
+
+  return { ...metadata, pages, apiEndpoints };
+}
+
 function parseReconArtifact(content: string, path: string): unknown {
   try {
     return JSON.parse(content);
   } catch {
-    throw Object.assign(new Error("Recon artifact is not valid JSON"), {
-      path,
-    });
+    throw new ReconArtifactJsonError(path);
   }
 }
 
@@ -973,7 +1074,11 @@ function validateReconArtifact<T>(
   invalidArtifacts: InvalidReconArtifact[],
 ): T | undefined {
   if (parsed.success) return parsed.data;
-  const issues = parsed.error.issues.map(({ path, code }) => ({ path, code }));
+  const issues = parsed.error.issues.map(({ path, code, message }) => ({
+    path,
+    code,
+    message,
+  }));
   invalidArtifacts.push({ path, issues });
   log.warn("Invalid recon artifact", { path, issues });
 }
@@ -1498,6 +1603,9 @@ export async function runIncrementalWhiteboxAttackSurfaceWorkflow(
   );
 
   const incrementalSubagentId = seams.ids.newSessionId("incremental-recon", 0);
+  const ownedArtifacts = ownedReconArtifacts(() =>
+    readAppsFromAssetsDirectory(assetsPath),
+  );
   const agent = codeAgent<IncrementalResult>({
     codebasePath,
     objective,
@@ -1518,6 +1626,7 @@ export async function runIncrementalWhiteboxAttackSurfaceWorkflow(
     projectThreatModel,
     subagentSpawner: input.subagentSpawner,
     ...input.hooks,
+    validateResponse: ownedArtifacts.validateResponse,
     abortSignal,
   });
 
@@ -1530,7 +1639,9 @@ export async function runIncrementalWhiteboxAttackSurfaceWorkflow(
   let agentResult: IncrementalResult;
   let parsedApps: App[];
   try {
-    agentResult = await agent.consume();
+    agentResult = await agent.consume().catch(async (error: unknown) => {
+      throw await ownedArtifacts.failure(error, abortSignal);
+    });
     parsedApps = readAppsFromAssetsDirectory(assetsPath).apps;
     eventBus?.emit("subagent-complete", {
       subagentId: incrementalSubagentId,

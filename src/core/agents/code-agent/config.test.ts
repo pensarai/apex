@@ -96,6 +96,25 @@ describe("code-agent stays a read-focused analysis agent", () => {
     expect(input.recoverIncompleteResponse).toBe(true);
   });
 
+  it("refuses its response through the validator the caller supplies, and accepts every answer without one", async () => {
+    const schema = {
+      safeParse: () => ({ success: true, data: undefined }),
+    } as never;
+    const validateResponse = vi.fn(async () => "Fix artifact.json");
+    const validated = makeAgent({
+      responseSchema: schema,
+      validateResponse,
+    }) as { validateResponse?: (answer: unknown) => unknown };
+    await expect(validated.validateResponse?.({ done: true })).resolves.toBe(
+      "Fix artifact.json",
+    );
+    expect(validateResponse).toHaveBeenCalledWith({ done: true });
+    const plain = makeAgent({ responseSchema: schema }) as {
+      validateResponse?: (answer: unknown) => unknown;
+    };
+    expect(await plain.validateResponse?.({ done: true })).toBeUndefined();
+  });
+
   it("does not tell an externally graded code child to use the native finding tool", () => {
     const input = makeAgent({ findingPolicy: "external" });
     expect(input.system).toContain("Work sink-first");

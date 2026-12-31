@@ -6,6 +6,7 @@ import {
   defineAgentConfig,
   requireRun,
 } from "../../registry/agentConfig";
+import type { ResponseValidator } from "../../tools/response";
 import {
   CODE_AGENT_EXTERNAL_SYSTEM_PROMPT,
   CODE_AGENT_SYSTEM_PROMPT,
@@ -21,6 +22,8 @@ export interface CodeAgentInput<_TResult = void> extends SpecializedAgentInput {
    * then returns `_TResult`.
    */
   responseSchema?: z.ZodSchema;
+  /** Refuses a `response` with feedback the agent corrects before it submits again. */
+  validateResponse?: ResponseValidator;
   system?: string;
   /** Tool names to drop from the default toolset, e.g. `document_app`. */
   excludeTools?: string[];
@@ -31,7 +34,12 @@ export type CodeAgentConfigInput = Pick<CodeAgentInput, "codebasePath"> &
   Partial<
     Pick<
       CodeAgentInput,
-      "objective" | "system" | "responseSchema" | "stopWhen" | "excludeTools"
+      | "objective"
+      | "system"
+      | "responseSchema"
+      | "validateResponse"
+      | "stopWhen"
+      | "excludeTools"
     >
   >;
 
@@ -74,6 +82,9 @@ export const codeAgentConfig = defineAgentConfig<
     responseSchema: z
       .custom<z.ZodSchema>((value) => value instanceof z.ZodType)
       .optional(),
+    validateResponse: z
+      .custom<ResponseValidator>((value) => typeof value === "function")
+      .optional(),
     stopWhen: z
       .custom<StopCondition<ToolSet>>((value) => typeof value === "function")
       .optional(),
@@ -98,6 +109,8 @@ export const codeAgentConfig = defineAgentConfig<
       const excluded = new Set(input.excludeTools);
       return tools.filter((tool) => !excluded.has(tool));
     },
+    validateResponse: (input, answer) => input.validateResponse?.(answer),
+    validatesResponse: (input) => input.validateResponse !== undefined,
     stopWhen: (input) => input.stopWhen ?? stepCountIs(10000),
     withTask: (input, task) => ({ ...input, objective: task }),
   },

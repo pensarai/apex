@@ -370,6 +370,55 @@ describe("runWhiteboxAttackSurfaceApp — standalone, no runWhiteboxAttackSurfac
     expect(mocks.codeAgentInputs[1]?.backends).toBe(backends);
   });
 
+  it("refuses a discovery agent's response over invalid artifacts in its own app only", async () => {
+    const { mkdirSync, writeFileSync } = await import("node:fs");
+    const assets = join(rootPath, "assets");
+    const own = join(assets, "web", "asset_bad.json");
+    const other = join(assets, "admin", "asset_bad.json");
+    mkdirSync(join(assets, "web"), { recursive: true });
+    mkdirSync(join(assets, "admin"), { recursive: true });
+    writeFileSync(join(assets, "web", "app.json"), JSON.stringify(app));
+    writeFileSync(
+      join(assets, "admin", "app.json"),
+      JSON.stringify({ ...app, name: "admin" }),
+    );
+    writeFileSync(other, JSON.stringify({ routePath: 1 }));
+    const feedback: Array<string | undefined> = [];
+    mocks.consumeImpl = async (input) => {
+      const validate = input.validateResponse as ResponseValidatorInput;
+      if (input.subagentName !== "Pages") return { summary: "ok" };
+      writeFileSync(own, JSON.stringify({ routePath: "/a", authRequired: 1 }));
+      feedback.push(await validate({ summary: "ok" }));
+      writeFileSync(
+        own,
+        JSON.stringify({ routePath: "/a", authRequired: true }),
+      );
+      feedback.push(await validate({ summary: "ok" }));
+      return { summary: "ok" };
+    };
+
+    const failed = await runWhiteboxAttackSurfaceApp(app, 0, {
+      codebasePath: rootPath,
+      model: {} as AIModel,
+      session,
+      surfaceIntegrationEnabled: false,
+      isSingleAppRepo: false,
+      umbrellaId: "umbrella",
+      mintChildId: (name) => name,
+      agentLimiter: (fn) => fn(),
+      hooks: {},
+      subagentSpawner: codeSpawner,
+      seams: inProcessSeams(),
+    });
+
+    expect(failed).toBe(false);
+    expect(feedback[0]).toContain(own);
+    expect(feedback[0]).toContain("`authRequired`");
+    expect(feedback[0]).toContain("expected boolean");
+    expect(feedback[0]).not.toContain(other);
+    expect(feedback[1]).toBeUndefined();
+  });
+
   it("logs the original batch admission error while preserving the failure result", async () => {
     const failure = new Error("batch admission failed");
     const failed = await runWhiteboxAttackSurfaceApp(app, 0, {
@@ -825,7 +874,13 @@ function workflowCompletions() {
   return { eventBus, statuses };
 }
 
-async function incrementalArtifactFixture(file: string, record: unknown) {
+async function incrementalArtifactFixture(
+  file: string,
+  record: unknown,
+  consume: (input: Record<string, unknown>) => Promise<unknown> = async () => ({
+    changedApps: [],
+  }),
+) {
   const { LocalBackends } = await import("../tools/backends/local");
   const { mkdirSync, writeFileSync } = await import("node:fs");
   const assetsPath = join(rootPath, "assets");
@@ -847,7 +902,7 @@ async function incrementalArtifactFixture(file: string, record: unknown) {
     fileWorkspaceRoot: rootPath,
     subagentSpawner: codeSpawner,
   });
-  mocks.consumeImpl = async () => ({ changedApps: [] });
+  mocks.consumeImpl = consume;
   const { eventBus, statuses } = workflowCompletions();
   return {
     artifactPath: join(appPath, file),
@@ -906,6 +961,140 @@ it.each([
     ],
   });
   expect(statuses).toEqual(["failed"]);
+});
+
+type ResponseValidatorInput = (answer: unknown) => Promise<string | undefined>;
+
+const invalidNewEndpoint = {
+  routePath: "/new-endpoint",
+  method: "GET",
+  file: "api.ts",
+  line: "12",
+};
+
+it("refuses an invalid incremental artifact with its path, field and expected format until the agent replaces it in place", async () => {
+  const { readFileSync, renameSync, writeFileSync } = await import("node:fs");
+  const appPath = join(rootPath, "assets", "api");
+  const validPath = join(
+    appPath,
+    endpointAssetFileName(incrementalApp.name, previousEndpoint.path),
+  );
+  const feedback: Array<string | undefined> = [];
+  let validBefore = "";
+  const { artifactPath, statuses, result } = await incrementalArtifactFixture(
+    "asset_new.json",
+    invalidNewEndpoint,
+    async (input) => {
+      const validate = input.validateResponse as ResponseValidatorInput;
+      const answer = { changedApps: ["API"] };
+      validBefore = readFileSync(validPath, "utf-8");
+      feedback.push(await validate(answer));
+      const copy = join(appPath, "asset_new_corrected.json");
+      writeFileSync(copy, JSON.stringify({ ...invalidNewEndpoint, line: 12 }));
+      feedback.push(await validate(answer));
+      renameSync(copy, artifactPath);
+      feedback.push(await validate(answer));
+      return answer;
+    },
+  );
+  const recon = await result;
+  const [first, stale, accepted] = feedback;
+  for (const refusal of [first, stale]) {
+    expect(refusal).toContain(artifactPath);
+    expect(refusal).toContain("`line`");
+    expect(refusal).toContain("expected number");
+    expect(refusal).not.toContain('"12"');
+    expect(refusal).not.toContain(validPath);
+  }
+  expect(accepted).toBeUndefined();
+  expect(readFileSync(validPath, "utf-8")).toBe(validBefore);
+  expect(recon.apps[0]?.apiEndpoints).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining(previousEndpoint),
+      expect.objectContaining({ path: "/new-endpoint", line: 12 }),
+    ]),
+  );
+  expect(recon.apps[0]?.apiEndpoints).toHaveLength(2);
+  expect(statuses).toEqual(["completed"]);
+});
+
+it("fails without completing and leaves the previous baseline intact when the agent exhausts its budget with invalid artifacts", async () => {
+  const baseline = structuredClone(existingResult);
+  const refusals: Array<string | undefined> = [];
+  const budgetExhausted = new Error(
+    "Structured agent ended without a validated response",
+  );
+  const { artifactPath, statuses, result } = await incrementalArtifactFixture(
+    "asset_new.json",
+    invalidNewEndpoint,
+    async (input) => {
+      const validate = input.validateResponse as ResponseValidatorInput;
+      refusals.push(await validate({ changedApps: [] }));
+      refusals.push(await validate({ changedApps: [] }));
+      throw budgetExhausted;
+    },
+  );
+  const failure = await result.catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(WhiteboxReconIncompleteError);
+  expect(failure).toMatchObject({
+    cause: budgetExhausted,
+    artifacts: [
+      {
+        path: artifactPath,
+        issues: [{ path: ["line"], code: "invalid_type" }],
+      },
+    ],
+  });
+  expect(refusals).toHaveLength(2);
+  for (const refusal of refusals) expect(refusal).toContain(artifactPath);
+  expect(statuses).toEqual(["failed"]);
+  expect(existingResult).toEqual(baseline);
+});
+
+it("refuses a classic incremental response with a non-JSON artifact and accepts the in-place correction", async () => {
+  const { writeFileSync } = await import("node:fs");
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: rootPath });
+  git("init", "--quiet");
+  git(
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@example.com",
+    "-c",
+    "commit.gpgsign=false",
+    "commit",
+    "--allow-empty",
+    "--quiet",
+    "-m",
+    "initial",
+  );
+  const sha = git("rev-parse", "HEAD").toString().trim();
+  const path = join(rootPath, "assets", "api", "asset_new.json");
+  const feedback: Array<string | undefined> = [];
+  mocks.consumeImpl = async (input) => {
+    const validate = input.validateResponse as ResponseValidatorInput;
+    writeFileSync(path, "{");
+    feedback.push(await validate({ summary: "ok" }));
+    writeFileSync(path, JSON.stringify({ ...invalidNewEndpoint, line: 12 }));
+    feedback.push(await validate({ summary: "ok" }));
+    return { summary: "ok" };
+  };
+  const { eventBus, statuses } = workflowCompletions();
+  const recon = await runIncrementalWhiteboxAttackSurfaceWorkflow({
+    codebasePath: rootPath,
+    currentCommitSha: sha,
+    previousCommitSha: sha,
+    existingResult,
+    model: {} as AIModel,
+    session,
+    eventBus,
+  });
+  expect(feedback[0]).toContain(path);
+  expect(feedback[0]).toContain("not valid JSON");
+  expect(feedback[1]).toBeUndefined();
+  expect(recon.apps[0]?.apiEndpoints).toHaveLength(2);
+  expect(statuses).toEqual(["completed"]);
 });
 
 it("normalizes nullable fields in an incremental edit and reports completion", async () => {

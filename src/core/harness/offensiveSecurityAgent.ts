@@ -908,8 +908,8 @@ export class OffensiveSecurityAgent<TResult = void> {
             } else captureResponse(result);
           },
           input.validateResponse
-            ? (result) => {
-                const feedback = input.validateResponse?.(result);
+            ? async (result) => {
+                const feedback = await input.validateResponse?.(result);
                 this.responseValidationError = feedback
                   ? new Error(feedback)
                   : undefined;
