@@ -111,34 +111,202 @@ describe("streamResponse final-step notice and response repair guard", () => {
     );
   });
 
-  it("fails closed without invoking LLM repair when response tool call is missing required fields", async () => {
-    const doGenerate = vi.fn(async () => ({
-      content: [
-        {
-          type: "text" as const,
-          text: JSON.stringify({
-            result: { summary: "placeholder", evidence: "placeholder" },
+  it("fails closed on the final step without invoking LLM repair for invalid response payloads (including nested optional objects like selfCheck: {})", async () => {
+    for (const invalidInput of [
+      "{}",
+      JSON.stringify({
+        result: {
+          summary: "Patched SQLi",
+          selfCheck: {},
+        },
+      }),
+    ]) {
+      const doGenerate = vi.fn(async () => ({
+        content: [
+          {
+            type: "text" as const,
+            text: JSON.stringify({
+              result: {
+                summary: "placeholder",
+                selfCheck: { lint: "passed", tests: "passed" },
+              },
+            }),
+          },
+        ],
+        finishReason: { unified: "stop" as const, raw: "stop" },
+        usage,
+        warnings: [],
+      }));
+      const responseExecute = vi.fn(async () => "ok");
+
+      state.model = new MockLanguageModelV3({
+        doGenerate,
+        doStream: async () => ({
+          stream: makeStream([
+            { type: "tool-input-start", id: "c1", toolName: "response" },
+            { type: "tool-input-delta", id: "c1", delta: invalidInput },
+            { type: "tool-input-end", id: "c1" },
+            {
+              type: "tool-call",
+              toolCallId: "c1",
+              toolName: "response",
+              input: invalidInput,
+            },
+          ]),
+        }),
+      });
+
+      const stream = streamResponse({
+        model: "claude-haiku-4-5",
+        system: "You are a test agent.",
+        prompt: "Run test.",
+        stopWhen: stepCountIs(1),
+        tools: {
+          response: tool({
+            description: "Submit final response",
+            inputSchema: z.object({
+              result: z.object({
+                summary: z.string().min(1),
+                selfCheck: z
+                  .object({
+                    lint: z.enum(["passed", "failed"]),
+                    tests: z.enum(["passed", "failed"]),
+                  })
+                  .optional(),
+              }),
+            }),
+            execute: responseExecute,
           }),
         },
-      ],
-      finishReason: { unified: "stop" as const, raw: "stop" },
-      usage,
-      warnings: [],
-    }));
-    const responseExecute = vi.fn(async () => "ok");
+        silent: true,
+      });
+
+      for await (const _part of stream.fullStream) {
+        // drain
+      }
+
+      expect(doGenerate).not.toHaveBeenCalled();
+      expect(responseExecute).not.toHaveBeenCalled();
+    }
+  });
+
+  it("retries an invalid response (such as selfCheck: {}) in the main loop with full context when steps remain, without invoking doGenerate", async () => {
+    const doGenerate = vi.fn(async () => {
+      throw new Error("context-free repair should not be called for response");
+    });
+    const responseExecute = vi.fn(async (input: unknown) => input);
+    const seenPrompts: unknown[] = [];
+    let calls = 0;
+
+    state.model = new MockLanguageModelV3({
+      doGenerate,
+      doStream: async (opts) => {
+        calls++;
+        seenPrompts.push(opts.prompt);
+        if (calls === 1) {
+          const invalidInput = JSON.stringify({
+            result: { summary: "Patched SQLi", selfCheck: {} },
+          });
+          return {
+            stream: makeStream([
+              { type: "tool-input-start", id: "c1", toolName: "response" },
+              { type: "tool-input-delta", id: "c1", delta: invalidInput },
+              { type: "tool-input-end", id: "c1" },
+              {
+                type: "tool-call",
+                toolCallId: "c1",
+                toolName: "response",
+                input: invalidInput,
+              },
+            ]),
+          };
+        }
+        const validInput = JSON.stringify({
+          result: {
+            summary: "Patched SQLi",
+            selfCheck: { lint: "passed", tests: "failed" },
+          },
+        });
+        return {
+          stream: makeStream([
+            { type: "tool-input-start", id: "c2", toolName: "response" },
+            { type: "tool-input-delta", id: "c2", delta: validInput },
+            { type: "tool-input-end", id: "c2" },
+            {
+              type: "tool-call",
+              toolCallId: "c2",
+              toolName: "response",
+              input: validInput,
+            },
+          ]),
+        };
+      },
+    });
+
+    const stream = streamResponse({
+      model: "claude-haiku-4-5",
+      system: "You are a test agent.",
+      prompt: "Run test.",
+      stopWhen: stepCountIs(2),
+      tools: {
+        response: tool({
+          description: "Submit final response",
+          inputSchema: z.object({
+            result: z.object({
+              summary: z.string().min(1),
+              selfCheck: z
+                .object({
+                  lint: z.enum(["passed", "failed"]),
+                  tests: z.enum(["passed", "failed"]),
+                })
+                .optional(),
+            }),
+          }),
+          execute: responseExecute,
+        }),
+      },
+      silent: true,
+    });
+
+    for await (const _part of stream.fullStream) {
+      // drain
+    }
+
+    expect(doGenerate).not.toHaveBeenCalled();
+    expect(calls).toBe(2);
+    expect(responseExecute).toHaveBeenCalledTimes(1);
+    expect(responseExecute.mock.calls[0]?.[0]).toEqual({
+      result: {
+        summary: "Patched SQLi",
+        selfCheck: { lint: "passed", tests: "failed" },
+      },
+    });
+  });
+
+  it("still deterministically unwraps a JSON-stringified response.result without invoking doGenerate", async () => {
+    const doGenerate = vi.fn(async () => {
+      throw new Error("context-free repair should not be called for response");
+    });
+    const responseExecute = vi.fn(async (input: unknown) => input);
+    const stringifiedInput = JSON.stringify({
+      result: JSON.stringify({
+        summary: "Verified fix",
+        evidence: "GET /api/resource returned 403",
+      }),
+    });
 
     state.model = new MockLanguageModelV3({
       doGenerate,
       doStream: async () => ({
         stream: makeStream([
           { type: "tool-input-start", id: "c1", toolName: "response" },
-          { type: "tool-input-delta", id: "c1", delta: "{}" },
+          { type: "tool-input-delta", id: "c1", delta: stringifiedInput },
           { type: "tool-input-end", id: "c1" },
           {
             type: "tool-call",
             toolCallId: "c1",
             toolName: "response",
-            input: "{}",
+            input: stringifiedInput,
           },
         ]),
       }),
@@ -169,6 +337,12 @@ describe("streamResponse final-step notice and response repair guard", () => {
     }
 
     expect(doGenerate).not.toHaveBeenCalled();
-    expect(responseExecute).not.toHaveBeenCalled();
+    expect(responseExecute).toHaveBeenCalledTimes(1);
+    expect(responseExecute.mock.calls[0]?.[0]).toEqual({
+      result: {
+        summary: "Verified fix",
+        evidence: "GET /api/resource returned 403",
+      },
+    });
   });
 });

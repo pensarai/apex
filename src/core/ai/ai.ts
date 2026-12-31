@@ -133,12 +133,15 @@ function nativeRolloutOperation(
 }
 
 /**
- * Tools whose arguments carry a security-authorization boundary the model must
- * never have re-synthesized by tool-call repair. Repair asks a model to invent
- * schema-valid arguments from a failed call; for these tools a fabricated value
- * (e.g. a default/localhost `target`) would silently bypass deterministic scope
- * enforcement. Repair therefore FAILS CLOSED for them — it returns `null` and
- * the original invalid call is never executed.
+ * Tools whose arguments must never be re-synthesized by context-free LLM
+ * tool-call repair. Repair invokes a separate model seeing only the invalid
+ * JSON and schema with no conversation history, so for these tools it can only
+ * satisfy the schema by fabricating values:
+ * - `spawn_pentest_agent`: carries a security-authorization boundary (e.g. a
+ *   fabricated `target` would silently bypass deterministic scope enforcement).
+ * - `response`: structured final output; after deterministic string-unwrapping,
+ *   returning `null` lets the main loop retry with full context when steps
+ *   remain and fail closed at `maxSteps` instead of fabricating fields.
  *
  * Result-submission tools (`submit_results`, `document_vulnerability`) are
  * deliberately NOT listed: they carry no authorization boundary, so repair is
@@ -148,6 +151,7 @@ function nativeRolloutOperation(
  */
 const REPAIR_FAIL_CLOSED_TOOLS: ReadonlySet<string> = new Set([
   "spawn_pentest_agent",
+  RESPONSE_TOOL_NAME,
 ]);
 
 /**
@@ -156,230 +160,6 @@ const REPAIR_FAIL_CLOSED_TOOLS: ReadonlySet<string> = new Set([
  */
 export function isRepairFailClosedTool(toolName: string): boolean {
   return REPAIR_FAIL_CLOSED_TOOLS.has(toolName);
-}
-
-function schemaAllowsNull(schema: unknown): boolean {
-  if (typeof schema !== "object" || schema === null || Array.isArray(schema)) {
-    return false;
-  }
-  const s = schema as {
-    type?: unknown;
-    nullable?: unknown;
-    enum?: unknown;
-    anyOf?: unknown;
-    oneOf?: unknown;
-  };
-  if (s.type === "null") return true;
-  if (Array.isArray(s.type) && s.type.includes("null")) return true;
-  if (s.nullable === true) return true;
-  if (Array.isArray(s.enum) && s.enum.includes(null)) return true;
-  if (Array.isArray(s.anyOf) && s.anyOf.some(schemaAllowsNull)) return true;
-  if (Array.isArray(s.oneOf) && s.oneOf.some(schemaAllowsNull)) return true;
-  return false;
-}
-
-function matchesBranchLiteral(
-  record: Record<string, unknown>,
-  branch: unknown,
-): "matched" | "mismatched" | "none" {
-  if (typeof branch !== "object" || branch === null || Array.isArray(branch)) {
-    return "none";
-  }
-  const props = (branch as { properties?: Record<string, unknown> }).properties;
-  if (!props) return "none";
-  let sawLiteral = false;
-  for (const [key, propSchema] of Object.entries(props)) {
-    if (
-      typeof propSchema !== "object" ||
-      propSchema === null ||
-      Array.isArray(propSchema)
-    ) {
-      continue;
-    }
-    const p = propSchema as { const?: unknown; enum?: unknown };
-    const hasConst = "const" in p;
-    const hasSingleEnum = Array.isArray(p.enum) && p.enum.length === 1;
-    if (!hasConst && !hasSingleEnum) continue;
-    const expected = hasConst ? p.const : (p.enum as unknown[])[0];
-    if (!(key in record)) continue;
-    if (record[key] !== expected) {
-      return "mismatched";
-    }
-    sawLiteral = true;
-  }
-  return sawLiteral ? "matched" : "none";
-}
-
-function hasMissingRequiredFields(value: unknown, schema: unknown): boolean {
-  if (typeof schema !== "object" || schema === null || Array.isArray(schema)) {
-    return false;
-  }
-  const s = schema as {
-    type?: unknown;
-    required?: unknown;
-    properties?: Record<string, unknown>;
-    items?: unknown;
-    anyOf?: unknown;
-    oneOf?: unknown;
-    allOf?: unknown;
-  };
-  if (value === null) {
-    return !schemaAllowsNull(s);
-  }
-  if (
-    Array.isArray(s.allOf) &&
-    s.allOf.some((branch) => hasMissingRequiredFields(value, branch))
-  ) {
-    return true;
-  }
-  const unionBranches = Array.isArray(s.anyOf)
-    ? s.anyOf
-    : Array.isArray(s.oneOf)
-      ? s.oneOf
-      : undefined;
-  if (unionBranches && unionBranches.length > 0) {
-    if (typeof value === "object" && !Array.isArray(value)) {
-      const rec = value as Record<string, unknown>;
-      const matched = unionBranches.filter(
-        (b) => matchesBranchLiteral(rec, b) === "matched",
-      );
-      if (matched.length > 0) {
-        return matched.every((b) => hasMissingRequiredFields(value, b));
-      }
-    }
-    return unionBranches.every((branch) =>
-      hasMissingRequiredFields(value, branch),
-    );
-  }
-  if (Array.isArray(value)) {
-    if (s.items !== undefined) {
-      return value.some((item) => hasMissingRequiredFields(item, s.items));
-    }
-    return false;
-  }
-  const required = Array.isArray(s.required)
-    ? s.required.filter((k): k is string => typeof k === "string")
-    : [];
-  if (required.length === 0) return false;
-  if (typeof value !== "object") {
-    return true;
-  }
-  const record = value as Record<string, unknown>;
-  for (const key of required) {
-    if (!(key in record)) return true;
-    const fieldVal = record[key];
-    const propSchema = s.properties?.[key];
-    if (fieldVal === undefined) return true;
-    if (fieldVal === null) {
-      if (!schemaAllowsNull(propSchema)) return true;
-      continue;
-    }
-    const propSchemaObj =
-      typeof propSchema === "object" &&
-      propSchema !== null &&
-      !Array.isArray(propSchema)
-        ? (propSchema as { minLength?: unknown; enum?: unknown })
-        : undefined;
-    const propMinLength =
-      typeof propSchemaObj?.minLength === "number"
-        ? propSchemaObj.minLength
-        : 0;
-    const enumDisallowsValue =
-      Array.isArray(propSchemaObj?.enum) &&
-      !propSchemaObj.enum.includes(fieldVal);
-    if (
-      typeof fieldVal === "string" &&
-      fieldVal.trim().length === 0 &&
-      (propMinLength > 0 || enumDisallowsValue)
-    ) {
-      return true;
-    }
-    if (propSchema && hasMissingRequiredFields(fieldVal, propSchema)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/**
- * Returns true when a `response` tool call is empty, invalid JSON, or missing
- * required schema fields for context-free repair to fix. Repairing such calls
- * would force the repair model to fabricate values without conversation history.
- */
-export function isEmptyResponseRepairInput(
-  toolName: string,
-  rawInput: unknown,
-  jsonSchema?: unknown,
-): boolean {
-  if (toolName !== RESPONSE_TOOL_NAME) return false;
-  let parsed: unknown = rawInput;
-  if (typeof parsed === "string") {
-    const trimmed = parsed.trim();
-    if (!trimmed) return true;
-    try {
-      parsed = JSON.parse(trimmed);
-    } catch {
-      return true;
-    }
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return true;
-  }
-  const record = parsed as Record<string, unknown>;
-  const entries = Object.entries(record);
-  if (entries.length === 0) return true;
-  let schemaTarget: Record<string, unknown> = record;
-  if (entries.length === 1 && entries[0]?.[0] === "result") {
-    const inner = entries[0][1];
-    if (inner === null || inner === undefined) return true;
-    if (typeof inner === "string") {
-      const trimmedInner = inner.trim();
-      if (trimmedInner.length === 0) return true;
-      try {
-        const parsedInner: unknown = JSON.parse(trimmedInner);
-        if (parsedInner === null || parsedInner === undefined) return true;
-        if (Array.isArray(parsedInner)) {
-          if (parsedInner.length === 0) return true;
-        } else if (typeof parsedInner === "object") {
-          if (
-            Object.keys(parsedInner as Record<string, unknown>).length === 0
-          ) {
-            return true;
-          }
-          schemaTarget = { result: parsedInner };
-        }
-      } catch {
-        // Non-JSON string; let jsonSchema validation below decide if required fields are missing.
-      }
-    } else if (Array.isArray(inner)) {
-      if (inner.length === 0) return true;
-    } else if (typeof inner === "object") {
-      if (Object.keys(inner as Record<string, unknown>).length === 0) {
-        return true;
-      }
-    }
-  }
-  if (jsonSchema !== undefined) {
-    if (hasMissingRequiredFields(schemaTarget, jsonSchema)) {
-      const s =
-        typeof jsonSchema === "object" && jsonSchema !== null
-          ? (jsonSchema as {
-              required?: unknown;
-              properties?: Record<string, unknown>;
-            })
-          : undefined;
-      const resultSchema = s?.properties?.result;
-      if (
-        resultSchema &&
-        !("result" in schemaTarget) &&
-        !hasMissingRequiredFields(schemaTarget, resultSchema)
-      ) {
-        return false;
-      }
-      return true;
-    }
-  }
-  return false;
 }
 
 /**
@@ -3749,13 +3529,12 @@ function streamResponseWithinOperation(
             );
           }
 
-          // Fail closed for security-sensitive tools: never let repair invent or
-          // replace arguments (e.g. a spawn `target`). Returning null drops the
-          // invalid call instead of executing a model-synthesized one.
+          // Fail closed for tools whose arguments must not be synthesized by a
+          // context-free repair model (`spawn_pentest_agent`, `response`).
           if (isRepairFailClosedTool(toolCall.toolName)) {
             if (!silent) {
               log.warn(
-                `Tool-call repair disabled for security-sensitive tool "${toolCall.toolName}" — failing closed (no argument synthesis).`,
+                `Tool-call repair disabled for "${toolCall.toolName}" — failing closed (no argument synthesis).`,
               );
             }
             return null;
@@ -3793,21 +3572,6 @@ function streamResponseWithinOperation(
             const jsonSchema = await inputSchema({
               toolName: toolCall.toolName,
             });
-
-            if (
-              isEmptyResponseRepairInput(
-                toolCall.toolName,
-                toolCall.input,
-                jsonSchema,
-              )
-            ) {
-              if (!silent) {
-                log.warn(
-                  `Tool-call repair skipped for empty or incomplete "${toolCall.toolName}" input — failing closed to avoid fabricating fields.`,
-                );
-              }
-              return null;
-            }
 
             // Bound input + schema so the repair call can't itself overflow.
             const rawInput = toolCall.input;
