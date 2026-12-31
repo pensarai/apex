@@ -1,5 +1,6 @@
 import { type StopCondition, stepCountIs, type ToolSet } from "ai";
 import { z } from "zod";
+import { writtenEndpointFeedback } from "../../attack-surface/reconArtifacts";
 import type { SpecializedAgentInput } from "../../harness";
 import {
   type ApexNames,
@@ -24,6 +25,8 @@ export interface CodeAgentInput<_TResult = void> extends SpecializedAgentInput {
   responseSchema?: z.ZodSchema;
   /** Refuses a `response` with feedback the agent corrects before it submits again. */
   validateResponse?: ResponseValidator;
+  /** Directory this agent's own `document_endpoint` calls write to; its response is refused while any file it wrote there is invalid. */
+  endpointArtifactsDir?: string;
   system?: string;
   /** Tool names to drop from the default toolset, e.g. `document_app`. */
   excludeTools?: string[];
@@ -38,6 +41,7 @@ export type CodeAgentConfigInput = Pick<CodeAgentInput, "codebasePath"> &
       | "system"
       | "responseSchema"
       | "validateResponse"
+      | "endpointArtifactsDir"
       | "stopWhen"
       | "excludeTools"
     >
@@ -85,6 +89,7 @@ export const codeAgentConfig = defineAgentConfig<
     validateResponse: z
       .custom<ResponseValidator>((value) => typeof value === "function")
       .optional(),
+    endpointArtifactsDir: z.string().optional(),
     stopWhen: z
       .custom<StopCondition<ToolSet>>((value) => typeof value === "function")
       .optional(),
@@ -109,8 +114,16 @@ export const codeAgentConfig = defineAgentConfig<
       const excluded = new Set(input.excludeTools);
       return tools.filter((tool) => !excluded.has(tool));
     },
-    validateResponse: (input, answer) => input.validateResponse?.(answer),
-    validatesResponse: (input) => input.validateResponse !== undefined,
+    validateResponse: async (input, answer, run) =>
+      (input.endpointArtifactsDir && run
+        ? await writtenEndpointFeedback(
+            input.endpointArtifactsDir,
+            run.toolCalls(),
+          )
+        : undefined) ?? input.validateResponse?.(answer),
+    validatesResponse: (input) =>
+      input.validateResponse !== undefined ||
+      input.endpointArtifactsDir !== undefined,
     stopWhen: (input) => input.stopWhen ?? stepCountIs(10000),
     withTask: (input, task) => ({ ...input, objective: task }),
   },

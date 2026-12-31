@@ -370,33 +370,8 @@ describe("runWhiteboxAttackSurfaceApp — standalone, no runWhiteboxAttackSurfac
     expect(mocks.codeAgentInputs[1]?.backends).toBe(backends);
   });
 
-  it("refuses a discovery agent's response over invalid artifacts in its own app only", async () => {
-    const { mkdirSync, writeFileSync } = await import("node:fs");
-    const assets = join(rootPath, "assets");
-    const own = join(assets, "web", "asset_bad.json");
-    const other = join(assets, "admin", "asset_bad.json");
-    mkdirSync(join(assets, "web"), { recursive: true });
-    mkdirSync(join(assets, "admin"), { recursive: true });
-    writeFileSync(join(assets, "web", "app.json"), JSON.stringify(app));
-    writeFileSync(
-      join(assets, "admin", "app.json"),
-      JSON.stringify({ ...app, name: "admin" }),
-    );
-    writeFileSync(other, JSON.stringify({ routePath: 1 }));
-    const feedback: Array<string | undefined> = [];
-    mocks.consumeImpl = async (input) => {
-      const validate = input.validateResponse as ResponseValidatorInput;
-      if (input.subagentName !== "Pages") return { summary: "ok" };
-      writeFileSync(own, JSON.stringify({ routePath: "/a", authRequired: 1 }));
-      feedback.push(await validate({ summary: "ok" }));
-      writeFileSync(
-        own,
-        JSON.stringify({ routePath: "/a", authRequired: true }),
-      );
-      feedback.push(await validate({ summary: "ok" }));
-      return { summary: "ok" };
-    };
-
+  it("declares each discovery child's owned endpoint directory as plain data that survives a JSON spawn", async () => {
+    const inputs: unknown[] = [];
     const failed = await runWhiteboxAttackSurfaceApp(app, 0, {
       codebasePath: rootPath,
       model: {} as AIModel,
@@ -407,16 +382,24 @@ describe("runWhiteboxAttackSurfaceApp — standalone, no runWhiteboxAttackSurfac
       mintChildId: (name) => name,
       agentLimiter: (fn) => fn(),
       hooks: {},
-      subagentSpawner: codeSpawner,
+      subagentSpawner: {
+        ...codeSpawner,
+        spawn: (request) => {
+          if (request.spec.type === "agent") inputs.push(request.spec.input);
+          return codeSpawner.spawn(request);
+        },
+      },
       seams: inProcessSeams(),
     });
 
     expect(failed).toBe(false);
-    expect(feedback[0]).toContain(own);
-    expect(feedback[0]).toContain("`authRequired`");
-    expect(feedback[0]).toContain("expected boolean");
-    expect(feedback[0]).not.toContain(other);
-    expect(feedback[1]).toBeUndefined();
+    expect(inputs).toHaveLength(2);
+    for (const input of inputs) {
+      expect(JSON.parse(JSON.stringify(input))).toMatchObject({
+        endpointArtifactsDir: join(rootPath, "assets", "web"),
+      });
+      expect(input).not.toHaveProperty("validateResponse");
+    }
   });
 
   it("logs the original batch admission error while preserving the failure result", async () => {
@@ -1329,7 +1312,101 @@ it("uses the injected ID factory for surface endpoint children in dispatch order
     "web: GET /first:1",
     "web: GET /second:2",
   ]);
+  for (const [{ spec }] of spawn.mock.calls) {
+    const durable = JSON.parse(JSON.stringify(spec));
+    expect(durable.input).toMatchObject({
+      endpointArtifactsDir: join(rootPath, "assets", "web"),
+    });
+    expect(
+      codeAgentConfig.hooks?.validatesResponse?.(durable.input, {} as never),
+    ).toBe(true);
+  }
   expect(randomId).not.toHaveBeenCalled();
+});
+
+it("refuses a full-recon surface endpoint child over its invalid file through its JSON-serialized input, and keeps the in-place correction", async () => {
+  const { writeFileSync } = await import("node:fs");
+  vi.spyOn(surfaceModule, "mapAppWithSurface").mockReturnValue({
+    mode: "surface",
+    frameworks: ["express"],
+    endpoints: [
+      {
+        method: ["GET"],
+        kind: "api",
+        path: "/first",
+        handler: "handler",
+        file: "routes.ts",
+        line: 1,
+        framework: "express",
+        auth: [],
+        internal: false,
+      },
+    ],
+  });
+  const feedback: Array<string | undefined> = [];
+  let artifactPath = "";
+  mocks.consumeImpl = async (input) => {
+    if (String(input.objective).startsWith("# Identify All Applications"))
+      return {
+        repoType: "single-app",
+        packageManager: "bun",
+        apps: [
+          {
+            name: "web",
+            type: "web_application",
+            framework: "next",
+            description: "test app",
+            location: ".",
+          },
+        ],
+      };
+    const durable = JSON.parse(JSON.stringify(input));
+    artifactPath = join(
+      durable.endpointArtifactsDir,
+      endpointAssetFileName("web", "/first"),
+    );
+    const endpoint = {
+      routePath: "/first",
+      method: "GET",
+      file: "routes.ts",
+    };
+    const run = {
+      toolCalls: () => [
+        {
+          toolCallId: "call_1",
+          toolName: "document_endpoint",
+          success: true,
+          filepath: artifactPath,
+        },
+      ],
+    } as never;
+    const answer = { endpointsDocumented: 1, summary: "ok" };
+    writeFileSync(artifactPath, JSON.stringify({ ...endpoint, line: "1" }));
+    feedback.push(
+      await codeAgentConfig.hooks?.validateResponse?.(durable, answer, run),
+    );
+    writeFileSync(artifactPath, JSON.stringify({ ...endpoint, line: 1 }));
+    feedback.push(
+      await codeAgentConfig.hooks?.validateResponse?.(durable, answer, run),
+    );
+    return answer;
+  };
+
+  const result = await runWhiteboxAttackSurfaceWorkflow({
+    codebasePath: "/repo",
+    model: {} as AIModel,
+    session,
+    subagentSpawner: codeSpawner,
+  });
+
+  const [refusal, accepted] = feedback;
+  expect(refusal).toContain(artifactPath);
+  expect(refusal).toContain("`line`");
+  expect(refusal).toContain("expected number");
+  expect(accepted).toBeUndefined();
+  expect(result.apps[0]?.apiEndpoints).toEqual([
+    expect.objectContaining({ path: "/first", line: 1 }),
+  ]);
 });
 
 describe("whitebox discovery umbrella lifecycle", () => {

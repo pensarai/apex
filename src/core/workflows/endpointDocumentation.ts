@@ -98,12 +98,15 @@ interface EndpointDocumentationInput extends SharedAgentOptions {
   app: AppInfo;
   endpoint: ConsolidatedEndpoint;
   frameworks: FrameworkId[];
+  endpointArtifactsDir: string;
 }
 
 export interface AppEndpointDocumentationInput extends SharedAgentOptions {
   app: AppInfo;
   endpoints: ConsolidatedEndpoint[];
   frameworks: FrameworkId[];
+  /** The app's endpoint artifact directory; each child is refused over the invalid files it wrote there. */
+  endpointArtifactsDir: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -213,6 +216,7 @@ function endpointDocumentationSpawnOptions(
     app,
     endpoint,
     frameworks,
+    endpointArtifactsDir,
     model,
     session,
     authConfig,
@@ -257,6 +261,7 @@ function endpointDocumentationSpawnOptions(
         //   and the agent orients-first, looking like a discovery pass.
         excludeTools: ["document_app", "list_files", "grep"],
         responseSchema: DiscoverySummarySchema,
+        endpointArtifactsDir,
       },
     },
     runtime: {

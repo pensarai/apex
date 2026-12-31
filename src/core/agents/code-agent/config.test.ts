@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { superInputs } = vi.hoisted(() => ({
   superInputs: [] as Array<Record<string, unknown>>,
@@ -14,6 +14,9 @@ vi.mock("../../harness", () => ({
   },
 }));
 
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createAgentFromConfig } from "../../harness/agentRunner";
 import { codeAgentConfig } from "./config";
 
@@ -119,5 +122,75 @@ describe("code-agent stays a read-focused analysis agent", () => {
     const input = makeAgent({ findingPolicy: "external" });
     expect(input.system).toContain("Work sink-first");
     expect(input.system).not.toContain("document_vulnerability");
+  });
+
+  describe("refuses a response over the endpoint files its own calls wrote", () => {
+    let appDir: string;
+    beforeEach(() => {
+      appDir = join(mkdtempSync(join(tmpdir(), "code-agent-")), "web");
+      mkdirSync(appDir);
+      writeFileSync(join(appDir, "app.json"), JSON.stringify({ name: "web" }));
+    });
+    afterEach(() => rmSync(join(appDir, ".."), { recursive: true }));
+
+    const validate = (
+      input: Record<string, unknown>,
+      written: string[],
+    ): Promise<string | undefined> =>
+      Promise.resolve(
+        codeAgentConfig.hooks?.validateResponse?.(
+          { codebasePath: "/repo", ...input },
+          { summary: "ok" },
+          {
+            toolCalls: () =>
+              written.map((filepath) => ({
+                toolCallId: filepath,
+                toolName: "document_endpoint",
+                success: true,
+                filepath,
+              })),
+          } as never,
+        ),
+      );
+
+    it("after its input round-trips through JSON, as a durable spawn sends it", async () => {
+      const input = JSON.parse(
+        JSON.stringify({ endpointArtifactsDir: appDir }),
+      );
+      const endpoint = join(appDir, "asset_a.json");
+      writeFileSync(endpoint, JSON.stringify({ routePath: "/a", line: "1" }));
+      expect(
+        codeAgentConfig.hooks?.validatesResponse?.(input, {} as never),
+      ).toBe(true);
+      const feedback = await validate(input, [endpoint]);
+      expect(feedback).toContain(endpoint);
+      expect(feedback).toContain("`line`");
+      expect(feedback).toContain("expected number");
+      writeFileSync(endpoint, JSON.stringify({ routePath: "/a", line: 1 }));
+      expect(await validate(input, [endpoint])).toBeUndefined();
+    });
+
+    it("so the API agent's invalid file does not refuse the Pages agent, and still refuses the API agent", async () => {
+      const page = join(appDir, "asset_page.json");
+      const api = join(appDir, "asset_api.json");
+      writeFileSync(
+        page,
+        JSON.stringify({ routePath: "/home", method: "PAGE" }),
+      );
+      writeFileSync(api, JSON.stringify({ routePath: "/api", line: "1" }));
+      const input = { endpointArtifactsDir: appDir };
+      expect(await validate(input, [page])).toBeUndefined();
+      const apiFeedback = await validate(input, [api]);
+      expect(apiFeedback).toContain(api);
+      expect(apiFeedback).not.toContain(page);
+    });
+
+    it("ignores files written outside its directory", async () => {
+      const elsewhere = join(appDir, "..", "asset_other.json");
+      writeFileSync(elsewhere, JSON.stringify({ routePath: 1 }));
+      expect(
+        await validate({ endpointArtifactsDir: appDir }, [elsewhere]),
+      ).toBeUndefined();
+    });
   });
 });

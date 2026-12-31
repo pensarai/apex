@@ -3,7 +3,6 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
-  readFileSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -28,7 +27,6 @@ import {
   type DiscoverySummary,
   DiscoverySummarySchema,
   type Endpoint,
-  EndpointSchema,
   type WhiteboxAttackSurfaceResult,
 } from "../agents/whitebox-attack-surface/types";
 import type {
@@ -39,7 +37,17 @@ import type {
   ReasoningSetting,
   ThinkingEffort,
 } from "../ai";
-import type { DocumentedEndpointRecord } from "../attack-surface/schemas";
+import {
+  assertValidReconArtifacts,
+  findInvalidReconArtifacts,
+  type InvalidReconArtifact,
+  parseReconArtifact,
+  readLocalReconArtifact,
+  readReconEndpoint,
+  reconArtifactFeedback,
+  validateReconArtifact,
+  WhiteboxReconIncompleteError,
+} from "../attack-surface/reconArtifacts";
 import type { AgentEventBus } from "../eventBus";
 import type { AgentHooks } from "../harness";
 import { createAgentFromConfig } from "../harness/agentRunner";
@@ -71,6 +79,8 @@ import {
 function codeAgent<TResult>(input: CodeAgentInput<TResult>) {
   return createAgentFromConfig<TResult>(codeAgentConfig, input, input);
 }
+
+export { WhiteboxReconIncompleteError };
 
 const log = scopedLogger(() => createLogger("whitebox-workflow"));
 
@@ -198,36 +208,6 @@ export interface WhiteboxAttackSurfaceWorkflowInput {
   seams?: WorkflowSeams;
 }
 
-type ReconArtifactIssue = {
-  path: PropertyKey[];
-  code: string;
-  message: string;
-};
-
-type InvalidReconArtifact = {
-  path: string;
-  issues: ReconArtifactIssue[];
-};
-
-export class WhiteboxReconIncompleteError extends Error {
-  readonly path: string;
-
-  constructor(
-    readonly artifacts: [InvalidReconArtifact, ...InvalidReconArtifact[]],
-    options?: ErrorOptions,
-  ) {
-    super("Recon artifact failed validation", options);
-    this.name = "WhiteboxReconIncompleteError";
-    this.path = artifacts[0].path;
-  }
-}
-
-class ReconArtifactJsonError extends Error {
-  constructor(readonly path: string) {
-    super("Recon artifact is not valid JSON");
-  }
-}
-
 /**
  * Refuses an agent's response while the artifacts it owns fail validation, so
  * the agent corrects them in the same run; the workflow's final inventory
@@ -235,27 +215,7 @@ class ReconArtifactJsonError extends Error {
  */
 function ownedReconArtifacts(validateOwned: () => unknown) {
   let refused = false;
-  const invalidArtifacts = async () => {
-    try {
-      await validateOwned();
-    } catch (error) {
-      if (error instanceof WhiteboxReconIncompleteError) return error.artifacts;
-      if (error instanceof ReconArtifactJsonError)
-        return [
-          {
-            path: error.path,
-            issues: [
-              {
-                path: [],
-                code: "invalid_json",
-                message: "File is not valid JSON",
-              },
-            ],
-          },
-        ] satisfies [InvalidReconArtifact];
-      // Read and listing failures are not the agent's to correct; the final inventory check reports them.
-    }
-  };
+  const invalidArtifacts = () => findInvalidReconArtifacts(validateOwned);
   return {
     validateResponse: async () => {
       const artifacts = await invalidArtifacts();
@@ -271,20 +231,6 @@ function ownedReconArtifacts(validateOwned: () => unknown) {
         : error;
     },
   };
-}
-
-function reconArtifactFeedback(artifacts: InvalidReconArtifact[]): string {
-  const problems = artifacts.flatMap(({ path, issues }) =>
-    issues.map(
-      (issue) =>
-        `- ${path}: ${issue.path.length ? `\`${issue.path.map(String).join(".")}\`` : "the whole file"}: ${issue.message} (${issue.code})`,
-    ),
-  );
-  return [
-    "Your response was not accepted: these recon artifacts you own fail validation.",
-    ...problems,
-    "Rewrite each file above in place, at the same path, with corrected JSON, or delete it if it does not describe a real application or endpoint. A corrected copy at another path leaves the invalid file behind, and the response will be refused again. Then submit your response again.",
-  ].join("\n");
 }
 
 interface IncrementalWhiteboxInput extends WhiteboxAttackSurfaceWorkflowInput {
@@ -378,14 +324,11 @@ export async function runWhiteboxAttackSurfaceApp(
   // endpoint documented under it) different hooks than its siblings;
   // otherwise it inherits sharedHooks as-is.
   const hooksForApp = resolveItemHooks(sharedHooks, seams, app, appIndex);
-  const appArtifacts = ownedReconArtifacts(() => {
-    const invalidArtifacts: InvalidReconArtifact[] = [];
-    readLocalAppArtifacts(
-      join(session.rootPath, "assets", sanitizeName(app.name)),
-      invalidArtifacts,
-    );
-    assertValidReconArtifacts(invalidArtifacts);
-  });
+  const appAssetsPath = join(
+    session.rootPath,
+    "assets",
+    sanitizeName(app.name),
+  );
   let failed = false;
 
   const discoveryRequest = (
@@ -408,7 +351,7 @@ export async function runWhiteboxAttackSurfaceApp(
           system: WHITEBOX_DISCOVERY_SYSTEM_PROMPT,
           excludeTools: ["document_app"],
           responseSchema: DiscoverySummarySchema,
-          validateResponse: appArtifacts.validateResponse,
+          endpointArtifactsDir: appAssetsPath,
         },
       },
       runtime: {
@@ -505,6 +448,7 @@ export async function runWhiteboxAttackSurfaceApp(
           app,
           endpoints: surfaceResult.endpoints,
           frameworks: surfaceResult.frameworks,
+          endpointArtifactsDir: appAssetsPath,
           model,
           session,
           authConfig,
@@ -1048,113 +992,6 @@ function readLocalAppArtifacts(
   );
 
   return { ...metadata, pages, apiEndpoints };
-}
-
-function parseReconArtifact(content: string, path: string): unknown {
-  try {
-    return JSON.parse(content);
-  } catch {
-    throw new ReconArtifactJsonError(path);
-  }
-}
-
-function readLocalReconArtifact(path: string): unknown {
-  let content: string;
-  try {
-    content = readFileSync(path, "utf-8");
-  } catch {
-    throw Object.assign(new Error("Recon artifact read failed"), { path });
-  }
-  return parseReconArtifact(content, path);
-}
-
-function validateReconArtifact<T>(
-  parsed: z.ZodSafeParseResult<T>,
-  path: string,
-  invalidArtifacts: InvalidReconArtifact[],
-): T | undefined {
-  if (parsed.success) return parsed.data;
-  const issues = parsed.error.issues.map(({ path, code, message }) => ({
-    path,
-    code,
-    message,
-  }));
-  invalidArtifacts.push({ path, issues });
-  log.warn("Invalid recon artifact", { path, issues });
-}
-
-function assertValidReconArtifacts([first, ...rest]: InvalidReconArtifact[]) {
-  if (first) throw new WhiteboxReconIncompleteError([first, ...rest]);
-}
-
-const ReconEndpointRecordSchema = z
-  .object({
-    method: z.union([z.string(), z.array(z.string())]).nullish(),
-    routePath: z.string(),
-  })
-  .passthrough();
-
-function readReconEndpoint(
-  raw: unknown,
-  path: string,
-  invalidArtifacts: InvalidReconArtifact[],
-) {
-  const record = validateReconArtifact(
-    ReconEndpointRecordSchema.safeParse(raw),
-    path,
-    invalidArtifacts,
-  ) as DocumentedEndpointRecord | undefined;
-  if (!record) return;
-  const endpoint = validateReconArtifact(
-    assetRecordToEndpoint(record),
-    path,
-    invalidArtifacts,
-  );
-  if (endpoint) return { endpoint, page: isPageEndpoint(record) };
-}
-
-/**
- * Convert a {@link DocumentedEndpointRecord} (from document_endpoint) to an
- * {@link Endpoint} (for the whitebox result schema).
- */
-function assetRecordToEndpoint(record: DocumentedEndpointRecord) {
-  const rawMethod = record.method;
-  const method = Array.isArray(rawMethod)
-    ? rawMethod.join(", ")
-    : (rawMethod ?? "UNKNOWN");
-
-  const path = record.routePath;
-  const file = record.file ?? "";
-
-  return EndpointSchema.safeParse({
-    method,
-    path,
-    handler: record.handler ?? undefined,
-    file,
-    line: record.line ?? undefined,
-    authRequired: record.authRequired ?? undefined,
-    description: record.description ?? undefined,
-    pentestObjectives: record.pentestObjectives ?? [],
-    riskScore: record.riskScore ?? undefined,
-    threatModel: record.threatModel ?? undefined,
-    transport: record.transport ?? undefined,
-    grpc: record.grpc ?? undefined,
-  });
-}
-
-/**
- * Determine whether a documented endpoint record represents a web page
- * (as opposed to an API endpoint).
- */
-function isPageEndpoint(record: DocumentedEndpointRecord): boolean {
-  const method = record.method;
-  if (typeof method === "string") {
-    return method.toUpperCase() === "PAGE";
-  }
-  if (Array.isArray(method)) {
-    return method.length === 1 && method[0].toUpperCase() === "PAGE";
-  }
-  return false;
 }
 
 // ---------------------------------------------------------------------------

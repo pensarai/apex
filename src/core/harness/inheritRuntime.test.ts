@@ -262,6 +262,7 @@ describe("spawn tools build the child runtime with inheritRuntime", () => {
     const inherited = sentinels();
     await runAppEndpointDocumentation({
       codebasePath: "/unused",
+      endpointArtifactsDir: "/repo/assets/app",
       app: {
         name: "api",
         framework: "express",
