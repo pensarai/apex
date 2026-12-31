@@ -111,7 +111,6 @@ async function runAllApps(
   await runWithBoundedConcurrency(apps, APP_CONCURRENCY, (name) =>
     runAppEndpointDocumentation({
       codebasePath: "/repo",
-      endpointArtifactsDir: "/repo/assets/app",
       app: makeApp(name),
       endpoints: makeEndpoints(ENDPOINTS_PER_APP, name),
       frameworks: ["express"],
@@ -196,7 +195,6 @@ describe("endpoint documentation child drain", () => {
 
     await runAppEndpointDocumentation({
       codebasePath: "/repo",
-      endpointArtifactsDir: "/repo/assets/app",
       app: makeApp("app"),
       endpoints: makeEndpoints(2, "app"),
       frameworks: ["express"],

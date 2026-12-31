@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { type StopCondition, stepCountIs, type ToolSet } from "ai";
 import { z } from "zod";
 import { writtenEndpointFeedback } from "../../attack-surface/reconArtifacts";
@@ -25,8 +26,8 @@ export interface CodeAgentInput<_TResult = void> extends SpecializedAgentInput {
   responseSchema?: z.ZodSchema;
   /** Refuses a `response` with feedback the agent corrects before it submits again. */
   validateResponse?: ResponseValidator;
-  /** Directory this agent's own `document_endpoint` calls write to; its response is refused while any file it wrote there is invalid. */
-  endpointArtifactsDir?: string;
+  /** The app whose endpoint artifacts this agent writes; its response is refused while any it wrote is invalid. */
+  endpointArtifactsApp?: string;
   system?: string;
   /** Tool names to drop from the default toolset, e.g. `document_app`. */
   excludeTools?: string[];
@@ -41,7 +42,7 @@ export type CodeAgentConfigInput = Pick<CodeAgentInput, "codebasePath"> &
       | "system"
       | "responseSchema"
       | "validateResponse"
-      | "endpointArtifactsDir"
+      | "endpointArtifactsApp"
       | "stopWhen"
       | "excludeTools"
     >
@@ -89,7 +90,7 @@ export const codeAgentConfig = defineAgentConfig<
     validateResponse: z
       .custom<ResponseValidator>((value) => typeof value === "function")
       .optional(),
-    endpointArtifactsDir: z.string().optional(),
+    endpointArtifactsApp: z.string().optional(),
     stopWhen: z
       .custom<StopCondition<ToolSet>>((value) => typeof value === "function")
       .optional(),
@@ -115,15 +116,19 @@ export const codeAgentConfig = defineAgentConfig<
       return tools.filter((tool) => !excluded.has(tool));
     },
     validateResponse: async (input, answer, run) =>
-      (input.endpointArtifactsDir && run
-        ? await writtenEndpointFeedback(
-            input.endpointArtifactsDir,
-            run.toolCalls(),
-          )
+      (input.endpointArtifactsApp && run
+        ? await writtenEndpointFeedback({
+            app: input.endpointArtifactsApp,
+            artifactsRoot:
+              run.attackSurfaceArtifactsPath ??
+              join(run.session.rootPath, "assets"),
+            fs: run.backends?.fs,
+            toolCalls: run.toolCalls(),
+          })
         : undefined) ?? input.validateResponse?.(answer),
     validatesResponse: (input) =>
       input.validateResponse !== undefined ||
-      input.endpointArtifactsDir !== undefined,
+      input.endpointArtifactsApp !== undefined,
     stopWhen: (input) => input.stopWhen ?? stepCountIs(10000),
     withTask: (input, task) => ({ ...input, objective: task }),
   },

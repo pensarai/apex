@@ -12,13 +12,12 @@ import {
   EndpointTypeEnum,
 } from "../attack-surface/schemas";
 import { isSandboxed, resolveArtifactFs } from "./backends/resolve";
-import { endpointAssetFileName } from "./endpointAssetFileName";
+import {
+  endpointAssetFileName,
+  reconArtifactAppDirectory,
+} from "./endpointAssetFileName";
 import { generateThreatModelForEndpoint } from "./threatModelGenerator";
 import type { ToolContext } from "./types";
-
-function sanitizeName(name: string): string {
-  return name.toLowerCase().replace(/[^a-z0-9-_.]/g, "_");
-}
 
 const documentEndpointInputSchema = z.object({
   appName: z
@@ -179,7 +178,7 @@ Each endpoint creates a JSON file in the assets directory for tracking and analy
         };
       }
 
-      const appDirectory = sanitizeName(input.appName);
+      const appDirectory = reconArtifactAppDirectory(input.appName);
       if (
         ctx.attackSurfaceArtifactsPath &&
         (!appDirectory || appDirectory === "." || appDirectory === "..")
@@ -284,6 +283,7 @@ Each endpoint creates a JSON file in the assets directory for tracking and analy
         ...(isSandboxed(ctx) && !ctx.attackSurfaceArtifactsPath
           ? {}
           : { filepath }),
+        artifact: `${appDirectory}/${filename}`,
         businessLogic: businessLogic ?? undefined,
         threatModel: threatModel ?? undefined,
         pentestObjectives,

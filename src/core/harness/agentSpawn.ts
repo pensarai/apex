@@ -175,6 +175,7 @@ function agentRunContext(
     subagentId: opts.subagentId,
     subagentName: opts.subagentName,
     backends: opts.backends,
+    attackSurfaceArtifactsPath: opts.attackSurfaceArtifactsPath,
     sandbox: opts.sandbox,
     // Read from the operator's session config, never from the spawn input.
     policy: {

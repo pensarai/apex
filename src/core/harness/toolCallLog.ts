@@ -13,8 +13,8 @@ export interface ToolCallRecord {
   complete?: boolean;
   /** For a call that ran a subagent and returned its objective results: whether one is a completed "not-vulnerable". */
   settlesNegative?: boolean;
-  /** The file the result says it wrote, when it names one. */
-  filepath?: string;
+  /** The recon artifact the call wrote, relative to the artifacts root. */
+  artifact?: string;
   /** A restored call whose saved result kept only a preview, so what it returned is not known. */
   unavailable?: boolean;
 }
@@ -50,7 +50,7 @@ export function trackToolCalls(
             objectiveResults?: unknown;
             capture?: { complete?: unknown };
             unavailable?: unknown;
-            filepath?: unknown;
+            artifact?: unknown;
           })
         : {};
     const threw = result.type === "error-text" || result.type === "error-json";
@@ -64,8 +64,8 @@ export function trackToolCalls(
           : {}),
       ...(typeof result.status === "number" ? { status: result.status } : {}),
       ...(result.unavailable === true ? { unavailable: true } : {}),
-      ...(typeof result.filepath === "string"
-        ? { filepath: result.filepath }
+      ...(typeof result.artifact === "string"
+        ? { artifact: result.artifact }
         : {}),
       ...(typeof result.capture?.complete === "boolean"
         ? { complete: result.capture.complete }

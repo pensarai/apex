@@ -324,11 +324,6 @@ export async function runWhiteboxAttackSurfaceApp(
   // endpoint documented under it) different hooks than its siblings;
   // otherwise it inherits sharedHooks as-is.
   const hooksForApp = resolveItemHooks(sharedHooks, seams, app, appIndex);
-  const appAssetsPath = join(
-    session.rootPath,
-    "assets",
-    sanitizeName(app.name),
-  );
   let failed = false;
 
   const discoveryRequest = (
@@ -351,7 +346,7 @@ export async function runWhiteboxAttackSurfaceApp(
           system: WHITEBOX_DISCOVERY_SYSTEM_PROMPT,
           excludeTools: ["document_app"],
           responseSchema: DiscoverySummarySchema,
-          endpointArtifactsDir: appAssetsPath,
+          endpointArtifactsApp: app.name,
         },
       },
       runtime: {
@@ -448,7 +443,6 @@ export async function runWhiteboxAttackSurfaceApp(
           app,
           endpoints: surfaceResult.endpoints,
           frameworks: surfaceResult.frameworks,
-          endpointArtifactsDir: appAssetsPath,
           model,
           session,
           authConfig,

@@ -1,8 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
-import { basename, dirname } from "node:path";
+import { join, posix } from "node:path";
 import { z } from "zod";
 import { EndpointSchema } from "../agents/whitebox-attack-surface/types";
 import { createLogger } from "../logger/structured";
+import type { FsBackend } from "../tools/backends/types";
+import { reconArtifactAppDirectory } from "../tools/endpointAssetFileName";
 import { scopedLogger } from "../util/lazyLogger";
 import type { DocumentedEndpointRecord } from "./schemas";
 
@@ -64,29 +66,46 @@ export async function findInvalidReconArtifacts(
 }
 
 /**
- * Feedback on the endpoint files the run's own tool calls wrote under
- * `directory`, or undefined when every one is valid. Files siblings wrote in
- * the same directory are not this run's to correct.
+ * Feedback on the endpoint artifacts the run's own tool calls wrote for `app`,
+ * or undefined when every one is valid. Files siblings wrote for the same app
+ * are not this run's to correct. Paths in the feedback are relative to the
+ * artifacts root, so a sandboxed run never sees a host path.
  */
-export async function writtenEndpointFeedback(
-  directory: string,
-  toolCalls: readonly { filepath?: string }[],
-): Promise<string | undefined> {
+export async function writtenEndpointFeedback(opts: {
+  app: string;
+  artifactsRoot: string;
+  fs?: Pick<FsBackend, "readRaw">;
+  toolCalls: readonly { artifact?: string }[];
+}): Promise<string | undefined> {
+  const directory = reconArtifactAppDirectory(opts.app);
   const written = new Set(
-    toolCalls.flatMap(({ filepath }) =>
-      filepath &&
-      dirname(filepath) === directory &&
-      filepath.endsWith(".json") &&
-      basename(filepath) !== "app.json"
-        ? [filepath]
+    opts.toolCalls.flatMap(({ artifact }) =>
+      artifact &&
+      posix.dirname(artifact) === directory &&
+      artifact.endsWith(".json") &&
+      posix.basename(artifact) !== "app.json"
+        ? [artifact]
         : [],
     ),
   );
-  const artifacts = await findInvalidReconArtifacts(() => {
+  const read = async (artifact: string): Promise<string | undefined> => {
+    const path = join(opts.artifactsRoot, artifact);
+    if (!opts.fs)
+      return existsSync(path) ? readFileSync(path, "utf-8") : undefined;
+    const raw = await opts.fs.readRaw(path);
+    return raw.success ? raw.content : undefined;
+  };
+  const artifacts = await findInvalidReconArtifacts(async () => {
     const invalidArtifacts: InvalidReconArtifact[] = [];
-    for (const path of written)
-      if (existsSync(path))
-        readReconEndpoint(readLocalReconArtifact(path), path, invalidArtifacts);
+    for (const artifact of written) {
+      const content = await read(artifact);
+      if (content !== undefined)
+        readReconEndpoint(
+          parseReconArtifact(content, artifact),
+          artifact,
+          invalidArtifacts,
+        );
+    }
     assertValidReconArtifacts(invalidArtifacts);
   });
   return artifacts && reconArtifactFeedback(artifacts);

@@ -396,7 +396,7 @@ describe("runWhiteboxAttackSurfaceApp — standalone, no runWhiteboxAttackSurfac
     expect(inputs).toHaveLength(2);
     for (const input of inputs) {
       expect(JSON.parse(JSON.stringify(input))).toMatchObject({
-        endpointArtifactsDir: join(rootPath, "assets", "web"),
+        endpointArtifactsApp: "web",
       });
       expect(input).not.toHaveProperty("validateResponse");
     }
@@ -1314,9 +1314,7 @@ it("uses the injected ID factory for surface endpoint children in dispatch order
   ]);
   for (const [{ spec }] of spawn.mock.calls) {
     const durable = JSON.parse(JSON.stringify(spec));
-    expect(durable.input).toMatchObject({
-      endpointArtifactsDir: join(rootPath, "assets", "web"),
-    });
+    expect(durable.input).toMatchObject({ endpointArtifactsApp: "web" });
     expect(
       codeAgentConfig.hooks?.validatesResponse?.(durable.input, {} as never),
     ).toBe(true);
@@ -1344,7 +1342,7 @@ it("refuses a full-recon surface endpoint child over its invalid file through it
     ],
   });
   const feedback: Array<string | undefined> = [];
-  let artifactPath = "";
+  let artifact = "";
   mocks.consumeImpl = async (input) => {
     if (String(input.objective).startsWith("# Identify All Applications"))
       return {
@@ -1361,10 +1359,8 @@ it("refuses a full-recon surface endpoint child over its invalid file through it
         ],
       };
     const durable = JSON.parse(JSON.stringify(input));
-    artifactPath = join(
-      durable.endpointArtifactsDir,
-      endpointAssetFileName("web", "/first"),
-    );
+    artifact = `${durable.endpointArtifactsApp}/${endpointAssetFileName("web", "/first")}`;
+    const artifactPath = join(rootPath, "assets", artifact);
     const endpoint = {
       routePath: "/first",
       method: "GET",
@@ -1376,9 +1372,10 @@ it("refuses a full-recon surface endpoint child over its invalid file through it
           toolCallId: "call_1",
           toolName: "document_endpoint",
           success: true,
-          filepath: artifactPath,
+          artifact,
         },
       ],
+      session,
     } as never;
     const answer = { endpointsDocumented: 1, summary: "ok" };
     writeFileSync(artifactPath, JSON.stringify({ ...endpoint, line: "1" }));
@@ -1400,7 +1397,8 @@ it("refuses a full-recon surface endpoint child over its invalid file through it
   });
 
   const [refusal, accepted] = feedback;
-  expect(refusal).toContain(artifactPath);
+  expect(refusal).toContain(artifact);
+  expect(refusal).not.toContain(rootPath);
   expect(refusal).toContain("`line`");
   expect(refusal).toContain("expected number");
   expect(accepted).toBeUndefined();

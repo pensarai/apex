@@ -72,6 +72,8 @@ export interface AgentRunContext {
   subagentId?: string;
   subagentName?: string;
   backends?: ToolBackends;
+  /** Root of the run's recon artifacts; unset means `<session>/assets`. */
+  attackSurfaceArtifactsPath?: string;
   sandbox?: UnifiedSandbox;
   policy: AgentRunPolicy;
   /** The operator's credentials as prompt text; never secret values. */

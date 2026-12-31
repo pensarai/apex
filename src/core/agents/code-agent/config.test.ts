@@ -124,73 +124,90 @@ describe("code-agent stays a read-focused analysis agent", () => {
     expect(input.system).not.toContain("document_vulnerability");
   });
 
-  describe("refuses a response over the endpoint files its own calls wrote", () => {
-    let appDir: string;
+  describe("refuses a response over the endpoint artifacts its own calls wrote", () => {
+    let rootPath: string;
     beforeEach(() => {
-      appDir = join(mkdtempSync(join(tmpdir(), "code-agent-")), "web");
-      mkdirSync(appDir);
-      writeFileSync(join(appDir, "app.json"), JSON.stringify({ name: "web" }));
+      rootPath = mkdtempSync(join(tmpdir(), "code-agent-"));
+      mkdirSync(join(rootPath, "assets", "web"), { recursive: true });
     });
-    afterEach(() => rmSync(join(appDir, ".."), { recursive: true }));
+    afterEach(() => rmSync(rootPath, { recursive: true }));
 
+    const write = (artifact: string, record: unknown) =>
+      writeFileSync(join(rootPath, "assets", artifact), JSON.stringify(record));
     const validate = (
       input: Record<string, unknown>,
       written: string[],
+      run: Record<string, unknown> = {},
     ): Promise<string | undefined> =>
       Promise.resolve(
         codeAgentConfig.hooks?.validateResponse?.(
           { codebasePath: "/repo", ...input },
           { summary: "ok" },
           {
+            session: { rootPath },
             toolCalls: () =>
-              written.map((filepath) => ({
-                toolCallId: filepath,
+              written.map((artifact) => ({
+                toolCallId: artifact,
                 toolName: "document_endpoint",
                 success: true,
-                filepath,
+                artifact,
               })),
+            ...run,
           } as never,
         ),
       );
 
     it("after its input round-trips through JSON, as a durable spawn sends it", async () => {
-      const input = JSON.parse(
-        JSON.stringify({ endpointArtifactsDir: appDir }),
-      );
-      const endpoint = join(appDir, "asset_a.json");
-      writeFileSync(endpoint, JSON.stringify({ routePath: "/a", line: "1" }));
+      const input = JSON.parse(JSON.stringify({ endpointArtifactsApp: "Web" }));
+      write("web/asset_a.json", { routePath: "/a", line: "1" });
       expect(
         codeAgentConfig.hooks?.validatesResponse?.(input, {} as never),
       ).toBe(true);
-      const feedback = await validate(input, [endpoint]);
-      expect(feedback).toContain(endpoint);
+      const feedback = await validate(input, ["web/asset_a.json"]);
+      expect(feedback).toContain("web/asset_a.json");
+      expect(feedback).not.toContain(rootPath);
       expect(feedback).toContain("`line`");
       expect(feedback).toContain("expected number");
-      writeFileSync(endpoint, JSON.stringify({ routePath: "/a", line: 1 }));
-      expect(await validate(input, [endpoint])).toBeUndefined();
+      write("web/asset_a.json", { routePath: "/a", line: 1 });
+      expect(await validate(input, ["web/asset_a.json"])).toBeUndefined();
     });
 
     it("so the API agent's invalid file does not refuse the Pages agent, and still refuses the API agent", async () => {
-      const page = join(appDir, "asset_page.json");
-      const api = join(appDir, "asset_api.json");
-      writeFileSync(
-        page,
-        JSON.stringify({ routePath: "/home", method: "PAGE" }),
-      );
-      writeFileSync(api, JSON.stringify({ routePath: "/api", line: "1" }));
-      const input = { endpointArtifactsDir: appDir };
-      expect(await validate(input, [page])).toBeUndefined();
-      const apiFeedback = await validate(input, [api]);
-      expect(apiFeedback).toContain(api);
-      expect(apiFeedback).not.toContain(page);
+      write("web/asset_page.json", { routePath: "/home", method: "PAGE" });
+      write("web/asset_api.json", { routePath: "/api", line: "1" });
+      const input = { endpointArtifactsApp: "web" };
+      expect(await validate(input, ["web/asset_page.json"])).toBeUndefined();
+      const apiFeedback = await validate(input, ["web/asset_api.json"]);
+      expect(apiFeedback).toContain("web/asset_api.json");
+      expect(apiFeedback).not.toContain("asset_page");
     });
 
-    it("ignores files written outside its directory", async () => {
-      const elsewhere = join(appDir, "..", "asset_other.json");
-      writeFileSync(elsewhere, JSON.stringify({ routePath: 1 }));
+    it("ignores artifacts written for another app", async () => {
+      mkdirSync(join(rootPath, "assets", "other"));
+      write("other/asset_x.json", { routePath: 1 });
       expect(
-        await validate({ endpointArtifactsDir: appDir }, [elsewhere]),
+        await validate({ endpointArtifactsApp: "web" }, ["other/asset_x.json"]),
       ).toBeUndefined();
+    });
+
+    it("reads a sandboxed run's artifacts through its fs backend under its artifacts root", async () => {
+      const readRaw = vi.fn(async (path: string) => ({
+        success: true,
+        error: "",
+        path,
+        content: JSON.stringify({ routePath: "/a", line: "1" }),
+      }));
+      const feedback = await validate(
+        { endpointArtifactsApp: "web" },
+        ["web/asset_a.json"],
+        {
+          attackSurfaceArtifactsPath: "/sandbox/recon",
+          backends: { fs: { readRaw } },
+        },
+      );
+      expect(readRaw).toHaveBeenCalledWith("/sandbox/recon/web/asset_a.json");
+      expect(feedback).toContain("- web/asset_a.json: `line`");
+      expect(feedback).not.toContain("/sandbox/recon");
     });
   });
 });

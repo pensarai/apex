@@ -538,13 +538,17 @@ describe("a continued run replays its recorded events", () => {
 });
 
 describe("trackToolCalls", () => {
-  it("records the file a result says it wrote", () => {
+  it("records the recon artifact a result says it wrote, never its host path", () => {
     const bus = new AgentEventBus();
     const calls = trackToolCalls(bus);
     bus.emit("tool-result", {
       toolCallId: "e1",
       toolName: "document_endpoint",
-      result: { success: true, filepath: "/s/assets/web/a.json" },
+      result: {
+        success: true,
+        filepath: "/s/assets/web/a.json",
+        artifact: "web/a.json",
+      },
     });
     bus.emit("tool-result", {
       toolCallId: "e2",
@@ -556,7 +560,7 @@ describe("trackToolCalls", () => {
         toolCallId: "e1",
         toolName: "document_endpoint",
         success: true,
-        filepath: "/s/assets/web/a.json",
+        artifact: "web/a.json",
       },
       { toolCallId: "e2", toolName: "grep", success: true },
     ]);

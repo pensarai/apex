@@ -79,7 +79,6 @@ function documentEndpoint(
   } as unknown as ToolBackends;
   return runAppEndpointDocumentation({
     codebasePath: "/repo",
-    endpointArtifactsDir: "/repo/assets/app",
     app: {
       name: "api",
       framework: "express",
