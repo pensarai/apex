@@ -79,7 +79,7 @@ Open the topic file for each area the diff touches ([by topic and by path](AGENT
 
 - The PR does one thing: a refactor and a behavior change in one PR is a finding. Unrelated edits and hand-bumped dependency versions are findings ([working principles](AGENTS.md#working-principles), [Renovate](docs/agents/dependencies.md#upgrades--renovate)).
 - A shortcut the PR takes is named in the PR body, with the long-term path ([working principles](AGENTS.md#working-principles)).
-- Comments say only what the code cannot ([`code-comments`](.agents/skills/code-comments/SKILL.md)).
+- Comments explain constraints the code cannot express ([Apex comment rules](AGENTS.md#skills)).
 
 ## Reporting
 
