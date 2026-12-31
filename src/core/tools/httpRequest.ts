@@ -434,6 +434,8 @@ function formatHttpResponse<T extends HttpResponse>(
   return {
     ...response,
     body: maybeSaveBody(body, ctx, { incompleteNote, toolCallId }).text,
+    contentTruncated:
+      body.length > MAX_INLINE_BODY || response.contentTruncated === true,
     headers: Object.fromEntries(
       Object.entries(response.headers).map(([key, value]) => [
         key,
