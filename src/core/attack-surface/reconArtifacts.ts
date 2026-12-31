@@ -108,11 +108,19 @@ export async function writtenEndpointFeedback(opts: {
     }
     assertValidReconArtifacts(invalidArtifacts);
   });
-  return artifacts && reconArtifactFeedback(artifacts);
+  return artifacts && reconArtifactFeedback(artifacts, DOCUMENTED_CORRECTION);
 }
+
+const DOCUMENTED_CORRECTION =
+  "Correct each file above by calling `document_endpoint` again for the same app and exact route with the corrected fields, which replaces that file. Then submit your response again.";
+
+/** How to correct an owned artifact that may not have come from this run's `document_endpoint` calls. */
+export const IN_PLACE_CORRECTION =
+  "Rewrite each file above in place, at the same path, with corrected JSON, or delete it if it does not describe a real application or endpoint. A corrected copy at another path leaves the invalid file behind, and the response will be refused again. Then submit your response again.";
 
 export function reconArtifactFeedback(
   artifacts: InvalidReconArtifact[],
+  correction: string,
 ): string {
   const problems = artifacts.flatMap(({ path, issues }) =>
     issues.map(
@@ -123,7 +131,7 @@ export function reconArtifactFeedback(
   return [
     "Your response was not accepted: these recon artifacts you own fail validation.",
     ...problems,
-    "Correct each endpoint file by calling `document_endpoint` again for the same app and route with the corrected fields, which replaces that file. Otherwise rewrite the file in place at the same path, or delete it if it does not describe a real application or endpoint. A corrected copy at another path leaves the invalid file behind, and the response will be refused again. Then submit your response again.",
+    correction,
   ].join("\n");
 }
 

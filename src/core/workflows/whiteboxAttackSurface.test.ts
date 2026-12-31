@@ -988,6 +988,8 @@ it("refuses an invalid incremental artifact with its path, field and expected fo
     expect(refusal).toContain("expected number");
     expect(refusal).not.toContain('"12"');
     expect(refusal).not.toContain(validPath);
+    expect(refusal).toContain("Rewrite each file above in place");
+    expect(refusal).not.toContain("`document_endpoint` again");
   }
   expect(accepted).toBeUndefined();
   expect(readFileSync(validPath, "utf-8")).toBe(validBefore);

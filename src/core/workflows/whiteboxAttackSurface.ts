@@ -40,6 +40,7 @@ import type {
 import {
   assertValidReconArtifacts,
   findInvalidReconArtifacts,
+  IN_PLACE_CORRECTION,
   type InvalidReconArtifact,
   parseReconArtifact,
   readLocalReconArtifact,
@@ -220,7 +221,7 @@ function ownedReconArtifacts(validateOwned: () => unknown) {
     validateResponse: async () => {
       const artifacts = await invalidArtifacts();
       refused ||= artifacts !== undefined;
-      return artifacts && reconArtifactFeedback(artifacts);
+      return artifacts && reconArtifactFeedback(artifacts, IN_PLACE_CORRECTION);
     },
     /** The run's error, named as the invalid artifacts when the agent ended without correcting them. */
     failure: async (error: unknown, abortSignal?: AbortSignal) => {
