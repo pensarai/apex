@@ -562,11 +562,14 @@ export async function reportCallInStep(
 /** @internal */
 export async function reportStreamCallInStep(
   opts: StreamResponseOpts,
-  call: Parameters<typeof reportCallInStep>[1],
-  model: AIModel = opts.model,
+  call: Parameters<typeof reportCallInStep>[1] & { modelId?: string },
 ): Promise<void> {
   try {
-    await reportCallInStep(model, call, opts.usageRecorder);
+    await reportCallInStep(
+      servingModel(opts.model, opts.fallbackModel, call),
+      call,
+      opts.usageRecorder,
+    );
   } catch (error) {
     const internal = opts as InternalStreamResponseOpts;
     internal[STREAM_SETTLEMENT] ??= {};
@@ -3259,13 +3262,14 @@ function streamResponseWithinOperation(
                             usage,
                             usageSink,
                             {
-                            startedAt,
-                            includeEmpty:
-                              !!(
-                                usageRecorder ??
-                                stepContextStore.getStore()?.usageSink
-                              ) || errorFinish,
-                          });
+                              startedAt,
+                              includeEmpty:
+                                !!(
+                                  usageRecorder ??
+                                  stepContextStore.getStore()?.usageSink
+                                ) || errorFinish,
+                            },
+                          );
                           upstream.receipt = receipt;
                           upstream.resetIdleTimer?.();
                           primaryUsageContext = await receipt;
@@ -3760,21 +3764,18 @@ function streamResponseWithinOperation(
                 const startedAt = repairAttempts.startedAt();
                 const repairResponseId = repairResponse?.id || newAttemptId();
                 try {
-                  await reportStreamCallInStep(
-                    opts,
-                    {
-                      usage: repairUsage,
-                      providerMetadata: repairProviderMetadata,
-                      startedAt,
-                      slot: claimCallInStep(`repair:${toolCall.toolCallId}`, {
-                        id: repairResponseId,
-                        kind: "repair",
-                        step: repairStep,
-                        usageKey: `repair:${JSON.stringify([toolCall.toolCallId, repairResponseId])}`,
-                      }),
-                    },
-                    servingModel(model, opts.fallbackModel, repairResponse),
-                  );
+                  await reportStreamCallInStep(opts, {
+                    usage: repairUsage,
+                    providerMetadata: repairProviderMetadata,
+                    startedAt,
+                    modelId: repairResponse?.modelId,
+                    slot: claimCallInStep(`repair:${toolCall.toolCallId}`, {
+                      id: repairResponseId,
+                      kind: "repair",
+                      step: repairStep,
+                      usageKey: `repair:${JSON.stringify([toolCall.toolCallId, repairResponseId])}`,
+                    }),
+                  });
                 } catch (error) {
                   stepFailure ??= { error };
                   throw error;

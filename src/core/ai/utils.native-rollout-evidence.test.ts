@@ -20,7 +20,10 @@ const mocks = vi.hoisted(() => {
       const called = input.model.doStream(state.callOptions);
       return {
         text: called.then(() => "bounded summary"),
-        response: called.then(() => ({ id: "summary-response" })),
+        response: called.then(() => ({
+          id: "summary-response",
+          modelId: "summary-model",
+        })),
         usage: called.then(() => ({
           inputTokens: 2,
           outputTokens: 1,
@@ -29,7 +32,6 @@ const mocks = vi.hoisted(() => {
         finishReason: called.then(() => "stop"),
         providerMetadata: called.then(() => undefined),
         toolCalls: called.then(() => []),
-        response: called.then(() => ({ modelId: "summary-model" })),
       };
     }),
     streamResponse: vi.fn(() => {

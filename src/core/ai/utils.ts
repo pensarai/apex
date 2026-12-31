@@ -971,11 +971,7 @@ async function summarizeConversation(
     const startedAt = attempt.startedAt
       ? new Date(attempt.startedAt)
       : undefined;
-    await reportStreamCallInStep(
-      opts,
-      { ...attempt, usage, startedAt },
-      servingModel(opts.model, opts.fallbackModel, attempt),
-    );
+    await reportStreamCallInStep(opts, { ...attempt, usage, startedAt });
     // An auxiliary usage event has no transcript; keep the large source history out of callbacks.
     await opts.onStepFinish?.({
       text: "",
