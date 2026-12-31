@@ -60,6 +60,12 @@ export interface PensarModelConfig {
    */
   signingKey?: string;
   /**
+   * Optional callback to lazily resolve the gateway signing key when
+   * `signingKey` is not already populated (e.g. headless CLI runs with
+   * PENSAR_API_KEY on a fresh config).
+   */
+  getSigningKey?: () => Promise<string | undefined>;
+  /**
    * Optional callback to get a fresh token before each request.
    * If provided, this is called instead of using `apiKey` directly,
    * allowing transparent token refresh for WorkOS auth.
@@ -87,6 +93,30 @@ export function createPensarModel(
   logInfo(
     `createPensarModel: model=${bedrockModelId}, baseUrl=${config.baseUrl}`,
   );
+
+  let resolvedSigningKey = config.signingKey;
+  let signingKeyPromise: Promise<string | undefined> | null = null;
+
+  async function resolveSigningKey(): Promise<string | undefined> {
+    if (resolvedSigningKey) return resolvedSigningKey;
+    if (!config.getSigningKey) return undefined;
+
+    if (!signingKeyPromise) {
+      signingKeyPromise = config
+        .getSigningKey()
+        .then((key) => {
+          if (key) {
+            resolvedSigningKey = key;
+          }
+          return key;
+        })
+        .finally(() => {
+          signingKeyPromise = null;
+        });
+    }
+
+    return signingKeyPromise;
+  }
 
   /**
    * Build request headers, resolving the token via getToken() if available.
@@ -269,9 +299,10 @@ export function createPensarModel(
       });
       const headers = await buildHeaders();
 
-      if (config.signingKey) {
+      const signingKey = await resolveSigningKey();
+      if (signingKey) {
         const sig = signGatewayRequest(
-          config.signingKey,
+          signingKey,
           bedrockModelId,
           serializedBody,
         );

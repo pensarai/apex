@@ -25,7 +25,7 @@ import {
 // Importing through the api barrel would cycle: api → offesecAgent → offSecAgent
 // → ai → api. Use the leaf constants module directly.
 import { getPensarGatewayUrl } from "../api/constants";
-import { ensureValidToken } from "../auth";
+import { ensureValidToken, validateGateway } from "../auth";
 import { config } from "../config";
 import type { CustomProviders } from "../config/customProviders";
 import type { HoonifyModel } from "../hoonify";
@@ -625,6 +625,20 @@ export function getProviderModel(
         workspaceId: authConfig?.workspaceId,
         signingKey: authConfig?.gatewaySigningKey,
       };
+
+      // Lazily populate the gateway signing key when missing (e.g. headless CLI
+      // runs using PENSAR_API_KEY on a fresh config where validateGateway has
+      // not been called yet).
+      if (!hasSandboxAgentAuth && !authConfig?.gatewaySigningKey) {
+        modelConfig.getSigningKey = async () => {
+          const freshConfig = await config.get();
+          if (freshConfig.gatewaySigningKey) {
+            return freshConfig.gatewaySigningKey;
+          }
+          const result = await validateGateway();
+          return result?.signingKey;
+        };
+      }
 
       // If WorkOS tokens are available, use token refresh callback.
       // Read fresh config each time so rotated tokens are picked up
