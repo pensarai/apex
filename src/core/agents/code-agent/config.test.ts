@@ -190,6 +190,19 @@ describe("code-agent stays a read-focused analysis agent", () => {
       ).toBeUndefined();
     });
 
+    it("reads the session's local assets when a sandboxed run has no artifacts root, as document_endpoint writes them", async () => {
+      write("web/asset_a.json", { routePath: "/a", line: "1" });
+      const readRaw = vi.fn();
+      const feedback = await validate(
+        { endpointArtifactsApp: "web" },
+        ["web/asset_a.json"],
+        { backends: { fs: { readRaw } } },
+      );
+      expect(readRaw).not.toHaveBeenCalled();
+      expect(feedback).toContain("- web/asset_a.json: `line`");
+      expect(feedback).not.toContain(rootPath);
+    });
+
     it("reads a sandboxed run's artifacts through its fs backend under its artifacts root", async () => {
       const readRaw = vi.fn(async (path: string) => ({
         success: true,

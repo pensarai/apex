@@ -122,7 +122,8 @@ export const codeAgentConfig = defineAgentConfig<
             artifactsRoot:
               run.attackSurfaceArtifactsPath ??
               join(run.session.rootPath, "assets"),
-            fs: run.backends?.fs,
+            // document_endpoint writes through the backends only under an explicit artifacts root.
+            fs: run.attackSurfaceArtifactsPath ? run.backends?.fs : undefined,
             toolCalls: run.toolCalls(),
           })
         : undefined) ?? input.validateResponse?.(answer),
