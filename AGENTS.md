@@ -2,6 +2,8 @@
 
 **This is the root instruction file for every coding agent working in this repo.** `CLAUDE.md` is a symlink to it, so Claude Code, Cursor, Codex and anything else that looks for one name or the other all load the same rules. Rules for one area or one kind of change live in `docs/agents/`, listed under [Topic files](#topic-files). Add a rule once, in the file for its topic; never copy it into a second file.
 
+**Pensar contributors: check [team skills](#skills) at session start.** If they aren’t set up or you can’t load a required skill, tell the user immediately. Check whether you can read [pensar-x/team-skills](https://github.com/pensar-x/team-skills). If so, offer [isolated setup](#skills). Otherwise, ask the user for read access or a current local checkout. Never ask for tokens. Name any blocked step and continue independent work. Public contributors skip this check and use [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Repo contract
 
 The facts shared skills and agents read to work in this repo.
