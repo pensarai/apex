@@ -4,13 +4,17 @@ How to review a pull request in this repo, for people and for review agents. Cla
 
 This file says what to look for and how to report it. The rules themselves live in [`AGENTS.md`](AGENTS.md) and the topic files in [`docs/agents/`](docs/agents/). Hold the change to those rules, and link the rule in a finding instead of restating it here.
 
+## Assess the design before reviewing lines
+
+Start at the real entry point. Trace the intended outcome through the owner of each decision, including who can recover from failure. Compare the proposed design with the simplest change to an existing owner that meets today's requirements. Then review individual lines against that assessment. Report only actionable findings.
+
 ## What to report
 
 - **Report only what the change introduces.** A defect in code the PR did not touch is out of scope. The exception is new code that makes an old defect reachable, depends on it, or ignores an existing contract. Then report it against the new line and name the old behavior it exposes.
 - **Say how sure you are.** Mark a finding _verified_ when you traced both the defect and the path that triggers it. Mark it _theoretical_ when you did not.
 - **Don't repeat the PR discussion.** Skip a finding already raised, fixed or declined in a thread, including resolved threads. Raise it again only with new evidence or when the fix does not cover it.
 - **Skip what CI already enforces.** Biome, Prettier, `tsc`, knip, the tests, zizmor, the pin checks, `check:src-imports`, the osv gate and the image scan all fail the build on their own. Spend the review on what no check can see: intent, security, failure paths, concurrency and missing tests.
-- **No praise and no summary of the diff.**
+- **Skip praise, diff summaries and generic checklists.** Group symptoms with the same cause and fix into one finding.
 
 ## Severity
 
@@ -44,13 +48,16 @@ Open the topic file for each area the diff touches ([by topic and by path](AGENT
 - A new feature or architectural change aligns with the [product decision records](decisions/index.md). One that contradicts a record is a finding.
 - A new `index.ts` is a module barrel that passes the two-question test, cross-module imports go through it, and a new kept barrel adds its entry to `biome.jsonc` ([barrel files](AGENTS.md#barrel-files)).
 - A change to what an agent does goes through the primitives it runs on and the PR names the one it changed; code written for one agent, one data type or one incident, or something new built beside a primitive that could have been used or improved, is a finding ([agents are configuration](AGENTS.md#non-negotiables), [changing what an agent does](docs/agents/agent-harness.md#changing-what-an-agent-does)).
-- The model is called only for judgment calls. Routing, retries and deterministic transforms are code ([working principles](AGENTS.md#working-principles)).
+- Trace callers to the owner of the rule. If a new workaround duplicates a fix, name the shared change and the caller that would otherwise diverge. For unnecessary complexity, show a simpler design that meets the current requirements ([working principles](AGENTS.md#working-principles)).
+- Check that code handles deterministic decisions and consumes model judgments through a validated schema. Flag prose matching, redundant fields or parallel schemas when you can show how they cause ambiguity or drift.
 - Finite sets are typed unions or enums, not free-form strings. A removed feature takes all its code paths with it ([code hygiene](AGENTS.md#code-hygiene)).
 
 **Failure paths**
 
 - Every acquire (stream, subprocess, interval, listener) is released on the error path too ([gotchas](AGENTS.md#gotchas)).
-- Nothing is silently skipped and then reported as completed ([fail loud](AGENTS.md#working-principles)).
+- When validation fails, has the agent already finished? Trace who receives the error and whether the agent can correct and resubmit within the remaining budget. An exception seen only by the caller after the run ends gives the agent no chance to recover. On the last step, verify final validation still rejects invalid output and surfaces the failure.
+- Fail loud: check that skipped or incomplete work cannot be reported as complete.
+- Trace one failed item alongside a successful one. Check that independent results survive, failed items are visible and a failed prerequisite stops dependent work ([working principles](AGENTS.md#working-principles)).
 
 **Terminal UI**
 
@@ -66,7 +73,7 @@ Open the topic file for each area the diff touches ([by topic and by path](AGENT
 
 **Tests**
 
-- Tests check the business rule, not just that something returned. A test that can't fail when the rule changes is a finding ([working principles](AGENTS.md#working-principles)).
+- Follow the affected CLI, TUI or exported API path. Would the test fail if the caller skipped the changed helper? Identify the input and observable result that would catch the regression.
 
 **Scope**
 
@@ -81,7 +88,8 @@ One comment per finding, anchored on a line the PR changed:
 ```markdown
 **P1 · verified: <the defect, as one claim>.** <Why it happens, naming the code.> <The trigger, in one sentence.>
 
-Fix: <one line>.
+Fix: <concrete alternative, naming the existing owner when applicable>.
+Test: <trigger and expected outcome for a behavioral finding>.
 ```
 
-When the diff is clean, say so in one line. Don't invent findings.
+On a clean diff, post no comments. If a verdict is required, use one line.
