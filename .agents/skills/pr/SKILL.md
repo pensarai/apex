@@ -9,7 +9,7 @@ allowed-tools: Bash(gh *) Bash(git *) Bash(bun *)
 
 Apex pull-request workflow. Read this file, then **read every applicable playbook** under [`.agent-instructions/skills/pr/`](../../../.agent-instructions/skills/pr/) before acting. Do not improvise past a playbook.
 
-This is repository-development guidance for coding agents working on Apex. Keep it in the repo's `.agents/skills` tree only; do not copy or link it into `.claude/skills`, `.skills`, `skills`, `~/.agents/skills`, or `~/.pensar/skills`, because Apex scans those locations as runtime skills.
+Keep this contributor workflow separate from runtime skills ([Skills](../../../AGENTS.md#skills)).
 
 ## Invariants
 

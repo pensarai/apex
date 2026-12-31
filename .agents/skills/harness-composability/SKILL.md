@@ -25,10 +25,11 @@ The rule is a procedure: use a primitive that exists; if it falls short, improve
 - Severity uses `REVIEW.md`'s levels: P2 for tests 2 and 3 and for an unexplained difference from those harnesses, P3 for a missing `Primitive:` or `Harness research:` line.
 - One finding per failing test, anchored on the line that introduces it. Name the test, state the pattern in one sentence naming the code, and name the primitive that should carry the change, with its file path. Mark it _verified_ when the alternative exists today and you traced it, _theoretical_ when it would be a new primitive.
 - Do not report correctness, style, tests or security; the general review covers those. Do not repeat a thread already open on the PR. Do not flag manifests, flows or UI that only choose which agent runs or display its output.
-- A clean diff gets one line: "No harness composability findings."
+- On a clean diff, post no comments. If a verdict is required, use one line.
 
 ```markdown
 **<P2|P3> · <verified|theoretical>: <test>.** <The pattern, naming the code.> <The primitive that carries this, with its path.>
 
-Fix: <one line>.
+Fix: <specific change to the named primitive>.
+Test: <trigger and expected outcome for a behavioral finding>.
 ```

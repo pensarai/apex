@@ -77,37 +77,35 @@ Bias to caution over speed on non-trivial work. Use judgment on trivial tasks.
 
 **Think before coding.** State assumptions. If uncertain, ask. Present alternatives when ambiguous. Stop when confused — name what's unclear.
 
-**Simplicity first.** Minimum code that solves the problem. No speculative abstractions. Would a senior engineer call this overcomplicated? Then simplify.
-
-**Rule of three.** First time, just write it. Second time, hold your nose and repeat. Third time, extract. Two similar things aren't enough signal to know what the right abstraction is.
+**Choose the simplest design that meets today's requirements.** Trace callers to the code that owns the rule and extend it there. Similar-looking code can stay separate when it serves different rules. If the same failure keeps needing patches in different callers, refactor the shared owner before adding another workaround.
 
 **Surgical changes.** Touch only what you must. Don't "improve" adjacent code, comments, or formatting. Don't refactor what isn't broken. Match existing style. Surgical means the smallest change at the right layer: for an agent, that is the primitive it runs on, not the call site that noticed the problem.
 
 **Separate refactoring from feature work.** A change is either "make existing code better" or "add new behavior" — not both. If you need to refactor to land a feature cleanly, ship the refactor first.
 
-**Don't accumulate tech debt.** Solve today's problem in a way that won't trap tomorrow's solver. Pick the abstraction that fits and avoid shortcuts that compound silently.
-
-**Durable fixes only.** Fix the root cause at the layer that owns it, in a way that stays correct, readable and maintainable long term, even when that takes longer. No patch over the symptom, special case for one incident or shortcut that makes a failure look fixed. When the full fix is too large for one PR, land it in reviewable steps that each move toward it, and say in the PR what remains.
+**Fix the root cause.** If the full fix needs several PRs, name what each step resolves and what remains.
 
 **Test first, then prove it end to end.** Before changing code, reproduce the failure and write a test that fails without the fix. Before a fix is pushed for review, run the affected flow end to end: the CLI against a real test target, and, for code the console runs, a personal console dev stage with its `packages/apex` submodule on your branch. Put the results in the PR's Test Plan (run or job IDs, the logs that show the outcome). A small fix may skip deployed-stage E2E when focused regression tests fully cover the changed behavior and no live integration is needed to verify it (for example, adding a log field or accepting an optional field in a parser). The PR's Test Plan must state why the deploy was skipped. If nothing can exercise another change end to end, explain that limitation in the Test Plan.
 
 **Goal-driven execution.** Define success, loop until verified. Don't blindly follow steps.
 
-**Use the model only for judgment calls.** Classification, drafting, summarization, extraction. Not routing, retries, deterministic transforms. If code can answer, code answers.
+**Make decisions explicit.** Code owns routing, retries, security checks and deterministic transforms. When a caller needs model judgment, ask for a structured decision. Reuse the boundary schema, request only fields the consumer needs and derive known values in code. Never infer a decision from prose or regex matches.
+
+**Give the agent a chance to correct invalid output.** While budget remains, return the invalid field, failed constraint and how to correct it through the existing validation path. Enforce the same checks before accepting the final result, even on the last step. Report incomplete work explicitly.
+
+**Isolate recoverable failures.** When items are independent, preserve successful results and report which items failed and why. Stop when a shared prerequisite fails or continuing would be unsafe.
 
 **Surface conflicts, don't average them.** Two contradicting patterns? Pick one (more recent / more tested). Explain why. Flag the other for cleanup. Don't blend.
 
 **Read before you write.** Read exports, immediate callers, shared utilities before adding code. "Looks orthogonal" is dangerous.
 
-**Tests verify intent, not just behavior.** A test that can't fail when the business rule changes is wrong.
+**Test the rule through the entry point callers use.** Exercise the affected CLI command, TUI action or exported API. Assert the observable outcome so the test fails if the real path bypasses the fix.
 
 **Checkpoint after every significant step.** Summarize what's done, what's verified, what's left. If you lose track, stop and restate.
 
 **Match the codebase's conventions, even if you disagree.** Conformance > taste. If a convention seems harmful, surface it — don't fork silently.
 
-**Avoid verbose comments.** Code should speak for itself — well-named identifiers and small functions beat prose. If context is genuinely non-obvious (a hidden constraint, a workaround, surprising behavior), a brief one-liner is fine. Don't narrate what the code does or write multi-paragraph docstrings. The full standard is `.agents/skills/code-comments/SKILL.md`.
-
-**Fail loud.** "Completed" is wrong if anything was silently skipped. Default to surfacing uncertainty.
+**Fail loud.** Never report silently skipped work as complete.
 
 ### Closing the loop
 
@@ -225,11 +223,14 @@ Enforced via Biome's `noRestrictedImports` rule in `biome.jsonc`, scoped to `src
 
 ### Skills
 
-Team-shared development-agent skills live at `.agents/skills/<name>/`. Use `/create-skill` to add a new one. Developer-only skills (PR workflow, code comments) intentionally remain there: Apex scans `.claude/skills`, `.skills`, `skills`, `~/.agents/skills`, and `~/.pensar/skills` as runtime skill sources.
+Contributor skills work from a public checkout. Open the linked file directly if your editor doesn't discover the slash command. Keep the source in `.agents/skills/`. The tracked `.claude/skills/` aliases are symlinks: [Apex's scanner](src/core/skills/scanner.ts) visits real directories only. Never copy developer skills into runtime roots (`.claude/skills`, `.skills`, `skills`, `~/.agents/skills`, `~/.pensar/skills`).
 
-Before pull-request or merge-request work, read and follow `.agents/skills/pr/SKILL.md` (`/pr` in coding agents that discover repo `.agents` skills). It covers creating or updating PRs, preserving stack topology and formatting, babysitting CI, handling review or Bugbot findings, resolving conflicts, and performing explicitly authorized merges. The skill is the source of truth for the workflow; verify live GitHub state and operate on the latest head SHA.
+Read and follow the relevant skill before starting:
 
-When writing or editing comments, JSDoc, or TODOs, read and follow `.agents/skills/code-comments/SKILL.md` (`/code-comments` in coding agents that discover repo `.agents` skills). Comment only what the code cannot say; do not narrate mechanics or add ceremony.
+- [`/pr`](.agents/skills/pr/SKILL.md) for pull requests, stacks, checks, conflicts and authorized merges.
+- [`/code-comments`](.agents/skills/code-comments/SKILL.md) for comments, JSDoc and TODOs.
+- [`/create-skill`](.agents/skills/create-skill/SKILL.md) for contributor skills.
+- [`/harness-composability`](.agents/skills/harness-composability/SKILL.md) for changes to agent behavior and their review.
 
 ### Review guidelines
 
