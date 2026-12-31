@@ -7,6 +7,7 @@ import type {
 import type { z } from "zod";
 import type { GrpcPentestContext } from "../attack-surface/grpcSchema";
 import type { BrowserEngine } from "../tools/playwrightMcp";
+import type { ResponseValidator } from "../tools/response";
 import type {
   AgentHooks,
   AgentMode,
@@ -62,7 +63,7 @@ export interface AgentDefinition<
   validateResponse?: (
     opts: TOpts,
     state: TState,
-  ) => ((result: unknown) => string | undefined) | undefined;
+  ) => ResponseValidator | undefined;
 
   /** Tools besides `response` whose accepted call ends the run. */
   runEndingTools?: (

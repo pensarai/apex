@@ -3,6 +3,11 @@ import { createHash } from "node:crypto";
 // Linux caps a path component at 255 bytes; the headroom covers temp-file suffixes.
 export const MAX_ASSET_FILE_NAME_BYTES = 200;
 
+/** The directory under the recon artifacts root that holds an app's artifacts. */
+export function reconArtifactAppDirectory(appName: string): string {
+  return appName.toLowerCase().replace(/[^a-z0-9-_.]/g, "_");
+}
+
 // The hash keeps truncated names distinct; the path prefix keeps them readable.
 export function endpointAssetFileName(
   appName: string,

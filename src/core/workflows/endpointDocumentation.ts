@@ -257,6 +257,7 @@ function endpointDocumentationSpawnOptions(
         //   and the agent orients-first, looking like a discovery pass.
         excludeTools: ["document_app", "list_files", "grep"],
         responseSchema: DiscoverySummarySchema,
+        endpointArtifactsApp: app.name,
       },
     },
     runtime: {

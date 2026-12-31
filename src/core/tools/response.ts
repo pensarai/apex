@@ -3,6 +3,11 @@ import { z } from "zod";
 
 export const RESPONSE_TOOL_NAME = "response" as const;
 
+/** Returns feedback for the model when the response is refused, or undefined to accept it. */
+export type ResponseValidator = (
+  result: unknown,
+) => string | undefined | Promise<string | undefined>;
+
 /**
  * Create a structured response tool that captures the agent's final output.
  *
@@ -13,7 +18,7 @@ export const RESPONSE_TOOL_NAME = "response" as const;
 export function createResponseTool(
   responseSchema: z.ZodSchema,
   onResult: (result: unknown, options: ToolExecutionOptions) => void,
-  validateResult?: (result: unknown) => string | undefined,
+  validateResult?: ResponseValidator,
 ) {
   return tool({
     description: validateResult
@@ -23,7 +28,7 @@ export function createResponseTool(
       result: responseSchema,
     }),
     execute: async ({ result }, options) => {
-      const feedback = validateResult?.(result);
+      const feedback = await validateResult?.(result);
       if (feedback) return { success: false, message: feedback };
       onResult(result, options);
       return { success: true, message: "Response submitted." };
