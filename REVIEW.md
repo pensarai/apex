@@ -4,6 +4,10 @@ How to review a pull request in this repo, for people and for review agents. Cla
 
 This file says what to look for and how to report it. The rules themselves live in [`AGENTS.md`](AGENTS.md) and the topic files in [`docs/agents/`](docs/agents/). Hold the change to those rules, and link the rule in a finding instead of restating it here.
 
+## Assess the design before reviewing lines
+
+Start at the real entry point. Trace the intended outcome through the owner of each decision, including who can recover from failure. Compare the proposed design with the simplest change to an existing owner that meets today's requirements. Then review individual lines against that assessment. Report only actionable findings.
+
 ## What to report
 
 - **Report only what the change introduces.** A defect in code the PR did not touch is out of scope. The exception is new code that makes an old defect reachable, depends on it, or ignores an existing contract. Then report it against the new line and name the old behavior it exposes.
@@ -51,7 +55,8 @@ Open the topic file for each area the diff touches ([by topic and by path](AGENT
 **Failure paths**
 
 - Every acquire (stream, subprocess, interval, listener) is released on the error path too ([gotchas](AGENTS.md#gotchas)).
-- Trace an invalid response with budget remaining and on the last step. Can the agent see how to correct it? Can an invalid result still be accepted?
+- When validation fails, has the agent already finished? Trace who receives the error and whether the agent can correct and resubmit within the remaining budget. An exception seen only by the caller after the run ends gives the agent no chance to recover. On the last step, verify final validation still rejects invalid output and surfaces the failure.
+- Fail loud: check that skipped or incomplete work cannot be reported as complete.
 - Trace one failed item alongside a successful one. Check that independent results survive, failed items are visible and a failed prerequisite stops dependent work ([working principles](AGENTS.md#working-principles)).
 
 **Terminal UI**
