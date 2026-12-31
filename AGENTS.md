@@ -2,6 +2,8 @@
 
 **This is the root instruction file for every coding agent working in this repo.** `CLAUDE.md` is a symlink to it, so Claude Code, Cursor, Codex and anything else that looks for one name or the other all load the same rules. Rules for one area or one kind of change live in `docs/agents/`, listed under [Topic files](#topic-files). Add a rule once, in the file for its topic; never copy it into a second file.
 
+**Pensar contributors: check [team skills](#skills) at session start.** If they aren’t set up or you can’t load a required skill, tell the user immediately. Check whether you can read [pensar-x/team-skills](https://github.com/pensar-x/team-skills). If so, offer [isolated setup](#skills). Otherwise, ask the user for read access or a current local checkout. Never ask for tokens. Name any blocked step and continue independent work. Public contributors skip this check and use [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Repo contract
 
 The facts shared skills and agents read to work in this repo.
@@ -15,6 +17,7 @@ The facts shared skills and agents read to work in this repo.
 | Worktrees  | `../apex-worktrees/<branch>` beside the main checkout, with each `/` in the branch name replaced by `-`. Never inside the repo.                                                                                                           |
 | Issues     | GitHub issues in `pensarai/apex` (see [CONTRIBUTING.md](./CONTRIBUTING.md)). PRs link one with `Fixes #N` only when they complete it.                                                                                                     |
 | Review     | [`REVIEW.md`](REVIEW.md): what reviewers and review agents check and how they report it                                                                                                                                                   |
+| PR rules   | [Apex pull requests](#apex-pull-requests) and [contributor skills](#skills) apply even when using shared skills.                                                                                                                          |
 
 ## Non-negotiables
 
@@ -34,7 +37,7 @@ The rules that keep getting re-decided, and where the detail lives. Each is enfo
 | **Every release ships `checksums.txt` and attestations**; npm publishes only from the release workflows, with provenance                                                                                 | [Releases](docs/agents/releases.md#releases--verifiable-assets-and-npm-provenance)              |
 | **Before you add or change an agent, an agent type, an agent capability or feature, a tool, a skill or the harness, read [`docs/agents/agent-harness.md`](docs/agents/agent-harness.md) and follow it.** | [Changing what an agent does](docs/agents/agent-harness.md#changing-what-an-agent-does)         |
 | **Module barrels, not folder barrels**; cross-module imports go through the barrel, and Biome's `noRestrictedImports` enforces the list                                                                  | [Barrel files](#barrel-files)                                                                   |
-| **A dependent PR stack is linked natively** with `gh stack link <bottom> … <top>`                                                                                                                        | [PR stacks](.agent-instructions/skills/pr/stacks.md#link-the-native-stack)                      |
+| **Link dependent stacks natively; keep parallel PRs independent.**                                                                                                                                       | [Apex pull requests](#apex-pull-requests)                                                       |
 | **`src/` imports only `src/`, packages and `package.json`**, so a consumer can ship `src/` alone; `check:src-imports` enforces it                                                                        | [`check-src-imports.ts`](scripts/check-src-imports.ts)                                          |
 
 ## Topic files
@@ -223,16 +226,28 @@ Enforced via Biome's `noRestrictedImports` rule in `biome.jsonc`, scoped to `src
 
 ### Skills
 
-Contributor skills work from a public checkout. Open the linked file directly if your editor doesn't discover the slash command. Keep the source in `.agents/skills/`. The tracked `.claude/skills/` aliases are symlinks: [Apex's scanner](src/core/skills/scanner.ts) visits real directories only. Never copy developer skills into runtime roots (`.claude/skills`, `.skills`, `skills`, `~/.agents/skills`, `~/.pensar/skills`).
+Pensar contributors use **pensar-pr**, **pensar-stack**, **pensar-code-comments** and **pensar-create-skill** when applicable. Public contributors can work directly from [CONTRIBUTING.md](CONTRIBUTING.md), the [repo contract](#repo-contract) and the rules below. No private installation is required.
 
-Read and follow the relevant skill before starting:
+Use a separate `pensar-x/team-skills` checkout by skill name, or install in an isolated contributor home that never runs Apex. A global install in an Apex user's home exposes real directories under `~/.agents/skills` as runtime user skills. Verify discovery from the coding agent's environment before relying on the shared workflows.
 
-- [`/pr`](.agents/skills/pr/SKILL.md) for pull requests, stacks, checks, conflicts and authorized merges.
-- [`/code-comments`](.agents/skills/code-comments/SKILL.md) for comments, JSDoc and TODOs.
-- [`/create-skill`](.agents/skills/create-skill/SKILL.md) for contributor skills.
-- [`/harness-composability`](.agents/skills/harness-composability/SKILL.md) for changes to agent behavior and their review.
+- For changes to agent behavior and their review, follow the local [harness-composability checklist](.agents/skills/harness-composability/SKILL.md).
+- Keep Apex-specific contributor skills in `.agents/skills/<name>/SKILL.md`. Allowlist public ones in `.gitignore` and link them here. Keep shared workflows out of the checkout. Never install or link contributor skills into [runtime search paths](src/core/skills/scanner.ts) (`.claude/skills`, `.skills`, `skills`, `~/.agents/skills`, `~/.pensar/skills`). The existing specialist alias relies on the scanner skipping symlinks.
+- Explain non-obvious constraints beside the affected code, including why an empty `catch` is safe. Keep comments short and current. Reserve JSDoc for contracts types cannot express. A TODO names the reason for deferral and the condition for removal.
+
+### Apex pull requests
+
+- **GitHub:** Agents use `gh api` (REST or GraphQL) for reads and writes, except `gh stack link`. Resolve the repo from `origin`. Check live head and base refs, SHAs and stack metadata before editing. Preserve `CURSOR_SUMMARY` and `codesmith:footer` regions byte-for-byte.
+- **Scope:** Describe the full delta against the actual base, link the relevant issue or say `No linked issue`, and record validation results in the [PR template](.github/pull_request_template.md). Changes under `src/core/{agents,harness,registry,tools,skills,ai}/` require `Primitive: <name> — <change>` or `Primitive: none — <reason>`. Harness changes also require `Harness research:` comparing Codex, OpenCode and Claude Code and explaining differences ([details](docs/agents/agent-harness.md#changing-what-an-agent-does)).
+- **Topology:** Dependent PRs target `canary` then the preceding branch. Link or refresh with `gh stack link --base canary <bottom-PR> … <top-PR>` using numbers, and verify the order and bases. Review and merge bottom-up. Parallel PRs independently target `canary`; never link them. Refresh each against current `canary` before merge. Stop on mixed topology. Targeting `main`, retargeting a PR or changing topology requires an explicit request for that change.
+- **Body:** Use `## Validation` for the test plan. For a series, prepend a `## Stack` note explaining dependencies and the same ordered table with the current row bold and marked `Current`. GET before and after PATCH; verify title, base, stack block and bot marker counts.
+- **Refresh:** Rebase only from a clean isolated checkout matching the remote head. For a dependent child use `git rebase --onto <new-parent> <old-parent-sha> <child>`. Reconcile both sides of conflicts individually; verify `git ls-files -u` is empty and `git diff --check` passes. Publish an authorized rewrite only with `--force-with-lease=<branch>:<recorded-head-sha>` using the head inspected before rebasing. Stop if it moved. Never force-push `canary` or `main`.
+- **Readiness:** Wait for the branch ref, PR head and native stack metadata to agree. Never PATCH a base to hurry convergence. Require known, conflict-free mergeability and green checks on that SHA: `lint / lint`, `dead-code / dead-code`, `typecheck / typecheck`, `test / test` (or all shards), `build / build`, other required checks and applicable `console-typecheck` and docs jobs when posted. For a requested outage rerun, retry the terminal workflow through the Actions API. Never duplicate an active run or push an empty commit.
+- **Review:** Inspect completed Bugbot output when posted and all unresolved threads. Resolve only after a pushed fix with a SHA reply or an evidence-backed rebuttal. Leave unresolved disagreements open.
+- **Merge:** Require explicit authorization for each merge or squash. Recheck the base, head, stack order, mergeability, checks, approvals and threads immediately before merging. Pass the inspected `sha` to the merge API. Stop on rejection; never bypass protections, enable auto-merge, close PRs or delete branches. Verify `merged: true` and that the merge commit reached the target before continuing.
 
 ### Review guidelines
+
+Pensar contributors can use `pensar-code-review` from [team-skills](https://github.com/pensar-x/team-skills) for independent reviews. Use `pensar-review-cycle` or `pensar-stack-review-cycle` for bot feedback and CI iterations. Follow the [installation precautions](#skills). The local rules below apply without private access.
 
 When you review a pull request in this repo, or are asked to, follow [`REVIEW.md`](REVIEW.md): what to report, the P1–P3 severities, how to review code behind a feature flag, and the comment format. It applies to every reviewer, Codex included.
 
