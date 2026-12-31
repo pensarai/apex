@@ -8,6 +8,9 @@ This file says what to look for and how to report it. The rules themselves live 
 
 Start at the real entry point. Trace the intended outcome through the owner of each decision, including who can recover from failure. Compare the proposed design with the simplest change to an existing owner that meets today's requirements. Then review individual lines against that assessment. Report only actionable findings.
 
+- Would we keep the underlying mechanism even if the workaround handled every edge case? Check what the library already guarantees.
+- For limits, summaries or repairs, trace what the next decision needs. Put the decisive fact just beyond the cutoff. Can the caller still reach it? If retrieval fails, can it distinguish an incomplete check from a negative result?
+
 ## What to report
 
 - **Report only what the change introduces.** A defect in code the PR did not touch is out of scope. The exception is new code that makes an old defect reachable, depends on it, or ignores an existing contract. Then report it against the new line and name the old behavior it exposes.
