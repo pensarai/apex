@@ -1,15 +1,16 @@
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { openSqliteRunStore } from "./sqliteRunStore";
 
 // Observation tests: atomic lock-free snapshots through the public store.
 
 let tempDirs: string[] = [];
-const holdChildren: Array<ReturnType<typeof spawn>> = [];
 
 function tempDir(prefix: string): string {
   const dir = mkdtempSync(join(tmpdir(), prefix));
@@ -102,9 +103,6 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  for (const child of holdChildren) {
-    if (child.exitCode === null) child.kill("SIGKILL");
-  }
   for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -312,7 +310,6 @@ db.exec("PRAGMA busy_timeout = 5000");
 const control = JSON.parse(
   db.prepare("SELECT record_json FROM run_controls WHERE run_id = ?").get(runId).record_json,
 );
-console.log("writer-ready");
 for (let contextRevision = 2; contextRevision <= 60; contextRevision++) {
   const controlNext = {
     ...control,
@@ -331,6 +328,11 @@ for (let contextRevision = 2; contextRevision <= 60; contextRevision++) {
       messages: [{ role: "assistant", content: "tick-" + contextRevision }],
     }),
   );
+  if (contextRevision === 3) {
+    process.send("writer-ready");
+    await new Promise((resolve) => process.once("message", resolve));
+    process.disconnect();
+  }
   db.prepare("UPDATE run_controls SET record_json = ? WHERE run_id = ?").run(
     JSON.stringify(controlNext),
     runId,
@@ -342,80 +344,73 @@ db.close();
 `,
     );
 
-    const child = spawn("bun", [script, dbPath, runId], {
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    holdChildren.push(child);
-
-    // Completion can fire at any moment; capture it before awaiting readiness.
-    let writerStderr = "";
-    child.stderr.on("data", (chunk: Buffer) => {
-      writerStderr += chunk.toString();
-    });
-    const completion = new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(
-        () => reject(new Error("writer subprocess timed out")),
-        30000,
-      );
-      let done = false;
-      const settle = (error?: Error) => {
-        if (done) return;
-        done = true;
-        clearTimeout(timer);
-        error ? reject(error) : resolve();
-      };
-      child.on("error", settle);
-      child.on("close", (code, signal) => {
-        settle(
-          code === 0
-            ? undefined
-            : new Error(`Writer exited ${code ?? signal}: ${writerStderr}`),
-        );
-      });
-    });
-    // The child can fail before the observation loop joins it below.
-    void completion.catch(() => {});
-
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(
-        () => reject(new Error("writer produced no ready marker")),
-        20000,
-      );
-      child.stdout!.on("data", (chunk: Buffer) => {
-        if (chunk.toString().includes("writer-ready")) {
-          clearTimeout(timer);
-          resolve();
-        }
-      });
-      child.on("error", reject);
-    });
-
     const observer = await openSqliteRunStore(dbPath);
     try {
-      let observations = 0;
-      let lastRevision = 1;
-      const deadline = Date.now() + 5000;
-      while (Date.now() < deadline) {
-        const observation = await observer.observe(runId);
-        expect(observation.record?.status).toBe("running");
-        const revision = observation.context?.revision ?? 0;
-        expect(revision).toBeGreaterThanOrEqual(lastRevision);
-        lastRevision = revision;
-        // The matched pair proves multi-table atomicity: a torn read would
-        // show a context revision the control revision disagrees with.
-        expect(observation.control?.revision).toBe(revision - 1);
-        const messages = observation.context?.messages ?? [];
-        expect(messages[0]).toEqual({ role: "user", content: "first" });
-        expect(messages).toHaveLength(revision);
-        observations += 1;
-        await new Promise((resolve) => setTimeout(resolve, 2));
+      const child = spawn("bun", [script, dbPath, runId], {
+        stdio: ["ignore", "ignore", "pipe", "ipc"],
+      });
+      let writerStderr = "";
+      child.stderr!.on("data", (chunk: Buffer) => {
+        writerStderr += chunk.toString();
+      });
+      let writerClosed = false;
+      const closed = new Promise<void>((resolve) => {
+        child.once("close", () => {
+          writerClosed = true;
+          resolve();
+        });
+      });
+      const writerExitError = () =>
+        new Error(
+          `Writer exited ${child.exitCode ?? child.signalCode}: ${writerStderr}`,
+        );
+      const signal = AbortSignal.timeout(30_000);
+      try {
+        const [message] = await Promise.race([
+          once(child, "message", { signal }),
+          closed.then(() => {
+            throw writerExitError();
+          }),
+        ]);
+        expect(message).toBe("writer-ready");
+        let observedIntermediate = false;
+        let lastRevision = 1;
+        while (!writerClosed) {
+          const observation = await observer.observe(runId);
+          expect(observation.record?.status).toBe("running");
+          const revision = observation.context?.revision ?? 0;
+          expect(revision).toBeGreaterThanOrEqual(lastRevision);
+          lastRevision = revision;
+          // The matched pair proves multi-table atomicity: a torn read would
+          // show a context revision the control revision disagrees with.
+          expect(observation.control?.revision).toBe(revision - 1);
+          const messages = observation.context?.messages ?? [];
+          expect(messages[0]).toEqual({ role: "user", content: "first" });
+          expect(messages).toHaveLength(revision);
+          if (!observedIntermediate) {
+            // Revision 3 is uncommitted until the observer acknowledges 2.
+            expect(revision).toBe(2);
+            await new Promise<void>((resolve, reject) => {
+              child.send("observed", (error) =>
+                error ? reject(error) : resolve(),
+              );
+            });
+            observedIntermediate = true;
+          }
+          await delay(2, undefined, { signal });
+        }
+        if (child.exitCode !== 0) throw writerExitError();
+        expect(observedIntermediate).toBe(true);
+      } finally {
+        if (child.exitCode === null && child.signalCode === null) {
+          child.kill("SIGKILL");
+        }
+        await closed;
       }
-      expect(observations).toBeGreaterThan(5);
     } finally {
       observer.close();
     }
 
-    await completion;
     const final = await openSqliteRunStore(dbPath);
     try {
       const observation = await final.observe(runId);
@@ -426,5 +421,5 @@ db.close();
     } finally {
       final.close();
     }
-  }, 10000);
+  }, 45_000);
 });
