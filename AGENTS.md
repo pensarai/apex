@@ -245,6 +245,8 @@ Use a separate `pensar-x/team-skills` checkout by skill name, or install in an i
 
 ### Review guidelines
 
+Pensar contributors can use `pensar-code-review` from [team-skills](https://github.com/pensar-x/team-skills) for independent reviews. Use `pensar-review-cycle` or `pensar-stack-review-cycle` for bot feedback and CI iterations. Follow the [installation precautions](#skills). The local rules below apply without private access.
+
 When you review a pull request in this repo, or are asked to, follow [`REVIEW.md`](REVIEW.md): what to report, the P1–P3 severities, how to review code behind a feature flag, and the comment format. It applies to every reviewer, Codex included.
 
 ### Gotchas
