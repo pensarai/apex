@@ -1224,6 +1224,7 @@ function wrapStreamWithErrorHandler(
             consumptionStarted = true;
             let streamError: unknown;
             let settlingTurn = false;
+            let continuedAfterSuccess = false;
             const errorTail: TextStreamPart<ToolSet>[] = [];
             const currentStepToolCalls = new Set<string>();
             const pendingToolInputs = new Map<string, string>();
@@ -1440,6 +1441,7 @@ function wrapStreamWithErrorHandler(
                       ...notifications,
                     ],
                   });
+                  continuedAfterSuccess = true;
                   finalAttempt = continued;
                   yield* afterEarlierSteps(continued);
                 } else yield finish;
@@ -1492,19 +1494,7 @@ function wrapStreamWithErrorHandler(
                 });
                 await delay(delayMs, undefined, { signal: opts.abortSignal });
                 opts.abortSignal?.throwIfAborted();
-                let attemptSteps: StepResult<ToolSet>[] = [];
-                try {
-                  attemptSteps = await originalStream.steps;
-                } catch (stepsError) {
-                  if (
-                    !(stepsError instanceof EmptyProviderFinishError) &&
-                    !NoOutputGeneratedError.isInstance(stepsError)
-                  )
-                    throw stepsError;
-                  if (messagesContainer.completedSteps?.length) {
-                    attemptSteps = [...messagesContainer.completedSteps];
-                  }
-                }
+                const attemptSteps = earlierSteps().filter(isCompletedStep);
                 const history =
                   messagesContainer.completed ?? messagesContainer.current;
                 const retriedStream = streamResponse({
@@ -1525,25 +1515,7 @@ function wrapStreamWithErrorHandler(
                       : undefined,
                 });
                 finalAttempt = retriedStream;
-                recoveredAttemptSteps = attemptSteps;
-                recoveredAttemptUsage =
-                  attemptSteps.length > 0
-                    ? await Promise.resolve(originalStream.totalUsage).catch(
-                        () => undefined,
-                      )
-                    : undefined;
-                continuedAfterTransportFailure = true;
-                for await (const chunk of retriedStream.fullStream) {
-                  yield chunk.type === "finish" && recoveredAttemptUsage
-                    ? {
-                        ...chunk,
-                        totalUsage: combineUsage(
-                          recoveredAttemptUsage,
-                          chunk.totalUsage,
-                        ),
-                      }
-                    : chunk;
-                }
+                yield* afterEarlierSteps(retriedStream);
                 return;
               }
 

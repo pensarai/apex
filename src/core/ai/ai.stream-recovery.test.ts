@@ -1046,6 +1046,7 @@ describe("accounting across a compaction", () => {
   it("records the summary's usage once, whatever the caller's cache callback does", async () => {
     state.model = overflowAfterOneStep(() =>
       streamOf([
+        { type: "response-metadata", id: "summary-response" },
         { type: "text-start", id: "t0" },
         { type: "text-delta", id: "t0", delta: "summary" },
         { type: "text-end", id: "t0" },
@@ -1089,11 +1090,11 @@ describe("accounting across a compaction", () => {
     );
 
     expect(reported.filter((id) => id === "summarization")).toHaveLength(1);
-    // The overflowed call holds seq 1 with no tokens; the summary shares the step it precedes.
+    // The overflowed call consumes no seq; the summary shares the step it precedes.
     expect(recorded.map(([, usageEventId]) => usageEventId)).toEqual([
       "ses_summary:0:0",
-      "ses_summary:2:summary:0",
-      "ses_summary:2:0",
+      'ses_summary:1:["summary","summary-response"]',
+      "ses_summary:1:0",
     ]);
     expect(recorded.every(([model]) => model === MODEL)).toBe(true);
   });
