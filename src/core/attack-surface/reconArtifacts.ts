@@ -123,7 +123,7 @@ export function reconArtifactFeedback(
   return [
     "Your response was not accepted: these recon artifacts you own fail validation.",
     ...problems,
-    "Rewrite each file above in place, at the same path, with corrected JSON, or delete it if it does not describe a real application or endpoint. A corrected copy at another path leaves the invalid file behind, and the response will be refused again. Then submit your response again.",
+    "Correct each endpoint file by calling `document_endpoint` again for the same app and route with the corrected fields, which replaces that file. Otherwise rewrite the file in place at the same path, or delete it if it does not describe a real application or endpoint. A corrected copy at another path leaves the invalid file behind, and the response will be refused again. Then submit your response again.",
   ].join("\n");
 }
 

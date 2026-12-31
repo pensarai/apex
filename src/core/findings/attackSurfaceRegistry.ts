@@ -52,7 +52,7 @@ function normalizeAssetName(name: string): string {
  * `/api/users` in App A and `/api/users` in App B are treated as
  * distinct assets.
  */
-function generateAssetFingerprint(asset: AssetRecord): {
+export function generateAssetFingerprint(asset: AssetRecord): {
   urlKey: string | null;
   nameKey: string;
 } {

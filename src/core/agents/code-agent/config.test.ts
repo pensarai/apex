@@ -168,6 +168,7 @@ describe("code-agent stays a read-focused analysis agent", () => {
       expect(feedback).not.toContain(rootPath);
       expect(feedback).toContain("`line`");
       expect(feedback).toContain("expected number");
+      expect(feedback).toContain("`document_endpoint` again");
       write("web/asset_a.json", { routePath: "/a", line: 1 });
       expect(await validate(input, ["web/asset_a.json"])).toBeUndefined();
     });
