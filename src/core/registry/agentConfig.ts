@@ -8,6 +8,7 @@ import type { z } from "zod";
 import type { ApexAgentName } from "../agents";
 import type { GrpcPentestContext } from "../attack-surface/grpcSchema";
 import type { CredentialReference } from "../credentials";
+import type { AgentEventMap } from "../eventBus";
 import type { FindingsRegistry } from "../findings/registry";
 import type { SpawnedAgentResult } from "../harness/findingAttribution";
 import type { ToolCallRecord } from "../harness/toolCallLog";
@@ -154,7 +155,11 @@ export interface AgentHooks<I, O, R extends AgentRunContext = AgentRunContext> {
   /** False: this run installs no response validator (the response tool describes itself differently with one). */
   validatesResponse?(input: I, run: R): boolean;
   /** Runs once per run, after the host's `extendRun` and before the prompt; may have side effects. */
-  setup?(input: I, run: AgentRunContext): R;
+  setup?(
+    input: I,
+    run: AgentRunContext,
+    priorToolResults?: readonly Readonly<AgentEventMap["tool-result"]>[],
+  ): R;
   stopWhen?(
     input: I,
     run: R,

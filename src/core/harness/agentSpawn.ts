@@ -277,7 +277,21 @@ export function nativeAgentDefinition(
           calls,
         );
         const extended = options.extendRun?.(base, opts) ?? base;
-        const run = hooks?.setup?.(input, extended) ?? extended;
+        const owner = opts.subagentId ?? opts.session.id;
+        const run =
+          hooks?.setup?.(
+            input,
+            extended,
+            // A restored session tree leaves its own events untagged and tags descendants.
+            recorded?.flatMap(({ event, payload }) =>
+              event === "tool-result" &&
+              (payload.subagentId === undefined ||
+                payload.subagentId === owner) &&
+              (payload.sessionId === undefined || payload.sessionId === owner)
+                ? [payload]
+                : [],
+            ),
+          ) ?? extended;
         const output =
           typeof config.output === "function"
             ? config.output(input, run)

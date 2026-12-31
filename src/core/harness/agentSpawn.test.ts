@@ -943,6 +943,55 @@ describe("native config capabilities", () => {
     ).toBeUndefined();
   });
 
+  it.each([
+    undefined,
+    "ses_worker",
+  ])("passes only this run's prior tool results to setup (subagent %s)", (subagentId) => {
+    const own = subagentId ?? "ses_parent";
+    const seen: string[] = [];
+    const saved = (
+      toolCallId: string,
+      sessionId?: string,
+      subagentId?: string,
+    ) => ({
+      event: "tool-result" as const,
+      payload: {
+        toolCallId,
+        toolName: "read_file",
+        result: {},
+        sessionId,
+        subagentId,
+      },
+    });
+    definitionOf(
+      {
+        hooks: {
+          setup: (_input, run, results = []) => {
+            seen.push(...results.map((result) => result.toolCallId));
+            return run;
+          },
+        },
+      },
+      {},
+      {
+        subagentId,
+        recordedEvents: [
+          saved("untagged"),
+          saved("own", own, subagentId),
+          saved("descendant", undefined, "ses_child"),
+          saved("foreign", "ses_other"),
+          saved("conflict", own, "ses_child"),
+          saved("other-session", "ses_other", own),
+          {
+            event: "tool-call-complete",
+            payload: { toolCallId: "pending", toolName: "read_file", args: {} },
+          },
+        ],
+      },
+    );
+    expect(seen).toEqual(["untagged", "own"]);
+  });
+
   it("runs setup once after the host's extendRun and gives its result to the prompt and hooks", () => {
     interface HostRun extends AgentRunContext {
       workspaceId: string;
