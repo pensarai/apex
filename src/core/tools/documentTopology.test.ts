@@ -322,6 +322,17 @@ describe("threat-model coverage", () => {
     expect(topology.attackPaths[0]).not.toHaveProperty("componentId");
     expect(checks(ctx, "crown-jewel-no-path")).toEqual([]);
 
+    const updated = await run(updateRecord(ctx), {
+      kind: "attack-path",
+      id: String(first.id),
+      changes: { path: "Through the API instead." },
+      evidence: fromSource,
+    });
+    expect(updated).toMatchObject({ success: true, changed: ["path"] });
+    expect(loadTopology(ctx.session.rootPath).attackPaths).toMatchObject([
+      { id: first.id, title: path.title, path: "Through the API instead." },
+    ]);
+
     const read = await run(readRecords(ctx), { kind: "attack-path" });
     expect(read.counts).toMatchObject({ "attack-path": 1 });
     await run(retireRecord(ctx), {

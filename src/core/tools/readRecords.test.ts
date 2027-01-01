@@ -100,6 +100,7 @@ describe("read_records", () => {
     await seed(ctx);
     const out = await run(readRecords(ctx));
     expect(out.counts).toEqual({
+      "attack-path": 0,
       boundary: 1,
       component: 2,
       flow: 1,

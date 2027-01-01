@@ -868,9 +868,10 @@ Document the same title again to update it.`,
 
 /** Fields update_record may change, per kind; everything else carries forward verbatim. */
 const UPDATABLE: Record<
-  "boundary" | "component" | "control" | "threat",
+  "attack-path" | "boundary" | "component" | "control" | "threat",
   readonly string[]
 > = {
+  "attack-path": ["actor", "crownJewel", "path"],
   boundary: ["kind", "provider", "parent", "description", "conflicts"],
   component: [
     "kind",
@@ -912,11 +913,17 @@ const UPDATABLE: Record<
 
 export function updateRecord(ctx: ToolContext) {
   return recordTool({
-    description: `Change specific fields of a documented boundary, component, control, or threat, leaving every other field exactly as it is. In an update run this is how a record changes: pass only what the change affects (e.g. a component's exposure and endpoints, a control's gaps), with evidence for the change.
+    description: `Change specific fields of a documented boundary, component, control, threat, or attack path, leaving every other field exactly as it is. In an update run this is how a record changes: pass only what the change affects (e.g. a component's exposure and endpoints, a control's gaps), with evidence for the change.
 
 Do not use it to restate a record in new words, and do not touch a record whose facts did not change. Rename with document_* and renameFrom; remove with retire_record.`,
     inputSchema: z.object({
-      kind: z.enum(["boundary", "component", "control", "threat"]),
+      kind: z.enum([
+        "boundary",
+        "component",
+        "control",
+        "threat",
+        "attack-path",
+      ]),
       id: z
         .string()
         .optional()
@@ -927,7 +934,7 @@ Do not use it to restate a record in new words, and do not touch a record whose 
         .string()
         .optional()
         .describe(
-          "Without id: exact current name of the record; for a threat, its title.",
+          "Without id: exact current name of the record; for a threat or attack path, its title.",
         ),
       component: z
         .string()
@@ -970,6 +977,7 @@ Do not use it to restate a record in new words, and do not touch a record whose 
           likelihoodRationale: z.string().optional(),
           controls: z.array(z.string()).optional(),
           verification: z.string().optional(),
+          path: z.string().optional(),
           conflicts: z
             .array(z.string())
             .optional()
@@ -1017,6 +1025,20 @@ Do not use it to restate a record in new words, and do not touch a record whose 
             threats.map(label),
             "Give the threat's id, or its exact title.",
           );
+      } else if (input.kind === "attack-path") {
+        const paths = loadTopology(ctx.session.rootPath).attackPaths;
+        record = paths.find((p) =>
+          input.id !== undefined
+            ? p.id === input.id
+            : String(p.title).toLowerCase() === input.name?.toLowerCase(),
+        );
+        if (!record)
+          return unknownReference(
+            "attack path",
+            String(input.id ?? input.name),
+            paths.map((p) => `${p.title} (${p.id})`),
+            "Give the attack path's id, or its exact title.",
+          );
       } else {
         const known = documented(ctx, input.kind);
         record =
@@ -1054,6 +1076,7 @@ Do not use it to restate a record in new words, and do not touch a record whose 
         component: COMPONENT_KINDS as readonly string[],
         control: CONTROL_KINDS as readonly string[],
         threat: [] as readonly string[],
+        "attack-path": [] as readonly string[],
       }[input.kind];
       if (changes.kind !== undefined && !kinds.includes(String(changes.kind)))
         return {
@@ -1169,8 +1192,8 @@ Do not use it to restate a record in new words, and do not touch a record whose 
       const key =
         input.kind === "threat"
           ? `${record.component}__${record.title}`
-          : String(record.name);
-      const displayName = input.kind === "threat" ? record.title : record.name;
+          : String(record.name ?? record.title);
+      const displayName = record.name ?? record.title;
       const filepath = save(
         ctx,
         input.kind,
