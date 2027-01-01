@@ -1,22 +1,13 @@
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { TuiOptions } from "../core/cli/tuiArgs";
 
 const projectRoot = join(import.meta.dirname, "../..");
-const temporaryDirectories: string[] = [];
 
-afterEach(async () => {
-  await Promise.all(
-    temporaryDirectories.splice(0).map((path) => rm(path, { recursive: true })),
-  );
-});
-
-async function start(options: TuiOptions, obfuscate: boolean) {
-  const root = await mkdtemp(join(tmpdir(), "apex-herdr-startup-"));
-  temporaryDirectories.push(root);
+async function writeStartupFixture(root: string, options: TuiOptions) {
   const sessionRoot = join(root, ".pensar/sessions/ses_fixture");
   await mkdir(sessionRoot, { recursive: true });
   await writeFile(
@@ -90,19 +81,53 @@ try {
 }
 `,
   );
-  return spawnSync("bun", ["--no-env-file", runner], {
-    cwd: root,
-    encoding: "utf8",
-    env: {
-      PATH: process.env.PATH,
-      OTEL_SDK_DISABLED: "true",
-      PENSAR_OBFUSCATE: obfuscate ? "1" : "0",
-    },
-    timeout: 30_000,
+  return runner;
+}
+
+function runStartupFixture(root: string, runner: string, obfuscate: boolean) {
+  return new Promise<{
+    error?: Error;
+    status: number | null;
+    stdout: string;
+    stderr: string;
+  }>((resolve) => {
+    const child = spawn("bun", ["--no-env-file", runner], {
+      cwd: root,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        PATH: process.env.PATH,
+        OTEL_SDK_DISABLED: "true",
+        PENSAR_OBFUSCATE: obfuscate ? "1" : "0",
+      },
+      signal: AbortSignal.timeout(30_000),
+    });
+    let error: Error | undefined;
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr.setEncoding("utf8").on("data", (chunk) => {
+      stderr += chunk;
+    });
+    child.on("error", (err) => {
+      error = err;
+    });
+    child.once("close", (status) => resolve({ error, status, stdout, stderr }));
   });
 }
 
-describe("Herdr startup report", () => {
+async function start(options: TuiOptions, obfuscate: boolean) {
+  const root = await mkdtemp(join(tmpdir(), "apex-herdr-startup-"));
+  try {
+    const runner = await writeStartupFixture(root, options);
+    return await runStartupFixture(root, runner, obfuscate);
+  } finally {
+    await rm(root, { recursive: true });
+  }
+}
+
+describe.concurrent("Herdr startup report", () => {
   it.each([
     { modelId: "claude-sonnet-4-6", expectedModel: "claude-sonnet-4-6" },
     { modelId: undefined, expectedModel: "claude-opus-4-6" },
