@@ -1,5 +1,6 @@
 import { getSavedReasoning } from "../../../core/cli/reasoning";
 import type { PendingModelLoad } from "../../../core/eventBus";
+import type { FindingPolicy } from "../../../core/harness";
 import { useToast } from "../../context/toast";
 /**
  * Operator Dashboard
@@ -138,6 +139,7 @@ import {
   resolveInputFocused,
   resolveKeyboardShortcut,
   resolveOperatorAgentMode,
+  resolveOperatorDefaultV2Mode,
   resolveSubmit,
   routeCommand,
   sendNow,
@@ -188,6 +190,8 @@ export default function OperatorDashboard({
     requireApproval?: boolean;
     target?: string;
     operatorMode?: OperatorMode;
+    defaultV2Mode?: boolean;
+    findingPolicy?: FindingPolicy;
     sandbox?: boolean;
     taskDriven?: boolean;
     headers?: Record<string, string>;
@@ -235,17 +239,32 @@ export default function OperatorDashboard({
   const { refocusPromptIfNoActiveEditor } = useFocus();
   const herdr = useHerdr();
   const { enabled: obfuscateEnabled } = useObfuscation();
+  const [defaultV2Mode, setDefaultV2Mode] = useState(
+    resolveOperatorDefaultV2Mode({
+      resuming: !!sessionId,
+      routeOverride: initialConfig?.defaultV2Mode,
+      persistedDefault: config.data.defaultV2Mode,
+      taskDriven: initialConfig?.taskDriven,
+    }),
+  );
+  const [findingPolicy, setFindingPolicy] = useState<FindingPolicy>(
+    defaultV2Mode
+      ? (initialConfig?.findingPolicy ?? config.data.findingPolicy ?? "native")
+      : "native",
+  );
   // biome-ignore lint/correctness/useExhaustiveDependencies: `skillsVersion` is an intentional cache-buster — forces recomputation when skills are refreshed even though `skillsRegistry` (stable ref) hasn't changed.
   const autocompleteOptions = useMemo(() => {
     const commandOptions = filterOperatorAutocomplete(allAutocompleteOptions);
-    const skillOptions = skillsRegistry.list().map((skill) => {
-      const slug = `/${skill.slug}`;
-      return {
-        value: slug,
-        label: slug,
-        description: skill.manifest.description || "Skill",
-      };
-    });
+    const skillOptions = skillsRegistry
+      .list(defaultV2Mode ? "default-v2" : undefined)
+      .map((skill) => {
+        const slug = `/${skill.slug}`;
+        return {
+          value: slug,
+          label: slug,
+          description: skill.manifest.description || "Skill",
+        };
+      });
     const operatorOnlyOptions = [
       {
         value: "/open-session",
@@ -254,7 +273,7 @@ export default function OperatorDashboard({
       },
     ];
     return [...commandOptions, ...operatorOnlyOptions, ...skillOptions];
-  }, [allAutocompleteOptions, skillsRegistry, skillsVersion]);
+  }, [allAutocompleteOptions, skillsRegistry, skillsVersion, defaultV2Mode]);
 
   // Session state
   const [session, setSession] = useState<SessionInfo | null>(null);
@@ -387,7 +406,11 @@ export default function OperatorDashboard({
   const [operatorMode, setOperatorMode] = useState<OperatorMode>(
     initialConfig?.operatorMode ?? "manual",
   );
-  const agentMode: AgentMode = resolveOperatorAgentMode(operatorMode);
+  const agentMode: AgentMode = resolveOperatorAgentMode(
+    operatorMode,
+    defaultV2Mode,
+  );
+  const activeFindingPolicy = agentMode === "plan" ? "native" : findingPolicy;
   const requireApproval = operatorMode === "manual";
   // Plan mode review state
   const [approvedPlanContent, setApprovedPlanContent] = useState<string | null>(
@@ -503,6 +526,20 @@ export default function OperatorDashboard({
           retiredSessionRef.current =
             resumeAction === "retired-workflow" ? s.id : null;
           setSessionCwd(s.rootPath);
+          const settings = s.config?.operatorSettings;
+          setDefaultV2Mode(
+            resumeAction !== "retired-workflow" &&
+              resolveOperatorDefaultV2Mode({
+                resuming: true,
+                savedSessionValue: settings?.defaultV2Mode,
+                taskDriven: s.config?.taskDriven,
+              }),
+          );
+          setFindingPolicy(
+            resumeAction === "retired-workflow"
+              ? "native"
+              : (settings?.findingPolicy ?? "native"),
+          );
           const hasState = sessions.hasOperatorState(s);
           if (hasState) {
             const savedState = await sessions.loadOperatorState(sessionId);
@@ -1023,7 +1060,7 @@ export default function OperatorDashboard({
           ? goalRef.current
           : null;
 
-      const skillsCatalog = skillsRegistry.buildCatalog() || undefined;
+      const skillsCatalog = skillsRegistry.buildCatalog(agentMode) || undefined;
 
       const commonInput = {
         prompt: prompt ?? "",
@@ -1044,6 +1081,7 @@ export default function OperatorDashboard({
           ...(activeGoal ? [UPDATE_GOAL_TOOL_NAME] : []),
         ] as string[],
         mode: agentMode,
+        findingPolicy: activeFindingPolicy,
         authConfig: buildAuthConfig(config.data),
         approvalGate: approvalGateRef.current,
         ...(connectorToolsRef.current
@@ -1103,6 +1141,7 @@ export default function OperatorDashboard({
               agentMode !== "plan" ? approvedPlanRef.current : null,
             taskDriven:
               session?.config?.taskDriven ?? initialConfig?.taskDriven,
+            findingPolicy: activeFindingPolicy,
           },
         );
         const systemPrompt = activeGoal
@@ -1124,6 +1163,8 @@ export default function OperatorDashboard({
               initialMode: operatorMode,
               requireApproval,
               enableSuggestions: true,
+              defaultV2Mode,
+              findingPolicy,
             },
             agentCwd: initialConfig?.sandbox ? undefined : process.cwd(),
             codebasePath: initialConfig?.sandbox ? undefined : process.cwd(),
@@ -1320,6 +1361,9 @@ export default function OperatorDashboard({
       initialConfig?.target,
       initialConfig?.headers,
       initialConfig?.promptInjectionLibrarySource,
+      defaultV2Mode,
+      findingPolicy,
+      activeFindingPolicy,
       route.data,
       setSessionCwd,
       skillsRegistry.buildCatalog,
@@ -1390,10 +1434,13 @@ export default function OperatorDashboard({
 
     (async () => {
       try {
-        const { content } = await skillsRegistry.readSkillContent(slug);
+        const { content } = await skillsRegistry.readSkillContent(
+          slug,
+          agentMode,
+        );
 
         let fullContent: string;
-        if (slug === "threat-model") {
+        if (slug === "threat-model" && agentMode !== "default-v2") {
           const outputPath = args?.output || "threat-model.md";
           const resolvedPath = isAbsolute(outputPath)
             ? outputPath
@@ -1472,7 +1519,7 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
         );
       }
     })();
-  }, [loading, route.data, skillsRegistry]);
+  }, [loading, route.data, skillsRegistry, agentMode]);
 
   // Re-arm a goal that was still active when the session was last closed.
   useEffect(() => {
@@ -1690,9 +1737,10 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
           try {
             const { content } = await skillsRegistry.readSkillContent(
               action.slug,
+              agentMode,
             );
             let fullContent: string;
-            if (action.slug === "threat-model") {
+            if (action.slug === "threat-model" && agentMode !== "default-v2") {
               const resolvedPath = resolve(process.cwd(), "threat-model.md");
               fullContent = buildThreatModelPrompt({
                 outputPath: resolvedPath,
@@ -1742,6 +1790,7 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
       }
     },
     [
+      agentMode,
       resolveSkillContent,
       skillsRegistry,
       handleSubmit,
@@ -2250,6 +2299,10 @@ This three-phase flow is specific to the TUI \`/threat-model\` command. The same
       >
         <box flexDirection="row" gap={2}>
           <text fg={colors.text}>{session?.name ?? "New Session"}</text>
+          {defaultV2Mode && <text fg={colors.warning}>DEFAULT V2</text>}
+          {activeFindingPolicy === "external" && (
+            <text fg={colors.textMuted}>JUDGE OFF</text>
+          )}
           {(session?.targets[0] || initialConfig?.target) && (
             <>
               <text fg={colors.textMuted}>•</text>

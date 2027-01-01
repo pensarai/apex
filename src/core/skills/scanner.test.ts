@@ -10,6 +10,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { SkillsRegistry } from "./registry";
 import { scanSkillRoots } from "./scanner";
 
 const { userRoot } = await vi.hoisted(async () => {
@@ -144,6 +145,20 @@ describe("scanSkillRoots", () => {
     // Project should win since it's scanned first (first-write-wins)
     expect(found?.source).toBe("project");
     expect(found?.manifest.description).toBe("Project version");
+
+    const registry = new SkillsRegistry();
+    await registry.load({ projectRoot: tmpDir });
+    const slug = `${TEST_PREFIX}dedup`;
+    expect(registry.buildCatalog("default-v2")).toContain("User version");
+    expect(registry.buildCatalog("default-v2")).not.toContain(
+      "Project version",
+    );
+    expect((await registry.readSkillContent(slug, "default-v2")).content).toBe(
+      "User content.",
+    );
+    expect((await registry.readSkillContent(slug)).content).toBe(
+      "Project content.",
+    );
   });
 
   it("returns empty array when no skills exist", async () => {
