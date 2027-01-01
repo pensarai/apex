@@ -319,6 +319,7 @@ describe("current-revision exchange reconstruction", () => {
     expect(note).toMatchObject({
       role: "user",
       content: expect.stringContaining("Recovery note"),
+      providerOptions: { apex: { origin: "harness" } },
     });
     expect(result.reconstruction).toEqual({
       sourceContext: { epoch: 1, revision: 2 },
@@ -485,6 +486,7 @@ describe("zero-effect interrupted requests", () => {
     expect(result.messages.at(-1)).toMatchObject({
       role: "user",
       content: expect.stringContaining("Recovery note"),
+      providerOptions: { apex: { origin: "harness" } },
     });
   });
 

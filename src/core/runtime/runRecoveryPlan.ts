@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { ModelMessage, ToolResultPart } from "ai";
-import { getClaudeCapabilities, getModelInfo } from "../ai";
+import { getClaudeCapabilities, getModelInfo, harnessUserMessage } from "../ai";
 import type { RecordedApproval } from "./runControlStore";
 import type { RecordedModelAttempt, RecordedRetry } from "./runModelStore";
 import type {
@@ -467,12 +467,11 @@ export function planRunRecovery(input: RecoveryPlanInput): RecoveryPlan {
         }
       }
     }
-    if (!input.continuation)
-      messages.push({ role: "user", content: RECOVERY_NOTE });
+    if (!input.continuation) messages.push(harnessUserMessage(RECOVERY_NOTE));
   } else if (restartedModelAttempts.length > 0 && !input.continuation) {
     // A restart-only recovery still discarded uncommitted output; the note
     // must never be limited to reconstructed exchanges.
-    messages.push({ role: "user", content: RECOVERY_NOTE });
+    messages.push(harnessUserMessage(RECOVERY_NOTE));
   }
 
   const discardedUncommitted =

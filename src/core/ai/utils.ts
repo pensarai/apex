@@ -1094,9 +1094,15 @@ async function summarizeConversation(
         : opts.primaryModelOnly
           ? `${originalPrompt}\n\nContinue the task using this conversation summary. Later user corrections in the summary take precedence over the original request:\n${summaryWithTasks}`
           : `${opts.prompt}\n\nThe previous agent has summarized the conversation to pass to you to continue the task. Here is the summary: ${summaryWithTasks}`;
+  const replayedLatestUser =
+    opts.harness !== "general" &&
+    originalLength <= 100000 &&
+    latestUser?.content === originalPrompt
+      ? undefined
+      : latestUser;
   const resumeMessages = resumeMessagesWithPinned(
     enhancedPrompt,
-    { latestUser, pinned },
+    { latestUser: replayedLatestUser, pinned },
     opts,
     (opts._restartDepth ?? 0) + 1,
   );
@@ -1132,7 +1138,7 @@ async function summarizeConversation(
     summary: summaryWithTasks,
     pinnedToolCallIds,
     prompt: enhancedPrompt,
-    replayedLatestUser: latestUser !== undefined,
+    replayedLatestUser: replayedLatestUser !== undefined,
   });
 
   // Successful proactive compaction resets the error-recovery depth.

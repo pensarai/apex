@@ -161,7 +161,7 @@ function fixture(
     recoverIncompleteResponse,
     stopWhen,
   });
-  return { agent, calls: () => calls };
+  return { agent, calls: () => calls, model };
 }
 
 describe("structured response through the SDK loop", () => {
@@ -208,6 +208,22 @@ describe("structured response through the SDK loop", () => {
     await expect(f.agent.consume()).resolves.toEqual({ done: true });
     await f.agent.drained;
     expect(f.calls()).toBe(2);
+    expect(f.model.doStreamCalls[1]?.prompt).toContainEqual(
+      expect.objectContaining({
+        role: "user",
+        content: [
+          expect.objectContaining({
+            type: "text",
+            text: expect.stringContaining(
+              "without an accepted response tool result",
+            ),
+          }),
+        ],
+        providerOptions: expect.objectContaining({
+          apex: { origin: "harness" },
+        }),
+      }),
+    );
   });
 
   it("corrects an ending with an unrecognized provider finish reason", async () => {

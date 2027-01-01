@@ -630,6 +630,40 @@ describe("rehydrateFromConsoleTree compaction boundary", () => {
     );
   });
 
+  it("replays the operator correction before the boundary and preserves later notice options", () => {
+    const id = newSessionId();
+    const providerOptions = { apex: { origin: "harness" } };
+    const compacted = compactionPart("msg_a2", id, "");
+    compacted.data = {
+      kind: "reset",
+      summary: "",
+      pinnedToolCallIds: [],
+      prompt: "Continue from this summary.",
+      replayedLatestUser: true,
+    };
+    const result = rehydrateFromConsoleTree(id, {
+      ...emptyNode(id, null),
+      descendants: [],
+      messages: [
+        message(id, "msg_u0", "user", 0),
+        { ...message(id, "msg_n1", "user", 1), providerOptions },
+        message(id, "msg_a2", "assistant", 2),
+        { ...message(id, "msg_n3", "user", 3), providerOptions },
+      ],
+      parts: [
+        textPart("msg_u0", id, 0, "Use the second document."),
+        textPart("msg_n1", id, 0, "Earlier background notice."),
+        compacted,
+        textPart("msg_n3", id, 0, "Later background notice."),
+      ],
+    });
+    expect(result.messages).toEqual([
+      { role: "user", content: "Continue from this summary." },
+      { role: "user", content: "Use the second document." },
+      { role: "user", content: "Later background notice.", providerOptions },
+    ]);
+  });
+
   it("keeps every notice that followed the pinned step, not only the last", () => {
     const id = newSessionId();
     const result = rehydrateFromConsoleTree(

@@ -20,7 +20,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { compactedHistoryNotice } from "../ai";
+import { compactedHistoryNotice, isOperatorMessage } from "../ai";
 import type { InboundMessage } from "../harness/inbox";
 import type { RecordedEvent } from "../harness/recordedEvents";
 import { createLogger } from "../logger/structured";
@@ -908,6 +908,7 @@ interface ConsoleMessageRow {
   sequence: number;
   stepSeq: number | null;
   data: unknown;
+  providerOptions?: ModelMessage["providerOptions"];
   createdAt: string | Date;
 }
 
@@ -1030,7 +1031,15 @@ function consoleMessageToModelMessages(
       .filter((p) => p.type === "text")
       .map((p) => (p.data as TextPartData | null)?.text ?? "")
       .join("");
-    return [{ role: message.role, content: text } as ModelMessage];
+    return [
+      {
+        role: message.role,
+        content: text,
+        ...(message.providerOptions && {
+          providerOptions: message.providerOptions,
+        }),
+      },
+    ];
   }
 
   const assistantContent: Array<Record<string, unknown>> = [];
@@ -1144,7 +1153,7 @@ function retainedAfterCompaction(
       ? undefined
       : messages.findLast(
           (message) =>
-            message.role === "user" && message.sequence < boundary.sequence,
+            isOperatorMessage(message) && message.sequence < boundary.sequence,
         );
   // The restart resent its pending approvals as one tail, from the first pinned call on, with any user message inside it.
   const firstPinned = messages.find((message) =>

@@ -23,7 +23,7 @@ describe("normalizeResumeMessages", () => {
     ]);
   });
 
-  it("appends a user continuation turn when resume history ends on a text assistant message", () => {
+  it("appends a harness continuation turn when resume history ends on a text assistant message", () => {
     const messages: ModelMessage[] = [
       { role: "user", content: "map the attack surface" },
       { role: "assistant", content: "Inspecting routes now." },
@@ -32,7 +32,11 @@ describe("normalizeResumeMessages", () => {
     expect(normalizeResumeMessages(messages)).toEqual([
       { role: "user", content: "map the attack surface" },
       { role: "assistant", content: "Inspecting routes now." },
-      { role: "user", content: "Continue." },
+      {
+        role: "user",
+        content: "Continue.",
+        providerOptions: { apex: { origin: "harness" } },
+      },
     ]);
   });
 
