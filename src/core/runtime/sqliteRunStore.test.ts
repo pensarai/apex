@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { RecordedRunSpec } from "./runStore";
-import { openSqliteRunStore } from "./sqliteRunStore";
+import { enableWal, openSqliteRunStore } from "./sqliteRunStore";
 
 // The default store path lives under ~/.pensar — every test passes an
 // explicit database inside a temp dir so nothing touches the home directory.
@@ -421,6 +421,34 @@ describe("concurrent admission across connections", () => {
     } finally {
       a.close();
       b.close();
+    }
+  });
+});
+
+describe("journal mode switch under contention", () => {
+  it("waits for a concurrent reader instead of failing the WAL switch", async () => {
+    const dbPath = join(tempDir("runstore-wal-"), "runs.sqlite");
+    const reader = rawDb(dbPath);
+    const writer = rawDb(dbPath);
+    try {
+      reader.exec("CREATE TABLE t (x)");
+      reader.exec("BEGIN");
+      reader.prepare("SELECT count(*) FROM t").get();
+      expect(() => writer.exec("PRAGMA journal_mode = WAL")).toThrow(
+        /locked|busy/i,
+      );
+      const release = setTimeout(() => reader.exec("COMMIT"), 100);
+      try {
+        await enableWal(writer);
+      } finally {
+        clearTimeout(release);
+      }
+      expect(writer.prepare("PRAGMA journal_mode").get()).toEqual({
+        journal_mode: "wal",
+      });
+    } finally {
+      writer.close();
+      reader.close();
     }
   });
 });

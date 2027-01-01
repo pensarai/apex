@@ -167,6 +167,32 @@ function readRecord(
   }
 }
 
+const BUSY_TIMEOUT_MS = 5000;
+
+function isBusy(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const { code, errcode } = error as { code?: unknown; errcode?: unknown };
+  return (
+    (typeof errcode === "number" && (errcode & 0xff) === 5) ||
+    (typeof code === "string" && code.startsWith("SQLITE_BUSY"))
+  );
+}
+
+// SQLite does not call the busy handler when switching a rollback-journal
+// database to WAL, so a concurrent reader fails it immediately.
+export async function enableWal(db: Pick<Database, "exec">): Promise<void> {
+  const deadline = Date.now() + BUSY_TIMEOUT_MS;
+  for (;;) {
+    try {
+      db.exec("PRAGMA journal_mode = WAL");
+      return;
+    } catch (error) {
+      if (!isBusy(error) || Date.now() >= deadline) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+}
+
 export async function openSqliteRunStore(
   filename = resolveRunDatabasePath(),
 ): Promise<
@@ -201,7 +227,7 @@ export async function openSqliteRunStore(
   const freshAdmissions = new Set<string>();
   let closed = false;
   try {
-    db.exec("PRAGMA busy_timeout = 5000");
+    db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
     db.exec("PRAGMA foreign_keys = ON");
     transaction(db, () => {
       const application = db.prepare("PRAGMA application_id").get() as {
@@ -272,7 +298,7 @@ export async function openSqliteRunStore(
         db.exec(`PRAGMA user_version = ${STORE_VERSION}`);
       }
     });
-    db.exec("PRAGMA journal_mode = WAL");
+    await enableWal(db);
     db.exec("PRAGMA synchronous = FULL");
 
     const get = (runId: string) =>
