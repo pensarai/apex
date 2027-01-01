@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
+  appendFinalStepNotice,
   applySequentialToolCallPolicy,
+  buildFinalStepNotice,
   buildOpenRouterProviderOptions,
   buildOpenRouterStructuredProviderOptions,
   buildReasoningProviderOptions,
@@ -137,12 +139,12 @@ describe("withResponseToolActive", () => {
 });
 
 describe("isRepairFailClosedTool", () => {
-  it("fails closed for spawn_pentest_agent so repair cannot fabricate a target", () => {
+  it("fails closed for spawn_pentest_agent and response so context-free repair cannot fabricate arguments", () => {
     expect(isRepairFailClosedTool("spawn_pentest_agent")).toBe(true);
+    expect(isRepairFailClosedTool("response")).toBe(true);
   });
 
   it("leaves ordinary tools eligible for repair", () => {
-    expect(isRepairFailClosedTool("response")).toBe(false);
     expect(isRepairFailClosedTool("http_request")).toBe(false);
   });
 
@@ -151,6 +153,81 @@ describe("isRepairFailClosedTool", () => {
     // a mis-shaped field instead of discarding a completed recon or finding.
     expect(isRepairFailClosedTool("submit_results")).toBe(false);
     expect(isRepairFailClosedTool("document_vulnerability")).toBe(false);
+  });
+});
+
+describe("appendFinalStepNotice", () => {
+  it("appends a new user message when the last message is not a user turn", () => {
+    const out = appendFinalStepNotice(
+      [{ role: "assistant", content: "Checking..." }],
+      ["response", "report_error"],
+    );
+    expect(out).toHaveLength(2);
+    expect(out[1]?.role).toBe("user");
+    expect(out[1]?.content).toContain("report_error");
+  });
+
+  it("merges into a trailing string user message instead of creating consecutive user turns", () => {
+    const out = appendFinalStepNotice(
+      [{ role: "user", content: "Submit your verdict now." }],
+      ["response", "report_error"],
+    );
+    expect(out).toHaveLength(1);
+    expect(out[0]?.role).toBe("user");
+    expect(out[0]?.content).toContain("Submit your verdict now.");
+    expect(out[0]?.content).toContain("report_error");
+    expect(appendFinalStepNotice(out, ["response", "report_error"])).toEqual(
+      out,
+    );
+  });
+
+  it("merges into a trailing array-content user message", () => {
+    const out = appendFinalStepNotice(
+      [{ role: "user", content: [{ type: "text", text: "Pending update" }] }],
+      ["response"],
+    );
+    expect(out).toHaveLength(1);
+    expect(Array.isArray(out[0]?.content)).toBe(true);
+    expect(out[0]?.content).toHaveLength(2);
+  });
+});
+
+describe("buildFinalStepNotice", () => {
+  it("keeps the notice neutral across agents while mentioning report_error and forbidding placeholders", () => {
+    const notice = buildFinalStepNotice(["response", "report_error"]);
+    expect(notice).toContain("final step");
+    expect(notice).toContain("`response`");
+    expect(notice).toContain("gaps explicitly");
+    expect(notice).toContain("report_error");
+    expect(notice).toContain("placeholder");
+    expect(notice).not.toContain("complete verification");
+  });
+
+  it("forbids placeholders and stays grounded when only response is available", () => {
+    const notice = buildFinalStepNotice(["response"]);
+    expect(notice).toContain("final step");
+    expect(notice).toContain("`response`");
+    expect(notice).not.toContain("report_error");
+    expect(notice).toContain("placeholder");
+  });
+
+  it("names only available custom completion tools instead of unavailable response", () => {
+    const withReportError = buildFinalStepNotice([
+      "submit_results",
+      "report_error",
+    ]);
+    expect(withReportError).toContain("`submit_results`");
+    expect(withReportError).toContain("`report_error`");
+    expect(withReportError).not.toContain("`response`");
+
+    const customOnly = buildFinalStepNotice(["submit_results"]);
+    expect(customOnly).toContain("`submit_results`");
+    expect(customOnly).not.toContain("`response`");
+    expect(customOnly).not.toContain("report_error");
+
+    const reportErrorOnly = buildFinalStepNotice(["report_error"]);
+    expect(reportErrorOnly).toContain("`report_error`");
+    expect(reportErrorOnly).not.toContain("`response`");
   });
 });
 

@@ -125,6 +125,7 @@ const log = scopedLogger(() => createLogger("ai"));
 const RESPONSE_DEBUG =
   process.env.RESPONSE_DEBUG === "1" || process.env.RESPONSE_DEBUG === "true";
 const RESPONSE_TOOL_NAME = "response";
+const REPORT_ERROR_TOOL_NAME = "report_error";
 
 function nativeRolloutOperation(
   operation?: AiTelemetryOperation,
@@ -135,12 +136,15 @@ function nativeRolloutOperation(
 }
 
 /**
- * Tools whose arguments carry a security-authorization boundary the model must
- * never have re-synthesized by tool-call repair. Repair asks a model to invent
- * schema-valid arguments from a failed call; for these tools a fabricated value
- * (e.g. a default/localhost `target`) would silently bypass deterministic scope
- * enforcement. Repair therefore FAILS CLOSED for them — it returns `null` and
- * the original invalid call is never executed.
+ * Tools whose arguments must never be re-synthesized by context-free LLM
+ * tool-call repair. Repair invokes a separate model seeing only the invalid
+ * JSON and schema with no conversation history, so for these tools it can only
+ * satisfy the schema by fabricating values:
+ * - `spawn_pentest_agent`: carries a security-authorization boundary (e.g. a
+ *   fabricated `target` would silently bypass deterministic scope enforcement).
+ * - `response`: structured final output; after deterministic string-unwrapping,
+ *   returning `null` lets the main loop retry with full context when steps
+ *   remain and fail closed at `maxSteps` instead of fabricating fields.
  *
  * Result-submission tools (`submit_results`, `document_vulnerability`) are
  * deliberately NOT listed: they carry no authorization boundary, so repair is
@@ -150,6 +154,7 @@ function nativeRolloutOperation(
  */
 const REPAIR_FAIL_CLOSED_TOOLS: ReadonlySet<string> = new Set([
   "spawn_pentest_agent",
+  RESPONSE_TOOL_NAME,
 ]);
 
 /**
@@ -158,6 +163,86 @@ const REPAIR_FAIL_CLOSED_TOOLS: ReadonlySet<string> = new Set([
  */
 export function isRepairFailClosedTool(toolName: string): boolean {
   return REPAIR_FAIL_CLOSED_TOOLS.has(toolName);
+}
+
+/**
+ * Appends the final-step notice to `messages`, merging into a trailing `user`
+ * message when one is already present so strict alternating-role providers do
+ * not see two consecutive `user` turns.
+ */
+export function appendFinalStepNotice(
+  messages: ModelMessage[],
+  finalStepTools: readonly string[],
+): ModelMessage[] {
+  const notice = buildFinalStepNotice(finalStepTools);
+  const last = messages[messages.length - 1];
+  if (last?.role === "user") {
+    if (typeof last.content === "string") {
+      if (last.content.includes(notice)) return messages;
+      return [
+        ...messages.slice(0, -1),
+        { ...last, content: `${last.content}\n\n${notice}` },
+      ];
+    }
+    if (Array.isArray(last.content)) {
+      const alreadyPresent = last.content.some(
+        (part) => part.type === "text" && part.text.includes(notice),
+      );
+      if (alreadyPresent) return messages;
+      return [
+        ...messages.slice(0, -1),
+        {
+          ...last,
+          content: [...last.content, { type: "text" as const, text: notice }],
+        },
+      ];
+    }
+  }
+  return [...messages, { role: "user", content: notice }];
+}
+
+/**
+ * Explicit user notice injected on the final step when `finalStepTools`
+ * restricts active tools, so models do not keep attempting stripped tools or
+ * panic-fill placeholder values into `response`.
+ */
+export function buildFinalStepNotice(
+  finalStepTools: readonly string[],
+): string {
+  const hasReportError = finalStepTools.includes(REPORT_ERROR_TOOL_NAME);
+  const completionTools = finalStepTools.filter(
+    (name) => name !== REPORT_ERROR_TOOL_NAME,
+  );
+  const formattedCompletionTools = completionTools
+    .map((name) => `\`${name}\``)
+    .join(" or ");
+  if (hasReportError && completionTools.length > 0) {
+    return (
+      "This is your final step — all investigation tools are now unavailable. " +
+      `Submit your final result using ${formattedCompletionTools} based strictly on evidence already collected, stating any gaps explicitly. ` +
+      `If an unrecoverable error prevented you from producing a valid result, call \`${REPORT_ERROR_TOOL_NAME}\` instead. ` +
+      "Never fill fields with placeholder text or fabricate evidence."
+    );
+  }
+  if (hasReportError) {
+    return (
+      "This is your final step — all investigation tools are now unavailable. " +
+      `Call \`${REPORT_ERROR_TOOL_NAME}\` explaining what prevented completion. ` +
+      "Never fill fields with placeholder text or fabricate evidence."
+    );
+  }
+  if (completionTools.length > 0) {
+    return (
+      "This is your final step — all investigation tools are now unavailable. " +
+      `Submit your final result using ${formattedCompletionTools} based strictly on evidence already collected. ` +
+      "State any gaps explicitly; never fill fields with placeholder text or fabricate evidence."
+    );
+  }
+  return (
+    "This is your final step — all investigation tools are now unavailable. " +
+    "State your findings and any gaps explicitly based strictly on evidence already collected; " +
+    "never fill fields with placeholder text or fabricate evidence."
+  );
 }
 
 export type AIModel = AnthropicMessagesModelId | OpenAIChatModelId | string; // For gateway and Bedrock model IDs
@@ -3569,6 +3654,12 @@ function streamResponseWithinOperation(
           messages: stepMessages,
           responseMessageOffset: responseMessageLength,
         });
+        // Append the ephemeral final-step notice only to the messages
+        // dispatched to the SDK so resumed runs do not inherit it in history.
+        const dispatchedMessages =
+          finalStep && finalStepTools?.length
+            ? appendFinalStepNotice(stepMessages, finalStepTools)
+            : stepMessages;
         // Mark the last message so the growing conversation caches incrementally
         const finalTools = finalStep
           ? // A forced toolChoice is rejected alongside Anthropic extended thinking.
@@ -3576,13 +3667,16 @@ function streamResponseWithinOperation(
           : undefined;
         if (cacheBreakpoint) {
           return {
-            messages: withCachedLastMessage(stepMessages, cacheBreakpoint),
+            messages: withCachedLastMessage(
+              dispatchedMessages,
+              cacheBreakpoint,
+            ),
             ...finalTools,
           };
         }
-        return stepMessages === step.messages && !finalTools
+        return dispatchedMessages === step.messages && !finalTools
           ? undefined
-          : { messages: stepMessages, ...finalTools };
+          : { messages: dispatchedMessages, ...finalTools };
       },
       onError: async ({ error }: { error: unknown }) => {
         attemptFailed = true;
@@ -3644,13 +3738,12 @@ function streamResponseWithinOperation(
             );
           }
 
-          // Fail closed for security-sensitive tools: never let repair invent or
-          // replace arguments (e.g. a spawn `target`). Returning null drops the
-          // invalid call instead of executing a model-synthesized one.
+          // Fail closed for tools whose arguments must not be synthesized by a
+          // context-free repair model (`spawn_pentest_agent`, `response`).
           if (isRepairFailClosedTool(toolCall.toolName)) {
             if (!silent) {
               log.warn(
-                `Tool-call repair disabled for security-sensitive tool "${toolCall.toolName}" — failing closed (no argument synthesis).`,
+                `Tool-call repair disabled for "${toolCall.toolName}" — failing closed (no argument synthesis).`,
               );
             }
             return null;
@@ -3741,6 +3834,7 @@ function streamResponseWithinOperation(
                         "",
                         "IMPORTANT: For enum fields like 'severity' or 'riskLevel', use ONLY the exact values from the enum (e.g., 'HIGH', 'CRITICAL', 'MEDIUM', 'LOW').",
                         "Do not add prefixes, suffixes, or formatting characters like '>', '-', '!', etc.",
+                        "Do not fabricate missing facts or fill missing fields with placeholder text.",
                       ].join("\n"),
                       abortSignal: repairSignal,
                       experimental_telemetry: createAiTelemetrySettings({
