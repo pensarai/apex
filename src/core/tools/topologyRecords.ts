@@ -217,26 +217,30 @@ export interface LoadedTopology {
   controls: TopologyRecord[];
   /** Threats to components: one scenario each, attached by componentId. */
   threats: TopologyRecord[];
-  /** Routes through the system to a crown jewel, in prose; attached to no component. */
-  attackPaths: TopologyRecord[];
+  /** Routes through the system to a crown jewel, in prose; attached to no component. Always set on a map loaded from records. */
+  attackPaths?: TopologyRecord[];
   /** Retired records, latest version, by kind. */
   retired: { kind: RecordKind; record: TopologyRecord }[];
   /** Excluded records, latest version, by kind. */
   excluded?: { kind: RecordKind; record: TopologyRecord }[];
 }
 
+/** A map loaded from records: every collection is set. */
+export type ResolvedTopology = LoadedTopology &
+  Required<Pick<LoadedTopology, "attackPaths">>;
+
 /**
  * The topology as it stands: the latest version of every record, with
  * id references resolved to the referenced record's current name.
  */
-export function loadTopology(sessionRoot: string): LoadedTopology {
+export function loadTopology(sessionRoot: string): ResolvedTopology {
   return resolveTopology(readRecordFiles(sessionRoot));
 }
 
 /** {@link loadTopology} over record files held anywhere (e.g. a database), in any order. */
 export function resolveTopology(
   stored: StoredTopologyRecord[],
-): LoadedTopology {
+): ResolvedTopology {
   const latest = new Map<string, Stored>();
   for (const s of sortStored(stored)) latest.set(`${s.kind}:${s.record.id}`, s);
   const all = [...latest.values()];
@@ -470,7 +474,7 @@ export function diffLoadedTopology(
   const index = (t: LoadedTopology) => {
     const m = new Map<string, { kind: RecordKind; record: TopologyRecord }>();
     for (const kind of KINDS)
-      for (const record of t[COLLECTION[kind]])
+      for (const record of t[COLLECTION[kind]] ?? [])
         m.set(`${kind}:${record.id}`, { kind, record });
     return m;
   };
