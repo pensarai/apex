@@ -13,12 +13,14 @@ it("attributes OAuth state validation to the client, not the authorization serve
   );
 });
 
-it("clarifies that the judge validates submitted evidence rather than reproducing vulnerabilities itself", () => {
+it("instructs the judge to verify browser-observed evidence and re-authenticate before returning authentication-lost", () => {
   expect(FINDING_JUDGE_SYSTEM_PROMPT).toContain(
-    "not expected to independently reproduce the vulnerability yourself",
+    "Check evidence in the browser when the claim was observed there",
   );
+  expect(FINDING_JUDGE_SYSTEM_PROMPT).toContain("browser_fill");
+  expect(FINDING_JUDGE_SYSTEM_PROMPT).toContain("authentication-lost");
   expect(FINDING_JUDGE_SYSTEM_PROMPT).toContain(
-    "Do not reject an otherwise supported finding solely because you cannot reproduce that step with your toolset",
+    "Never print, echo, or expose cookie or credential values.",
   );
 });
 

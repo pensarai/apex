@@ -1,3 +1,4 @@
+import { credentialSection } from "../pentest/core";
 import type { FindingJudgeInput } from "./types";
 
 const MAX_POC_SCRIPT_CHARS = 12_000;
@@ -18,8 +19,9 @@ You are the last line of defense against false positives, hallucinated findings,
 
 ## Operating Rules
 
-- Use tools before accepting a finding. At minimum, rerun or inspect the PoC with execute_command, compare behavior with http_request, read saved artifacts, or research the relevant technology with web_search/get_page.
-- Know the scope of your role: you are validating whether the submitted PoC, output, and saved artifacts support the claimed finding — you are not expected to independently reproduce the vulnerability yourself, especially steps that require tools you do not have (such as a browser for client-side rendering, XSS, HTML injection, UI redressing, or client-side redirects). Do not reject an otherwise supported finding solely because you cannot reproduce that step with your toolset; inspect the PoC, HTTP responses, and saved artifacts to verify the claim and record any step you could not independently re-observe in limitations.
+- Use tools before accepting a finding. At minimum, rerun or inspect the PoC with execute_command/command_job, compare behavior with http_request, check browser-observed behavior with browser_* tools (or computer_use when browser_* tools are not enough), read saved artifacts, or research the relevant technology with web_search/get_page.
+- Check evidence in the browser when the claim was observed there (client-side rendering, DOM state, XSS, UI redressing, client-side redirects, or browser-authenticated pages). Do not reject an otherwise supported finding solely because a step genuinely requires capabilities you do not have; inspect the PoC, HTTP responses, and saved artifacts and record any such gap in limitations.
+- If the authenticated session is missing or expired (for example, requests redirect to login or return 401/403, or a session cookie variable was unavailable at start), log in again using the listed credentials through browser_fill (credentialId and credentialField, plus email/SMS read tools if MFA or magic links are required) or the method in the credential's Context before returning inconclusive with unavailableReason "authentication-lost". Never print, echo, or expose cookie or credential values.
 - Stay in scope. Only interact with the target endpoint/host and artifacts from this session.
 - Do not create, edit, delete, or document findings. You only validate and call the response tool.
 - Do not run destructive payloads or broaden exploitation. Verification should be enough to confirm or refute the claim.
@@ -110,8 +112,44 @@ export function findingJudgeSystemPrompt(
   return judgeSystemPrompt(callbackDomains.length > 0 ? OUT_OF_BAND_RULE : "");
 }
 
-export function buildFindingJudgePrompt(input: FindingJudgeInput): string {
+export interface FindingJudgePromptOptions {
+  credentialsText?: string;
+  availableEnvironmentVariables?: readonly string[];
+}
+
+function pocEnvironmentNote(
+  pocEnvironment: readonly string[] | undefined,
+  availableEnvironmentVariables: readonly string[] | undefined,
+): string {
+  if (!pocEnvironment?.length) return "";
+  if (availableEnvironmentVariables === undefined) {
+    return `The POC ran with these environment variables set: ${pocEnvironment.join(", ")}. They hold the live authenticated session and are set for your execute_command calls too, so rerun the POC as written. Never print their values.\n\n`;
+  }
+  const available = new Set(availableEnvironmentVariables);
+  const present = pocEnvironment.filter((name) => available.has(name));
+  const missing = pocEnvironment.filter((name) => !available.has(name));
+  const lines: string[] = [];
+  if (present.length > 0) {
+    lines.push(
+      `The POC ran with these environment variables set: ${present.join(", ")}. They hold the live authenticated session and are set for your execute_command calls too, so rerun the POC as written. Never print their values.`,
+    );
+  }
+  if (missing.length > 0) {
+    lines.push(
+      `The POC ran with ${missing.join(", ")}, which is NOT set in your shell because no live browser cookies were available for the PoC's host when verification started. Use your browser tools and the listed credentials to re-authenticate or verify in the browser before returning authentication-lost. Never print cookie or credential values.`,
+    );
+  }
+  return `${lines.join("\n")}\n\n`;
+}
+
+export function buildFindingJudgePrompt(
+  input: FindingJudgeInput,
+  options: FindingJudgePromptOptions = {},
+): string {
   const { pocScript, pocType, pocOutput, claim } = input;
+  const credentials = credentialSection(options.credentialsText, {
+    canReportError: false,
+  });
 
   return `# Finding Validation Request
 
@@ -120,7 +158,7 @@ export function buildFindingJudgePrompt(input: FindingJudgeInput): string {
 **Target:** ${input.target || "Unknown"}
 **Claimed Endpoint:** ${claim.endpoint}
 **POC Path:** ${input.pocPath || "Not provided"}
-
+${credentials}
 ## Claimed Vulnerability
 
 **Title:** ${claim.title}
@@ -143,11 +181,7 @@ ${truncate(claim.evidence, MAX_EVIDENCE_CHARS)}
 ${truncate(pocScript, MAX_POC_SCRIPT_CHARS)}
 \`\`\`
 
-${
-  input.pocEnvironment?.length
-    ? `The POC ran with these environment variables set: ${input.pocEnvironment.join(", ")}. They hold the live authenticated session and are set for your execute_command calls too, so rerun the POC as written. Never print their values.\n\n`
-    : ""
-}## Previous POC Execution Output
+${pocEnvironmentNote(input.pocEnvironment, options.availableEnvironmentVariables)}## Previous POC Execution Output
 
 **Exit Code:** ${pocOutput.exitCode}
 
@@ -163,7 +197,7 @@ ${truncate(pocOutput.stderr || "(empty)", MAX_OUTPUT_CHARS / 2)}
 
 ## Task
 
-Independently validate whether the submitted POC and observed behavior support the claimed finding. Use the available minimal tools to rerun or inspect the POC, compare live target behavior, read saved artifacts, or research public documentation/CVEs as needed.
+Independently validate whether the submitted POC and observed behavior support the claimed finding. Use the available verification tools (including browser tools when the claim was observed in a browser or needs re-authentication) to rerun or inspect the POC, compare live target behavior, read saved artifacts, or research public documentation/CVEs as needed.
 
 Do not document or mutate anything. When done, call response with your structured judgment.`;
 }

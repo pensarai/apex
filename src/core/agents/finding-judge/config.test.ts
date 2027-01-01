@@ -10,6 +10,7 @@ vi.mock("../../harness/offensiveSecurityAgent", () => ({
   },
 }));
 
+import { CredentialManager } from "../../credentials";
 import type { SpecializedAgentInput } from "../../harness";
 import { createAgentFromConfig } from "../../harness/agentRunner";
 import { nativeAgentDefinition } from "../../harness/agentSpawn";
@@ -53,19 +54,103 @@ function makeOpts(
 }
 
 describe("finding judge config — golden prompt/toolset", () => {
-  it("keeps the fixed judge toolset for a given input", () => {
+  it("includes verification, browser, and email/SMS read tools and excludes forbidden tools", () => {
     const opts = makeOpts();
     const { definition, state } = built(opts);
-    expect(definition.activeTools(opts, state)).toEqual([
+    const active = definition.activeTools(opts, state);
+    expect(active).toEqual([
       "execute_command",
+      "command_job",
       "http_request",
+      "browser_navigate",
+      "browser_snapshot",
+      "browser_screenshot",
+      "browser_click",
+      "browser_fill",
+      "browser_evaluate",
+      "browser_get_cookies",
+      "computer_use",
       "read_file",
       "list_files",
       "grep",
       "web_search",
       "get_page",
+      "email_list_inboxes",
+      "email_list_messages",
+      "email_search_messages",
+      "email_get_message",
+      "sms_list_messages",
       "response",
     ]);
+
+    const forbidden = [
+      "document_vulnerability",
+      "spawn_agent",
+      "spawn_pentest_agent",
+      "spawn_coding_agent",
+      "create_task",
+      "update_task",
+      "list_tasks",
+      "report_error",
+      "send_email",
+    ];
+    for (const tool of forbidden) {
+      expect(findingJudgeConfig.tools).not.toContain(tool);
+      expect(active).not.toContain(tool);
+    }
+    expect(findingJudgeConfig.tools).not.toContain("response");
+  });
+
+  it("includes credential ids without values in the judge task prompt", () => {
+    const credentialManager = new CredentialManager();
+    credentialManager.addFromAuthCredentials({
+      id: "cred-admin-1",
+      username: "admin@example.com",
+      password: "super-secret-password-value",
+      loginUrl: "https://example.com/login",
+      context: "Sign in at /login with email and password",
+    });
+    const opts = makeOpts({ credentialManager });
+    const { definition, state } = built(opts);
+    const task = definition.prompt(opts, state);
+    expect(task).toContain("## Available Credentials");
+    expect(task).toContain("cred-admin-1");
+    expect(task).not.toContain("super-secret-password-value");
+    expect(task).not.toContain("report_error");
+  });
+
+  it("notes when BROWSER_COOKIE is present vs absent without leaking its value", () => {
+    const withCookie = makeOpts({
+      finding: {
+        ...makeOpts().finding,
+        pocEnvironment: ["BROWSER_COOKIE"],
+      },
+      environmentVariables: { BROWSER_COOKIE: "sid=very-secret-cookie" },
+    });
+    const presentBuilt = built(withCookie);
+    const presentTask = presentBuilt.definition.prompt(
+      withCookie,
+      presentBuilt.state,
+    );
+    expect(presentTask).toContain(
+      "The POC ran with these environment variables set: BROWSER_COOKIE.",
+    );
+    expect(presentTask).not.toContain("very-secret-cookie");
+
+    const withoutCookie = makeOpts({
+      finding: {
+        ...makeOpts().finding,
+        pocEnvironment: ["BROWSER_COOKIE"],
+      },
+      environmentVariables: {},
+    });
+    const absentBuilt = built(withoutCookie);
+    const absentTask = absentBuilt.definition.prompt(
+      withoutCookie,
+      absentBuilt.state,
+    );
+    expect(absentTask).toContain("BROWSER_COOKIE, which is NOT set");
+    expect(absentTask).toContain("authentication-lost");
   });
 
   it("adds no report_error tool and stops only at 60 steps", () => {
