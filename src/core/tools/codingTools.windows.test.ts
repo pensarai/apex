@@ -9,7 +9,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { winScriptFromEnv } from "./__tests__/sandboxScript";
 import { applyPatch } from "./applyPatch";
 import { createFile } from "./createFile";
@@ -68,15 +68,15 @@ async function fixture() {
   return { root, workspace, ctx };
 }
 
-afterEach(async () => {
-  for (const root of roots.splice(0)) {
-    await rm(root, { recursive: true, force: true });
-  }
+afterAll(async () => {
+  await Promise.all(
+    roots.splice(0).map((root) => rm(root, { recursive: true, force: true })),
+  );
 });
 
-describe.skipIf(process.platform !== "win32")(
-  "Windows coding tool runtime",
-  () => {
+describe
+  .skipIf(process.platform !== "win32")
+  .concurrent("Windows coding tool runtime", () => {
     it("marks completed grep output above the response limit as truncated", async () => {
       const { workspace, ctx } = await fixture();
       await writeFile(
@@ -98,36 +98,42 @@ describe.skipIf(process.platform !== "win32")(
       const { workspace, ctx } = await fixture();
       await writeFile(join(workspace, "file.txt"), "source");
       await mkdir(join(workspace, "empty"));
-      for (const runtimeCtx of [ctx, { ...ctx, sandbox: undefined }]) {
-        for (const path of ["file.txt", "missing"]) {
-          const result = (await globFiles(runtimeCtx).execute?.(
-            { pattern: "**/*", path, toolCallDescription },
-            callOptions,
-          )) as GlobResult;
-          expect(result.success).toBe(false);
-          expect(result.error).toMatch(/not a directory|ENOENT/i);
-          expect(result.files).toEqual([]);
-        }
-        expect(
-          await globFiles(runtimeCtx).execute?.(
-            { pattern: "**/*", path: "empty", toolCallDescription },
-            callOptions,
-          ),
-        ).toMatchObject({ success: true, error: "", files: [], count: 0 });
-      }
+      await Promise.all(
+        [ctx, { ...ctx, sandbox: undefined }].flatMap((runtimeCtx) => [
+          ...["file.txt", "missing"].map(async (path) => {
+            const result = (await globFiles(runtimeCtx).execute?.(
+              { pattern: "**/*", path, toolCallDescription },
+              callOptions,
+            )) as GlobResult;
+            expect(result.success).toBe(false);
+            expect(result.error).toMatch(/not a directory|ENOENT/i);
+            expect(result.files).toEqual([]);
+          }),
+          (async () => {
+            expect(
+              await globFiles(runtimeCtx).execute?.(
+                { pattern: "**/*", path: "empty", toolCallDescription },
+                callOptions,
+              ),
+            ).toMatchObject({ success: true, error: "", files: [], count: 0 });
+          })(),
+        ]),
+      );
     });
 
     it("searches UTF-8 file bodies with non-ASCII patterns", async () => {
       const { workspace, ctx } = await fixture();
       await writeFile(join(workspace, "unicode.txt"), "café 東京 🔐\n");
-      for (const pattern of ["café", "東京", "🔐"]) {
-        const result = (await grep(ctx).execute?.(
-          { pattern, flags: "-nF", toolCallDescription },
-          callOptions,
-        )) as GrepResult;
-        expect(result).toMatchObject({ success: true, matchCount: 1 });
-        expect(result.output).toContain(":1:café 東京 🔐");
-      }
+      await Promise.all(
+        ["café", "東京", "🔐"].map(async (pattern) => {
+          const result = (await grep(ctx).execute?.(
+            { pattern, flags: "-nF", toolCallDescription },
+            callOptions,
+          )) as GrepResult;
+          expect(result).toMatchObject({ success: true, matchCount: 1 });
+          expect(result.output).toContain(":1:café 東京 🔐");
+        }),
+      );
     }, 60_000);
 
     it("does not descend directory junctions in the local runtime", async () => {
@@ -158,23 +164,27 @@ describe.skipIf(process.platform !== "win32")(
       for (const name of ["root.ts", "src/a.ts", "src/nested/b.ts"]) {
         await writeFile(join(workspace, name), "source\n");
       }
-      for (const [pattern, files] of [
-        ["*.ts", ["root.ts"]],
-        ["src/*.ts", ["src/a.ts"]],
-        ["**/*.ts", ["root.ts", "src/a.ts", "src/nested/b.ts"]],
-        ["{src,.config}/*.ts", [".config/settings.ts", "src/a.ts"]],
-        [".??/*.ts", [".🔐/settings.ts"]],
-        [".[!]/*.ts", [".[/settings.ts"]],
-        [".[[a]/*.ts", [".[/settings.ts"]],
-        [".[]/*.ts", []],
-      ] as const) {
-        expect(
-          await globFiles(ctx).execute?.(
-            { pattern, toolCallDescription },
-            callOptions,
-          ),
-        ).toMatchObject({ success: true, files });
-      }
+      await Promise.all(
+        (
+          [
+            ["*.ts", ["root.ts"]],
+            ["src/*.ts", ["src/a.ts"]],
+            ["**/*.ts", ["root.ts", "src/a.ts", "src/nested/b.ts"]],
+            ["{src,.config}/*.ts", [".config/settings.ts", "src/a.ts"]],
+            [".??/*.ts", [".🔐/settings.ts"]],
+            [".[!]/*.ts", [".[/settings.ts"]],
+            [".[[a]/*.ts", [".[/settings.ts"]],
+            [".[]/*.ts", []],
+          ] as const
+        ).map(async ([pattern, files]) => {
+          expect(
+            await globFiles(ctx).execute?.(
+              { pattern, toolCallDescription },
+              callOptions,
+            ),
+          ).toMatchObject({ success: true, files });
+        }),
+      );
     }, 60_000);
 
     it("prunes hidden directories unrelated to explicitly hidden glob patterns", async () => {
@@ -204,17 +214,21 @@ describe.skipIf(process.platform !== "win32")(
           return sandbox.execute(command, options);
         },
       };
-      for (const [pattern, files] of [
-        ["**/.env", ["src/.env"]],
-        ["{src,.config}/*.ts", [".config/settings.ts", "src/visible.ts"]],
-      ] as const) {
-        expect(
-          await globFiles({ ...ctx, sandbox: measuredSandbox }).execute?.(
-            { pattern, toolCallDescription },
-            callOptions,
-          ),
-        ).toMatchObject({ success: true, error: "", files });
-      }
+      await Promise.all(
+        (
+          [
+            ["**/.env", ["src/.env"]],
+            ["{src,.config}/*.ts", [".config/settings.ts", "src/visible.ts"]],
+          ] as const
+        ).map(async ([pattern, files]) => {
+          expect(
+            await globFiles({ ...ctx, sandbox: measuredSandbox }).execute?.(
+              { pattern, toolCallDescription },
+              callOptions,
+            ),
+          ).toMatchObject({ success: true, error: "", files });
+        }),
+      );
     }, 60_000);
 
     it("does not enter Windows directories outside a shallow glob pattern", async () => {
@@ -263,20 +277,26 @@ describe.skipIf(process.platform !== "win32")(
       const { workspace, ctx } = await fixture();
       await writeFile(join(workspace, "file.txt"), "content\n");
       await mkdir(join(workspace, "empty"));
-      for (const recursive of [false, true]) {
-        const result = (await listFiles(ctx).execute?.(
-          { directory: "file.txt", recursive, toolCallDescription },
-          callOptions,
-        )) as ListFilesResult;
-        expect(result.success).toBe(false);
-        expect(result.error).toContain("not a directory");
-        expect(
-          await listFiles(ctx).execute?.(
-            { directory: "empty", recursive, toolCallDescription },
-            callOptions,
-          ),
-        ).toMatchObject({ success: true, files: [], count: 0 });
-      }
+      await Promise.all(
+        [false, true].flatMap((recursive) => [
+          (async () => {
+            const result = (await listFiles(ctx).execute?.(
+              { directory: "file.txt", recursive, toolCallDescription },
+              callOptions,
+            )) as ListFilesResult;
+            expect(result.success).toBe(false);
+            expect(result.error).toContain("not a directory");
+          })(),
+          (async () => {
+            expect(
+              await listFiles(ctx).execute?.(
+                { directory: "empty", recursive, toolCallDescription },
+                callOptions,
+              ),
+            ).toMatchObject({ success: true, files: [], count: 0 });
+          })(),
+        ]),
+      );
     }, 60_000);
 
     it("stops the recursive sandbox walk at the overflow witness", async () => {
@@ -399,13 +419,19 @@ describe.skipIf(process.platform !== "win32")(
           return sandbox.execute(command, options);
         },
       };
-      const overflow = (await listFiles({
-        ...ctx,
-        sandbox: measuredSandbox,
-      }).execute?.(
-        { directory: "overflow", toolCallDescription },
-        callOptions,
-      )) as ListFilesResult;
+      const [overflow, exact] = (await Promise.all([
+        listFiles({
+          ...ctx,
+          sandbox: measuredSandbox,
+        }).execute?.(
+          { directory: "overflow", toolCallDescription },
+          callOptions,
+        ),
+        listFiles({
+          ...ctx,
+          sandbox: measuredSandbox,
+        }).execute?.({ directory: "exact", toolCallDescription }, callOptions),
+      ])) as [ListFilesResult, ListFilesResult];
       expect(overflow).toMatchObject({
         success: true,
         truncated: true,
@@ -414,13 +440,6 @@ describe.skipIf(process.platform !== "win32")(
         count: 500,
       });
       expect(overflow.files).toHaveLength(500);
-      const exact = (await listFiles({
-        ...ctx,
-        sandbox: measuredSandbox,
-      }).execute?.(
-        { directory: "exact", toolCallDescription },
-        callOptions,
-      )) as ListFilesResult;
       expect(exact).toMatchObject({ success: true, count: 500 });
       expect(exact.truncated).toBeUndefined();
       expect(exact.totalFound).toBeUndefined();
@@ -621,5 +640,4 @@ describe.skipIf(process.platform !== "win32")(
         code: "ENOENT",
       });
     }, 60_000);
-  },
-);
+  });
