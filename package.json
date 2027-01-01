@@ -479,6 +479,11 @@
       "import": "./build/lib/core/harness/subagentSpawner.js",
       "types": "./build/lib/core/harness/subagentSpawner.d.ts"
     },
+    "./tasks": {
+      "default": "./build/lib/core/tasks/index.js",
+      "import": "./build/lib/core/tasks/index.js",
+      "types": "./build/lib/core/tasks/index.d.ts"
+    },
     "./tools": {
       "default": "./build/lib/core/tools/index.js",
       "import": "./build/lib/core/tools/index.js",

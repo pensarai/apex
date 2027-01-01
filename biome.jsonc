@@ -85,6 +85,10 @@
           "options": {
             "patterns": [
               {
+                "group": ["**/core/tasks/*", "!**/core/tasks/index"],
+                "message": "Import from the core/tasks barrel (index), not its internals."
+              },
+              {
                 "group": ["**/core/code-mode/*", "!**/core/code-mode/index"],
                 "message": "Import from the core/code-mode barrel (index), not its internals."
               },
