@@ -28,6 +28,8 @@ import { join } from "node:path";
 export {
   type AssertedBy,
   assertedBySchema,
+  attackPathFields,
+  attackPathRecordSchema,
   BOUNDARY_KINDS,
   boundaryFields,
   boundaryRecordSchema,
@@ -57,7 +59,8 @@ export type RecordKind =
   | "component"
   | "flow"
   | "control"
-  | "threat";
+  | "threat"
+  | "attack-path";
 export type TopologyRecord = Record<string, unknown> & { id: string };
 
 const ID_PREFIX: Record<RecordKind, string> = {
@@ -66,6 +69,7 @@ const ID_PREFIX: Record<RecordKind, string> = {
   flow: "flw",
   control: "ctl",
   threat: "thr",
+  "attack-path": "pth",
 };
 const KINDS = Object.keys(ID_PREFIX) as RecordKind[];
 const COLLECTION = {
@@ -74,6 +78,7 @@ const COLLECTION = {
   flow: "flows",
   control: "controls",
   threat: "threats",
+  "attack-path": "attackPaths",
 } as const;
 
 export function topologyDir(sessionRoot: string): string {
@@ -123,6 +128,7 @@ function legacyId(kind: RecordKind, r: Record<string, unknown>): string {
     return `${kind}:${lower(r.from)}|${lower(r.to)}|${lower(r.label)}`;
   if (kind === "threat")
     return `${kind}:${lower(r.component)}|${lower(r.title)}`;
+  if (kind === "attack-path") return `${kind}:${lower(r.title)}`;
   return `${kind}:${lower(r.name)}`;
 }
 
@@ -211,6 +217,8 @@ export interface LoadedTopology {
   controls: TopologyRecord[];
   /** Threats to components: one scenario each, attached by componentId. */
   threats: TopologyRecord[];
+  /** Routes through the system to a crown jewel, in prose; attached to no component. */
+  attackPaths: TopologyRecord[];
   /** Retired records, latest version, by kind. */
   retired: { kind: RecordKind; record: TopologyRecord }[];
   /** Excluded records, latest version, by kind. */
@@ -283,6 +291,7 @@ export function resolveTopology(
     flows: active("flow"),
     controls: active("control"),
     threats: active("threat"),
+    attackPaths: active("attack-path"),
     retired: all
       .filter((s) => s.record.status === "retired")
       .map((s) => ({ kind: s.kind, record: resolve(s) })),
@@ -432,7 +441,9 @@ const label = (kind: RecordKind, r: TopologyRecord) =>
     ? `${r.from} → ${r.to} (${r.label})`
     : kind === "threat"
       ? `${r.component}: ${r.title}`
-      : String(r.name);
+      : kind === "attack-path"
+        ? String(r.title)
+        : String(r.name);
 
 /**
  * What an update run changed relative to its baseline, computed from the

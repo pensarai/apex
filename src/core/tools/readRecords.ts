@@ -7,7 +7,14 @@ import {
 } from "./topologyRecords";
 import type { ToolContext } from "./types";
 
-const KINDS = ["boundary", "component", "flow", "control", "threat"] as const;
+const KINDS = [
+  "boundary",
+  "component",
+  "flow",
+  "control",
+  "threat",
+  "attack-path",
+] as const;
 
 const COLLECTION = {
   boundary: "boundaries",
@@ -15,6 +22,7 @@ const COLLECTION = {
   flow: "flows",
   control: "controls",
   threat: "threats",
+  "attack-path": "attackPaths",
 } as const;
 
 /** Above this many characters of full records, the index is returned instead. */
@@ -29,7 +37,7 @@ const strings = (v: unknown): string[] =>
 
 function label(kind: RecordKind, r: TopologyRecord): string {
   if (kind === "flow") return `${r.from} → ${r.to}: ${r.label}`;
-  return String(kind === "threat" ? r.title : r.name);
+  return String(kind === "threat" || kind === "attack-path" ? r.title : r.name);
 }
 
 /** The names of the boundaries, components and controls a record is or points at. */
@@ -45,6 +53,8 @@ function names(kind: RecordKind, r: TopologyRecord): string[] {
       return strings(r.name).concat(strings(r.appliesTo));
     case "threat":
       return strings(r.component).concat(strings(r.controls));
+    case "attack-path":
+      return [];
   }
 }
 
@@ -56,9 +66,11 @@ function indexLine(kind: RecordKind, r: TopologyRecord): string {
         ? ` (${r.kind}, on ${strings(r.appliesTo).join(", ")})`
         : kind === "threat"
           ? ` (${r.severity}, on ${r.component})`
-          : kind === "boundary"
-            ? ` (${r.kind}${r.parent ? `, in ${r.parent}` : ""})`
-            : "";
+          : kind === "attack-path"
+            ? ` (${r.actor}, to ${r.crownJewel})`
+            : kind === "boundary"
+              ? ` (${r.kind}${r.parent ? `, in ${r.parent}` : ""})`
+              : "";
   return `${label(kind, r)}${where}${kind === "flow" ? "" : ` [${r.id}]`}`;
 }
 
@@ -70,7 +82,7 @@ function withoutBookkeeping(r: TopologyRecord): Record<string, unknown> {
 
 export function readRecords(ctx: ToolContext) {
   return tool({
-    description: `Read the topology records documented in this run so far, by you and by every other agent working on it: boundaries, components, flows, controls and threats.
+    description: `Read the topology records documented in this run so far, by you and by every other agent working on it: boundaries, components, flows, controls, threats and attack paths.
 
 With no arguments you get an index: every record's name, with where it sits and its id in brackets (update_record takes that id). Pass about with the exact name of a boundary, component or control to get the full records that are it or refer to it: a component comes with the flows in and out of it, the controls on it and its threats. Pass kind to keep one kind of record. When the full records you asked for are too large to return at once, you get their index instead; narrow with about or kind and ask again.
 

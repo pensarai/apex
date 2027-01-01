@@ -46,6 +46,7 @@ export { documentApp } from "./documentApp";
 export { documentEndpoint } from "./documentEndpoint";
 export { documentVulnerability } from "./documentFinding";
 export {
+  documentAttackPath,
   documentBoundary,
   documentComponent,
   documentControl,
@@ -239,6 +240,7 @@ import { documentApp } from "./documentApp";
 import { documentEndpoint } from "./documentEndpoint";
 import { documentVulnerability } from "./documentFinding";
 import {
+  documentAttackPath,
   documentBoundary,
   documentComponent,
   documentControl,
@@ -570,6 +572,12 @@ export const TOOL_REGISTRY = [
   {
     name: "document_threat",
     factory: documentThreat,
+    effect: "write",
+    toolset: "recon",
+  },
+  {
+    name: "document_attack_path",
+    factory: documentAttackPath,
     effect: "write",
     toolset: "recon",
   },
@@ -1182,6 +1190,7 @@ export const ALL_TOOL_NAMES: ToolName[] = [
   "update_record",
   "document_control",
   "document_threat",
+  "document_attack_path",
   "document_endpoint",
   ...WORKSPACE_TOOL_NAMES,
   "delegate_to_auth_subagent",

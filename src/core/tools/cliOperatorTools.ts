@@ -37,6 +37,7 @@ export const CLI_OPERATOR_TOOL_NAMES: readonly string[] = [
   "update_record",
   "document_control",
   "document_threat",
+  "document_attack_path",
   "document_endpoint",
   "list_workspace_domains",
   "create_workspace_domain",
