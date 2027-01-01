@@ -4,6 +4,8 @@ export type {
   AnswerOrReferReviewCommand,
   CloseOrWithdrawReviewCommand,
   JournalAvailability,
+  JournalChangesPage,
+  JournalUnavailable,
   JournalWriteResult,
   OpenReviewCommand,
   RecordAssignmentCommand,
@@ -19,3 +21,10 @@ export {
   type ReducedScopeRevision,
   type ReducedTaskJournal,
 } from "./types";
+export {
+  buildJournalSummaryView,
+  type JournalCloseoutCheck,
+  type JournalObjectiveDetailView,
+  type JournalPendingNotice,
+  type JournalSummaryView,
+} from "./views";
