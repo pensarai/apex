@@ -61,7 +61,10 @@ jobs:
         run: bun run generate:ascii
 
       - name: Build project
-        run: bun run build
+        run: |
+          set -euo pipefail
+          bun run build
+          bun run build:lib
 
       - name: Create tarball
         run: npm pack
@@ -123,6 +126,8 @@ jobs:
 
       # --provenance links the npm version to this workflow run and commit.
       - name: Publish to npm with canary tag
-        run: npm publish --access public --tag canary --provenance
+        run: |
+          set -euo pipefail
+          npm publish ./pensar-apex-*.tgz --access public --tag canary --provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
