@@ -366,19 +366,25 @@ function findingsRoot(ctx: ToolContext): string {
     : ctx.session.findingsPath;
 }
 
+type OwnedArtifact = {
+  content: string;
+  normalize?: (content: string) => string;
+  staged?: typeof resolveArtifactFs;
+};
+
 /** Best-effort cleanup through the resolved artifact capability. */
 async function deleteArtifact(
   ctx: ToolContext,
   path: string,
-  expectedHash: string | undefined,
+  { content, normalize = (value) => value }: OwnedArtifact,
   fs = resolveArtifactFs(ctx),
 ): Promise<void> {
   try {
     const current = await fs.readRaw(path);
     if (
-      !expectedHash ||
       !current.success ||
-      artifactHash(current.content) !== expectedHash
+      artifactHash(normalize(current.content)) !==
+        artifactHash(normalize(content))
     ) {
       log.warn("Could not verify ownership of finding artifact; keeping it", {
         path,
@@ -389,6 +395,44 @@ async function deleteArtifact(
   } catch (error) {
     log.warn("Could not remove uncommitted finding artifact", { path, error });
   }
+}
+
+function normalizeArtifactJson(
+  content: string,
+  stripTimestamp: (value: Record<string, unknown>) => void,
+): string {
+  try {
+    const value: unknown = JSON.parse(content);
+    if (!isJsonObject(value)) return content;
+    stripTimestamp(value);
+    return JSON.stringify(value);
+  } catch {
+    return content;
+  }
+}
+
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function normalizePocOutput(content: string): string {
+  return normalizeArtifactJson(content, (value) => {
+    delete value.executedAt;
+  });
+}
+
+function normalizeFindingJson(content: string): string {
+  return normalizeArtifactJson(content, (value) => {
+    delete value.timestamp;
+    if (isJsonObject(value.pocOutput)) delete value.pocOutput.executedAt;
+  });
+}
+
+function normalizeFindingMarkdown(content: string): string {
+  return content.replace(
+    /^\*\*Date:\*\* \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z {2}\n(?=\*\*Session:\*\* )/m,
+    "",
+  );
 }
 
 interface CandidateAttempt {
@@ -926,10 +970,7 @@ async function documentFindingWithSecrets(
     }
   }
 
-  const ownedArtifacts = new Map<
-    string,
-    { content: string; staged?: typeof resolveArtifactFs }
-  >();
+  const ownedArtifacts = new Map<string, OwnedArtifact>();
   const durableAttemptId =
     ctx.backends && toolCallId
       ? artifactHash(JSON.stringify([session.id, ctx.subagentId, toolCallId]))
@@ -1123,6 +1164,7 @@ async function documentFindingWithSecrets(
         artifactPath(ctx, pocsRoot(ctx), preparedPoc.filename),
         {
           content: retained.pocContent,
+          normalize: withoutCreatedLine,
         },
       );
     const pocResult = await executePoc(
@@ -1130,7 +1172,12 @@ async function documentFindingWithSecrets(
       poc.pocType,
       preparedPoc,
       retained.pocContent !== preparedPoc.pocContent,
-      (path, content, fs) => ownedArtifacts.set(path, { content, staged: fs }),
+      (path, content, fs) =>
+        ownedArtifacts.set(path, {
+          content,
+          normalize: withoutCreatedLine,
+          staged: fs,
+        }),
       pocEnv,
       knownSecrets,
     );
@@ -1308,7 +1355,8 @@ async function documentFindingWithSecrets(
         stderr || "",
         exitCode ?? 0,
         executionPoc.pocDescription,
-        (path, content) => ownedArtifacts.set(path, { content }),
+        (path, content) =>
+          ownedArtifacts.set(path, { content, normalize: normalizePocOutput }),
         true,
         replayable,
       );
@@ -1416,7 +1464,8 @@ async function documentFindingWithSecrets(
       stderr || "",
       exitCode ?? 0,
       executionPoc.pocDescription,
-      (path, content) => ownedArtifacts.set(path, { content }),
+      (path, content) =>
+        ownedArtifacts.set(path, { content, normalize: normalizePocOutput }),
       false,
       replayable,
     );
@@ -1644,7 +1693,11 @@ async function documentFindingWithSecrets(
         reportedFinding = JSON.parse(
           jsonWrite.savedContent,
         ) as typeof findingWithMeta;
-      } else ownedArtifacts.set(jsonPath, { content: jsonContent });
+      } else
+        ownedArtifacts.set(jsonPath, {
+          content: jsonContent,
+          normalize: normalizeFindingJson,
+        });
 
       const reportWarning = reportWarningFor(reportedFinding);
       const cvssSection = reportWarning
@@ -1746,7 +1799,11 @@ ${reportedFinding.references ? `## References\n\n${reportedFinding.references}` 
       if (!mdWrite.success) {
         throw new Error(mdWrite.error || `Failed to write ${mdPath}`);
       }
-      if (!mdWrite.replayed) ownedArtifacts.set(mdPath, { content: markdown });
+      if (!mdWrite.replayed)
+        ownedArtifacts.set(mdPath, {
+          content: markdown,
+          normalize: normalizeFindingMarkdown,
+        });
 
       await reconcileFindingSummary(ctx, reportedFinding, mdFilename);
     } catch (writeError: unknown) {
@@ -1807,7 +1864,8 @@ ${reportedFinding.references ? `## References\n\n${reportedFinding.references}` 
     // kept for the whole run: Console's sandbox teardown removes them, and local
     // runs keep them with the session.
     const cleanupCtx = { ...ctx, abortSignal: undefined };
-    for (const [path, { content, staged }] of ownedArtifacts) {
+    for (const [path, artifact] of ownedArtifacts) {
+      const { content, staged } = artifact;
       if (staged && ctx.backends) {
         // A durable backend can redact read-back bytes; this scratch path was exclusively created for this call.
         try {
@@ -1819,12 +1877,7 @@ ${reportedFinding.references ? `## References\n\n${reportedFinding.references}` 
           log.warn("Could not remove staged finding artifact", { path, error });
         }
       } else if (staged || (!findingPersisted && !candidateKept)) {
-        await deleteArtifact(
-          cleanupCtx,
-          path,
-          artifactHash(content),
-          staged?.(cleanupCtx),
-        );
+        await deleteArtifact(cleanupCtx, path, artifact, staged?.(cleanupCtx));
       }
     }
   }
@@ -1989,7 +2042,10 @@ async function executePoc(
 
 /** A replayed PoC differs from the original only in its generated `Created:` header line. */
 function withoutCreatedLine(content: string): string {
-  return content.replace(/^(?:#|\/\/) Created: .*$/m, "");
+  return content.replace(
+    /^(?:#|\/\/) Created: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\n(?=\n)/m,
+    "",
+  );
 }
 
 function writePoc(
