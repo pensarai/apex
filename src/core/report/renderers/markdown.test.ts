@@ -1,3 +1,4 @@
+import { marked, type Tokens } from "marked";
 import { describe, expect, it } from "vitest";
 import type { PentestReport } from "../schemas";
 import { renderMarkdown } from "./markdown";
@@ -362,5 +363,47 @@ describe("renderMarkdown", () => {
 
   it("omits the Attack Path section when no path was captured", () => {
     expect(renderMarkdown(makeSampleReport())).not.toContain("## Attack Path");
+  });
+
+  it("uses a longer fence when evidence contains backtick code blocks", () => {
+    const evidence = [
+      "Request:",
+      "```http",
+      "GET /admin HTTP/1.1",
+      "```",
+      "Truncated response:",
+      "````json",
+      '{"admin": true}',
+    ].join("\n");
+
+    const sample = makeSampleReport();
+    const baseFinding = sample.findings[0];
+    if (!baseFinding) throw new Error("missing sample finding");
+    const report = makeSampleReport({
+      findings: [
+        {
+          ...baseFinding,
+          evidence,
+        },
+      ],
+    });
+
+    const output = renderMarkdown(report);
+    expect(output).toContain(
+      `## Evidence\n\n\`\`\`\`\`\n${evidence}\n\`\`\`\`\``,
+    );
+
+    const tokens = marked.lexer(output);
+    const codeTokens = tokens.filter(
+      (t): t is Tokens.Code => t.type === "code",
+    );
+    const headings = tokens
+      .filter((t): t is Tokens.Heading => t.type === "heading")
+      .map((t) => t.text);
+
+    expect(codeTokens).toHaveLength(1);
+    expect(codeTokens[0]?.text).toBe(evidence);
+    expect(headings).toContain("POC");
+    expect(headings).toContain("Remediation");
   });
 });
