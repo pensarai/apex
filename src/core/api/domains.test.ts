@@ -4,11 +4,22 @@ const apiRequest = vi.hoisted(() => vi.fn());
 
 vi.mock("./apiClient", () => ({ apiRequest }));
 
-import { createDomain, listDomains } from "./domains";
+import { addDomainAllowlistHosts, createDomain, listDomains } from "./domains";
 
 describe("domains API", () => {
   beforeEach(() => {
     apiRequest.mockReset();
+  });
+
+  it("adds several allowlist hosts in one request", async () => {
+    const hosts = ["login.acme.example", "api.acme.example"];
+    apiRequest.mockResolvedValue({ hosts });
+
+    await expect(addDomainAllowlistHosts(hosts)).resolves.toEqual({ hosts });
+
+    expect(apiRequest).toHaveBeenCalledWith("POST", "/domain-allowlist", {
+      hosts,
+    });
   });
 
   it("lists domains in the authenticated workspace", async () => {

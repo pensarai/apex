@@ -13,6 +13,7 @@
  *   pensar apps delete <appId>                              Delete an app
  *   pensar apps domains                                     List domains
  *   pensar apps domain-create <domain>                      Create a domain
+ *   pensar apps allowlist-add <host> [host ...]              Add hosts to the domain allowlist
  *   pensar apps topology <appId>                            Show the app's place in the topology
  *   pensar apps endpoints <appId> [filters]                 List endpoints (deprecated)
  *   pensar apps endpoint <endpointId>                       Show endpoint
@@ -23,6 +24,7 @@
 
 import {
   type ApplicationType,
+  addDomainAllowlistHosts,
   type CreateAppInput,
   type CreateEndpointInput,
   createApp,
@@ -160,6 +162,7 @@ Usage:
   pensar apps delete <appId>                               Delete an app
   pensar apps domains                                      List workspace domains
   pensar apps domain-create <domain>                       Create/resolve a domain
+  pensar apps allowlist-add <host> [host ...]                Add allowlist hosts (workspace admin login required)
   pensar apps topology <appId>                             Show the app's boundaries, flows, controls, threats
   pensar apps endpoints <appId> [filters]                  List endpoints (deprecated: use "topology")
   pensar apps endpoint <endpointId>                        Show endpoint details
@@ -403,6 +406,17 @@ async function main(): Promise<void> {
         return markCommandFailed();
       }
       const result = await createDomain({ url });
+      console.log(JSON.stringify(result, null, 2));
+    } else if (sub === "allowlist-add") {
+      const hosts = args.slice(1);
+      if (
+        !hosts.length ||
+        hosts.some((host) => !host.trim() || host.startsWith("-"))
+      ) {
+        console.error("Usage: pensar apps allowlist-add <host> [host ...]");
+        return markCommandFailed();
+      }
+      const result = await addDomainAllowlistHosts(hosts);
       console.log(JSON.stringify(result, null, 2));
     } else if (sub === "topology") {
       const appId = args[1];
