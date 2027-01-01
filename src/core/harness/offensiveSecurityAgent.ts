@@ -910,8 +910,8 @@ export class OffensiveSecurityAgent<TResult = void> {
             } else captureResponse(result);
           },
           input.validateResponse
-            ? (result) => {
-                const feedback = input.validateResponse?.(result);
+            ? async (result) => {
+                const feedback = await input.validateResponse?.(result);
                 this.responseValidationError = feedback
                   ? new Error(feedback)
                   : undefined;
@@ -1430,7 +1430,7 @@ export class OffensiveSecurityAgent<TResult = void> {
           : undefined,
         getFinalResponseMessages:
           input.recoverIncompleteResponse && input.responseSchema
-            ? (finishReason) => {
+            ? (finishReason, diagnostics) => {
                 if (
                   this._responseToolFired ||
                   this.responseCorrections >= MAX_RESPONSE_CORRECTIONS
@@ -1441,6 +1441,7 @@ export class OffensiveSecurityAgent<TResult = void> {
                   sessionId: this.busSessionId,
                   finishReason,
                   attempt: this.responseCorrections,
+                  ...diagnostics,
                 });
                 return [
                   {

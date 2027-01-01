@@ -732,55 +732,52 @@ export class PlaywrightMcpSession {
     }
   }
 
-  /**
-   * Seed this session's browser context with a previously-captured
-   * {@link BrowserStorageState}. Initialises the session if it hasn't been
-   * connected yet, then injects:
-   *
-   * - cookies, immediately, via `BrowserContext.addCookies()`
-   * - per-origin localStorage, lazily, via `BrowserContext.addInitScript()`
-   *   so the values are written into `localStorage` whenever a page from
-   *   that origin loads
-   *
-   * The init-script approach means localStorage is restored on the next
-   * `browser_navigate` call — calling `browser_evaluate` on `about:blank`
-   * before navigating won't see the seeded values (those live on the
-   * target origin). Cookies are visible immediately and will be sent on
-   * the first navigation.
-   *
-   * Best-effort: errors are swallowed so a seeding failure never blocks
-   * the worker from running with an unauthenticated session.
-   */
+  /** Restore a fresh context once. A persistent init script would undo
+   * storage changes and sign-outs every time the worker navigates. */
   async seedStorageState(state: BrowserStorageState): Promise<void> {
+    const origins = (state.origins ?? []).filter((o) => o.localStorage?.length);
+    for (const { origin } of origins) {
+      const url = URL.parse(origin);
+      if (
+        !url ||
+        !["https:", "http:"].includes(url.protocol) ||
+        url.origin !== origin
+      )
+        throw new Error("Invalid browser storage origin");
+    }
     await this.initialize();
-
+    // Like Playwright's storage restore, fulfill the temporary page locally.
+    // Keep the snapshot out of the launch config on disk.
     const code = `async (page) => {
       const ctx = page.context();
-      const state = ${JSON.stringify(state)};
-      if (state.cookies && state.cookies.length > 0) {
-        try { await ctx.addCookies(state.cookies); } catch (e) {}
-      }
-      if (state.origins && state.origins.length > 0) {
-        const parts = [];
-        for (const o of state.origins) {
-          if (!o.localStorage || o.localStorage.length === 0) continue;
-          const setters = o.localStorage.map(function(it) {
-            return 'try{localStorage.setItem(' + JSON.stringify(it.name) + ',' + JSON.stringify(it.value) + ');}catch(e){}';
-          }).join('');
-          parts.push('if (location.origin === ' + JSON.stringify(o.origin) + ') {' + setters + '}');
-        }
-        if (parts.length > 0) {
-          try { await ctx.addInitScript({ content: parts.join('\\n') }); } catch (e) {}
-        }
-      }
-      return { ok: true, cookies: (state.cookies||[]).length, origins: (state.origins||[]).length };
-    }`;
+      const { cookies, origins } = ${JSON.stringify({ cookies: state.cookies, origins })};
+      if (cookies.length) await ctx.addCookies(cookies);
+      if (!origins.length) return true;
 
-    try {
-      await this.callTool("browser_run_code", { code });
-    } catch {
-      // Best-effort — proceed even if seeding partially or fully failed.
-    }
+      const seed = await ctx.newPage();
+      try {
+        await seed.route("**/*", route => route.fulfill({ contentType: "text/html", body: "<html></html>" }));
+        for (const entry of origins) {
+          await seed.goto(entry.origin);
+          await seed.evaluate(({ origin, localStorage: items }) => {
+            if (location.origin !== origin) throw new Error("Unexpected storage origin");
+            for (const { name, value } of items) localStorage.setItem(name, value);
+          }, entry);
+        }
+        return true;
+      } finally {
+        await seed.close();
+      }
+    }`;
+    const result = await this.callTool("browser_run_code", { code });
+    if (
+      result !== true &&
+      !(
+        typeof result === "string" &&
+        /^### Result\r?\ntrue(?:\r?\n|$)/.test(result)
+      )
+    )
+      throw new Error("Browser storage restoration failed");
   }
 
   /**

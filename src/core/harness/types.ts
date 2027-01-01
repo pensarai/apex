@@ -47,6 +47,7 @@ import type {
 } from "../tools";
 import type { CallbackBackend, ToolBackends } from "../tools/backends/types";
 import type { EmailAdapterResolver } from "../tools/email/adapters";
+import type { ResponseValidator } from "../tools/response";
 import type { SmsInbox } from "../tools/smsInbox";
 import type { AgentInbox } from "./inbox";
 import type { RecordedEvent } from "./recordedEvents";
@@ -534,7 +535,7 @@ export type OffensiveSecurityAgentInput<TResult = void> = AgentHooks & {
    */
   responseSchema?: z.ZodSchema;
   /** Semantic validation runs in the tool so the original agent can correct its response. */
-  validateResponse?: (result: unknown) => string | undefined;
+  validateResponse?: ResponseValidator;
   /** Allow two in-context corrections when the model ends without a result. */
   recoverIncompleteResponse?: boolean;
   /** Show each tool result's toolCallId to the model so the response can cite calls; tools run directly. */

@@ -2,6 +2,8 @@
 
 **This is the root instruction file for every coding agent working in this repo.** `CLAUDE.md` is a symlink to it, so Claude Code, Cursor, Codex and anything else that looks for one name or the other all load the same rules. Rules for one area or one kind of change live in `docs/agents/`, listed under [Topic files](#topic-files). Add a rule once, in the file for its topic; never copy it into a second file.
 
+**Pensar contributors: check [team skills](#skills) at session start.** If they aren’t set up or you can’t load a required skill, tell the user immediately. Check whether you can read [pensar-x/team-skills](https://github.com/pensar-x/team-skills). If so, offer [isolated setup](#skills). Otherwise, ask the user for read access or a current local checkout. Never ask for tokens. Name any blocked step and continue independent work. Public contributors skip this check and use [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Repo contract
 
 The facts shared skills and agents read to work in this repo.
@@ -15,6 +17,7 @@ The facts shared skills and agents read to work in this repo.
 | Worktrees  | `../apex-worktrees/<branch>` beside the main checkout, with each `/` in the branch name replaced by `-`. Never inside the repo.                                                                                                           |
 | Issues     | GitHub issues in `pensarai/apex` (see [CONTRIBUTING.md](./CONTRIBUTING.md)). PRs link one with `Fixes #N` only when they complete it.                                                                                                     |
 | Review     | [`REVIEW.md`](REVIEW.md): what reviewers and review agents check and how they report it                                                                                                                                                   |
+| PR rules   | [Apex pull requests](#apex-pull-requests) and [contributor skills](#skills) apply even when using shared skills.                                                                                                                          |
 
 ## Non-negotiables
 
@@ -34,7 +37,7 @@ The rules that keep getting re-decided, and where the detail lives. Each is enfo
 | **Every release ships `checksums.txt` and attestations**; npm publishes only from the release workflows, with provenance                                                                                 | [Releases](docs/agents/releases.md#releases--verifiable-assets-and-npm-provenance)              |
 | **Before you add or change an agent, an agent type, an agent capability or feature, a tool, a skill or the harness, read [`docs/agents/agent-harness.md`](docs/agents/agent-harness.md) and follow it.** | [Changing what an agent does](docs/agents/agent-harness.md#changing-what-an-agent-does)         |
 | **Module barrels, not folder barrels**; cross-module imports go through the barrel, and Biome's `noRestrictedImports` enforces the list                                                                  | [Barrel files](#barrel-files)                                                                   |
-| **A dependent PR stack is linked natively** with `gh stack link <bottom> … <top>`                                                                                                                        | [PR stacks](.agent-instructions/skills/pr/stacks.md#link-the-native-stack)                      |
+| **Link dependent stacks natively; keep parallel PRs independent.**                                                                                                                                       | [Apex pull requests](#apex-pull-requests)                                                       |
 | **`src/` imports only `src/`, packages and `package.json`**, so a consumer can ship `src/` alone; `check:src-imports` enforces it                                                                        | [`check-src-imports.ts`](scripts/check-src-imports.ts)                                          |
 
 ## Topic files
@@ -77,37 +80,37 @@ Bias to caution over speed on non-trivial work. Use judgment on trivial tasks.
 
 **Think before coding.** State assumptions. If uncertain, ask. Present alternatives when ambiguous. Stop when confused — name what's unclear.
 
-**Simplicity first.** Minimum code that solves the problem. No speculative abstractions. Would a senior engineer call this overcomplicated? Then simplify.
-
-**Rule of three.** First time, just write it. Second time, hold your nose and repeat. Third time, extract. Two similar things aren't enough signal to know what the right abstraction is.
+**Choose the simplest design that meets today's requirements.** Trace callers to the code that owns the rule and extend it there. Similar-looking code can stay separate when it serves different rules. If the same failure keeps needing patches in different callers, refactor the shared owner before adding another workaround.
 
 **Surgical changes.** Touch only what you must. Don't "improve" adjacent code, comments, or formatting. Don't refactor what isn't broken. Match existing style. Surgical means the smallest change at the right layer: for an agent, that is the primitive it runs on, not the call site that noticed the problem.
 
 **Separate refactoring from feature work.** A change is either "make existing code better" or "add new behavior" — not both. If you need to refactor to land a feature cleanly, ship the refactor first.
 
-**Don't accumulate tech debt.** Solve today's problem in a way that won't trap tomorrow's solver. Pick the abstraction that fits and avoid shortcuts that compound silently.
+**Fix the root cause.** Before adding safeguards, ask whether to change or remove the mechanism causing the failure. Check what the underlying library already guarantees. For changes to core agent behavior, compare established implementations and explain material differences. If the full fix needs several PRs, name what each step resolves and what remains.
 
-**Durable fixes only.** Fix the root cause at the layer that owns it, in a way that stays correct, readable and maintainable long term, even when that takes longer. No patch over the symptom, special case for one incident or shortcut that makes a failure look fixed. When the full fix is too large for one PR, land it in reviewable steps that each move toward it, and say in the PR what remains.
+**Preserve what the caller needs.** Could omitted or altered information change the result? A preview can offer details on demand. If every item matters, process the full set in pages or as a stream. If evidence is missing, give the caller or agent with the relevant context a chance to supply it. Otherwise report what remains unknown. Never guess or present a partial result as complete.
 
 **Test first, then prove it end to end.** Before changing code, reproduce the failure and write a test that fails without the fix. Before a fix is pushed for review, run the affected flow end to end: the CLI against a real test target, and, for code the console runs, a personal console dev stage with its `packages/apex` submodule on your branch. Put the results in the PR's Test Plan (run or job IDs, the logs that show the outcome). A small fix may skip deployed-stage E2E when focused regression tests fully cover the changed behavior and no live integration is needed to verify it (for example, adding a log field or accepting an optional field in a parser). The PR's Test Plan must state why the deploy was skipped. If nothing can exercise another change end to end, explain that limitation in the Test Plan.
 
 **Goal-driven execution.** Define success, loop until verified. Don't blindly follow steps.
 
-**Use the model only for judgment calls.** Classification, drafting, summarization, extraction. Not routing, retries, deterministic transforms. If code can answer, code answers.
+**Make decisions explicit.** Code owns routing, retries, security checks and deterministic transforms. When a caller needs model judgment, ask for a structured decision. Reuse the boundary schema, request only fields the consumer needs and derive known values in code. Never infer a decision from prose or regex matches.
+
+**Give the agent a chance to correct invalid output.** While budget remains, return the invalid field, failed constraint and how to correct it through the existing validation path. Enforce the same checks before accepting the final result, even on the last step. Report incomplete work explicitly.
+
+**Isolate recoverable failures.** When items are independent, preserve successful results and report which items failed and why. Stop when a shared prerequisite fails or continuing would be unsafe.
 
 **Surface conflicts, don't average them.** Two contradicting patterns? Pick one (more recent / more tested). Explain why. Flag the other for cleanup. Don't blend.
 
 **Read before you write.** Read exports, immediate callers, shared utilities before adding code. "Looks orthogonal" is dangerous.
 
-**Tests verify intent, not just behavior.** A test that can't fail when the business rule changes is wrong.
+**Test the rule through the entry point callers use.** Exercise the affected CLI command, TUI action or exported API. Assert the observable outcome so the test fails if the real path bypasses the fix.
 
 **Checkpoint after every significant step.** Summarize what's done, what's verified, what's left. If you lose track, stop and restate.
 
 **Match the codebase's conventions, even if you disagree.** Conformance > taste. If a convention seems harmful, surface it — don't fork silently.
 
-**Avoid verbose comments.** Code should speak for itself — well-named identifiers and small functions beat prose. If context is genuinely non-obvious (a hidden constraint, a workaround, surprising behavior), a brief one-liner is fine. Don't narrate what the code does or write multi-paragraph docstrings. The full standard is `.agents/skills/code-comments/SKILL.md`.
-
-**Fail loud.** "Completed" is wrong if anything was silently skipped. Default to surfacing uncertainty.
+**Fail loud.** Never report silently skipped work as complete.
 
 ### Closing the loop
 
@@ -225,13 +228,28 @@ Enforced via Biome's `noRestrictedImports` rule in `biome.jsonc`, scoped to `src
 
 ### Skills
 
-Team-shared development-agent skills live at `.agents/skills/<name>/`. Use `/create-skill` to add a new one. Developer-only skills (PR workflow, code comments) intentionally remain there: Apex scans `.claude/skills`, `.skills`, `skills`, `~/.agents/skills`, and `~/.pensar/skills` as runtime skill sources.
+Pensar contributors use **pensar-pr**, **pensar-stack**, **pensar-code-comments** and **pensar-create-skill** when applicable. Public contributors can work directly from [CONTRIBUTING.md](CONTRIBUTING.md), the [repo contract](#repo-contract) and the rules below. No private installation is required.
 
-Before pull-request or merge-request work, read and follow `.agents/skills/pr/SKILL.md` (`/pr` in coding agents that discover repo `.agents` skills). It covers creating or updating PRs, preserving stack topology and formatting, babysitting CI, handling review or Bugbot findings, resolving conflicts, and performing explicitly authorized merges. The skill is the source of truth for the workflow; verify live GitHub state and operate on the latest head SHA.
+Use a separate `pensar-x/team-skills` checkout by skill name, or install in an isolated contributor home that never runs Apex. A global install in an Apex user's home exposes real directories under `~/.agents/skills` as runtime user skills. Verify discovery from the coding agent's environment before relying on the shared workflows.
 
-When writing or editing comments, JSDoc, or TODOs, read and follow `.agents/skills/code-comments/SKILL.md` (`/code-comments` in coding agents that discover repo `.agents` skills). Comment only what the code cannot say; do not narrate mechanics or add ceremony.
+- For changes to agent behavior and their review, follow the local [harness-composability checklist](.agents/skills/harness-composability/SKILL.md).
+- Keep Apex-specific contributor skills in `.agents/skills/<name>/SKILL.md`. Allowlist public ones in `.gitignore` and link them here. Keep shared workflows out of the checkout. Never install or link contributor skills into [runtime search paths](src/core/skills/scanner.ts) (`.claude/skills`, `.skills`, `skills`, `~/.agents/skills`, `~/.pensar/skills`). The existing specialist alias relies on the scanner skipping symlinks.
+- Explain non-obvious constraints beside the affected code, including why an empty `catch` is safe. Keep comments short and current. Reserve JSDoc for contracts types cannot express. A TODO names the reason for deferral and the condition for removal.
+
+### Apex pull requests
+
+- **GitHub:** Agents use `gh api` (REST or GraphQL) for reads and writes, except `gh stack link`. Resolve the repo from `origin`. Check live head and base refs, SHAs and stack metadata before editing. Preserve `CURSOR_SUMMARY` and `codesmith:footer` regions byte-for-byte.
+- **Scope:** Describe the full delta against the actual base, link the relevant issue or say `No linked issue`, and record validation results in the [PR template](.github/pull_request_template.md). Changes under `src/core/{agents,harness,registry,tools,skills,ai}/` require `Primitive: <name> — <change>` or `Primitive: none — <reason>`. Harness changes also require `Harness research:` comparing Codex, OpenCode and Claude Code and explaining differences ([details](docs/agents/agent-harness.md#changing-what-an-agent-does)).
+- **Topology:** Dependent PRs target `canary` then the preceding branch. Link or refresh with `gh stack link --base canary <bottom-PR> … <top-PR>` using numbers, and verify the order and bases. Review and merge bottom-up. Parallel PRs independently target `canary`; never link them. Refresh each against current `canary` before merge. Stop on mixed topology. Targeting `main`, retargeting a PR or changing topology requires an explicit request for that change.
+- **Body:** Use `## Validation` for the test plan. For a series, prepend a `## Stack` note explaining dependencies and the same ordered table with the current row bold and marked `Current`. GET before and after PATCH; verify title, base, stack block and bot marker counts.
+- **Refresh:** Rebase only from a clean isolated checkout matching the remote head. For a dependent child use `git rebase --onto <new-parent> <old-parent-sha> <child>`. Reconcile both sides of conflicts individually; verify `git ls-files -u` is empty and `git diff --check` passes. Publish an authorized rewrite only with `--force-with-lease=<branch>:<recorded-head-sha>` using the head inspected before rebasing. Stop if it moved. Never force-push `canary` or `main`.
+- **Readiness:** Wait for the branch ref, PR head and native stack metadata to agree. Never PATCH a base to hurry convergence. Require known, conflict-free mergeability and green checks on that SHA: `lint / lint`, `dead-code / dead-code`, `typecheck / typecheck`, `test / test` (or all shards), `build / build`, other required checks and applicable `console-typecheck` and docs jobs when posted. For a requested outage rerun, retry the terminal workflow through the Actions API. Never duplicate an active run or push an empty commit.
+- **Review:** Inspect completed Bugbot output when posted and all unresolved threads. Resolve only after a pushed fix with a SHA reply or an evidence-backed rebuttal. Leave unresolved disagreements open.
+- **Merge:** Require explicit authorization for each merge or squash. Recheck the base, head, stack order, mergeability, checks, approvals and threads immediately before merging. Pass the inspected `sha` to the merge API. Stop on rejection; never bypass protections, enable auto-merge, close PRs or delete branches. Verify `merged: true` and that the merge commit reached the target before continuing.
 
 ### Review guidelines
+
+Pensar contributors can use `pensar-code-review` from [team-skills](https://github.com/pensar-x/team-skills) for independent reviews. Use `pensar-review-cycle` or `pensar-stack-review-cycle` for bot feedback and CI iterations. Follow the [installation precautions](#skills). The local rules below apply without private access.
 
 When you review a pull request in this repo, or are asked to, follow [`REVIEW.md`](REVIEW.md): what to report, the P1–P3 severities, how to review code behind a feature flag, and the comment format. It applies to every reviewer, Codex included.
 

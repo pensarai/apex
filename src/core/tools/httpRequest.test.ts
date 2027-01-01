@@ -426,6 +426,7 @@ describe("httpRequest body liveness", () => {
     expect(result.headers["content-type"]).toBe("text/html");
     expect(result.body).toContain("headers-arrived-body-stalls");
     expect(result.body).toContain("INCOMPLETE");
+    expect(result).toMatchObject({ contentTruncated: false });
     expect(result.capture).toMatchObject({
       complete: false,
       stopReason: "timeout",
@@ -1142,6 +1143,54 @@ describe("httpRequest body liveness", () => {
     }
   });
 
+  it.each([
+    { length: 5_000, upstream: undefined, expected: false },
+    { length: 5_001, upstream: false, expected: true },
+    { length: 100, upstream: true, expected: true },
+  ])("reports preview state after redaction at $length characters with upstream $upstream", async ({
+    length,
+    upstream,
+    expected,
+  }) => {
+    const id = "pi.direct.override";
+    const replacement = `[PROMPT_INJECTION:${id}]`;
+    const suffix =
+      "...\n\n(truncated — full response exceeds inline limit)".padStart(
+        length - replacement.length,
+        "x",
+      );
+    const ctx = ctxWithScratchLogs({ promptInjectionLibrary: TEST_LIBRARY });
+    ctx.backends = LocalBackends(ctx);
+    vi.spyOn(ctx.backends.http, "request").mockResolvedValue({
+      success: true,
+      status: 403,
+      statusText: "Forbidden",
+      headers: {},
+      body: TEST_LIBRARY.getPayload(id) + suffix,
+      url: "https://example.com/",
+      redirected: false,
+      contentTruncated: upstream,
+    });
+    const result = await httpRequest(ctx).execute?.(
+      {
+        url: "https://example.com/",
+        method: "POST",
+        body: promptInjectionRef(id),
+        followRedirects: false,
+        toolCallDescription: "Check the redacted response",
+      },
+      { toolCallId: "tc_test", messages: [] },
+    );
+    expect(result).toMatchObject({
+      status: 403,
+      contentTruncated: expected,
+      body:
+        length > 5_000
+          ? expect.stringContaining("full response saved to")
+          : replacement + suffix,
+    });
+  });
+
   it("returns a successful body and preserves inline/save-file truncation", async () => {
     vi.stubGlobal(
       "fetch",
@@ -1161,6 +1210,7 @@ describe("httpRequest body liveness", () => {
 
     expect(small.success).toBe(true);
     expect(small.body).toBe("ok-body");
+    expect(small).toMatchObject({ contentTruncated: false });
 
     vi.stubGlobal(
       "fetch",
@@ -1179,6 +1229,7 @@ describe("httpRequest body liveness", () => {
     )) as HttpRequestResult;
 
     expect(large.success).toBe(true);
+    expect(large).toMatchObject({ contentTruncated: true });
     expect(large.body.startsWith("xxxx")).toBe(true);
     expect(large.body).toContain("full response saved to");
     expect(readFileSync(savedPathFrom(large.body), "utf-8")).toBe(
@@ -2539,6 +2590,7 @@ describe("httpRequest sandboxed response spill", () => {
     expect(result.success).toBe(true);
     expect(result.body).not.toContain(ctx.session.rootPath);
     expect(result.body).not.toContain("http-responses");
+    expect(result).toMatchObject({ contentTruncated: true });
     const refMatch = result.body.match(/tool-output:[0-9a-f-]{36}/);
     expect(refMatch).not.toBeNull();
 

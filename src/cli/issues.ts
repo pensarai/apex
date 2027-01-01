@@ -128,8 +128,9 @@ Comments options:
 Comment options:
   --body <text>             Comment text (required)
 
-Comments are returned oldest first. Posting requires a user login; a workspace
-API key has no author to attribute a comment to.
+Comments are returned oldest first. API keys need issues:readComments to list
+and issues:writeComments (or issues:write) to post; API-key comments are
+attributed to the key owner with sentViaApi: true.
 
 Options:
   --json                   Print the unchanged API JSON for get, evidence,

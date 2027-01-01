@@ -9,6 +9,7 @@ export interface ObservedModelToolCall {
 export interface ModelRetryDecision {
   authority:
     | "stream-rate-limit"
+    | "stream-empty-finish"
     | "stream-idle"
     | "stream-incomplete"
     | "stream-transport"

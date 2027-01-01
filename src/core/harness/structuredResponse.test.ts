@@ -20,6 +20,7 @@ import {
   REPORT_ERROR_TOOL_NAME,
   type ReportedError,
 } from "../tools/reportError";
+import type { ResponseValidator } from "../tools/response";
 import { OffensiveSecurityAgent } from "./offensiveSecurityAgent";
 
 const observed = vi.hoisted(() => ({
@@ -64,8 +65,10 @@ afterEach(() => {
 });
 
 function fixture(
-  turns: Array<{ result: unknown } | "finish" | "finish-other">,
-  validateResponse?: (result: unknown) => string | undefined,
+  turns: Array<
+    { result: unknown } | "finish" | "finish-other" | "finish-truncated"
+  >,
+  validateResponse?: ResponseValidator,
   recoverIncompleteResponse = false,
   stopWhen?: Parameters<typeof streamText>[0]["stopWhen"],
   offerReportError = false,
@@ -80,7 +83,9 @@ function fixture(
         stream: simulateReadableStream<LanguageModelV3StreamPart>({
           chunks: [
             { type: "stream-start", warnings: [] },
-            ...(turn === "finish" || turn === "finish-other"
+            ...(turn === "finish" ||
+            turn === "finish-other" ||
+            turn === "finish-truncated"
               ? []
               : [
                   {
@@ -96,7 +101,7 @@ function fixture(
                 unified:
                   turn === "finish"
                     ? "stop"
-                    : turn === "finish-other"
+                    : turn === "finish-other" || turn === "finish-truncated"
                       ? "other"
                       : "tool-calls",
                 raw:
@@ -104,7 +109,9 @@ function fixture(
                     ? "stop"
                     : turn === "finish-other"
                       ? "unknown"
-                      : "tool_calls",
+                      : turn === "finish-truncated"
+                        ? undefined
+                        : "tool_calls",
               },
               usage: {
                 inputTokens: {
@@ -213,6 +220,38 @@ describe("structured response through the SDK loop", () => {
     await expect(f.agent.consume()).resolves.toEqual({ done: true });
     await f.agent.drained;
     expect(f.calls()).toBe(2);
+  });
+
+  it("resumes provider streams cut off before their stop reason without spending corrections", async () => {
+    const f = fixture(
+      [
+        "finish-truncated",
+        "finish-truncated",
+        "finish-truncated",
+        { result: { done: true } },
+      ],
+      undefined,
+      true,
+    );
+    observed.useRecovery = true;
+    await expect(f.agent.consume()).resolves.toEqual({ done: true });
+    await f.agent.drained;
+    expect(f.calls()).toBe(4);
+  });
+
+  it("does not reset the cut-off resume budget across structured corrections", async () => {
+    const f = fixture(
+      Array.from({ length: 20 }, () => "finish-truncated"),
+      undefined,
+      true,
+    );
+    observed.useRecovery = true;
+    await expect(f.agent.consume()).rejects.toThrow(
+      "Structured agent ended without a validated response",
+    );
+    await f.agent.drained;
+    // 1 initial + 3 cut-off resumes + 2 structured corrections (no fresh resumes)
+    expect(f.calls()).toBe(6);
   });
 
   it("bounds unsuccessful corrections and still fails loudly", async () => {
@@ -407,6 +446,36 @@ describe("structured response through the SDK loop", () => {
     await f.agent.drained;
     expect(f.calls()).toBe(3);
   });
+  it("awaits an asynchronous validator before refusing or accepting the response", async () => {
+    const checked: unknown[] = [];
+    const f = fixture(
+      [{ result: { done: false } }, { result: { done: true } }],
+      async (value) => {
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        checked.push(value);
+        return (value as { done: boolean }).done
+          ? undefined
+          : "Rewrite the artifact in place";
+      },
+    );
+    await expect(f.agent.consume()).resolves.toEqual({ done: true });
+    await f.agent.drained;
+    expect(f.calls()).toBe(2);
+    expect(checked).toEqual([{ done: false }, { done: true }]);
+  });
+
+  it("reports an asynchronous refusal when the run ends before a correction", async () => {
+    const f = fixture([{ result: { done: true } }, "finish"], async () =>
+      Promise.resolve("Rewrite the artifact in place"),
+    );
+    const failure = await f.agent.consume().catch((error: unknown) => error);
+    await f.agent.drained;
+    expect(failure).toMatchObject({
+      message: "Structured agent ended without a validated response",
+      cause: { message: "Rewrite the artifact in place" },
+    });
+  });
+
   it("continues after invalid response arguments and stops after valid capture", async () => {
     const f = fixture([{ result: {} }, { result: { done: true } }]);
     await expect(f.agent.consume()).resolves.toEqual({ done: true });

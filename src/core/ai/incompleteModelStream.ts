@@ -1,8 +1,6 @@
 export class IncompleteModelStreamError extends Error {
   constructor() {
-    super(
-      "Model stream ended with unfinished tool input and no provider stop reason",
-    );
+    super("Model stream ended without a provider stop reason");
     this.name = "IncompleteModelStreamError";
   }
 }

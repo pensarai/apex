@@ -1,11 +1,14 @@
+import { join } from "node:path";
 import { type StopCondition, stepCountIs, type ToolSet } from "ai";
 import { z } from "zod";
+import { writtenEndpointFeedback } from "../../attack-surface/reconArtifacts";
 import type { SpecializedAgentInput } from "../../harness";
 import {
   type ApexNames,
   defineAgentConfig,
   requireRun,
 } from "../../registry/agentConfig";
+import type { ResponseValidator } from "../../tools/response";
 import {
   CODE_AGENT_EXTERNAL_SYSTEM_PROMPT,
   CODE_AGENT_SYSTEM_PROMPT,
@@ -21,6 +24,10 @@ export interface CodeAgentInput<_TResult = void> extends SpecializedAgentInput {
    * then returns `_TResult`.
    */
   responseSchema?: z.ZodSchema;
+  /** Refuses a `response` with feedback the agent corrects before it submits again. */
+  validateResponse?: ResponseValidator;
+  /** The app whose endpoint artifacts this agent writes; its response is refused while any it wrote is invalid. */
+  endpointArtifactsApp?: string;
   system?: string;
   /** Tool names to drop from the default toolset, e.g. `document_app`. */
   excludeTools?: string[];
@@ -31,7 +38,13 @@ export type CodeAgentConfigInput = Pick<CodeAgentInput, "codebasePath"> &
   Partial<
     Pick<
       CodeAgentInput,
-      "objective" | "system" | "responseSchema" | "stopWhen" | "excludeTools"
+      | "objective"
+      | "system"
+      | "responseSchema"
+      | "validateResponse"
+      | "endpointArtifactsApp"
+      | "stopWhen"
+      | "excludeTools"
     >
   >;
 
@@ -74,6 +87,10 @@ export const codeAgentConfig = defineAgentConfig<
     responseSchema: z
       .custom<z.ZodSchema>((value) => value instanceof z.ZodType)
       .optional(),
+    validateResponse: z
+      .custom<ResponseValidator>((value) => typeof value === "function")
+      .optional(),
+    endpointArtifactsApp: z.string().optional(),
     stopWhen: z
       .custom<StopCondition<ToolSet>>((value) => typeof value === "function")
       .optional(),
@@ -98,6 +115,21 @@ export const codeAgentConfig = defineAgentConfig<
       const excluded = new Set(input.excludeTools);
       return tools.filter((tool) => !excluded.has(tool));
     },
+    validateResponse: async (input, answer, run) =>
+      (input.endpointArtifactsApp && run
+        ? await writtenEndpointFeedback({
+            app: input.endpointArtifactsApp,
+            artifactsRoot:
+              run.attackSurfaceArtifactsPath ??
+              join(run.session.rootPath, "assets"),
+            // document_endpoint writes through the backends only under an explicit artifacts root.
+            fs: run.attackSurfaceArtifactsPath ? run.backends?.fs : undefined,
+            toolCalls: run.toolCalls(),
+          })
+        : undefined) ?? input.validateResponse?.(answer),
+    validatesResponse: (input) =>
+      input.validateResponse !== undefined ||
+      input.endpointArtifactsApp !== undefined,
     stopWhen: (input) => input.stopWhen ?? stepCountIs(10000),
     withTask: (input, task) => ({ ...input, objective: task }),
   },

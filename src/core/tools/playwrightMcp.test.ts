@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   collectPidsByEnvMarker,
@@ -746,7 +747,9 @@ describe("createBrowserTools — shared session reuse", () => {
     const session = new PlaywrightMcpSession();
     // Skip the real MCP spawn — seedStorageState calls initialize first.
     vi.spyOn(session, "initialize").mockResolvedValue({} as never);
-    const callSpy = vi.spyOn(session, "callTool").mockResolvedValue({});
+    const callSpy = vi
+      .spyOn(session, "callTool")
+      .mockResolvedValue("### Result\ntrue\n\n### Ran Playwright code");
 
     const state = {
       cookies: [
@@ -780,8 +783,95 @@ describe("createBrowserTools — shared session reuse", () => {
     expect(args.code).toContain('"name":"session"');
     expect(args.code).toContain('"uid"');
     expect(args.code).toContain("addCookies");
-    expect(args.code).toContain("addInitScript");
+    expect(args.code).not.toContain("addInitScript");
   });
+
+  it("rejects invalid storage origins before starting a browser", async () => {
+    const session = new PlaywrightMcpSession();
+    const initialize = vi
+      .spyOn(session, "initialize")
+      .mockResolvedValue({} as never);
+    vi.spyOn(session, "callTool").mockResolvedValue(true);
+    await expect(
+      session.seedStorageState({
+        cookies: [],
+        origins: [
+          {
+            origin: "file:///tmp",
+            localStorage: [{ name: "role", value: "test" }],
+          },
+        ],
+      }),
+    ).rejects.toThrow("Invalid browser storage origin");
+    expect(initialize).not.toHaveBeenCalled();
+  });
+
+  it("does not accept an unconfirmed restore or expose the MCP response", async () => {
+    const session = new PlaywrightMcpSession();
+    vi.spyOn(session, "initialize").mockResolvedValue({} as never);
+    vi.spyOn(session, "callTool").mockResolvedValue(
+      "### Error\nprivate test value",
+    );
+    await expect(
+      session.seedStorageState({ cookies: [], origins: [] }),
+    ).rejects.toThrow(/^Browser storage restoration failed$/);
+  });
+
+  const chrome =
+    process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ??
+    "/usr/local/bin/google-chrome";
+
+  it.runIf(existsSync(chrome))(
+    "restores storage once per origin without undoing later changes or logout",
+    async () => {
+      const { chromium } = await import("playwright-core");
+      const browser = await chromium.launch({
+        executablePath: chrome,
+        headless: true,
+      });
+      try {
+        const context = await browser.newContext();
+        const page = await context.newPage();
+        const requests: string[] = [];
+        await context.route("**/*", async (route) => {
+          requests.push(route.request().url());
+          await route.fulfill({
+            contentType: "text/html",
+            body: "<html></html>",
+          });
+        });
+        const session = new PlaywrightMcpSession();
+        vi.spyOn(session, "initialize").mockResolvedValue({} as never);
+        vi.spyOn(session, "callTool").mockImplementation(async (_, args) =>
+          runInNewContext(`(${args.code})`, { URL })(page),
+        );
+        const first = "https://first.invalid";
+        const second = "https://second.invalid";
+        await session.seedStorageState({
+          cookies: [],
+          origins: [first, second].map((origin) => ({
+            origin,
+            localStorage: [{ name: "role", value: origin }],
+          })),
+        });
+        expect(requests).toEqual([]);
+        expect(context.pages()).toHaveLength(1);
+        const read = () => page.evaluate(() => localStorage.getItem("role"));
+        await page.goto(first);
+        expect(await read()).toBe(first);
+        await page.evaluate(() => localStorage.setItem("role", "changed"));
+        await page.goto(second);
+        expect(await read()).toBe(second);
+        await page.goto(first);
+        expect(await read()).toBe("changed");
+        await page.evaluate(() => localStorage.clear());
+        await page.reload();
+        expect(await read()).toBeNull();
+      } finally {
+        await browser.close();
+      }
+    },
+  );
 
   it("does not register an abort handler that would tear down a borrowed session", async () => {
     const sharedSession = new PlaywrightMcpSession();

@@ -12,13 +12,12 @@ import {
   EndpointTypeEnum,
 } from "../attack-surface/schemas";
 import { isSandboxed, resolveArtifactFs } from "./backends/resolve";
-import { endpointAssetFileName } from "./endpointAssetFileName";
+import {
+  endpointAssetFileName,
+  reconArtifactAppDirectory,
+} from "./endpointAssetFileName";
 import { generateThreatModelForEndpoint } from "./threatModelGenerator";
 import type { ToolContext } from "./types";
-
-function sanitizeName(name: string): string {
-  return name.toLowerCase().replace(/[^a-z0-9-_.]/g, "_");
-}
 
 const documentEndpointInputSchema = z.object({
   appName: z
@@ -123,6 +122,8 @@ export function documentEndpoint(ctx: ToolContext) {
     throw new Error("Recon artifacts require explicit backends");
   const baseAssetsPath =
     ctx.attackSurfaceArtifactsPath ?? join(ctx.session.rootPath, "assets");
+  // The artifact file each endpoint this tool documented went to, so documenting it again replaces that file.
+  const documented = new Map<string, string>();
 
   return tool({
     description: `Document a discovered endpoint during attack surface analysis.
@@ -141,18 +142,22 @@ Use this tool to document:
 
 You MUST specify \`appName\` to associate the endpoint with its parent application (previously documented via \`document_app\`).
 
-Each endpoint creates a JSON file in the assets directory for tracking and analysis.`,
+Each endpoint creates a JSON file in the assets directory for tracking and analysis. Documenting an endpoint you already documented replaces its file with the new fields.`,
     inputSchema:
       documentEndpointInputSchema as z.ZodType<DocumentEndpointInput>,
     execute: async (input: DocumentEndpointInput) => {
-      if (ctx.attackSurfaceRegistry) {
-        const assetRecord = {
-          appName: input.appName,
-          assetName: input.routePath,
-          assetType: "endpoint" as const,
-          description: input.description,
-          details: { url: input.routePath },
-        };
+      const assetRecord = {
+        appName: input.appName,
+        assetName: input.routePath,
+        assetType: "endpoint" as const,
+        description: input.description,
+        details: { url: input.routePath },
+      };
+      // Exact identity: routes that differ only by case are distinct endpoints, which the registry dedups.
+      const endpointKey = JSON.stringify([input.appName, input.routePath]);
+      const previousFilename = documented.get(endpointKey);
+      const registered = !previousFilename && !!ctx.attackSurfaceRegistry;
+      if (registered && ctx.attackSurfaceRegistry) {
         const check = await ctx.attackSurfaceRegistry.register(assetRecord);
         if (check.duplicate) {
           const matchName = check.matchedAsset?.assetName ?? "unknown";
@@ -179,7 +184,7 @@ Each endpoint creates a JSON file in the assets directory for tracking and analy
         };
       }
 
-      const appDirectory = sanitizeName(input.appName);
+      const appDirectory = reconArtifactAppDirectory(input.appName);
       if (
         ctx.attackSurfaceArtifactsPath &&
         (!appDirectory || appDirectory === "." || appDirectory === "..")
@@ -191,12 +196,13 @@ Each endpoint creates a JSON file in the assets directory for tracking and analy
         mkdirSync(targetDir, { recursive: true });
       }
 
-      const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-      const filename = endpointAssetFileName(
-        input.appName,
-        input.routePath,
-        timestamp,
-      );
+      const filename =
+        previousFilename ??
+        endpointAssetFileName(
+          input.appName,
+          input.routePath,
+          new Date().toISOString().replace(/[:.]/g, "-"),
+        );
       const filepath = join(targetDir, filename);
 
       const heuristicRiskScore = computeBlackboxRiskScore(
@@ -261,17 +267,11 @@ Each endpoint creates a JSON file in the assets directory for tracking and analy
           writeFileSync(filepath, JSON.stringify(endpointRecord, null, 2));
         }
       } catch (writeError: unknown) {
-        if (ctx.attackSurfaceRegistry) {
-          await ctx.attackSurfaceRegistry.unregister({
-            appName: input.appName,
-            assetName: input.routePath,
-            assetType: "endpoint",
-            description: input.description,
-            details: { url: input.routePath },
-          });
-        }
+        if (registered && ctx.attackSurfaceRegistry)
+          await ctx.attackSurfaceRegistry.unregister(assetRecord);
         throw writeError;
       }
+      documented.set(endpointKey, filename);
 
       return {
         success: true,
@@ -284,11 +284,15 @@ Each endpoint creates a JSON file in the assets directory for tracking and analy
         ...(isSandboxed(ctx) && !ctx.attackSurfaceArtifactsPath
           ? {}
           : { filepath }),
+        artifact: `${appDirectory}/${filename}`,
         businessLogic: businessLogic ?? undefined,
         threatModel: threatModel ?? undefined,
         pentestObjectives,
         riskScore,
-        message: `Endpoint '${input.routePath}' documented successfully under app '${input.appName}'`,
+        ...(previousFilename ? { replaced: true } : {}),
+        message: previousFilename
+          ? `Endpoint '${input.routePath}' under app '${input.appName}' replaced with the new fields`
+          : `Endpoint '${input.routePath}' documented successfully under app '${input.appName}'`,
       };
     },
   });

@@ -5,6 +5,7 @@ import type {
 } from "@ai-sdk/provider";
 import { isMantleResponsesModelId } from "../mantle";
 import { getMaxOutputTokens } from "../models";
+import { normalizeBedrockToolInput } from "../utils";
 
 type ContentItem = Extract<
   LanguageModelV3ToolResultPart["output"],
@@ -286,15 +287,11 @@ function convertToAnthropicFormat(
             } else if (c.type === "text" && c.text) {
               content.push({ type: "text", text: c.text as string });
             } else if (c.type === "tool-call") {
-              const parsedInput =
-                typeof c.input === "string"
-                  ? JSON.parse(c.input as string)
-                  : c.input;
               content.push({
                 type: "tool_use",
                 id: c.toolCallId,
                 name: c.toolName,
-                input: parsedInput,
+                input: normalizeBedrockToolInput(c.input),
               });
             }
           }
