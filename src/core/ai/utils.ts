@@ -79,6 +79,10 @@ import { createConcentrateModel } from "./providers/concentrate";
 import { createCustomModel } from "./providers/custom";
 import { createHoonifyModel } from "./providers/hoonify";
 import { createOllamaModel } from "./providers/ollama";
+import {
+  parseOpenAIAccessPrograms,
+  withOpenAIAccessPrograms,
+} from "./providers/openai-access-programs";
 import { fetchOpenAIPro } from "./providers/openai-pro-fetch";
 import { createPensarModel } from "./providers/pensar";
 
@@ -396,9 +400,17 @@ export function getProviderModel(
         models: authConfig?.hoonifyModels,
       });
     case "openai": {
+      const accessPrograms = parseOpenAIAccessPrograms(
+        process.env.OPENAI_ACCESS_PROGRAMS,
+      );
+      const baseFetch = /^gpt-5\.5-pro(?:-|$)/.test(model)
+        ? fetchOpenAIPro
+        : undefined;
       const openai = createOpenAI({
         apiKey: openAiAPIKey,
-        fetch: /^gpt-5\.5-pro(?:-|$)/.test(model) ? fetchOpenAIPro : undefined,
+        fetch: accessPrograms
+          ? withOpenAIAccessPrograms(accessPrograms, baseFetch)
+          : baseFetch,
       });
       providerModel = openai.responses(model);
       if (/^gpt-6[.-]/.test(model)) {
