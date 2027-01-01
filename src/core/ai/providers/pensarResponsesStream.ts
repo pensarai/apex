@@ -262,7 +262,7 @@ export function parseResponsesSSE(
           usage: {
             inputTokens: {
               total: inputTokens,
-              noCache: noCacheInputTokens || inputTokens,
+              noCache: noCacheInputTokens,
               cacheRead: cacheReadTokens || undefined,
               cacheWrite: undefined,
             },
@@ -302,12 +302,18 @@ function numberOf(value: unknown): number {
 }
 
 function extractErrorMessage(parsed: Record<string, unknown>): string {
-  const err = parsed.error;
-  if (typeof err === "string") return err;
+  const response =
+    parsed.response && typeof parsed.response === "object"
+      ? (parsed.response as Record<string, unknown>)
+      : undefined;
+  const err = parsed.error ?? response?.error;
+  if (typeof err === "string" && err.length > 0) return err;
   if (err && typeof err === "object") {
     const message = (err as Record<string, unknown>).message;
-    if (typeof message === "string") return message;
+    if (typeof message === "string" && message.length > 0) return message;
   }
-  if (typeof parsed.message === "string") return parsed.message;
+  if (typeof parsed.message === "string" && parsed.message.length > 0) {
+    return parsed.message;
+  }
   return "Unknown Responses streaming error";
 }
