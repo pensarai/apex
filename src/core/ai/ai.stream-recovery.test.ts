@@ -333,6 +333,198 @@ describe("empty provider endings", () => {
   });
 });
 
+const contentFilterUsage = {
+  inputTokens: { total: 62_165, noCache: 62_165, cacheRead: 0, cacheWrite: 0 },
+  outputTokens: { total: 0, text: 0, reasoning: 0 },
+};
+
+const emptyContentFilter = (raw = "content_filtered") =>
+  streamOf([
+    {
+      type: "finish",
+      finishReason: { unified: "content-filter", raw },
+      usage: contentFilterUsage,
+    },
+  ]);
+
+describe("content-filter provider endings", () => {
+  it("logs and retries an empty content-filter stop with backoff and records its usage", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    const captured: string[] = [];
+    const { recorder, retries } = recordingRetries();
+    const recordedUsage: Array<{ inputTokens: number; outputTokens: number }> =
+      [];
+    const doStream = vi
+      .fn()
+      .mockImplementationOnce(async () =>
+        emptyContentFilter("content_filtered"),
+      )
+      .mockImplementationOnce(async () =>
+        emptyContentFilter("guardrail_intervened"),
+      )
+      .mockImplementationOnce(async () => textStream("Recovered"));
+    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+
+    setLogSink((line) => captured.push(line));
+    try {
+      const result = streamResponse({
+        model: MODEL,
+        prompt: "test prompt, not log metadata",
+        sessionId: "ses_cf_test",
+        silent: true,
+        stopWhen: stepCountIs(1),
+        inferenceRecorder: recorder,
+        usageRecorder: (_model, inputTokens, outputTokens) => {
+          recordedUsage.push({ inputTokens, outputTokens });
+        },
+      });
+      await drain(result);
+      expect(await result.finishReason).toBe("stop");
+      expect(await result.text).toBe("Recovered");
+      expect(await result.steps).toHaveLength(1);
+    } finally {
+      setLogSink(null);
+    }
+
+    expect(doStream).toHaveBeenCalledTimes(3);
+    expect(recordedUsage).toEqual([
+      { inputTokens: 62_165, outputTokens: 0 },
+      { inputTokens: 62_165, outputTokens: 0 },
+      { inputTokens: 100, outputTokens: 10 },
+    ]);
+    expect(
+      retries
+        .filter((r) => r.authority === "stream-content-filter")
+        .map((r) => [r.count, r.maxRetries, r.delayMs]),
+    ).toEqual([
+      [1, 2, 750],
+      [2, 2, 1500],
+    ]);
+    const logs = captured.map((line) => JSON.parse(line));
+    expect(logs).toContainEqual(
+      expect.objectContaining({
+        msg: "Provider stopped with content-filter",
+        sessionId: "ses_cf_test",
+        finishReason: "content-filter",
+        hasContent: false,
+        model: MODEL,
+        rawFinishReason: "content_filtered",
+        inputTokens: 62_165,
+        outputTokens: 0,
+        totalTokens: 62_165,
+      }),
+    );
+    expect(logs).toContainEqual(
+      expect.objectContaining({
+        msg: "Provider stopped with content-filter",
+        sessionId: "ses_cf_test",
+        finishReason: "content-filter",
+        hasContent: false,
+        rawFinishReason: "guardrail_intervened",
+      }),
+    );
+    expect(logs).toContainEqual(
+      expect.objectContaining({
+        msg: "Retrying content-filter provider response",
+        sessionId: "ses_cf_test",
+        attempt: 1,
+        maxRetries: 2,
+        finishReason: "content-filter",
+        rawFinishReason: "content_filtered",
+      }),
+    );
+    expect(captured.join("\n")).not.toContain("test prompt, not log metadata");
+  });
+
+  it("stops retrying persistent content-filter stops after two retries", async () => {
+    const { recorder, retries } = recordingRetries();
+    const doStream = vi.fn(async () => emptyContentFilter());
+    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+
+    const result = streamResponse({
+      model: MODEL,
+      prompt: "p",
+      silent: true,
+      inferenceRecorder: recorder,
+    });
+    await drain(result);
+
+    expect(await result.finishReason).toBe("content-filter");
+    expect(doStream).toHaveBeenCalledTimes(3);
+    expect(
+      retries.filter((r) => r.authority === "stream-content-filter"),
+    ).toHaveLength(2);
+  });
+
+  it("logs without retrying a content-filter stop that already emitted content", async () => {
+    const captured: string[] = [];
+    const doStream = vi.fn(async () =>
+      streamOf([
+        { type: "text-start", id: "t1" },
+        { type: "text-delta", id: "t1", delta: "partial" },
+        { type: "text-end", id: "t1" },
+        {
+          type: "finish",
+          finishReason: { unified: "content-filter", raw: "content_filtered" },
+          usage,
+        },
+      ]),
+    );
+    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+
+    setLogSink((line) => captured.push(line));
+    try {
+      const result = streamResponse({
+        model: MODEL,
+        prompt: "p",
+        silent: true,
+      });
+      await drain(result);
+      expect(await result.finishReason).toBe("content-filter");
+      expect(await result.text).toBe("partial");
+    } finally {
+      setLogSink(null);
+    }
+
+    expect(doStream).toHaveBeenCalledTimes(1);
+    expect(captured.map((line) => JSON.parse(line))).toContainEqual(
+      expect.objectContaining({
+        msg: "Provider stopped with content-filter",
+        hasContent: true,
+        rawFinishReason: "content_filtered",
+      }),
+    );
+  });
+
+  it("logs without retrying when primaryModelOnly is set", async () => {
+    const captured: string[] = [];
+    const doStream = vi.fn(async () => emptyContentFilter());
+    state.model = new MockLanguageModelV3({ modelId: MODEL, doStream });
+
+    setLogSink((line) => captured.push(line));
+    try {
+      const result = streamResponse({
+        model: MODEL,
+        prompt: "p",
+        silent: true,
+        primaryModelOnly: true,
+      });
+      await drain(result);
+      expect(await result.finishReason).toBe("content-filter");
+    } finally {
+      setLogSink(null);
+    }
+
+    expect(doStream).toHaveBeenCalledTimes(1);
+    expect(captured.map((line) => JSON.parse(line))).toContainEqual(
+      expect.objectContaining({
+        msg: "Provider stopped with content-filter",
+        hasContent: false,
+      }),
+    );
+  });
+});
+
 function recordingRetries() {
   const retries: ModelRetryDecision[] = [];
   const store = {

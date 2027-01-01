@@ -818,6 +818,9 @@ const MAX_IDLE_RESUME_RETRIES = 3;
 const MAX_EMPTY_FINISH_RETRIES = 6;
 const EMPTY_FINISH_BASE_DELAY_MS = 2000;
 const EMPTY_FINISH_MAX_DELAY_MS = 60_000;
+const MAX_CONTENT_FILTER_RETRIES = 2;
+const CONTENT_FILTER_BASE_DELAY_MS = 1000;
+const CONTENT_FILTER_MAX_DELAY_MS = 5000;
 const STREAM_IDLE_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
 
 // Observe the existing depth allowance only for accepted restarts.
@@ -846,6 +849,14 @@ class EmptyProviderFinishError extends Error {
   constructor(readonly diagnostics: ReturnType<typeof finishDiagnostics>) {
     super("Provider finished without content or token usage");
     this.name = "EmptyProviderFinishError";
+  }
+}
+
+/** A step the provider ended with `content-filter` and no content: a transient provider stop. */
+class ContentFilterFinishError extends Error {
+  constructor(readonly diagnostics: ReturnType<typeof finishDiagnostics>) {
+    super("Provider stopped with content-filter");
+    this.name = "ContentFilterFinishError";
   }
 }
 
@@ -1361,6 +1372,8 @@ function wrapStreamWithErrorHandler(
                   budget.rateLimit = 0;
                   if (!isCutOffStep) budget.idleResume = 0;
                   if (!hasNoUsage(chunk.usage)) budget.emptyFinish = 0;
+                  if (chunk.finishReason !== "content-filter")
+                    budget.contentFilter = 0;
                 }
 
                 if (
@@ -1511,28 +1524,54 @@ function wrapStreamWithErrorHandler(
               // SDK RetryError can wrap a critical failure after a prior provider retry.
               await getInferenceRecorder(opts)?.flush();
 
-              if (error instanceof EmptyProviderFinishError) {
-                const attempt = ++budget.emptyFinish;
+              if (
+                error instanceof EmptyProviderFinishError ||
+                error instanceof ContentFilterFinishError
+              ) {
+                const isContentFilter =
+                  error instanceof ContentFilterFinishError;
+                const attempt = isContentFilter
+                  ? ++budget.contentFilter
+                  : ++budget.emptyFinish;
+                const maxRetries = isContentFilter
+                  ? MAX_CONTENT_FILTER_RETRIES
+                  : MAX_EMPTY_FINISH_RETRIES;
+                const baseDelayMs = isContentFilter
+                  ? CONTENT_FILTER_BASE_DELAY_MS
+                  : EMPTY_FINISH_BASE_DELAY_MS;
+                const maxDelayMs = isContentFilter
+                  ? CONTENT_FILTER_MAX_DELAY_MS
+                  : EMPTY_FINISH_MAX_DELAY_MS;
                 const backoffMs = Math.min(
-                  EMPTY_FINISH_BASE_DELAY_MS * 2 ** (attempt - 1),
-                  EMPTY_FINISH_MAX_DELAY_MS,
+                  baseDelayMs * 2 ** (attempt - 1),
+                  maxDelayMs,
                 );
                 const delayMs = Math.floor(
                   (backoffMs / 2) * (1 + Math.random()),
                 );
                 await getInferenceRecorder(opts)?.retry({
-                  authority: "stream-empty-finish",
+                  authority: isContentFilter
+                    ? "stream-content-filter"
+                    : "stream-empty-finish",
                   count: attempt,
-                  maxRetries: MAX_EMPTY_FINISH_RETRIES,
+                  maxRetries,
                   delayMs,
                 });
-                log.warn("Retrying empty provider response", {
-                  attempt,
-                  maxRetries: MAX_EMPTY_FINISH_RETRIES,
-                  delayMs,
-                  finishReason: "other",
-                  ...error.diagnostics,
-                });
+                log.warn(
+                  isContentFilter
+                    ? "Retrying content-filter provider response"
+                    : "Retrying empty provider response",
+                  {
+                    ...(isContentFilter && opts.sessionId
+                      ? { sessionId: opts.sessionId }
+                      : {}),
+                    attempt,
+                    maxRetries,
+                    delayMs,
+                    finishReason: isContentFilter ? "content-filter" : "other",
+                    ...error.diagnostics,
+                  },
+                );
                 await delay(delayMs, undefined, { signal: opts.abortSignal });
                 opts.abortSignal?.throwIfAborted();
                 let attemptSteps: StepResult<ToolSet>[] = [];
@@ -1541,6 +1580,7 @@ function wrapStreamWithErrorHandler(
                 } catch (stepsError) {
                   if (
                     !(stepsError instanceof EmptyProviderFinishError) &&
+                    !(stepsError instanceof ContentFilterFinishError) &&
                     !NoOutputGeneratedError.isInstance(stepsError)
                   )
                     throw stepsError;
@@ -2508,17 +2548,21 @@ export interface StreamResponseOpts {
   _initialPrompt?: string;
 }
 
+function sanitizeRawFinishReason(
+  rawFinishReason: string | undefined,
+): string | null {
+  return rawFinishReason && /^[a-z0-9_.:-]{1,64}$/i.test(rawFinishReason)
+    ? rawFinishReason
+    : null;
+}
+
 function finishDiagnostics(
   step: StepResult<ToolSet> | undefined,
   model: AIModel,
 ) {
-  const rawFinishReason = step?.rawFinishReason;
   return {
     model,
-    rawFinishReason:
-      rawFinishReason && /^[a-z0-9_.:-]{1,64}$/i.test(rawFinishReason)
-        ? rawFinishReason
-        : null,
+    rawFinishReason: sanitizeRawFinishReason(step?.rawFinishReason),
     inputTokens: step?.usage.inputTokens ?? null,
     outputTokens: step?.usage.outputTokens ?? null,
     totalTokens: step?.usage.totalTokens ?? null,
@@ -2539,6 +2583,7 @@ interface StreamRetryBudget {
   rateLimit: number;
   idleResume: number;
   emptyFinish: number;
+  contentFilter: number;
 }
 
 /** Steps completed by every re-entry of one logical stream, so stop conditions span restarts. */
@@ -2689,6 +2734,7 @@ function streamResponseWithinOperation(
     rateLimit: 0,
     idleResume: 0,
     emptyFinish: 0,
+    contentFilter: 0,
   };
   const streamSteps: StepResult<ToolSet>[] =
     (opts as InternalStreamResponseOpts)[STREAM_STEPS] ?? [];
@@ -3266,6 +3312,35 @@ function streamResponseWithinOperation(
                         );
                         throw new EmptyProviderFinishError(diagnostics);
                       }
+                      const contentFilterDiagnostics =
+                        part.finishReason.unified === "content-filter"
+                          ? (() => {
+                              const inputTokens =
+                                part.usage.inputTokens.total ?? null;
+                              const outputTokens =
+                                part.usage.outputTokens.total ?? null;
+                              return {
+                                model,
+                                rawFinishReason: sanitizeRawFinishReason(
+                                  part.finishReason.raw,
+                                ),
+                                inputTokens,
+                                outputTokens,
+                                totalTokens:
+                                  inputTokens !== null && outputTokens !== null
+                                    ? inputTokens + outputTokens
+                                    : null,
+                              };
+                            })()
+                          : undefined;
+                      if (contentFilterDiagnostics) {
+                        log.warn("Provider stopped with content-filter", {
+                          sessionId,
+                          finishReason: "content-filter",
+                          hasContent,
+                          ...contentFilterDiagnostics,
+                        });
+                      }
                       upstream.providerFinished = !errorFinish || hasUsage;
                       try {
                         if (upstream.providerFinished) {
@@ -3293,6 +3368,17 @@ function streamResponseWithinOperation(
                         upstream.resetIdleTimer?.();
                       }
                       attemptSignal.throwIfAborted();
+                      if (
+                        contentFilterDiagnostics &&
+                        !hasContent &&
+                        !opts.primaryModelOnly &&
+                        (retryBudget?.contentFilter ?? 0) <
+                          MAX_CONTENT_FILTER_RETRIES
+                      ) {
+                        throw new ContentFilterFinishError(
+                          contentFilterDiagnostics,
+                        );
+                      }
                       for (const deferred of deferredParts)
                         controller.enqueue(deferred);
                       deferredParts.length = 0;

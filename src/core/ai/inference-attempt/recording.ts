@@ -10,6 +10,7 @@ export interface ModelRetryDecision {
   authority:
     | "stream-rate-limit"
     | "stream-empty-finish"
+    | "stream-content-filter"
     | "stream-idle"
     | "stream-incomplete"
     | "stream-transport"
