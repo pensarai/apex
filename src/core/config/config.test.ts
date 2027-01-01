@@ -1,8 +1,10 @@
 import {
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -240,5 +242,25 @@ describe("recent model config", () => {
     const reloaded = await getReloadedConfig();
 
     expect(reloaded.recentModelIds).toEqual(["model-b", "model-a"]);
+  });
+
+  it("updates the target file in place when config.json is a symlink", async () => {
+    const managedDir = path.join(homeDirectory, "managed-dotfiles");
+    const managedTarget = path.join(managedDir, "apex-config.json");
+    const pensarDir = path.join(homeDirectory, ".pensar");
+    const configLink = path.join(pensarDir, "config.json");
+
+    mkdirSync(managedDir, { recursive: true });
+    mkdirSync(pensarDir, { recursive: true });
+    writeFileSync(managedTarget, JSON.stringify({ theme: "dark" }));
+    symlinkSync(managedTarget, configLink);
+
+    await update({ workspaceId: "ws-symlink" });
+
+    expect(lstatSync(configLink).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(readFileSync(managedTarget, "utf8"))).toMatchObject({
+      theme: "dark",
+      workspaceId: "ws-symlink",
+    });
   });
 });

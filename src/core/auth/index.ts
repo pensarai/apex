@@ -7,7 +7,11 @@ export {
 export type { GatewayValidateResult } from "./gateway";
 export { validateGateway } from "./gateway";
 export { signGatewayRequest } from "./signing";
-export { ensureValidToken, isTokenExpired } from "./token";
+export {
+  ensureValidToken,
+  isTokenExpired,
+  refreshTokenAfterUnauthorized,
+} from "./token";
 export type {
   CreateWorkspaceSelectionResponse,
   DeviceFlowInfo,
