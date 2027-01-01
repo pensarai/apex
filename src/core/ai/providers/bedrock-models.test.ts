@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildReasoningProviderOptions, streamResponse } from "../ai";
+import { classifyModelError } from "../errorStatus";
 import { getMaxOutputTokens } from "../models";
-import { checkIfContextLengthError, getProviderModel } from "../utils";
+import { getProviderModel } from "../utils";
 
 function completion() {
   return Response.json({
@@ -380,6 +381,6 @@ describe("Bedrock output validation recovery", () => {
     "Your input exceeds the maximum context length",
     "Input tokens exceed the maximum token limit",
   ])("continues recognizing genuine context overflow: %s", (message) => {
-    expect(checkIfContextLengthError(new Error(message))).toBe(true);
+    expect(classifyModelError(new Error(message))).toBe("context_overflow");
   });
 });

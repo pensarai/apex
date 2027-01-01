@@ -94,11 +94,21 @@ export function resolveReasoningSetting(
 }
 
 export function getModelSettings(
-  input: ReasoningInput & { model?: string; authConfig?: AIAuthConfig },
-): { model: string; authConfig?: AIAuthConfig; reasoning?: ReasoningSetting } {
+  input: ReasoningInput & {
+    model?: string;
+    fallbackModel?: string;
+    authConfig?: AIAuthConfig;
+  },
+): {
+  model: string;
+  fallbackModel?: string;
+  authConfig?: AIAuthConfig;
+  reasoning?: ReasoningSetting;
+} {
   if (!input.model) throw new Error("Model settings require a model.");
   return {
     model: input.model,
+    fallbackModel: input.fallbackModel,
     authConfig: input.authConfig,
     reasoning: resolveReasoningSetting(input.model, {
       ...input,
@@ -405,6 +415,38 @@ export function validateReasoningSetting(
     return value as ReasoningSetting;
   throw new Error(
     `Reasoning setting "${value}" is not supported by ${model}. Supported settings: ${["default", ...choices.filter((choice) => choice !== "default")].join(", ")}.`,
+  );
+}
+
+/** Carries a setting chosen for one model to another; an unsupported setting becomes the other model's default, or its own way of turning reasoning off. */
+export function carryReasoningSetting(
+  model: string,
+  setting: ReasoningSetting | undefined,
+  customProviders?: CustomProviders,
+): ReasoningSetting | undefined {
+  if (setting === undefined) return undefined;
+  const choices = getReasoningChoices(
+    getReasoningCapabilities(model, customProviders),
+  );
+  if (choices.includes(setting)) return setting;
+  if (setting === "none" || setting === "disabled")
+    return (
+      choices.find((choice) => choice === "none" || choice === "disabled") ??
+      "default"
+    );
+  return "default";
+}
+
+/** Tool repair runs with thinking off on Bedrock models that can turn it off. */
+export function disablesThinkingForToolRepair(
+  model: string,
+  customProviders?: CustomProviders,
+): boolean {
+  const capabilities = getReasoningCapabilities(model, customProviders);
+  return (
+    capabilities.transport === "bedrock" &&
+    !!capabilities.thinking &&
+    capabilities.canDisable
   );
 }
 

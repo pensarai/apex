@@ -20,7 +20,10 @@ const mocks = vi.hoisted(() => {
       const called = input.model.doStream(state.callOptions);
       return {
         text: called.then(() => "bounded summary"),
-        response: called.then(() => ({ id: "summary-response" })),
+        response: called.then(() => ({
+          id: "summary-response",
+          modelId: "summary-model",
+        })),
         usage: called.then(() => ({
           inputTokens: 2,
           outputTokens: 1,
@@ -66,6 +69,7 @@ vi.mock("./ai", () => ({
     startedAt: () => undefined,
   }),
   resumeMessagesWithPinned: vi.fn(() => undefined),
+  servingModel: (model: string) => model,
   streamResponse: mocks.streamResponse,
 }));
 

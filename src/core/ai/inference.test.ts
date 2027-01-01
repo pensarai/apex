@@ -290,4 +290,37 @@ describe("Inference.net provider", () => {
     });
     expect(fetchMock).toHaveBeenCalledOnce();
   });
+
+  // The adapter surfaces an in-stream error as its message alone, a plain string.
+  it.each([
+    "Rate limit exceeded: token limit per minute",
+    "Too many concurrent requests",
+  ])("retries a throttle streamed after a 200 (%s)", async (message) => {
+    for (const fallbackModel of [undefined, "claude-haiku-4-5"]) {
+      const responses = [
+        new Response(`data: ${JSON.stringify({ error: { message } })}\n\n`, {
+          headers: { "content-type": "text/event-stream" },
+        }),
+        sse([{ content: "DONE" }]),
+      ];
+      const fetchMock = vi.fn(async (_url: unknown, _init?: RequestInit) => {
+        const response = responses.shift();
+        if (!response) throw new Error("Unexpected request");
+        return response;
+      });
+      vi.stubGlobal("fetch", fetchMock);
+      const run = streamResponse({
+        model: modelId,
+        fallbackModel,
+        authConfig,
+        prompt: "Hello",
+        silent: true,
+      });
+      await consumeStream(run, {});
+      expect(await run.text).toBe("DONE");
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      for (const [url] of fetchMock.mock.calls)
+        expect(url).toBe("https://api.inference.net/v1/chat/completions");
+    }
+  });
 });

@@ -47,6 +47,7 @@ import {
   reportStreamCallInStep,
   resumeMessagesWithPinned,
   type StreamResponseOpts,
+  servingModel,
   streamResponse,
   trackAttemptStart,
 } from "./ai";
@@ -64,6 +65,7 @@ import {
   beginCompaction,
   type CompactionTelemetry,
 } from "./compactionTelemetry";
+import { CompactionRejectedError } from "./contextErrors";
 import {
   estimateMessageTokens,
   estimateToolsOverheadTokens,
@@ -71,6 +73,7 @@ import {
   fitMessagesToContext,
   splitResumeHistory,
 } from "./contextManagement";
+import { classifyModelError } from "./errorStatus";
 import { mantleBaseUrl, mantleRegion, stripMantlePrefix } from "./mantle";
 import { getMaxOutputTokens, getModelInfo } from "./models";
 import { runWithNativeRolloutOperation } from "./native-rollout-evidence";
@@ -84,7 +87,7 @@ import { createPensarModel } from "./providers/pensar";
 
 const log = scopedLogger(() => createLogger("ai:utils"));
 
-export class CompactionRejectedError extends Error {}
+export { CompactionRejectedError };
 
 // Last-resort backstop only — the primary liveness guard is the SSE/AI-SDK
 // read-idle timeout (90s of no bytes). This wall-clock bound just needs to
@@ -936,8 +939,9 @@ async function summarizeConversation(
         slot: claimCallInStep("summary", {
           id: responseId,
           kind: "summary",
-          usageKey: `summary:${JSON.stringify([opts.model, responseId])}`,
+          usageKey: `summary:${JSON.stringify([servingModel(opts.model, opts.fallbackModel, response), responseId])}`,
         }),
+        modelId: response.modelId,
       };
     } catch (error) {
       throw streamError ?? error;
@@ -991,7 +995,7 @@ async function summarizeConversation(
       response: {
         id: "summarization",
         timestamp: startedAt,
-        modelId: "",
+        modelId: attempt.modelId,
         messages: [],
       },
       providerMetadata,
@@ -1037,12 +1041,13 @@ async function summarizeConversation(
           usedFraction = fraction;
           break;
         } catch (fallbackError) {
-          if (!checkIfContextLengthError(fallbackError)) throw fallbackError;
+          if (classifyModelError(fallbackError) !== "context_overflow")
+            throw fallbackError;
           lastContextError = fallbackError;
           continue;
         }
       }
-      if (!checkIfContextLengthError(error)) throw error;
+      if (classifyModelError(error) !== "context_overflow") throw error;
       lastContextError = error;
     }
   }
@@ -1163,41 +1168,6 @@ function isThinkingBlockValidationError(error: unknown): boolean {
   );
 }
 
-// Helper function to check if an error is related to context length
-export function checkIfContextLengthError(error: unknown): boolean {
-  const errObj =
-    typeof error === "object" && error !== null
-      ? (error as Record<string, unknown>)
-      : {};
-  const errorMessage = (
-    typeof errObj.message === "string" ? errObj.message : ""
-  ).toLowerCase();
-  const errorCode = String(
-    typeof errObj.code === "string" ? errObj.code : "",
-  ).toLowerCase();
-
-  // Reducing input cannot repair an invalid output-token request.
-  if (
-    errorMessage.includes(
-      "maximum tokens you requested exceeds the model limit",
-    )
-  )
-    return false;
-
-  return (
-    errorMessage.includes("context length") ||
-    errorMessage.includes("context_length") ||
-    errorMessage.includes("too long") ||
-    errorMessage.includes("token limit") ||
-    errorMessage.includes("maximum context") ||
-    errorMessage.includes("context_length_exceeded") ||
-    errorMessage.includes("tokens_exceeded") ||
-    errorMessage.includes("maximum token") ||
-    errorCode === "context_length_exceeded" ||
-    errorCode === "tokens_exceeded"
-  );
-}
-
 // Helper function to create a stream that shows summarization progress
 export function createSummarizationStream(
   messages: ModelMessage[],
@@ -1238,8 +1208,7 @@ export function createSummarizationStream(
         if (
           opts._compactionTrigger === "proactive" &&
           opts._proactiveSummaryMayFit &&
-          (error instanceof CompactionRejectedError ||
-            checkIfContextLengthError(error))
+          classifyModelError(error) === "context_overflow"
         ) {
           didCompact = false;
           return streamResponse({
@@ -1333,6 +1302,7 @@ export function createSummarizationStream(
     finishReason: field("finishReason"),
     warnings: field("warnings"),
     response: field("response"),
+    steps: field("steps"),
     files: field("files"),
     sources: field("sources"),
     staticToolCalls: field("staticToolCalls"),
