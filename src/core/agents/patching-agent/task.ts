@@ -56,6 +56,6 @@ export function patchingTask(
     input.vulnerability,
     input.cwd,
     resolvePatchingAgentsMd(input.cwd, sandboxed),
-    { runtimeInstructions: sandboxed },
+    { runtimeInstructions: sandboxed, networkAccess: input.networkAccess },
   );
 }

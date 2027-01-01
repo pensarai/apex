@@ -86,5 +86,41 @@
     },
     "length": 2344,
     "sha256": "4ea6ed84441c76b5a636377961c32f8217b00d12c752eceed636fbde41890e82"
+  },
+  "edge-mitigations": {
+    "manifest": {
+      "name": "Edge Mitigations",
+      "description": "Remediate a finding with a rule at the edge (WAF, CDN, reverse proxy, API gateway, rate limit). Read this when the vulnerable component is not in the repository, its requests never reach the repository's code, or traffic has to be blocked before the real fix can ship.",
+      "tags": ["security", "remediation"]
+    },
+    "length": 2930,
+    "sha256": "41470a5ee78f5d337ff77ba52df46ed50d083f8598f36314b7fa9489f864921a"
+  },
+  "configuration-hardening": {
+    "manifest": {
+      "name": "Configuration and Cloud Hardening",
+      "description": "Remediate a finding by changing a setting: application or framework configuration, IAM, storage and network exposure, TLS, headers, CORS. Read this when the weakness is a value that is set wrong, in this repository or in a cloud account, rather than a flaw in the code's logic.",
+      "tags": ["security", "remediation"]
+    },
+    "length": 2416,
+    "sha256": "501af540a4a29b7cde26eab24b1e8cd32fe7ac0e2c7f537cb7cc5c4d6c31ea01"
+  },
+  "temporary-mitigations": {
+    "manifest": {
+      "name": "Temporary Mitigations",
+      "description": "Reduce exposure now when the complete fix cannot be made in this change: it needs a schema change, a redesign, a vendor release, data that does not exist yet, or a maintenance window. Read this whenever your plan leaves any part of the finding open or relies on something you could not find.",
+      "tags": ["security", "remediation"]
+    },
+    "length": 2579,
+    "sha256": "9d09267ba9aabcf8aa1bf6129a872d42e0995ca52226df947b3ccd5f668486cf"
+  },
+  "dependency-upgrades": {
+    "manifest": {
+      "name": "Dependency Upgrades",
+      "description": "Remediate a finding by moving a vulnerable package, base image or runtime to a fixed version. Read this when the flaw is in third-party code the repository pulls in, directly or through another package.",
+      "tags": ["security", "remediation"]
+    },
+    "length": 1946,
+    "sha256": "cd9134df3128a2a28c5cb5ef3d54e9ca4d8b40fab3d08f92d87b57b1ca6b3115"
   }
 }

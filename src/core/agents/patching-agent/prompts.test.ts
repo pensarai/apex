@@ -270,6 +270,72 @@ describe("buildSystemPrompt remediation output", () => {
   });
 });
 
+describe("buildPatchingPrompt network access", () => {
+  const section = "## No Network Access";
+
+  it("tells the agent not to install packages when the host blocks the network", () => {
+    const prompt = buildPatchingPrompt(VULN, "/r", undefined, {
+      networkAccess: false,
+    });
+    const text = prompt.slice(prompt.indexOf(section));
+    expect(text).toMatch(/npm\s+install/);
+    expect(text).toContain("not_run");
+    expect(prompt.indexOf(section)).toBeLessThan(
+      prompt.indexOf("## Your Task"),
+    );
+  });
+
+  it("lets a check the network blocks finish the run, in both prompts", () => {
+    const prompt = buildPatchingPrompt(VULN, "/r", undefined, {
+      networkAccess: false,
+    });
+    const criteria = prompt.slice(prompt.indexOf("## Success Criteria"));
+    expect(
+      criteria.match(/or is not_run if it needs the network/g),
+    ).toHaveLength(2);
+    expect(buildSystemPrompt()).toMatch(
+      /Iterate until both hold\. The one exception is a check the environment blocks/,
+    );
+  });
+
+  it.each([
+    undefined,
+    true,
+  ])("says nothing when networkAccess is %s", (value) => {
+    expect(
+      buildPatchingPrompt(VULN, "/r", undefined, { networkAccess: value }),
+    ).toBe(buildPatchingPrompt(VULN, "/r"));
+  });
+});
+
+describe("buildSystemPrompt playbook skills", () => {
+  const planStep = () => {
+    const prompt = buildSystemPrompt();
+    return prompt.slice(
+      prompt.indexOf("**Plan Your Fix**"),
+      prompt.indexOf("**Apply the Patch**"),
+    );
+  };
+
+  it("loads the matching skill while planning, only when read_skill is offered", () => {
+    expect(planStep()).toMatch(/When read_skill is offered, load the skill/);
+  });
+
+  it("makes a fix that needs something missing a mitigation instead of a guess", () => {
+    expect(planStep()).toMatch(/you confirmed exist/);
+    expect(planStep()).toMatch(/never assume the file is stale/);
+    expect(planStep()).toMatch(/is a `mitigation`, not a `fix`/);
+  });
+
+  it("does not let a script the agent wrote pass as the project's tests", () => {
+    expect(buildSystemPrompt()).toMatch(/tests means the project's own suite/);
+  });
+
+  it("never makes a provider a requirement", () => {
+    expect(buildSystemPrompt()).toContain("A provider is never a requirement");
+  });
+});
+
 describe("buildPatchingPrompt issue id", () => {
   const ISSUE_ID = "92107fd0-2b5b-4b4a-8cbd-8e115c64f419";
 

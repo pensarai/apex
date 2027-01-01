@@ -55,6 +55,9 @@ export type DependencyUpgradeDetails = z.infer<
   typeof DependencyUpgradeDetailsSchema
 >;
 
+const STEPS_DESCRIPTION =
+  "The steps in order, one entry per step, ending with how to confirm it";
+
 export const RemediationInstructionsSchema = z.object({
   summary: z.string().describe("One paragraph: what to change and why"),
   steps: z
@@ -62,18 +65,24 @@ export const RemediationInstructionsSchema = z.object({
       z.object({
         format: z
           .enum(["cli", "iac", "console"])
+          .optional()
           .describe(
-            "cli: shell commands; iac: an infrastructure-as-code snippet; console: steps in a web console",
+            "Only on stored versions whose content is one raw snippet: cli, iac or console",
           ),
         language: z
           .string()
           .optional()
-          .describe("Language of the content, e.g. bash, hcl, yaml"),
-        content: z.string().min(1),
+          .describe("Language of a raw snippet, e.g. bash, hcl, yaml"),
+        content: z
+          .string()
+          .min(1)
+          .describe(
+            "The step as markdown: what to do and where, with fenced code where it helps",
+          ),
       }),
     )
     .min(1)
-    .describe("Ways to apply the change, one entry per format that applies"),
+    .describe(STEPS_DESCRIPTION),
   requiredPermissions: z
     .array(z.string())
     .describe("Permissions the person applying it needs"),
@@ -92,7 +101,7 @@ export const RemediationInstructionsSchema = z.object({
       }),
     )
     .describe(
-      "Values the customer must supply, such as the account or resource the steps target",
+      "Values the customer must supply, such as the provider, account or resource the steps target",
     ),
   target: z
     .object({ provider: z.string(), resourceId: z.string() })
@@ -141,6 +150,16 @@ export const SelfCheckSchema = z.object({
 });
 export type SelfCheck = z.infer<typeof SelfCheckSchema>;
 
+/** What the agent may submit: markdown steps only, so it cannot label one as a raw snippet. */
+const SubmittedInstructionsSchema = RemediationInstructionsSchema.extend({
+  steps: z
+    .array(
+      RemediationInstructionsSchema.shape.steps.element.pick({ content: true }),
+    )
+    .min(1)
+    .describe(STEPS_DESCRIPTION),
+});
+
 /**
  * Structured result returned by the patching agent via the `response` tool.
  * `category`, `permanence`, `details` and `selfCheck` are optional so older
@@ -159,9 +178,16 @@ export const PatchResultSchema = z.object({
   prDescription: z.string().describe("Description for the pull request"),
   category: RemediationCategorySchema.optional(),
   permanence: RemediationPermanenceSchema.optional(),
-  details: RemediationDetailsSchema.optional().describe(
-    "dependency_upgrade: the upgrade facts; configuration, cloud_infrastructure, edge_mitigation, manual_procedure: the instructions; none_available or no_fix_planned: the reason. Omit for source_code.",
-  ),
+  details: z
+    .union([
+      DependencyUpgradeDetailsSchema,
+      SubmittedInstructionsSchema,
+      RemediationUnavailableSchema,
+    ])
+    .optional()
+    .describe(
+      "dependency_upgrade: the upgrade facts; configuration, cloud_infrastructure, edge_mitigation, manual_procedure: the instructions; none_available or no_fix_planned: the reason. Omit for source_code.",
+    ),
   selfCheck: SelfCheckSchema.optional().describe(
     "What you ran to verify the remediation and the outcome of each check",
   ),
@@ -214,6 +240,9 @@ export interface PatchingInput {
 
   /** Vulnerability details to patch */
   vulnerability: VulnerabilityDetails;
+
+  /** False when the host blocks network access for shell commands; absent when it does not say. */
+  networkAccess?: boolean;
 }
 
 /**

@@ -59,6 +59,18 @@ describe("patching-agent toolset", () => {
   });
 });
 
+describe("patching-agent skills", () => {
+  it("offers the remediation playbooks and the tool that reads them", () => {
+    expect(patchingAgentConfig.skills).toEqual([
+      "edge-mitigations",
+      "configuration-hardening",
+      "temporary-mitigations",
+      "dependency-upgrades",
+    ]);
+    expect(patchingAgentConfig.tools).toContain("read_skill");
+  });
+});
+
 describe("patching-agent runtime plumbing", () => {
   let repo: string;
 
@@ -94,6 +106,21 @@ describe("patching-agent runtime plumbing", () => {
     // The repo itself is the file-tool scope; no narrower helper root —
     // patching legitimately edits the repository.
     expect(input.fileWorkspaceRoot).toBeUndefined();
+  });
+
+  it("puts the host's network fact in the task", () => {
+    const promptFor = (networkAccess?: boolean) => {
+      construct({
+        cwd: repo,
+        vulnerability: { name: "XSS", severity: "high", description: "r" },
+        networkAccess,
+        model: "claude-sonnet-4-20250514" as never,
+        session: { rootPath: "/tmp/apex-session-root" } as never,
+      });
+      return lastSuperInput().prompt as string;
+    };
+    expect(promptFor(false)).toContain("## No Network Access");
+    expect(promptFor()).not.toContain("## No Network Access");
   });
 
   it("does not inline host-read instructions in sandbox mode and points the agent at runtime read_file", () => {

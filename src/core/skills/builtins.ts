@@ -1,5 +1,9 @@
+import { configurationHardeningSkill } from "./configuration-hardening/skill";
+import { dependencyUpgradesSkill } from "./dependency-upgrades/skill";
+import { edgeMitigationsSkill } from "./edge-mitigations/skill";
 import { pentestSkill } from "./pentest/skill";
 import { promptInjectionSkill } from "./prompt-injection/skill";
+import { temporaryMitigationsSkill } from "./temporary-mitigations/skill";
 import { threatModelSkill } from "./threat-model/skill";
 import type { BuiltInSkill } from "./types";
 
@@ -20,4 +24,8 @@ export const BUILTIN_SKILLS: BuiltInSkill[] = [
   pentestSkill,
   threatModelSkill,
   promptInjectionSkill,
+  edgeMitigationsSkill,
+  configurationHardeningSkill,
+  temporaryMitigationsSkill,
+  dependencyUpgradesSkill,
 ];
