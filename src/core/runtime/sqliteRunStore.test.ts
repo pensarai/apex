@@ -489,6 +489,8 @@ try {
         [
           "build",
           "--target=node",
+          "--external",
+          "@napi-rs/keyring",
           "--outfile",
           join(dir, "contender.mjs"),
           script,
