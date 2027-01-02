@@ -74,7 +74,7 @@ export const generalizedAttackSurfaceConfig = defineAgentConfig<
       .optional()
       .describe("Client binaries to map alongside the origins"),
   }),
-  limits: {},
+  limits: { subagentConcurrency: 12 },
   prompt: {
     build: (input, run) => {
       const ctx = requireRun(run);

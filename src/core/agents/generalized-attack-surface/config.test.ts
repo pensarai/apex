@@ -9,6 +9,10 @@ import { generalizedAttackSurfaceConfig } from "./config";
 import { runGeneralizedReconToReport } from "./task";
 
 describe("generalized-attack-surface config", () => {
+  it("lets the lead run twelve workers at once", () => {
+    expect(generalizedAttackSurfaceConfig.limits.subagentConcurrency).toBe(12);
+  });
+
   it("declares the shared goals capability", () => {
     expect(generalizedAttackSurfaceConfig.goals).toBe(true);
   });

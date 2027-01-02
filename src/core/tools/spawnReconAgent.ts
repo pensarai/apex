@@ -10,15 +10,16 @@ import {
   type SubagentDepth,
   SubagentDepthError,
 } from "../harness/subagentDepth";
-import { type SpawnOptions, spawnBatch } from "../harness/subagentSpawner";
+import {
+  DEFAULT_SUBAGENT_CONCURRENCY,
+  type SpawnOptions,
+  spawnBatch,
+} from "../harness/subagentSpawner";
 import { describeMapForWorker } from "./documentTopology";
 import { assertUrlInScope, ScopeViolationError } from "./scopeGuard";
 import { IDLE_WAKE_NOTICE } from "./sessions/spec";
 import { startInBackground } from "./spawnAgent";
 import type { ToolContext } from "./types";
-
-/** Default max concurrent recon workers. */
-const DEFAULT_CONCURRENCY = 4;
 
 /**
  * Factory for the `spawn_recon_agent` tool.
@@ -171,7 +172,9 @@ Returns an array of results with each worker's text output. With wait: false the
         tasks.map((item) =>
           reconSpawnOptions(ctx, item, toolCallId, childReconDepth),
         ),
-        { concurrency: DEFAULT_CONCURRENCY },
+        {
+          concurrency: ctx.subagentConcurrency ?? DEFAULT_SUBAGENT_CONCURRENCY,
+        },
       );
 
       const results = tasks.map((item, index) => {
