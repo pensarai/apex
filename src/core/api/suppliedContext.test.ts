@@ -106,13 +106,8 @@ const noSpawns: SubagentSpawner = {
   liveChildren: () => [],
 };
 
-const LEAD_OBJECTIVES = `## Objectives
-Target app (https://app.example.test):
-- objectiveIndex 0: Test login for credential stuffing
-- objectiveIndex 1: Test search for XSS
-
-Target api (https://api.example.test/v1):
-- objectiveIndex 0: Test order lookup for IDOR
+const LEAD_OBJECTIVES = `- Target app (https://app.example.test): 2 objective(s), objectiveIndex 0-1
+- Target api (https://api.example.test/v1): 1 objective(s), objectiveIndex 0-0
 `;
 
 // The standard lead lists the scope in its task, the fallback lead in its system prompt.
