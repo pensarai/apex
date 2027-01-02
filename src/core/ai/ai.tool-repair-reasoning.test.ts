@@ -104,25 +104,17 @@ async function fixture(
   await result.text;
   return { primary, repairs, execute, kinds };
 }
-it("keeps primary adaptive reasoning while actual Bedrock repair uses the same schema via forced JSON", async () => {
+it("keeps primary adaptive reasoning while actual Bedrock repair uses the same schema as structured output", async () => {
   const fetchMock = vi.fn(
     async (_input: RequestInfo | URL, _init?: RequestInit) =>
       Response.json({
         output: {
           message: {
             role: "assistant",
-            content: [
-              {
-                toolUse: {
-                  toolUseId: "json-1",
-                  name: "json",
-                  input: { body: "synthetic" },
-                },
-              },
-            ],
+            content: [{ text: JSON.stringify({ body: "synthetic" }) }],
           },
         },
-        stopReason: "tool_use",
+        stopReason: "end_turn",
         usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
       }),
   );
@@ -136,13 +128,15 @@ it("keeps primary adaptive reasoning while actual Bedrock repair uses the same s
   expect(fetchMock).toHaveBeenCalledTimes(1);
   expect(String(call[0])).toContain(opus);
   const body = JSON.parse(String(call[1]?.body));
-  expect(body.additionalModelRequestFields).toEqual({
-    thinking: { type: "disabled" },
+  expect(body.additionalModelRequestFields.thinking).toEqual({
+    type: "disabled",
   });
   expect(body.inferenceConfig.maxTokens).toBe(f.primary[0].maxOutputTokens);
   expect(body.inferenceConfig.maxTokens).toBeGreaterThan(2048);
-  expect(body.toolConfig.toolChoice).toEqual({ any: {} });
-  expect(body.toolConfig.tools[0].toolSpec.inputSchema.json).toMatchObject({
+  expect(body.toolConfig).toBeUndefined();
+  const format = body.additionalModelRequestFields.output_config.format;
+  expect(format.type).toBe("json_schema");
+  expect(format.schema).toMatchObject({
     type: "object",
     required: ["body"],
     properties: { body: { type: "string" } },
