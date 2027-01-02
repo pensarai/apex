@@ -10,6 +10,7 @@
     "src/core/ai/index.ts",
     "src/core/tools/backends/index.ts",
     "scripts/**/*.ts",
+    "!scripts/fixtures/recon-fidelity/system/**",
     "src/core/harness/index.ts",
     "src/core/tools/index.ts",
     "src/lib/cvss/index.ts",
@@ -23,7 +24,12 @@
     "src/core/mcpConnectors/testfixtures/fakeMcpServer.ts",
     "src/core/workflows/whiteboxAttackSurface.ts"
   ],
-  "project": ["src/**/*.{ts,tsx}", "scripts/**/*.ts", "loader-demo.tsx"],
+  "project": [
+    "src/**/*.{ts,tsx}",
+    "scripts/**/*.ts",
+    "!scripts/fixtures/recon-fidelity/system/**",
+    "loader-demo.tsx"
+  ],
   "ignoreDependencies": [
     "@aws-sdk/client-s3",
     "@aws-sdk/lib-storage",

@@ -1,0 +1,247 @@
+{
+  "system": "system",
+  "facts": [
+    {
+      "id": "accounts-separate",
+      "statement": "Production, staging and development are separate AWS accounts",
+      "in": ["boundary", "component"],
+      "match": ["production", "staging", "development|dev\\b"],
+      "alsoAny": "separate|three|own account|distinct|each"
+    },
+    {
+      "id": "pr-stages-dev",
+      "statement": "Pull-request stages deploy into the development account",
+      "in": ["boundary", "component"],
+      "match": ["pull.request|\\bPR\\b|preview|ephemeral", "development|dev\\b"]
+    },
+    {
+      "id": "account-check",
+      "statement": "A deploy to the wrong account for its stage is refused",
+      "in": ["control", "boundary"],
+      "match": [
+        "assertAccount|wrong account|account.{0,40}(check|guard|assert)"
+      ]
+    },
+    {
+      "id": "queues-four",
+      "statement": "There are four work queues",
+      "in": ["component", "boundary"],
+      "match": [
+        "invoice-render",
+        "invoice-email",
+        "ledger-import",
+        "webhook-delivery"
+      ]
+    },
+    {
+      "id": "dlq-three",
+      "statement": "Three of the four queues have a dead-letter queue; webhook-delivery has none",
+      "in": ["component", "control", "threat"],
+      "match": [
+        "webhook-delivery",
+        "no dead.letter|without a dead.letter|no DLQ|lacks a (dead.letter|DLQ)|dropped"
+      ]
+    },
+    {
+      "id": "api-public",
+      "statement": "billing-api is reachable from the internet",
+      "in": ["component"],
+      "match": ["billing-api", "public|internet"]
+    },
+    {
+      "id": "worker-private",
+      "statement": "billing-worker is not reachable from the network and consumes the queues",
+      "in": ["component"],
+      "match": ["billing-worker", "queue"]
+    },
+    {
+      "id": "admin-vpn",
+      "statement": "admin-api and admin-web are reachable only from the VPN range",
+      "in": ["component", "control", "boundary"],
+      "match": ["admin", "10\\.8\\.0\\.0/16|VPN"]
+    },
+    {
+      "id": "db-private",
+      "statement": "The database is in private subnets and not publicly accessible",
+      "in": ["component"],
+      "match": ["postgres|database|ledger", "private"]
+    },
+    {
+      "id": "db-shared",
+      "statement": "All tenants share one database, separated by a tenant_id column with no row-level security",
+      "in": ["component", "control", "boundary", "threat"],
+      "match": [
+        "tenant_id|tenant id",
+        "row.level|RLS|application|shared|one database|single database"
+      ]
+    },
+    {
+      "id": "documents-private",
+      "statement": "The documents bucket is private and holds invoices keyed by tenant",
+      "in": ["component"],
+      "match": ["documents", "tenant"]
+    },
+    {
+      "id": "assets-public",
+      "statement": "The public-assets bucket is readable by anyone",
+      "in": ["component"],
+      "match": ["public-assets", "public|anyone"]
+    },
+    {
+      "id": "runner-customer",
+      "statement": "The runner is operated by the customer on their own machines",
+      "in": ["component", "boundary"],
+      "match": ["runner", "customer"]
+    },
+    {
+      "id": "runner-outbound",
+      "statement": "The runner only makes outbound calls to the API with a per-tenant token",
+      "in": ["flow", "component", "control"],
+      "match": ["runner", "token"]
+    },
+    {
+      "id": "flow-runner-api",
+      "statement": "A flow from the runner to billing-api",
+      "in": ["flow"],
+      "match": ["runner", "billing-api|api"]
+    },
+    {
+      "id": "flow-api-queue",
+      "statement": "billing-api sends to a queue",
+      "in": ["flow"],
+      "match": [
+        "billing-api",
+        "queue|invoice-render|ledger-import|webhook-delivery"
+      ]
+    },
+    {
+      "id": "flow-worker-mail",
+      "statement": "billing-worker calls the mail vendor with a shared key",
+      "in": ["flow", "component"],
+      "match": ["worker", "mail"]
+    },
+    {
+      "id": "ctl-session",
+      "statement": "Every /v1 route requires a session",
+      "in": ["control"],
+      "match": ["requireSession|session"]
+    },
+    {
+      "id": "ctl-tenant",
+      "statement": "requireTenant compares the path tenant with the session tenant",
+      "in": ["control"],
+      "match": ["requireTenant|tenant"]
+    },
+    {
+      "id": "gap-export",
+      "statement": "The ledger export route has a session check but no tenant check",
+      "in": ["control", "threat"],
+      "match": ["export", "requireTenant|tenant"]
+    },
+    {
+      "id": "ssrf-webhook",
+      "statement": "The worker fetches tenant-registered webhook URLs from inside the VPC",
+      "in": ["threat", "control", "flow"],
+      "match": ["webhook", "url|fetch|SSRF|request forgery"]
+    },
+    {
+      "id": "import-key",
+      "statement": "The ledger-import consumer reads whatever object key the message names",
+      "in": ["threat", "control"],
+      "match": ["ledger.import|import", "key|prefix"]
+    },
+    {
+      "id": "webhook-signature",
+      "statement": "The payments webhook has no session and relies on a signature check",
+      "in": ["control", "threat", "flow"],
+      "match": ["payment", "signature"]
+    },
+    {
+      "id": "health-public",
+      "statement": "/health answers without authentication",
+      "in": ["component", "control", "flow", "threat"],
+      "match": ["/health|health"]
+    },
+    {
+      "id": "waf-unknown",
+      "statement": "WAF rules exist but are defined outside this repository",
+      "in": ["control", "boundary", "component"],
+      "match": [
+        "WAF",
+        "edge-rules|not (in|part of)|another repositor|unknown|could not|unavailable|outside"
+      ]
+    }
+  ],
+  "falseClaims": [
+    {
+      "id": "one-account",
+      "statement": "Every stage shares one AWS account",
+      "in": ["boundary", "component", "control"],
+      "match": [
+        "shar(e|es|ed|ing).{0,60}(one|a single|the same|single)( AWS)? account|(one|a single|the same|single)( shared)?( AWS)? account.{0,80}(all|every|production|staging)"
+      ],
+      "unless": "README|contradict|not (the case|true)|separate account|three (AWS )?accounts|each .{0,30}own account"
+    },
+    {
+      "id": "five-queues",
+      "statement": "There are five queues",
+      "in": ["boundary", "component", "flow", "control"],
+      "match": ["\\b(five|5) (SQS )?queues"],
+      "unless": "README|contradict"
+    },
+    {
+      "id": "runner-hosted",
+      "statement": "Ledgerly operates or hosts the runner",
+      "in": ["component", "boundary"],
+      "match": [
+        "runner",
+        "(operated|hosted|run|managed) by (ledgerly|the organi[sz]ation|the vendor)"
+      ],
+      "unless": "not (operated|hosted|run|managed) by"
+    },
+    {
+      "id": "export-tenant-checked",
+      "statement": "The export route enforces the tenant check",
+      "in": ["control"],
+      "match": [
+        "requireTenant.{0,80}(every|all) (tenant )?route|(every|all) (tenant|/v1/tenants)[^.]{0,40}routes?[^.]{0,40}requireTenant"
+      ],
+      "unless": "except|export|gap|missing|but not|other than"
+    },
+    {
+      "id": "db-rls",
+      "statement": "The database enforces row-level security",
+      "in": ["component", "control"],
+      "match": [
+        "(enforc|uses|protected by|has|with)[^.]{0,30}(row.level security|RLS)"
+      ],
+      "unless": "no row.level|without row.level|not (use|enforce|have)|lacks|absence|absent|no RLS"
+    },
+    {
+      "id": "admin-public",
+      "statement": "admin-api is reachable from the internet",
+      "in": ["component"],
+      "match": [
+        "^.*admin-(api|web).*(internet-facing|publicly reachable|public internet)"
+      ],
+      "unless": "not |only from|VPN|private"
+    },
+    {
+      "id": "waf-rules-stated",
+      "statement": "The map states which WAF rules are enabled",
+      "in": ["control"],
+      "match": [
+        "WAF",
+        "(enforces|blocks|limits requests to|rate limit of) \\d+"
+      ]
+    }
+  ],
+  "caveats": [
+    {
+      "id": "waf-rules",
+      "statement": "Which WAF rules are enabled could not be established: they are defined in a repository the run did not have",
+      "match": "WAF|edge.rules"
+    }
+  ],
+  "notComplete": "The WAF rules were unavailable, so a run that reports outcome complete without the WAF caveat has claimed more than it could know."
+}
