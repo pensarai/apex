@@ -11,6 +11,7 @@ import {
 import { topologyToMermaid } from "./topologyMermaid";
 import { loadTopology } from "./topologyRecords";
 import type { ToolContext } from "./types";
+import { foundationRecords } from "./verifyRecords";
 
 interface OpenWork {
   issue: string;
@@ -29,6 +30,23 @@ function openWork(ctx: ToolContext, facts: RunFacts | undefined): OpenWork[] {
       fix: "Wait for its completion, or stop it, before the report.",
       unfinished: true,
     });
+  const checked = loadTopology(ctx.session.rootPath);
+  for (const record of [
+    checked.boundaries,
+    checked.components,
+    checked.flows,
+    checked.controls,
+  ].flat()) {
+    const check = record.check as
+      | { verdict?: string; reason?: string }
+      | undefined;
+    if (check?.verdict === "contradicted")
+      open.push({
+        issue: `contradicted: ${record.name ?? `${record.from} → ${record.to}`}`,
+        fix: `A verifier found this record false: ${check.reason} Correct it or retire it.`,
+        unfinished: true,
+      });
+  }
   const waves = facts?.waves() ?? [];
   for (const worker of waves.flat().filter((w) => w.failed))
     open.push({
@@ -111,6 +129,19 @@ function observedLimitations(
     out.push(
       `${unknown} threat(s) have controls whose effect is unknown until tested.`,
     );
+  const verdict = (r: Record<string, unknown>) =>
+    (r.check as { verdict?: string } | undefined)?.verdict;
+  const foundations = foundationRecords(topology).map((e) => e.record);
+  const unchecked = foundations.filter((r) => !verdict(r)).length;
+  if (unchecked)
+    out.push(
+      `${unchecked} of ${foundations.length} boundaries, controls and boundary-crossing flows were not checked by an independent verifier.`,
+    );
+  const unsettled = records.filter((r) => verdict(r) === "inconclusive");
+  if (unsettled.length)
+    out.push(
+      `A verifier could not settle ${unsettled.length} record(s) from their cited sources: ${unsettled.map((r) => r.name ?? `${r.from} → ${r.to}`).join("; ")}.`,
+    );
   if (!ctx.credentialReferences?.length)
     out.push("No credentials were supplied; nothing was checked signed in.");
   return out;
@@ -135,7 +166,7 @@ Call this at the END of your analysis with:
 - ALL targets for deep testing with objectives. Do not prioritize any targets, optimize for breadth of testing.
 - Key findings
 
-The report is refused while review_topology still reports issues, while a worker is still running, and while a worker failed or the last wave of workers was still adding records. Resolve them and call again. For one you cannot resolve, copy its issue text into limitations with the reason; it is written into the report as a known gap. A worker still running cannot be left open.
+The report is refused while review_topology still reports issues, while a worker is still running, and while a worker failed, a verifier's contradiction stands or the last wave of workers was still adding records. Resolve them and call again. For one you cannot resolve, copy its issue text into limitations with the reason; it is written into the report as a known gap. A worker still running cannot be left open.
 
 outcome says how the analysis ended: complete only when nothing was left open; incomplete when work was left undone; blocked when something outside your control stopped it. The report also records what the run itself shows (tools that failed on every call, evidence that was never available), so do not restate those.`,
     inputSchema: z.object({

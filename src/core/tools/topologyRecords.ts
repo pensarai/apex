@@ -355,6 +355,7 @@ const PROVENANCE = new Set([
   "recordedSeq",
   "sessionId",
   "createdBy",
+  "check",
   "evidence",
   "status",
   "retiredReason",

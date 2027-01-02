@@ -296,6 +296,7 @@ import { submitPlan } from "./submitPlan";
 import type { ToolContext } from "./types";
 import { updateFile } from "./updateFile";
 import { updateTask } from "./updateTask";
+import { verifyRecords } from "./verifyRecords";
 import { webSearch } from "./webSearch";
 import {
   createWhiteboxCandidate,
@@ -686,6 +687,12 @@ export const TOOL_REGISTRY = [
   {
     name: "spawn_recon_agent",
     factory: spawnReconAgent,
+    effect: "write",
+    toolset: "orchestration",
+  },
+  {
+    name: "verify_records",
+    factory: verifyRecords,
     effect: "write",
     toolset: "orchestration",
   },
@@ -1185,6 +1192,7 @@ export const ALL_TOOL_NAMES: ToolName[] = [
   "spawn_pentest_agent",
   "spawn_coding_agent",
   "spawn_recon_agent",
+  "verify_records",
   "send_message",
   "stop_agent",
   "run_pentest_workflow",

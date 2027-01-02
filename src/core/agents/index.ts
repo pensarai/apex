@@ -7,6 +7,7 @@ import { generalizedAttackSurfaceConfig } from "./generalized-attack-surface/con
 import { patchingAgentConfig } from "./patching-agent/config";
 import { pentestLeadConfig } from "./pentest-lead/config";
 import { pentestWorkerConfig } from "./pentest-worker/config";
+import { reconVerifierConfig } from "./recon-verifier/config";
 import { reconWorkerConfig } from "./recon-worker/config";
 import { siemTriageConfig } from "./siem-triage/config";
 import { targetedPentestWorkerConfig } from "./targeted-pentest-worker/config";
@@ -24,6 +25,7 @@ export const APEX_AGENT_NAMES = [
   "patching-agent",
   "pentest-lead",
   "pentest-worker",
+  "recon-verifier",
   "recon-worker",
   "siem-triage",
   "targeted-pentest-worker",
@@ -42,6 +44,7 @@ export const APEX_AGENTS = {
   "patching-agent": patchingAgentConfig,
   "pentest-lead": pentestLeadConfig,
   "pentest-worker": pentestWorkerConfig,
+  "recon-verifier": reconVerifierConfig,
   "recon-worker": reconWorkerConfig,
   "siem-triage": siemTriageConfig,
   "targeted-pentest-worker": targetedPentestWorkerConfig,
