@@ -246,7 +246,11 @@ function save(
 ): string {
   return writeRecord(ctx.session.rootPath, ctx.session.id, kind, key, {
     ...guardAsserted(previous, record),
-    createdBy: previous?.createdBy ?? previous?.sessionId ?? ctx.session.id,
+    createdBy:
+      previous?.createdBy ??
+      previous?.sessionId ??
+      ctx.subagentId ??
+      ctx.session.id,
   });
 }
 

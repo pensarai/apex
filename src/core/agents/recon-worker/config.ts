@@ -90,7 +90,17 @@ export const reconWorkerConfig = defineAgentConfig<
     },
     stopWhen: (input) => input.stopWhen ?? stepCountIs(10000),
     withTask: (input, task) => ({ ...input, goal: task }),
-    resolveResult: async (_input, _answer, stream) =>
-      (await stream.text).trim(),
+    resolveResult: async (_input, _answer, stream, run) => {
+      const failed = new Map<string, number>();
+      for (const call of run?.toolCalls() ?? [])
+        if (call.success === false)
+          failed.set(call.toolName, (failed.get(call.toolName) ?? 0) + 1);
+      const text = (await stream.text).trim();
+      return failed.size
+        ? `${text}\n\nTool calls that failed in this worker: ${[...failed]
+            .map(([name, n]) => `${name} (${n})`)
+            .join(", ")}.`
+        : text;
+    },
   },
 });
