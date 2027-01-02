@@ -168,7 +168,7 @@ Call this at the END of your analysis with:
 
 The report is refused while review_topology still reports issues, while a worker is still running, and while a worker failed, a verifier's contradiction stands or the last wave of workers was still adding records. Resolve them and call again. For one you cannot resolve, copy its issue text into limitations with the reason; it is written into the report as a known gap. A worker still running cannot be left open.
 
-outcome says how the analysis ended: complete only when nothing was left open; incomplete when work was left undone; blocked when something outside your control stopped it. The report also records what the run itself shows (tools that failed on every call, evidence that was never available), so do not restate those.`,
+outcome says how the analysis ended: complete only when nothing was left open; incomplete when work was left undone, which is refused while the map has no threats at all; blocked when something outside your control stopped it. The report also records what the run itself shows (tools that failed on every call, evidence that was never available), so do not restate those.`,
     inputSchema: z.object({
       summary: z
         .object({
@@ -266,6 +266,23 @@ outcome says how the analysis ended: complete only when nothing was left open; i
           issues: work.map(({ issue, fix }) => ({ issue, fix })),
           message:
             "No report was written: outcome cannot be complete with work left open. Finish the work, or report it as incomplete or blocked.",
+        };
+      const unstarted = reviewTopologyRecords(ctx).filter(
+        (i) => i.check === "no-threats",
+      );
+      if (
+        results.outcome === "incomplete" &&
+        unstarted.length &&
+        !loadTopology(ctx.session.rootPath).threats.length
+      )
+        return {
+          success: false,
+          issues: unstarted.map(({ check, subject, fix }) => ({
+            issue: `${check}: ${subject}`,
+            fix,
+          })),
+          message:
+            "No report was written: the map has no threats, so threat modeling was not started, and incomplete is for work that was started and stopped short. Plan the threat model from the map as it stands and hand it to workers; unverified records go into their goals as open questions. If something outside your control stops that, report blocked and name it.",
         };
       const report = {
         ...results,

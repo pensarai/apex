@@ -271,6 +271,36 @@ describe("create_attack_surface_report", () => {
     });
   });
 
+  it("refuses incomplete while a mapped component has no threat model and the map has no threats, and accepts blocked", async () => {
+    const ctx = makeCtx();
+    await run(documentBoundary(ctx), {
+      name: "Private",
+      kind: "subnet",
+      evidence,
+    });
+    await run(documentComponent(ctx), {
+      ...component,
+      name: "Console Web",
+      kind: "application",
+      boundary: "Private",
+    });
+    const refused = await run(createAttackSurfaceReport(ctx), {
+      ...withLimitations(ctx),
+      outcome: "incomplete",
+    });
+    expect(refused).toMatchObject({
+      success: false,
+      issues: [{ issue: "no-threats: Console Web" }],
+    });
+    expect(refused.message).toContain("threat modeling was not started");
+    expect(
+      await run(createAttackSurfaceReport(ctx), {
+        ...withLimitations(ctx),
+        outcome: "blocked",
+      }),
+    ).toMatchObject({ success: true, outcome: "blocked" });
+  });
+
   it("refuses the report over a failed worker until it is named as a limitation", async () => {
     const eventBus = new AgentEventBus();
     const ctx = { ...makeCtx(), eventBus };
