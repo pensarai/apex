@@ -24,8 +24,8 @@ import { dispatchPentest, listIssues, updateIssue } from "@pensar/apex/core/api"
 | `getScan(scanId)` | `ScanDetail` | Pentest status, issue count, and report readiness |
 | `listPentestTargets(pentestId)` | `PentestTargetSummary[]` | Endpoints exercised by a pentest |
 
-<ParamField path="dispatchPentest(opts)" type="{ branch?: string; scanLevel?: 'priority' | 'full'; endpointIds?: string[]; knowledgeEntryIds?: string[] }">
-`scanLevel` sets scan depth: `priority` (the server default) or `full`. Pass `endpointIds` (1–1000 endpoint UUIDs) to test specific existing endpoints. Endpoint launches run at full depth and can't be combined with `branch` or `priority` depth. Pass `knowledgeEntryIds` to give agents specific knowledge entries. Resolves with `{ scanId, label, status: "queued", message }`. See [`pensar pentests`](/apex/cli-commands/pensar-pentests) for details.
+<ParamField path="dispatchPentest(opts)" type="{ branch?: string; scanLevel?: 'priority' | 'full'; endpointIds?: string[]; knowledgeEntryIds?: string[]; credentialIds?: string[] }">
+`scanLevel` sets scan depth: `priority` (the server default) or `full`. Pass `endpointIds` (1–1000 endpoint UUIDs) to test specific existing endpoints. Endpoint launches run at full depth and can't be combined with `branch` or `priority` depth. Pass `knowledgeEntryIds` to give agents specific knowledge entries. Pass `credentialIds` (up to 200 enabled credential UUIDs, or `[]` for an unauthenticated run; omit to use all enabled in-scope credentials) to control which credentials the run uses. Resolves with `{ scanId, label, status: "queued", message }`. See [`pensar pentests`](/apex/cli-commands/pensar-pentests) for details.
 </ParamField>
 
 ## Issues
