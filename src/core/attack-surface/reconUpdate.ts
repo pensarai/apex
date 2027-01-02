@@ -218,6 +218,7 @@ function scheduleWork(
   const gaps = reviewTopologyRecords({
     session: { rootPath: sessionRoot },
   } as Parameters<typeof reviewTopologyRecords>[0])
+    .filter((i) => i.blocking)
     .map((i) => `${i.check}: ${i.subject}`)
     .sort();
   const shownGaps = gaps.slice(0, MAX_LISTED_GAPS);
