@@ -321,7 +321,8 @@ describe("runGeneralizedReconToReport with an update", () => {
     expect(brief).toContain("- https://api.shop.example:8443");
     expect(brief).toContain("new bucket shop-exports (public)");
     expect(brief).not.toContain("Nothing is recorded as changed");
-    expect(brief).toContain("no-threats: Shop API");
+    expect(brief).toContain("no-crown-jewels: the map");
+    expect(brief).not.toContain("no-threats: Shop API");
     expect(brief).toContain("- Shop API: https://api.shop.example");
     expect(brief).not.toContain("Postgres: ");
     expect(brief).toContain("unauthenticated GET or HEAD");

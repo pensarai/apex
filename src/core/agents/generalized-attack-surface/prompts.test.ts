@@ -120,7 +120,7 @@ describe("recon map guidance", () => {
       "both the producer's flow into the queue and the worker's flow",
     );
     expect(root).toContain(
-      "names the flow it belongs to at the start of the threat's title",
+      "names the flow it belongs to at the start of its title",
     );
     expect(root).toContain("read the pensar-attack-surface skill first");
     expect(RECON_WORKER_SYSTEM_PROMPT).toContain(
@@ -152,23 +152,39 @@ describe("recon swarm guidance", () => {
     expect(root).not.toContain("Keep small or tightly coupled work");
   });
 
-  it("plans the threat model from crown jewels, attacker positions and every trust boundary", () => {
+  it("frames the threat model from crown jewels, the perimeter, actors and assumed boundaries", () => {
     for (const part of [
       "- Crown jewels:",
-      "- Attacker positions:",
-      "- Trust boundaries:",
+      "- The perimeter and the zones behind it:",
+      "- Actors:",
+      "- Assumed boundaries:",
+      "trust nobody wrote down",
+      "Components are not items on this list",
       "- The work list,",
       "between a sandbox and its host",
     ])
       expect(root).toContain(part);
   });
 
+  it("treats threats as hypotheses and checks the map's structure once", () => {
+    for (const part of [
+      "A threat is a risk to test, not a finding",
+      "Do not send a threat back for being unproven",
+      "Do not retire a threat because it is unproven",
+      "CHECK THE MAP'S STRUCTURE, ONCE",
+      "Do not check the corrections again",
+    ])
+      expect(root).toContain(part);
+    expect(RECON_WORKER_SYSTEM_PROMPT).toContain(
+      "it does not have to be proven",
+    );
+  });
+
   it("hands every work-list item to its own worker, by kind", () => {
     expect(root).toContain("HAND OUT EVERY ITEM, ONE WORKER EACH");
     for (const kind of [
-      "- Component:",
-      "- Trust boundary:",
-      "- Crown jewel:",
+      "- Crown jewel and actor:",
+      "- Assumed boundary:",
       "- Foothold:",
       "- User flow:",
       "- Subject:",
@@ -180,17 +196,18 @@ describe("recon swarm guidance", () => {
     expect(root).toContain("COMBINE, THEN SEND MORE");
     expect(root).toContain("the two join into a path");
     expect(root).toContain("Repeat until a wave returns nothing new");
-    expect(root).toContain("every crown jewel has its routes");
+    expect(root).toContain("every crown jewel has a threat from each actor");
   });
 
   it("gives the worker a threat-modeling method for each kind of item", () => {
     const worker = RECON_WORKER_SYSTEM_PROMPT;
     for (const part of [
       "Understand before you list",
-      "Work from attacker positions, not from a list of vulnerability types",
+      "Work from actors, not from a list of vulnerability types",
+      "Set assumption on every threat",
       "An interior component",
-      "For a trust boundary",
-      "For a crown jewel, work backwards",
+      "For an assumed boundary",
+      "For a crown jewel and an actor, work backwards",
       "For a foothold, assume the component is the attacker's",
       "what they hold afterwards",
     ])

@@ -24,8 +24,7 @@ Trigger: a re-check of the whole system. Go deepest on what changed since the ba
 2. GAPS THE BASELINE LEFT. review_topology reports these on the map as it stands; resolve each:
 - component-undescribed: Postgres
 - component-undescribed: Shop API
-- no-threats: Postgres
-- no-threats: Shop API
+- no-crown-jewels: the map
 
 3. IMPROVE THE MAP. With what remains, deepen the map where it is thin, reading the source behind each record: user flows and components with few or generic threats, controls recorded without their gaps, business logic and what is at stake left generic, trust assumptions nobody traced to code. When little or nothing changed, this is the run: leave the map better than you found it.
 

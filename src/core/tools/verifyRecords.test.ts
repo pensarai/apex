@@ -34,6 +34,7 @@ function makeCtx(verdict: string, tasks: string[] = []): ToolContext {
           id: m[1],
           verdict,
           reason: "infra/accounts.ts:12 defines three accounts.",
+          note: "It says two accounts; the file defines three.",
         })),
       };
     },
@@ -173,6 +174,19 @@ describe("verify_records", () => {
         (await run(createAttackSurfaceReport(ctx), report)).issues ?? [],
       ),
     ).not.toContain("contradicted");
+  });
+
+  it.each([
+    ["confirmed", "It says two accounts; the file defines three."],
+    ["contradicted", undefined],
+  ])("keeps a wording note on a %s record: %s", async (verdict, note) => {
+    const ctx = makeCtx(verdict);
+    await boundary(ctx);
+    const result = await run(verifyRecords(ctx), {});
+    const check = loadTopology(ctx.session.rootPath).boundaries[0]?.check;
+    expect(check).toMatchObject({ verdict });
+    expect((check as { note?: string }).note).toBe(note);
+    expect(result.notes).toHaveLength(note ? 1 : 0);
   });
 
   it("waits for the workers still documenting the map", async () => {
