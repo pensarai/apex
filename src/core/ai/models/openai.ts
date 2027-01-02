@@ -5,6 +5,13 @@ import type { ModelInfo } from "../ai";
 
 export const OPENAI_MODELS: ModelInfo[] = [
   {
+    id: "gpt-6.3-astra",
+    name: "GPT-6.3-astra",
+    provider: "openai",
+    contextLength: 1050000,
+    inputModalities: ["text", "image", "file"],
+  },
+  {
     id: "gpt-6.1-sol",
     name: "GPT-6.1-sol",
     provider: "openai",

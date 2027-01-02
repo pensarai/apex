@@ -854,6 +854,7 @@ function main() {
     "gpt-6.1-terra",
     "gpt-6-luna",
     "gpt-6-sol",
+    "gpt-6.3-astra",
     "gpt-6-astra",
     "gpt-5.5-pro",
     "gpt-5.5-pro-2026-04-23",
