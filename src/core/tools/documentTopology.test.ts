@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { inProcessSubagentSpawner } from "../harness/subagentSpawner";
 import type { SessionInfo } from "../session";
 import {
+  documentAttackPath,
   documentBoundary,
   documentComponent,
   documentControl,
@@ -17,6 +18,7 @@ import {
   reviewTopologyRecords,
   updateRecord,
 } from "./documentTopology";
+import { readRecords } from "./readRecords";
 import { loadTopology, THREAT_ACTORS } from "./topologyRecords";
 import type { ToolContext } from "./types";
 
@@ -289,6 +291,56 @@ describe("threat-model coverage", () => {
         actor,
       });
     expect(checks(ctx, "crown-jewel-uncovered")).toEqual([]);
+  });
+
+  it("keeps an attack path as its own record and notes a crown jewel no path ends at", async () => {
+    const ctx = makeCtx();
+    await seed(ctx);
+    await run(documentComponent(ctx), jewel);
+    expect(checks(ctx, "crown-jewel-no-path")).toMatchObject([
+      { subject: "Tenant data", blocking: false },
+    ]);
+    const path = {
+      title: "Internet to tenant data through the web app",
+      actor: "external-unauthenticated",
+      crownJewel: "tenant data",
+      path: "From the internet the attacker reaches the web app, then its database credentials, then every tenant's orders.",
+      evidence: fromSource,
+    };
+    const first = await run(documentAttackPath(ctx), path);
+    expect(first).toMatchObject({ success: true });
+    expect(String(first.id)).toMatch(/^pth_/);
+    const again = await run(documentAttackPath(ctx), {
+      ...path,
+      path: "Rewritten.",
+    });
+    expect(again.id).toBe(first.id);
+    const topology = loadTopology(ctx.session.rootPath);
+    expect(topology.attackPaths).toMatchObject([
+      { id: first.id, title: path.title, path: "Rewritten." },
+    ]);
+    expect(topology.attackPaths[0]).not.toHaveProperty("componentId");
+    expect(checks(ctx, "crown-jewel-no-path")).toEqual([]);
+
+    const updated = await run(updateRecord(ctx), {
+      kind: "attack-path",
+      id: String(first.id),
+      changes: { path: "Through the API instead." },
+      evidence: fromSource,
+    });
+    expect(updated).toMatchObject({ success: true, changed: ["path"] });
+    expect(loadTopology(ctx.session.rootPath).attackPaths).toMatchObject([
+      { id: first.id, title: path.title, path: "Through the API instead." },
+    ]);
+
+    const read = await run(readRecords(ctx), { kind: "attack-path" });
+    expect(read.counts).toMatchObject({ "attack-path": 1 });
+    await run(retireRecord(ctx), {
+      kind: "attack-path",
+      name: path.title,
+      reason: "The web app holds no database credentials.",
+    });
+    expect(loadTopology(ctx.session.rootPath).attackPaths).toEqual([]);
   });
 
   it("reports a control no threat puts to the test, once threat modeling has started", async () => {

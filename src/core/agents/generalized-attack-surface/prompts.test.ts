@@ -194,7 +194,8 @@ describe("recon swarm guidance", () => {
 
   it("joins threats into paths and sends follow-up waves until nothing new returns", () => {
     expect(root).toContain("COMBINE, THEN SEND MORE");
-    expect(root).toContain("the two join into a path");
+    expect(root).toContain("Path workers run alongside the threat workers");
+    expect(root).toContain("recorded with document_attack_path");
     expect(root).toContain("Repeat until a wave returns nothing new");
     expect(root).toContain("every crown jewel has a threat from each actor");
   });

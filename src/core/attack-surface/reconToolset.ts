@@ -37,6 +37,7 @@ export const RECON_WORKER_TOOLS: ToolName[] = [
   "document_flow",
   "document_control",
   "document_threat",
+  "document_attack_path",
   "update_record",
   "read_records",
   // Offered only when the host supplies skills.

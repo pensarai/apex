@@ -331,6 +331,26 @@ export const threatFields = {
     ),
 };
 
+/** A route through the system: free prose, attached to no single component. */
+export const attackPathFields = {
+  title: z
+    .string()
+    .describe(
+      "Short, specific title, unique among attack paths, naming where the path starts and what it reaches, e.g. 'Internet to customer credentials through a prompt-injected scan sandbox'.",
+    ),
+  actor: threatActorSchema,
+  crownJewel: z
+    .string()
+    .describe(
+      "What the path ends at, in the words the map uses for that crown jewel.",
+    ),
+  path: z
+    .string()
+    .describe(
+      "The whole route in prose, from where the attacker starts to the crown jewel: each hop in order, naming the documented components and flows it moves through, the boundary each hop crosses, the assumption or control that hop depends on, how each foothold is gained and how the attacker moves laterally from it. It is a hypothesis for the pentest to test, not a finding: where a hop is a guess, say so, and say which hop is the weakest.",
+    ),
+};
+
 const recordBase = {
   id: z.string(),
   evidence: evidenceSchema,
@@ -384,4 +404,8 @@ export const threatRecordSchema = z.object({
   ...threatFields,
   componentId: z.string(),
   controlIds: z.array(z.string()).optional(),
+});
+export const attackPathRecordSchema = z.object({
+  ...recordBase,
+  ...attackPathFields,
 });

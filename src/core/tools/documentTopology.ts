@@ -9,6 +9,7 @@ import {
 } from "./topologyDuplicates";
 import type { MermaidTopology } from "./topologyMermaid";
 import {
+  attackPathFields,
   BOUNDARY_KINDS,
   boundaryFields,
   COMPONENT_KINDS,
@@ -820,11 +821,57 @@ Document the same title on the same component again to update it.`,
   });
 }
 
+export function documentAttackPath(ctx: ToolContext) {
+  return recordTool({
+    description: `Document one attack path: a route an attacker could take through the whole system, from where they start to a crown jewel. A threat tests one boundary on one component; an attack path joins several into the route that makes them matter, so it belongs to no single component.
+
+Write it from the finished map and its threats: the entry point the actor can reach, each component and flow the route moves through, the boundary each hop crosses and the assumption or control that hop depends on, how each foothold is gained, and how the attacker moves from it to the next component. Say which hop is the weakest. Like a threat it is a hypothesis for the pentest to test, not a finding: record it when the map makes it plausible, and say where a hop is a guess.
+
+A pentest lead reads every attack path when it plans and turns the ones it can exercise into testing objectives, so name components, flows and entry points exactly as the map does.
+
+Document the same title again to update it.`,
+    inputSchema: z.object({
+      ...attackPathFields,
+      evidence: evidenceSchema,
+      toolCallDescription,
+    }),
+    execute: async (input) => {
+      const same = (r: TopologyRecord) =>
+        String(r.title).toLowerCase() === input.title.toLowerCase();
+      const topology = loadTopology(ctx.session.rootPath);
+      if (
+        topology.excluded?.some(
+          (e) => e.kind === "attack-path" && same(e.record),
+        )
+      )
+        return excludedError(`attack path "${input.title}"`);
+      const existing = topology.attackPaths.find(same);
+      const { toolCallDescription: _, ...record } = input;
+      const id = String(existing?.id ?? newRecordId("attack-path"));
+      const filepath = save(
+        ctx,
+        "attack-path",
+        input.title,
+        { ...record, ...keepAssertion(existing, input.evidence), id },
+        existing,
+      );
+      return {
+        success: true,
+        id,
+        title: input.title,
+        ...(isSandboxed(ctx) ? {} : { filepath }),
+        message: `Attack path '${input.title}' documented`,
+      };
+    },
+  });
+}
+
 /** Fields update_record may change, per kind; everything else carries forward verbatim. */
 const UPDATABLE: Record<
-  "boundary" | "component" | "control" | "threat",
+  "attack-path" | "boundary" | "component" | "control" | "threat",
   readonly string[]
 > = {
+  "attack-path": ["actor", "crownJewel", "path"],
   boundary: ["kind", "provider", "parent", "description", "conflicts"],
   component: [
     "kind",
@@ -866,11 +913,17 @@ const UPDATABLE: Record<
 
 export function updateRecord(ctx: ToolContext) {
   return recordTool({
-    description: `Change specific fields of a documented boundary, component, control, or threat, leaving every other field exactly as it is. In an update run this is how a record changes: pass only what the change affects (e.g. a component's exposure and endpoints, a control's gaps), with evidence for the change.
+    description: `Change specific fields of a documented boundary, component, control, threat, or attack path, leaving every other field exactly as it is. In an update run this is how a record changes: pass only what the change affects (e.g. a component's exposure and endpoints, a control's gaps), with evidence for the change.
 
 Do not use it to restate a record in new words, and do not touch a record whose facts did not change. Rename with document_* and renameFrom; remove with retire_record.`,
     inputSchema: z.object({
-      kind: z.enum(["boundary", "component", "control", "threat"]),
+      kind: z.enum([
+        "boundary",
+        "component",
+        "control",
+        "threat",
+        "attack-path",
+      ]),
       id: z
         .string()
         .optional()
@@ -881,7 +934,7 @@ Do not use it to restate a record in new words, and do not touch a record whose 
         .string()
         .optional()
         .describe(
-          "Without id: exact current name of the record; for a threat, its title.",
+          "Without id: exact current name of the record; for a threat or attack path, its title.",
         ),
       component: z
         .string()
@@ -924,6 +977,7 @@ Do not use it to restate a record in new words, and do not touch a record whose 
           likelihoodRationale: z.string().optional(),
           controls: z.array(z.string()).optional(),
           verification: z.string().optional(),
+          path: z.string().optional(),
           conflicts: z
             .array(z.string())
             .optional()
@@ -971,6 +1025,20 @@ Do not use it to restate a record in new words, and do not touch a record whose 
             threats.map(label),
             "Give the threat's id, or its exact title.",
           );
+      } else if (input.kind === "attack-path") {
+        const paths = loadTopology(ctx.session.rootPath).attackPaths;
+        record = paths.find((p) =>
+          input.id !== undefined
+            ? p.id === input.id
+            : String(p.title).toLowerCase() === input.name?.toLowerCase(),
+        );
+        if (!record)
+          return unknownReference(
+            "attack path",
+            String(input.id ?? input.name),
+            paths.map((p) => `${p.title} (${p.id})`),
+            "Give the attack path's id, or its exact title.",
+          );
       } else {
         const known = documented(ctx, input.kind);
         record =
@@ -1008,6 +1076,7 @@ Do not use it to restate a record in new words, and do not touch a record whose 
         component: COMPONENT_KINDS as readonly string[],
         control: CONTROL_KINDS as readonly string[],
         threat: [] as readonly string[],
+        "attack-path": [] as readonly string[],
       }[input.kind];
       if (changes.kind !== undefined && !kinds.includes(String(changes.kind)))
         return {
@@ -1123,8 +1192,8 @@ Do not use it to restate a record in new words, and do not touch a record whose 
       const key =
         input.kind === "threat"
           ? `${record.component}__${record.title}`
-          : String(record.name);
-      const displayName = input.kind === "threat" ? record.title : record.name;
+          : String(record.name ?? record.title);
+      const displayName = record.name ?? record.title;
       const filepath = save(
         ctx,
         input.kind,
@@ -1152,16 +1221,23 @@ Do not use it to restate a record in new words, and do not touch a record whose 
 
 export function retireRecord(ctx: ToolContext) {
   return recordTool({
-    description: `Retire a boundary, component, flow, control, or threat that no longer exists or no longer applies — the only way to remove something from the map. Use it in an update run when evidence shows the thing is gone: a host that no longer resolves or answers, a resource removed from IaC or absent from the cloud inventory, a route deleted from code.
+    description: `Retire a boundary, component, flow, control, threat, or attack path that no longer exists or no longer applies — the only way to remove something from the map. Use it in an update run when evidence shows the thing is gone: a host that no longer resolves or answers, a resource removed from IaC or absent from the cloud inventory, a route deleted from code.
 
 Never retire something only because you did not look at it again, or to replace it with a renamed record (rename with renameFrom instead). Retiring a component does not retire its flows or controls; review_topology lists the ones left pointing at it.`,
     inputSchema: z.object({
-      kind: z.enum(["boundary", "component", "flow", "control", "threat"]),
+      kind: z.enum([
+        "boundary",
+        "component",
+        "flow",
+        "control",
+        "threat",
+        "attack-path",
+      ]),
       name: z
         .string()
         .optional()
         .describe(
-          "Exact current name, for a boundary, component, or control; for a threat, its title.",
+          "Exact current name, for a boundary, component, or control; for a threat or an attack path, its title.",
         ),
       component: z.string().optional().describe("For a threat: its component."),
       from: z.string().optional().describe("For a flow: its source component."),
@@ -1207,6 +1283,17 @@ Never retire something only because you did not look at it again, or to replace 
             topology.threats.map((t) => `${t.component}: ${t.title}`),
             "Give the threat's exact component and title.",
           );
+      } else if (input.kind === "attack-path") {
+        record = topology.attackPaths.find(
+          (p) => String(p.title).toLowerCase() === input.name?.toLowerCase(),
+        );
+        if (!record)
+          return unknownReference(
+            "attack path",
+            input.name ?? "",
+            topology.attackPaths.map((p) => String(p.title)),
+            "Give the attack path's exact title.",
+          );
       } else {
         const known = documented(ctx, input.kind);
         record = input.name ? known.get(input.name.toLowerCase()) : undefined;
@@ -1223,7 +1310,7 @@ Never retire something only because you did not look at it again, or to replace 
           ? `${record.from}__${record.to}__${record.label}`
           : input.kind === "threat"
             ? `${record.component}__${record.title}`
-            : String(record.name);
+            : String(record.name ?? record.title);
       if (record.assertedBy)
         return refuseAsserted(
           ctx,
@@ -1504,6 +1591,7 @@ export interface TopologyIssue {
     | "no-threats"
     | "no-crown-jewels"
     | "crown-jewel-uncovered"
+    | "crown-jewel-no-path"
     | "boundary-untested"
     | "threat-untestable"
     | "routes-left-off"
@@ -1522,6 +1610,7 @@ export interface TopologyIssue {
 const NOTES: ReadonlySet<TopologyIssue["check"]> = new Set([
   "routes-left-off",
   "no-threats",
+  "crown-jewel-no-path",
 ]);
 
 /** Deterministic checks over the documented topology. */
@@ -1686,6 +1775,12 @@ export function reviewTopologyRecords(ctx: ToolContext): TopologyIssue[] {
         check: "crown-jewel-uncovered",
         subject: `${name}: ${missing.join(", ")}`,
         fix: `No threat with ${missing.length > 1 ? "these actors" : "this actor"} ends on a component holding ${name}. For each, document the path that actor would try, as a hypothesis; where a boundary should stop them, document that as the threat with controlState holds, so the pentest tests the boundary. A profile that does not exist for this system goes in the report's limitations with the reason.`,
+      });
+    if (!topology.attackPaths.some((p) => lower(p.crownJewel) === lower(name)))
+      issues.push({
+        check: "crown-jewel-no-path",
+        subject: name,
+        fix: `No attack path ends at ${name}. Have a worker follow the routes to it from outside, hop by hop, and record each with document_attack_path, naming the crown jewel exactly as here. When none exists, say so in the report's limitations.`,
       });
   }
   if (topology.threats.length) {
