@@ -59,7 +59,7 @@ function indexLine(kind: RecordKind, r: TopologyRecord): string {
           : kind === "boundary"
             ? ` (${r.kind}${r.parent ? `, in ${r.parent}` : ""})`
             : "";
-  return `${label(kind, r)}${where}`;
+  return `${label(kind, r)}${where}${kind === "flow" ? "" : ` [${r.id}]`}`;
 }
 
 function withoutBookkeeping(r: TopologyRecord): Record<string, unknown> {
@@ -72,7 +72,7 @@ export function readRecords(ctx: ToolContext) {
   return tool({
     description: `Read the topology records documented in this run so far, by you and by every other agent working on it: boundaries, components, flows, controls and threats.
 
-With no arguments you get an index: every record's name, with where it sits. Pass about with the exact name of a boundary, component or control to get the full records that are it or refer to it: a component comes with the flows in and out of it, the controls on it and its threats. Pass kind to keep one kind of record. When the full records you asked for are too large to return at once, you get their index instead; narrow with about or kind and ask again.
+With no arguments you get an index: every record's name, with where it sits and its id in brackets (update_record takes that id). Pass about with the exact name of a boundary, component or control to get the full records that are it or refer to it: a component comes with the flows in and out of it, the controls on it and its threats. Pass kind to keep one kind of record. When the full records you asked for are too large to return at once, you get their index instead; narrow with about or kind and ask again.
 
 Read before you write: the records a goal names, the flows and controls around a component before you threat-model it, and the threats already on it so you do not document one twice.`,
     inputSchema: z.object({
