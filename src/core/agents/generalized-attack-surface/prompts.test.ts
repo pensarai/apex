@@ -119,7 +119,9 @@ describe("recon map guidance", () => {
     expect(root).toContain(
       "both the producer's flow into the queue and the worker's flow",
     );
-    expect(root).toContain("name the flow at the start of the threat's title");
+    expect(root).toContain(
+      "names the flow it belongs to at the start of the threat's title",
+    );
     expect(root).toContain("read the pensar-attack-surface skill first");
     expect(RECON_WORKER_SYSTEM_PROMPT).toContain(
       "read the pensar-attack-surface skill first",
@@ -136,24 +138,64 @@ describe("recon map guidance", () => {
   });
 });
 
-describe("recon depth guidance", () => {
-  it("threat-models from both directions, per user flow and per component, without padding", () => {
-    const root = GENERALIZED_ATTACK_SURFACE_SYSTEM_PROMPT;
-    expect(root).toContain(
-      "THREAT-MODEL EVERY USER FLOW AND EVERY COMPONENT, IN DEPTH",
-    );
-    expect(root).toContain("- By user flow:");
-    expect(root).toContain("- By component:");
-    expect(root).toContain("Be thorough without padding");
+describe("recon swarm guidance", () => {
+  const root = GENERALIZED_ATTACK_SURFACE_SYSTEM_PROMPT;
+
+  it("makes the lead an orchestrator of two phases, map then threat model", () => {
+    expect(root).toContain("You orchestrate.");
+    expect(root).not.toContain("You drive the whole process");
+    expect(root.indexOf("PHASE 1. MAP THE WHOLE SYSTEM")).toBeGreaterThan(-1);
+    expect(
+      root.indexOf("PHASE 2. THREAT-MODEL THE WHOLE SYSTEM WITH A SWARM"),
+    ).toBeGreaterThan(root.indexOf("7. CLOSE THE MAP"));
+    expect(root).toContain("You do not write the threat model yourself");
+    expect(root).not.toContain("Keep small or tightly coupled work");
   });
 
-  it("fans out whenever there is more than a small amount of independent work", () => {
-    const root = GENERALIZED_ATTACK_SURFACE_SYSTEM_PROMPT;
-    expect(root).not.toContain("FAN OUT when useful");
-    expect(root).toContain(
-      "whenever there is more than a small amount of it that splits into independent parts",
-    );
-    expect(root).toContain("Keep small or tightly coupled work");
+  it("plans the threat model from crown jewels, attacker positions and every trust boundary", () => {
+    for (const part of [
+      "- Crown jewels:",
+      "- Attacker positions:",
+      "- Trust boundaries:",
+      "- The work list,",
+      "between a sandbox and its host",
+    ])
+      expect(root).toContain(part);
+  });
+
+  it("hands every work-list item to its own worker, by kind", () => {
+    expect(root).toContain("HAND OUT EVERY ITEM, ONE WORKER EACH");
+    for (const kind of [
+      "- Component:",
+      "- Trust boundary:",
+      "- Crown jewel:",
+      "- Foothold:",
+      "- User flow:",
+      "- Subject:",
+    ])
+      expect(root).toContain(kind);
+  });
+
+  it("joins threats into paths and sends follow-up waves until nothing new returns", () => {
+    expect(root).toContain("COMBINE, THEN SEND MORE");
+    expect(root).toContain("the two join into a path");
+    expect(root).toContain("Repeat until a wave returns nothing new");
+    expect(root).toContain("every crown jewel has its routes");
+  });
+
+  it("gives the worker a threat-modeling method for each kind of item", () => {
+    const worker = RECON_WORKER_SYSTEM_PROMPT;
+    for (const part of [
+      "Understand before you list",
+      "Work from attacker positions, not from a list of vulnerability types",
+      "An interior component",
+      "For a trust boundary",
+      "For a crown jewel, work backwards",
+      "For a foothold, assume the component is the attacker's",
+      "what they hold afterwards",
+    ])
+      expect(worker).toContain(part);
+    expect(worker).not.toContain("Be concise");
   });
 });
 
