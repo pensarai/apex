@@ -15,6 +15,7 @@ import {
   CONTROL_KINDS,
   componentFields,
   controlFields,
+  controlStateSchema,
   evidenceSchema,
   flowFields,
   flowKey,
@@ -608,6 +609,8 @@ export function documentFlow(ctx: ToolContext) {
           ...record,
           ...keepAssertion(existing, input.evidence),
           id: existing?.id ?? newRecordId("flow"),
+          from: components.get(input.from.toLowerCase())?.name,
+          to: components.get(input.to.toLowerCase())?.name,
           fromId,
           toId,
         },
@@ -661,6 +664,9 @@ Analyze every layer — edge, account, VPC, subnet, application, datastore, cred
           ...record,
           ...keepAssertion(identity.previous, input.evidence),
           id: identity.id,
+          appliesTo: input.appliesTo.map((n) =>
+            String((layers.get(n.toLowerCase()) as TopologyRecord).name),
+          ),
           appliesToIds: input.appliesTo.map(
             (n) => (layers.get(n.toLowerCase()) as TopologyRecord).id,
           ),
@@ -699,6 +705,7 @@ A pentest agent takes each threat as an objective and tests it live, so make it 
 Document the same title on the same component again to update it.`,
     inputSchema: z.object({
       ...threatFields,
+      controlState: controlStateSchema,
       evidence: evidenceSchema,
       toolCallDescription,
     }),
@@ -751,6 +758,11 @@ Document the same title on the same component again to update it.`,
           componentId: component.id,
           ...(input.controls
             ? {
+                controls: input.controls.map((n) =>
+                  String(
+                    (controls.get(n.toLowerCase()) as TopologyRecord).name,
+                  ),
+                ),
                 controlIds: input.controls.map(
                   (n) => (controls.get(n.toLowerCase()) as TopologyRecord).id,
                 ),
@@ -804,6 +816,7 @@ const UPDATABLE: Record<
     "severity",
     "likelihood",
     "likelihoodRationale",
+    "controlState",
     "controls",
     "verification",
     "conflicts",
@@ -1148,11 +1161,11 @@ Never retire something only because you did not look at it again, or to replace 
 
 export function mergeRecords(ctx: ToolContext) {
   return tool({
-    description: `Fold a duplicate boundary or component into the record that should remain — for two records documented under different names for one thing (review_topology reports likely pairs as possible-duplicate).
+    description: `Fold a duplicate boundary, component or control into the record that should remain — for two records documented under different names for one thing (review_topology reports likely pairs as possible-duplicate or duplicate-control).
 
-Everything that pointed at the duplicate moves to the kept record: flows (a flow that becomes a copy of one the kept record already has is retired), controls, the applications that use it, and — for a boundary — the components and boundaries inside it. The duplicate is then retired. Document the kept record again afterwards if the duplicate held details it lacks.`,
+Everything that pointed at the duplicate moves to the kept record: flows (a flow that becomes a copy of one the kept record already has is retired), controls, the applications that use it, and — for a boundary — the components and boundaries inside it. For a control, the threats that named the duplicate name the kept control, which also takes on what the duplicate applied to. The duplicate is then retired. Document the kept record again afterwards if the duplicate held details it lacks.`,
     inputSchema: z.object({
-      kind: z.enum(["boundary", "component"]),
+      kind: z.enum(["boundary", "component", "control"]),
       keep: z.string().describe("Exact name of the record to keep."),
       duplicate: z
         .string()
@@ -1269,7 +1282,7 @@ Everything that pointed at the duplicate moves to the kept record: flows (a flow
           });
           moved++;
         }
-      } else {
+      } else if (input.kind === "boundary") {
         for (const c of topology.components)
           if (isDup(c.boundaryId, c.boundary)) {
             save(ctx, "component", String(c.name), {
@@ -1293,7 +1306,41 @@ Everything that pointed at the duplicate moves to the kept record: flows (a flow
             moved++;
           }
       }
-      for (const c of topology.controls) {
+      if (input.kind === "control") {
+        for (const t of topology.threats) {
+          const ids = t.controlIds as unknown[] | undefined;
+          if (
+            !(
+              Array.isArray(t.controls) &&
+              t.controls.some((n, i) => isDup(ids?.[i], n))
+            )
+          )
+            continue;
+          const swapped = swap(t.controlIds, t.controls);
+          save(ctx, "threat", `${t.component}__${t.title}`, {
+            ...t,
+            controls: swapped.names,
+            controlIds: swapped.ids,
+          });
+          moved++;
+        }
+        const applies = swap(
+          [
+            ...((keep.appliesToIds as unknown[] | undefined) ?? []),
+            ...((dup.appliesToIds as unknown[] | undefined) ?? []),
+          ],
+          [
+            ...((keep.appliesTo as unknown[] | undefined) ?? []),
+            ...((dup.appliesTo as unknown[] | undefined) ?? []),
+          ],
+        );
+        save(ctx, "control", String(keep.name), {
+          ...keep,
+          appliesTo: applies.names,
+          appliesToIds: applies.ids,
+        });
+      }
+      for (const c of input.kind === "control" ? [] : topology.controls) {
         const ids = c.appliesToIds as unknown[] | undefined;
         if (
           !(
@@ -1369,6 +1416,7 @@ export interface TopologyIssue {
     | "routes-unlisted"
     | "threat-without-controls"
     | "duplicate-control"
+    | "component-undescribed"
     | "unconnected";
   subject: string;
   fix: string;
@@ -1447,6 +1495,12 @@ export function reviewTopologyRecords(ctx: ToolContext): TopologyIssue[] {
             ? "Place the client in a user-device boundary — it runs on users' devices, not in the organization's infrastructure."
             : "Only clients live in a user-device boundary; place it where it runs, or document it as a client.",
       });
+    if (!String(c.description ?? "").trim())
+      issues.push({
+        check: "component-undescribed",
+        subject: name,
+        fix: "update_record it with a description: what it is responsible for, who operates it, and the security decisions it makes.",
+      });
     if (!flowEnds.has(lower(name)))
       issues.push({
         check: "unconnected",
@@ -1470,6 +1524,22 @@ export function reviewTopologyRecords(ctx: ToolContext): TopologyIssue[] {
         check: "references-retired",
         subject: String(c.name),
         fix: `It applies to the retired '${gone}': update appliesTo, or retire the control if nothing it protects remains.`,
+      });
+  }
+  const retiredControls = new Map(
+    topology.retired
+      .filter((r) => r.kind === "control")
+      .map((r) => [r.record.id, String(r.record.name)]),
+  );
+  for (const t of topology.threats) {
+    const goneControl = (Array.isArray(t.controlIds) ? t.controlIds : [])
+      .map((id) => retiredControls.get(String(id)))
+      .find(Boolean);
+    if (goneControl)
+      issues.push({
+        check: "references-retired",
+        subject: `${t.component}: ${t.title}`,
+        fix: `It names the retired control '${goneControl}': update_record its controls to the ones that still stand in its way.`,
       });
   }
   for (const t of topology.threats) {
@@ -1549,7 +1619,7 @@ export function reviewTopologyRecords(ctx: ToolContext): TopologyIssue[] {
     issues.push({
       check: "duplicate-control",
       subject: `${p.a.name} / ${p.b.name}`,
-      fix: `They look like one control on ${p.shared.join(", ")}. If they are, update_record one with what the other adds to protects and gaps, point the threats that name the other at it, and retire_record the other; if not, rename one with document_control renameFrom so the names say what differs.`,
+      fix: `They look like one control on ${p.shared.join(", ")}. If they are, update_record one with what the other adds to protects and gaps, then merge_records with kind control to fold the other into it, which moves the threats that name it; if not, rename one with document_control renameFrom so the names say what differs.`,
     });
   for (const kind of ["boundary", "component"] as const)
     for (const p of duplicatePairs(

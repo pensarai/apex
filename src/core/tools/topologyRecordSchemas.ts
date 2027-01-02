@@ -197,6 +197,12 @@ export const flowFields = {
     .describe(
       "Short protocol or purpose, e.g. 'HTTPS', 'RDS Proxy', 'enqueue jobs'.",
     ),
+  carries: z
+    .string()
+    .optional()
+    .describe(
+      "What moves over it and what the caller presents: the data, and the credential or identity the receiver checks.",
+    ),
 };
 export const controlFields = {
   name: z
@@ -221,6 +227,11 @@ export const controlFields = {
       "Where it does not apply, what can route around it, what it trusts, or weaknesses observed. Omit only when you found none.",
     ),
 };
+export const controlStateSchema = z
+  .enum(["holds", "gap", "unknown"])
+  .describe(
+    "What the evidence shows about the controls that should stop it. holds = you read the check and it covers this path, so the threat is a test that the control holds; gap = you saw the control missing, bypassable or not applied on this path; unknown = you could not tell from what you read.",
+  );
 export const threatFields = {
   component: z
     .string()
@@ -280,6 +291,7 @@ export const threatFields = {
     .describe(
       "Why that likelihood: exposure, ease, what stands in the way, whether it was confirmed.",
     ),
+  controlState: controlStateSchema.optional(),
   controls: z
     .array(z.string())
     .describe(

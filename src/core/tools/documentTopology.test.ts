@@ -11,6 +11,7 @@ import {
   documentControl,
   documentFlow,
   documentThreat,
+  mergeRecords,
   retireRecord,
   reviewTopologyRecords,
   updateRecord,
@@ -55,6 +56,7 @@ const web = {
   kind: "application",
   boundary: "Private subnets",
   exposure: "public",
+  description: "Serves the dashboard; operated by the organization.",
   atStake: "Every tenant's findings through server actions.",
   trustAssumptions: ["The AuthKit session cookie identifies the user."],
   evidence: fromSource,
@@ -66,6 +68,7 @@ const aurora = {
   boundary: "Private subnets",
   exposure: "private",
   usedBy: ["console web"],
+  description: "Primary datastore; operated by the organization.",
   atStake: "All tenants' data and encrypted credentials.",
   trustAssumptions: ["Any caller holding the proxy IAM role."],
   evidence: fromSource,
@@ -373,6 +376,7 @@ describe("review_topology", () => {
     kind: "client",
     exposure: "public",
     endpoints: ["example://pay"],
+    description: "The shipped Android client; runs on the user's device.",
     atStake: "The session token and every host and key it ships.",
     trustAssumptions: ["Deep links come from the user."],
     evidence: fromSource,
@@ -495,5 +499,117 @@ describe("sandboxed topology tool outputs", () => {
       expect(JSON.stringify(res)).not.toContain(ctx.session.rootPath);
     }
     expect(loadTopology(ctx.session.rootPath).components).toHaveLength(2);
+  });
+});
+
+describe("references stay resolvable", () => {
+  const threat = {
+    component: "console web",
+    title: "Reports: read another tenant's report",
+    category: "information-disclosure",
+    entryPoint: "GET https://console.example/api/reports/:id",
+    scenario: "A member of one workspace requests another workspace's report.",
+    attackSteps: ["Sign in as tenant A", "Request tenant B's report id"],
+    preconditions: ["An account in any workspace"],
+    impact: "Another tenant's findings.",
+    severity: "critical",
+    likelihood: "low",
+    likelihoodRationale: "The handler checks workspace membership.",
+    controlState: "holds",
+    controls: [],
+    verification: "The request returns 404.",
+    evidence: fromSource,
+  };
+  const control = (name: string, appliesTo: string[]) => ({
+    name,
+    kind: "tenant-isolation",
+    appliesTo,
+    protects: "Reports are read only by their workspace.",
+    evidence: fromSource,
+  });
+
+  it("stores the documented name, not the spelling the writer used", async () => {
+    const ctx = makeCtx();
+    await seed(ctx);
+    await run(documentControl(ctx), control("Report scoping", ["CONSOLE WEB"]));
+    await run(documentThreat(ctx), { ...threat, controls: ["report SCOPING"] });
+    const { threats, controls } = loadTopology(ctx.session.rootPath);
+    expect(threats[0]?.component).toBe("Console Web");
+    expect(threats[0]?.controls).toEqual(["Report scoping"]);
+    expect(controls[0]?.appliesTo).toEqual(["Console Web"]);
+  });
+
+  it("requires a threat to say what the evidence shows about its controls", () => {
+    const { controlState: _, ...without } = threat;
+    expect(parses(documentThreat(makeCtx()), without)).toBe(false);
+    expect(parses(documentThreat(makeCtx()), threat)).toBe(true);
+  });
+
+  it("reports a threat that names a retired control", async () => {
+    const ctx = makeCtx();
+    await seed(ctx);
+    await run(documentControl(ctx), control("Report scoping", ["Console Web"]));
+    await run(documentThreat(ctx), { ...threat, controls: ["Report scoping"] });
+    await run(retireRecord(ctx), {
+      kind: "control",
+      name: "Report scoping",
+      reason: "Duplicate",
+      evidence: fromSource,
+    });
+    expect(
+      reviewTopologyRecords(ctx).filter(
+        (i) => i.check === "references-retired",
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("merging a duplicate control moves the threats that named it", async () => {
+    const ctx = makeCtx();
+    await seed(ctx);
+    await run(documentComponent(ctx), { ...aurora, usedBy: undefined });
+    await run(documentControl(ctx), control("Report scoping", ["Console Web"]));
+    await run(
+      documentControl(ctx),
+      control("Report tenant check", ["Aurora PostgreSQL"]),
+    );
+    await run(documentThreat(ctx), {
+      ...threat,
+      controls: ["Report tenant check"],
+    });
+    const res = await run(mergeRecords(ctx), {
+      kind: "control",
+      keep: "Report scoping",
+      duplicate: "Report tenant check",
+    });
+    expect(res.success).toBe(true);
+    const { threats, controls } = loadTopology(ctx.session.rootPath);
+    expect(threats[0]?.controls).toEqual(["Report scoping"]);
+    expect(controls).toHaveLength(1);
+    expect(controls[0]?.appliesTo).toEqual([
+      "Console Web",
+      "Aurora PostgreSQL",
+    ]);
+    expect(
+      reviewTopologyRecords(ctx).filter(
+        (i) => i.check === "references-retired",
+      ),
+    ).toHaveLength(0);
+  });
+
+  it("reports a component with no description", async () => {
+    const ctx = makeCtx();
+    await seed(ctx);
+    const undescribed = () =>
+      reviewTopologyRecords(ctx).filter(
+        (i) => i.check === "component-undescribed",
+      );
+    expect(undescribed()).toHaveLength(0);
+    await run(updateRecord(ctx), {
+      kind: "component",
+      name: "Console Web",
+      changes: { description: " " },
+      evidence: fromSource,
+    });
+    expect(undescribed()).toHaveLength(1);
   });
 });

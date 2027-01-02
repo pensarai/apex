@@ -22,6 +22,8 @@ Trigger: a re-check of the whole system. Go deepest on what changed since the ba
 1. WHAT CHANGED. Nothing is recorded as changed since the baseline: no connected repositories to compare, no origins the map does not cover, and no cloud inventory changes. Spend the run on the steps below.
 
 2. GAPS THE BASELINE LEFT. review_topology reports these on the map as it stands; resolve each:
+- component-undescribed: Postgres
+- component-undescribed: Shop API
 - no-threats: Postgres
 - no-threats: Shop API
 
